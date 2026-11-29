@@ -61,7 +61,16 @@ class typed_key : public key_interface {
   }
   void notify_path(settings_impl_interface_ptr core_, std::string path) const override { throw nsclient::nsclient_exception("Not implemented: notify_path"); }
 
+  // A key missing from a path whose object inherits it (a cloned client
+  // target) keeps the value it already has instead of taking its default.
+  static bool keep_missing(const settings_impl_interface_ptr &core_, const std::string &path, const std::string &key) {
+    if (!core_->inherits_missing_keys(path)) return false;
+    static const std::string missing("$$MISSING_VALUE_DO_NOT_USE$$");
+    return core_->get_string(path, key, missing) == missing;
+  }
+
   void notify(const settings_impl_interface_ptr core_, std::string path, std::string key) const override {
+    if (keep_missing(core_, path, key)) return;
     std::string dummy("$$DUMMY_VALUE_DO_NOT_USE$$");
     if (has_default_) dummy = default_value_;
     std::string data = core_->get_string(path, key, dummy);
@@ -77,6 +86,7 @@ class typed_key : public key_interface {
     }
   }
   void notify(const settings_impl_interface_ptr core_, std::string parent, std::string path, std::string key) const override {
+    if (keep_missing(core_, path, key)) return;
     std::string dummy("$$DUMMY_VALUE_DO_NOT_USE$$");
     if (has_default_) dummy = default_value_;
     std::string data = core_->get_string(parent, key, dummy);

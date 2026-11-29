@@ -13,10 +13,15 @@
 // notice if --insecure started being the effective default.
 
 #include "NRPEClient.h"
+// After NRPEClient.h, which pulls in the client machinery it relies on.
+#include "nrpe_handler.hpp"
 
 #include <gtest/gtest.h>
 
+#include <map>
+#include <memory>
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/settings/object.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <vector>
@@ -114,6 +119,65 @@ TEST_F(NrpeModule, UnparseableTargetDoesNotFailTheLoad) {
   core().set_keys("targets", {{"broken", "this is not a target definition"}});
 
   EXPECT_TRUE(load());
+}
+
+// ============================================================================
+// Targets inheriting from `default`
+// ============================================================================
+
+namespace {
+class map_settings : public nscapi::settings_helper::settings_impl_interface {
+ public:
+  std::map<std::string, std::map<std::string, std::string>> values;
+  void register_path(std::string, std::string, std::string, bool, bool) override {}
+  void register_key(std::string, std::string, std::string, std::string, std::string, std::string, bool, bool, bool) override {}
+  void register_subkey(std::string, std::string, std::string, bool, bool) override {}
+  void register_tpl(std::string, std::string, std::string, std::string, std::string) override {}
+  std::string get_string(std::string path, std::string key, std::string def) override {
+    const auto p = values.find(path);
+    if (p == values.end()) return def;
+    const auto k = p->second.find(key);
+    return k == p->second.end() ? def : k->second;
+  }
+  void set_string(std::string path, std::string key, std::string value) override { values[path][key] = value; }
+  string_list get_sections(std::string) override { return {}; }
+  string_list get_keys(std::string path) override {
+    string_list ret;
+    for (const auto &e : values[path]) ret.push_back(e.first);
+    return ret;
+  }
+  std::string expand_path(std::string key) override { return key; }
+  void remove_key(std::string, std::string) override {}
+  void remove_path(std::string) override {}
+  void err(const char *, int, std::string) override {}
+  void warn(const char *, int, std::string) override {}
+  void info(const char *, int, std::string) override {}
+  void debug(const char *, int, std::string) override {}
+};
+}  // namespace
+
+// `insecure`'s translate() rewrites the TLS options only when the option is
+// already there - false on `default`, true on a target cloned from it. Had the
+// child re-applied the parent's `insecure = true`, it would have ended up with
+// the legacy profile its parent does not have.
+TEST(NrpeTargetInheritance, AChildOfAnInsecureDefaultHasTheSameTlsOptions) {
+  const std::string base = "/settings/NRPE/client/targets";
+  auto settings = std::make_shared<map_settings>();
+  settings->values[base + "/default"] = {{"insecure", "true"}};
+  settings->values[base + "/child"] = {{"address", "child.example.com"}};
+
+  nscapi::settings_objects::object_handler<nrpe_handler::nrpe_target_object> targets;
+  targets.set_path(base);
+  targets.add(settings, "child", "");
+  const auto parent = targets.find_object("default");
+  const auto child = targets.find_object("child");
+  ASSERT_TRUE(parent);
+  ASSERT_TRUE(child);
+
+  for (const std::string key : {"insecure", "certificate", "allowed ciphers", "verify mode", "ssl"}) {
+    EXPECT_EQ(child->get_property_string(key), parent->get_property_string(key)) << key;
+  }
+  EXPECT_EQ(child->get_property_string("address"), "child.example.com");
 }
 
 // ============================================================================
