@@ -285,9 +285,9 @@ class path_policy {
   //   * On Windows, a name in the device namespace (`\\.\pipe\x`,
   //     `\\host\pipe\x`, `\\.\C:`, `CON`; see files/device_path.hpp).
   //     Refused before the resolver runs, not after: weakly_canonical opens
-  //     what it resolves, and opening a named pipe hands its server an
-  //     impersonation token for the agent - so a gate that refused the pipe
-  //     only once it had resolved it would already have connected to it.
+  //     what it resolves, and a pipe is connected to by being opened - so a
+  //     gate that refused the pipe only once it had resolved it would
+  //     already have told the pipe's server that the agent came calling.
   static bool resolve_physical(const std::string &token, std::string &resolved, std::string &why) {
     if (token.find('\0') != std::string::npos) {
       why = "it contains a NUL character";

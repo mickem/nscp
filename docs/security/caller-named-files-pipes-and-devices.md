@@ -1,7 +1,7 @@
 ---
 title: "Files a caller names are read only if they are regular files: no named pipes or raw devices"
 fixed_in: next
-severity: "High on Windows where callers may pass arguments to check_logfile or the CheckDisk file checks (privilege escalation to the agent's account, SYSTEM by default, and raw reads of a volume); not reachable otherwise"
+severity: "Medium on Windows where callers may pass arguments to check_logfile or the CheckDisk file checks (raw reads of a volume, checks hung on a pipe, and a possible privilege escalation through check_disk_write); not reachable otherwise"
 modules: [CheckLogFile, CheckDisk]
 action: conditional
 ---
@@ -12,20 +12,37 @@ file=`, and in CheckDisk the `md5`/`sha1`/`sha256`/
 target of `check_disk_write`. On Windows, a name in the device namespace was
 opened like any other path:
 
+- **A raw volume or disk** (`\\.\C:`, `\\.\PhysicalDrive0`). Windows reports
+  these as disk files, so `check_logfile` would read the volume itself, with
+  every file on it and no ACL in the way - including files a path could not
+  reach because another program holds them open exclusively.
 - **A named pipe** (`\\.\pipe\<name>`, `\\host\pipe\<name>`, or the same pipe
   as a file on the `IPC$` share, `\\host\IPC$\<name>`). `check_logfile`
   opened files with the C++ runtime's `std::ifstream`, and the CheckDisk
   keywords with `fopen` and `GetFileVersionInfo`. These connect to a pipe
-  without quality-of-service flags, which grants the pipe's server the right
-  to impersonate the client. A local user who created a pipe and got the
-  agent to open it could call `ImpersonateNamedPipeClient` and then act as
-  the agent's account - `SYSTEM` on a default install. The connection is
-  made by the open itself, before anything is read, and in CheckDisk already
-  by the `GetFileAttributes` call that decides whether the path is a file or a
-  folder.
-- **A raw volume or disk** (`\\.\C:`, `\\.\PhysicalDrive0`). Windows reports
-  these as disk files, so `check_logfile` would read the volume itself, with
-  every file on it and no ACL in the way.
+  without quality-of-service flags. The connection is made by the open
+  itself, and in CheckDisk already by the `GetFileAttributes` call that
+  decides whether the path is a file or a folder. What it is worth to
+  whoever created the pipe depends on the check:
+    - **A check that only reads** - `check_logfile` and the checksum,
+      `line_count` and `version` keywords. With no flags Windows takes the
+      client's identity when the client *writes*, so the server of a local
+      pipe was refused when it tried to act as a client that never did
+      (`ERROR_CANNOT_IMPERSONATE`). It learned that something had connected
+      and nothing more. What it could do was hold the check: a read from a
+      pipe waits for its server to write, so the check hung for as long as
+      the server liked.
+    - **The check that writes** - `check_disk_write`. A client which writes
+      to a pipe opened that way can be impersonated in full, so if its
+      exclusive create reached a pipe, the pipe's server could act as the
+      agent's account - `SYSTEM` on a default install. Whether that create
+      succeeds against a pipe was not established; the check is treated as
+      having been exposed.
+    - **A pipe on another machine** (`\\host\…`). Windows ignores the flags
+      on the open there, so what the server may do with the connection is
+      not the client's to limit, and the logon itself goes to a machine the
+      caller chose (see *Which servers a caller may name* below). This case
+      was not tested.
 
 The new `check_csv` (not yet in a release) reads through the same reader,
 so it ships with these protections.
@@ -48,9 +65,10 @@ All of these, and `check_csv`, now go through one reader for caller-named files,
   `NUL`, `COM1`, `COM1:`, …) in any directory - with `Refusing to open <path>:
   it names a device or a pipe, not a file`. `/` and `\`, and a run of either,
   are read as Windows reads them, so `//host//pipe/x` is the same name;
-- opens with `SECURITY_IDENTIFICATION`, so a local pipe reached some other way
-  (a link) still cannot impersonate the agent. Windows ignores that flag for a
-  pipe reached over the network, so it is not what protects a UNC path;
+- opens with `SECURITY_IDENTIFICATION`, so the server of a local pipe reached
+  some other way (a link) cannot act as the agent even when the client
+  writes. Windows ignores that flag for a pipe reached over the network, so
+  it is not what protects a UNC path;
 - for a UNC path, examines the share before opening anything on it: the root
   of the share is opened (which reaches no pipe, whatever the share is) and
   only a share that is a file system is read from. Where the agent's account
@@ -86,8 +104,9 @@ remote hosts = fs01, fs02.example.com
 it also covers `check_uncpath` and a share named as a drive to
 `check_drivesize`. A path is held against the list as written and as it
 resolves, so a drive letter mapped to a share, or a link that leads to one,
-counts as the server it lands on. It holds whatever `file access` is set to; a file defined under `[/settings/logfile/files]` or
-`[/settings/disk/files]` is the operator's own and is always used. See
+counts as the server it lands on. It holds whatever `file access` is set to;
+a file defined under `[/settings/logfile/files]` or `[/settings/disk/files]`
+is the operator's own and is always used. See
 [Restricting what a check may read](../concepts/check-access.md#which-servers-a-caller-may-name).
 
 `check_files` appends its `pattern` to the folder it scans, and outside the
@@ -106,7 +125,8 @@ reports it as not a folder.
 `check_disk_write` is the one check that writes, and a client that writes to
 a pipe is the one a pipe's server may act as. It now creates, reads back and
 deletes its test file through the same reader, with the same limit on the
-open, instead of through the C runtime.
+open, instead of through the C runtime: a client that writes through it gives
+a pipe's server its name and nothing else.
 
 **What to do:** upgrade. Until then, on Windows hosts where callers may pass
 arguments, set `file access = predefined` in `[/settings/logfile]` and

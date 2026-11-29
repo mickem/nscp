@@ -9,8 +9,11 @@ keywords of `check_files` / `check_single_file` now refuse a named pipe, a
 mailslot, a raw volume or disk, the console and other devices. On Windows
 those paths (`\\.\pipe\x`, `\\host\pipe\x`, `\\host\IPC$\x`, `\\.\C:`, `CON`, …) are refused by
 name with `Refusing to open <path>: it names a device or a pipe, not a file`,
-and `check_largest_files` and `check_disk_write` refuse them too: a pipe's
-server could act as the agent's account, and a raw volume could be read whole.
+and `check_largest_files` and `check_disk_write` refuse them too. A raw
+volume could be read whole, a pipe could hold a check for as long as its
+server liked, and `check_disk_write` - the one check that writes - could let
+a pipe's server act as the agent's account; the checks that only read could
+not be used that way.
 A path on a share (`\\server\share\…`) is still read, but only once the share
 has been seen to be a file system; a share whose root the agent may neither
 open nor ask the server about is no longer read from.

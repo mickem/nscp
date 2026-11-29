@@ -527,7 +527,9 @@ Whatever the mode, a file a caller names is read only if it is a regular
 file. A FIFO, a character device, a named pipe, the console or a raw volume is
 refused, and on Windows a name in the device namespace (`\\.\pipe\x`,
 `\\host\pipe\x`, `\\host\IPC$\x`, `\\.\C:`, `CON`) is refused before anything
-is opened, since opening a pipe hands its server the agent's identity:
+is opened: a raw volume would be read whole, and a pipe is not something to
+connect to on a caller's say-so - its server can hold the check, and can act
+as the agent if the check writes to it:
 
 ```
 Refusing to open \\.\pipe\x: it names a device or a pipe, not a file

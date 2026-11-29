@@ -103,9 +103,12 @@ inline bool is_device_namespace(const std::string &folded) {
 // A check that opens what a caller named must refuse these *before* touching
 // the path - not after - because the open is itself the damage:
 //
-//   * `\\.\pipe\x` (or `\\host\pipe\x`) connects to the pipe, and a client
-//     that did not ask for less hands the pipe's server an impersonation
-//     token for the agent's account (SYSTEM by default).
+//   * `\\.\pipe\x` (or `\\host\pipe\x`) connects to the pipe. A client that
+//     did not ask for less and then writes hands the pipe's server an
+//     impersonation token for the agent's account (SYSTEM by default); one
+//     that only reads does not (the server gets ERROR_CANNOT_IMPERSONATE),
+//     but it waits on the server for every byte. Over the network the
+//     server decides either way.
 //   * `\\.\C:` and `\\.\PhysicalDrive0` open the raw volume or disk, which
 //     GetFileType reports as FILE_TYPE_DISK - a check running as SYSTEM
 //     would read every file on it with no ACL in the way.
