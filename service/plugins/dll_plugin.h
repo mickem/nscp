@@ -133,6 +133,7 @@ class dll_plugin : public boost::noncopyable, public plugin_interface {
   nscapi::plugin_api::lpFetchMetrics fFetchMetrics;
   nscapi::plugin_api::lpFetchFacts fFetchFacts;
   nscapi::plugin_api::lpFetchDiagnostics fFetchDiagnostics;
+  nscapi::plugin_api::lpFetchDiscovery fFetchDiscovery;
   nscapi::plugin_api::lpSubmitMetrics fSubmitMetrics;
   nscapi::plugin_api::lpOnEvent fOnEvent;
 
@@ -169,6 +170,7 @@ class dll_plugin : public boost::noncopyable, public plugin_interface {
   NSCAPI::nagiosReturn fetchMetrics(std::string &request) override;
   NSCAPI::nagiosReturn fetchFacts(const std::string &request, std::string &response) override;
   NSCAPI::nagiosReturn fetchDiagnostics(std::string &response) override;
+  NSCAPI::nagiosReturn fetchDiscovery(const std::string &request, std::string &response) override;
   NSCAPI::nagiosReturn submitMetrics(const std::string &request) override;
   void handleMessage(const char *data, unsigned int len) override;
   int commandLineExec(bool targeted, std::string &request, std::string &reply) override;
@@ -186,6 +188,8 @@ class dll_plugin : public boost::noncopyable, public plugin_interface {
   bool hasFactsFetcher() override { return fFetchFacts != nullptr; }
   // Likewise NSFetchDiagnostics: absent from every module built before it.
   bool hasDiagnosticsFetcher() override { return fFetchDiagnostics != nullptr; }
+  // And NSFetchDiscovery: only a module whose module.json declares probes.
+  bool hasDiscoveryFetcher() override { return fFetchDiscovery != nullptr; }
   bool hasMetricsSubmitter() override { return fSubmitMetrics != nullptr; }
 
   std::string getModule() override {

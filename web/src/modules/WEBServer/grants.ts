@@ -85,7 +85,9 @@ export const GRANT_AREAS: GrantArea[] = [
       { id: "tags.get", label: "Read tags" },
       { id: "metadata.list", label: "Metadata index" },
       { id: "metadata.get.channels", label: "Channel metadata" },
-      { id: "metadata.get.counters", label: "Counter metadata" },
+      // Lists what runs on the host and runs probes (performance counters
+      // today) on demand: administrator only, and not implied by facts.get.
+      { id: "discovery.run", label: "Discover what is on the host", powerful: true },
     ],
   },
   {

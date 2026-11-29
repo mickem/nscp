@@ -113,7 +113,7 @@ export default function SettingsField({
   // A widget declared by the module page that owns this path.
   const widget = findFieldWidget(path, description.key);
 
-  // PDH counter picker — backed by /v1/metadata/counters. List can be very
+  // PDH counter picker — backed by the pdh.counters discovery probe. List can be very
   // long, so we cap rendered options and rely on the user typing to filter.
   if (widget?.kind === "counter") {
     return (

@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#pragma once
+
+#include <RegexController.h>
+#include <StreamResponse.h>
+
+#include <nscapi/nscapi_core_wrapper.hpp>
+#include <string>
+
+#include "session_manager_interface.hpp"
+
+// Discovery: named probes an administrator asks about this host, answered at
+// once and kept nowhere (libs/protobuf/discovery.proto).
+//
+//   GET  /api/v2/discovery           the probes the loaded modules answer
+//   POST /api/v2/discovery/<probe>   run one, answer its records
+//
+// Both sit behind `discovery.run`, which only the `full` role (`*`) holds:
+// what runs on a host and what a stored login can see is more than an
+// inventory reader should learn, so `facts.get` does not imply it. A probe
+// takes no arguments - the module's saved settings decide what it reads - so
+// the body and query string of the POST are ignored on purpose.
+//
+// Deliberately apart from /api/v2/facts next door: nothing a probe returns is
+// written to the fact document, a state report or a fleet upload.
+class discovery_controller : public Mongoose::RegexpController {
+  std::shared_ptr<session_manager_interface> session;
+  const nscapi::core_wrapper *core;
+  const unsigned int plugin_id;
+
+ public:
+  discovery_controller(int version, std::shared_ptr<session_manager_interface> session, const nscapi::core_wrapper *core, unsigned int plugin_id);
+
+  void list_probes(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
+  void run_probe(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
+
+  // The two answers rendered for the browser, from the serialised
+  // PB::Discovery::DiscoveryResponseMessage the core returns. Static and
+  // public so the JSON contract is tested without a server.
+  static std::string render_list(const std::string &envelope, const std::string &base);
+  // The JSON body of a probe answer, or - when the core says the probe could
+  // not be answered - the HTTP status and plain-text reason to send instead.
+  struct run_result {
+    int code;
+    std::string body;
+  };
+  static run_result render_run(const std::string &envelope, const std::string &probe);
+};

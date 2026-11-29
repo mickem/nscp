@@ -31,6 +31,7 @@ export const responseHandler = (response: Response): Promise<ApiErrorResponse | 
     response.status === 401 ||
     response.status === 403 ||
     response.status === 404 ||
+    response.status === 429 ||
     response.status === 500
   ) {
     return new Promise((resolve) => {
@@ -356,6 +357,25 @@ export interface MetadataOption {
   label: string;
 }
 
+// One probe a loaded module answers (GET /api/v2/discovery).
+export interface DiscoveryProbe {
+  name: string;
+  /** "presence": what is installed and running; "detail": what a loaded module sees. */
+  kind: string;
+  description: string;
+  module: string;
+  url: string;
+}
+
+// One discovery probe's answer (POST /api/v2/discovery/<probe>): records in
+// the shape fact records have, each with an `id`.
+export interface DiscoveryAnswer {
+  probe: string;
+  module: string;
+  warning?: string;
+  records: ({ id: string } & Record<string, unknown>)[];
+}
+
 export interface EventEntry {
   index: number;
   event: string;
@@ -643,6 +663,7 @@ export const ALL_API_TAGS = [
   "Events",
   "Failures",
   "Diagnostics",
+  "Discovery",
 ] as const;
 
 export const nsclientApi = createApi({
@@ -670,6 +691,7 @@ export const nsclientApi = createApi({
     "Events",
     "Failures",
     "Diagnostics",
+    "Discovery",
   ],
   endpoints: (builder) => ({
     getEndpoints: builder.query<EndpointList, void>({
@@ -1015,12 +1037,37 @@ export const nsclientApi = createApi({
       providesTags: ["Diagnostics"],
       extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
     }),
+    // The probes the loaded modules answer. Behind discovery.run, which most
+    // roles lack, so a 403 is an answer for the page to explain rather than
+    // a reason to end the session.
+    getDiscoveryProbes: builder.query<DiscoveryProbe[], void>({
+      query: () => ({
+        url: "/v2/discovery",
+        responseHandler,
+      }),
+      providesTags: ["Discovery"],
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
+    // Run one probe now. A mutation: every call runs it again on the agent,
+    // and the agent keeps nothing, so there is no cached answer to share.
+    runDiscoveryProbe: builder.mutation<DiscoveryAnswer, string>({
+      query: (probe) => ({
+        url: `/v2/discovery/${encodeURIComponent(probe)}`,
+        method: "POST",
+        responseHandler,
+      }),
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
+    // The performance counters on this host: the pdh.counters discovery
+    // probe (CheckSystem, Windows). A POST because a probe runs when asked;
+    // it takes no arguments and the agent keeps nothing it returns.
     getCounterMetadata: builder.query<MetadataOption[], void>({
       query: () => ({
-        url: "/v1/metadata/counters",
+        url: "/v2/discovery/pdh.counters",
+        method: "POST",
       }),
-      transformResponse: (raw: string[]) =>
-        Array.isArray(raw) ? raw.map((name) => ({ value: name, label: name })) : [],
+      transformResponse: (raw: DiscoveryAnswer) =>
+        Array.isArray(raw?.records) ? raw.records.map((r) => ({ value: r.id, label: r.id })) : [],
     }),
     getChannelMetadata: builder.query<MetadataOption[], void>({
       query: () => ({
@@ -1084,6 +1131,8 @@ export const {
   useGetMetricsQuery,
   useGetDescribedMetricsQuery,
   useGetCounterMetadataQuery,
+  useGetDiscoveryProbesQuery,
+  useRunDiscoveryProbeMutation,
   useGetChannelMetadataQuery,
   useGetEventsQuery,
   useClearEventsMutation,

@@ -15,6 +15,7 @@
 #include <memory>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/diagnostics.hpp>
+#include <nscapi/protobuf/discovery.hpp>
 #include <nscapi/protobuf/metrics.hpp>
 #include <nsclient/logger/logger.hpp>
 #include <set>
@@ -73,6 +74,14 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   simple_plugins_list metrics_submitters_;
   simple_plugins_list facts_fetchers_;
   simple_plugins_list diagnostics_fetchers_;
+  // Modules that answer discovery probes (NSFetchDiscovery). Walked only when
+  // an administrator asks; nothing here runs on a schedule.
+  simple_plugins_list discovery_fetchers_;
+  // The probes running right now, by name: one run of a probe at a time, so
+  // a caller that repeats a request cannot stack up connections or directory
+  // walks behind the first one.
+  boost::mutex discovery_running_mutex_;
+  std::set<std::string> discovery_running_;
   // The section names each diagnostics producer returned on its last good
   // round, by plugin id: when a fetch fails, those are the sections reported
   // with the error. Only touched by the diagnostics round (one maintenance
@@ -126,6 +135,9 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // like the other registries so a test can put a mock plugin in it.
   master_plugin_list *get_plugin_list() { return &plugin_list_; }
   commands *get_commands() { return &commands_; }
+  // The modules that answer discovery probes; exposed so a test can put a
+  // mock plugin in it, like the registries above.
+  simple_plugins_list *get_discovery_fetchers() { return &discovery_fetchers_; }
   channels *get_channels() { return &channels_; }
   event_subscribers *get_event_subscribers() { return &event_subscribers_; }
   permissions *get_permissions() { return &permissions_; }
@@ -238,6 +250,13 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // before it schedules the refresh round, so a host with no producer pays
   // nothing for a feature nobody can use.
   bool has_facts_fetchers() { return !facts_fetchers_.empty(); }
+
+  // Discovery: LIST the probes the loaded modules answer, or RUN one by name.
+  // A serialised PB::Discovery::DiscoveryRequestMessage in (empty reads as
+  // LIST), a serialised DiscoveryResponseMessage out. A RUN goes to the first
+  // module that declares the probe; a probe already running answers `busy`
+  // rather than queueing. Nothing the probe returns is kept.
+  std::string query_discovery(const std::string &request);
 
   // The module names (not the aliases) of every loaded plugin, in load order
   // and with a module loaded twice listed twice: the `agent` fact set is what

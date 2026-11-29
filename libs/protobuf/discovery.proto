@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package PB.Discovery;
+
+//option optimize_for = CODE_SIZE;
+option optimize_for = LITE_RUNTIME;
+import "common.proto";
+import "facts.proto";
+
+//
+// Discovery: named questions ("probes") an administrator asks the agent about
+// its host, answered at once and kept nowhere.
+//
+// Deliberately apart from facts. Facts are an inventory an operator switches
+// on, set by set, that the core collects on a schedule, stores and hands to a
+// fleet server. A probe is asked, runs and answers; there is no setting that
+// turns it on, no round, and the answer is never written to the fact
+// document, a state report or a fleet upload. The two share the record shape
+// - a list of objects, each with an `id` - and, where they read the same
+// thing, the reader code in the module. Nothing else.
+//
+// The same request and response cross both hops: a client (WEBServer, the
+// `nscp test` console) asks the core through NSAPIDiscoveryQuery, and the core
+// asks the module that declares the probe through NSFetchDiscovery.
+//
+
+// One probe a module can answer, as module.json declares it. The generated
+// module glue answers LIST from that declaration, so what a module says it
+// answers and what it will run cannot drift apart.
+message Probe {
+	// Dotted, lower case: `pdh.counters`, `host.services`.
+	string name = 1;
+	// "presence" (what is installed and running on this host) or "detail"
+	// (what a loaded module sees through its own settings).
+	string kind = 2;
+	string description = 3;
+	// The module that answers it. Filled in by the core, which knows which
+	// module it asked; a module leaves it empty.
+	string module = 4;
+}
+
+message DiscoveryRequestMessage {
+	message Request {
+		int64 id = 1;
+		enum Command {
+			// The probes this agent (or, on the module hop, this module) can
+			// answer now.
+			LIST = 0;
+			// Run one probe by name. A probe takes no arguments: what it reads
+			// is decided by the module's saved settings, never by the caller.
+			RUN = 1;
+		}
+		Command command = 2;
+		string probe = 3;
+	};
+
+	PB.Common.Header header = 1;
+	repeated Request payload = 2;
+}
+
+message DiscoveryResponseMessage {
+	message Response {
+		int64 id = 1;
+		// STATUS_OK, or STATUS_ERROR with the reason in `message`: the probe
+		// threw, the module could not be reached, the probe was busy.
+		PB.Common.Result result = 2;
+
+		// LIST: what can be asked.
+		repeated Probe probes = 3;
+
+		// RUN: the probe that was asked, whether anything answers to that
+		// name, and what it returned.
+		string probe = 4;
+		bool found = 5;
+		// The probe is already running for another caller. Distinct from a
+		// failure so a client can say "try again" rather than "broken".
+		bool busy = 6;
+		// The module that answered.
+		string module = 7;
+		// A list of objects, each with an `id`: the shape fact records have.
+		PB.Facts.List records = 8;
+	};
+
+	PB.Common.Header header = 1;
+	repeated Response payload = 2;
+}

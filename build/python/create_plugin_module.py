@@ -2,6 +2,7 @@ from module_json import load_module_json, command_aliases
 from optparse import OptionParser
 from jinja2 import Environment
 import hashlib
+import re
 import os
 DEF_TEMPLATE = """
 LIBRARY	{{module.name}}
@@ -44,6 +45,9 @@ EXPORTS
 {% endif %}
 {% if module.diagnostics == "produce" %}
 	NSFetchDiagnostics
+{% endif %}
+{% if module.discovery %}
+	NSFetchDiscovery
 {% endif %}
 {% if module.events %}
 	NSOnEvent
@@ -122,6 +126,9 @@ using namespace Google::Protobuf;
 {% endif %}
 {% if module.diagnostics == "produce" %}
 #include <nscapi/nscapi_diagnostics_helper.hpp>
+{% endif %}
+{% if module.discovery %}
+#include <nscapi/nscapi_discovery_helper.hpp>
 {% endif %}
 {%if module.log_handler %}
 #include <nscapi/protobuf/log.hpp>
@@ -679,6 +686,47 @@ int {{module.name}}Module::fetchDiagnostics(std::string &reply) {
 	return NSCAPI::api_return_codes::isSuccess;
 }
 {% endif %}
+{% if module.discovery %}
+int {{module.name}}Module::fetchDiscovery(const std::string &request_buffer, std::string &response_buffer) {
+	const nscapi::discovery::request request(request_buffer);
+	nscapi::discovery::response response;
+	if (request.is_list()) {
+		// Answered from module.json, so what the module says it answers and
+		// what it will run cannot drift apart.
+{% for probe in module.discovery %}
+		response.probe("{{probe.name|cstring}}", "{{probe.kind|cstring}}", "{{probe.description|cstring}}");
+{% endfor %}
+		response_buffer = response.serialize("");
+		return NSCAPI::api_return_codes::isSuccess;
+	}
+	// Only a declared probe reaches the module: an undeclared name is "not
+	// found", never a call the module has to defend against.
+	static const char *const declared[] = {
+{% for probe in module.discovery %}
+		"{{probe.name|cstring}}",
+{% endfor %}
+	};
+	bool is_declared = false;
+	for (const char *name : declared) {
+		if (request.probe() == name) is_declared = true;
+	}
+	if (!is_declared) {
+		response.not_found();
+	} else if (!impl_) {
+		response.failed("The module is not loaded");
+	} else {
+		try {
+			impl_->fetchDiscovery(request, response);
+		} catch (const std::exception &e) {
+			response.failed(std::string("Probe failed: ") + utf8::utf8_from_native(e.what()));
+		} catch (...) {
+			response.failed("Probe failed");
+		}
+	}
+	response_buffer = response.serialize(request.probe());
+	return NSCAPI::api_return_codes::isSuccess;
+}
+{% endif %}
 {% if module.metrics == "consume" or module.metrics == "both" %}
 int {{module.name}}Module::submitMetrics(const std::string &request) {
 	PB::Metrics::MetricsMessage metrics_message;
@@ -843,6 +891,12 @@ extern int NSFetchFacts(unsigned int plugin_id, const char* request_buffer, cons
 	return wrapper.NSFetchFacts(request_buffer, request_buffer_len, response_buffer, response_buffer_len); 
 }
 {% endif %}
+{% if module.discovery %}
+extern int NSFetchDiscovery(unsigned int plugin_id, const char* request_buffer, const unsigned int request_buffer_len, char** response_buffer, unsigned int *response_buffer_len) {
+	nscapi::discovery_wrapper<plugin_impl_class> wrapper(plugin_instance.get(plugin_id));
+	return wrapper.NSFetchDiscovery(request_buffer, request_buffer_len, response_buffer, response_buffer_len);
+}
+{% endif %}
 {% if module.diagnostics == "produce" %}
 extern int NSFetchDiagnostics(unsigned int plugin_id, char** response_buffer, unsigned int *response_buffer_len) {
 	nscapi::diagnostics_wrapper<plugin_impl_class> wrapper(plugin_instance.get(plugin_id));
@@ -900,6 +954,9 @@ extern "C" int NSFetchFacts(unsigned int plugin_id, const char* request_buffer, 
 {% endif %}
 {% if module.diagnostics == "produce" %}
 extern "C" int NSFetchDiagnostics(unsigned int plugin_id, char** response_buffer, unsigned int *response_buffer_len);
+{% endif %}
+{% if module.discovery %}
+extern "C" int NSFetchDiscovery(unsigned int plugin_id, const char* request_buffer, const unsigned int request_buffer_len, char** response_buffer, unsigned int *response_buffer_len);
 {% endif %}
 {% if module.events %}
 extern "C" int NSOnEvent(unsigned int plugin_id, const char* buffer, unsigned int buffer_len);
@@ -1045,6 +1102,14 @@ public:
 	void fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response);
 	*/
 {% endif %}
+{% if module.discovery %}
+	int fetchDiscovery(const std::string &request, std::string &response);
+	/*
+	Add the following to {{module.name}} - called only for a probe module.json
+	declares (nscapi/nscapi_discovery_helper.hpp):
+	void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
+	*/
+{% endif %}
 	// exposed functions
 {%if options.hasRegisterCommand %}
 	void registerCommands();
@@ -1082,6 +1147,15 @@ events = False
 # fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage*) on the module class,
 # and the link fails when the class does not implement it.
 diagnostics = False
+# Discovery probes this module answers (nscapi/nscapi_discovery_helper.hpp):
+# {"pdh.counters": {"kind": "detail", "description": "..."}}, or the shorthand
+# {"pdh.counters": "description"} for a detail probe. Presence generates the
+# NSFetchDiscovery glue, which answers LIST from this declaration and passes
+# only a declared probe on to fetchDiscovery() on the module class.
+discovery = []
+# The two layers a probe can belong to: what the host has, and what a loaded
+# module sees through its own settings.
+PROBE_KINDS = ('presence', 'detail')
 
 # The kinds a module can declare itself as (module.json "category"); keep in
 # step with web/src/modules/groups.ts and docs/hooks/reference_nav.py.
@@ -1227,6 +1301,31 @@ def parse_commands(data):
 					cmd.experimental = True
 				commands.append(cmd)
 
+class Probe:
+	def __init__(self, name, kind, description):
+		self.name = name
+		self.kind = kind
+		self.description = description
+
+
+def parse_discovery(data):
+	probes = []
+	for name, value in (data or {}).items():
+		if not re.match(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$', name):
+			raise Exception('Invalid discovery probe name "%s" in module.json: use dotted lower case, e.g. pdh.counters' % name)
+		kind = 'detail'
+		description = ''
+		if type(value) is dict:
+			kind = value.get('kind', 'detail')
+			description = value.get('description', '')
+		elif value:
+			description = value
+		if kind not in PROBE_KINDS:
+			raise Exception('Invalid kind "%s" for discovery probe "%s" in module.json: use one of %s' % (kind, name, ', '.join(PROBE_KINDS)))
+		probes.append(Probe(name, kind, description))
+	return probes
+
+
 def parse_module(data):
 	global module
 	if data:
@@ -1263,6 +1362,8 @@ for key, value in data.items():
 		facts = value
 	elif key == "diagnostics":
 		diagnostics = value
+	elif key == "discovery":
+		discovery = parse_discovery(value)
 	elif key == "events":
 		events = value
 	elif key == "on_start":
@@ -1307,6 +1408,7 @@ module.channels = channels
 module.metrics = metrics
 module.facts = facts
 module.diagnostics = diagnostics
+module.discovery = discovery
 module.log_handler = log_handler
 module.command_fallback = command_fallback
 module.command_fallback_raw = command_fallback_raw

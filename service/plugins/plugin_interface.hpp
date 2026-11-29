@@ -99,6 +99,13 @@ class plugin_interface : public logging::logging_subscriber {
   // module built with `"diagnostics": "produce"` has one.
   virtual bool hasDiagnosticsFetcher() { return false; }
   virtual NSCAPI::nagiosReturn fetchDiagnostics(std::string &) { throw plugin_exception(get_alias_or_name(), "Module does not produce diagnostics"); }
+  // Discovery producer: a serialised PB::Discovery::DiscoveryRequestMessage
+  // in (LIST, or RUN one probe), a DiscoveryResponseMessage back. Not pure:
+  // only a DLL module whose module.json declares "discovery" has one.
+  virtual bool hasDiscoveryFetcher() { return false; }
+  virtual NSCAPI::nagiosReturn fetchDiscovery(const std::string &, std::string &) {
+    throw plugin_exception(get_alias_or_name(), "Module does not answer discovery probes");
+  }
   virtual bool hasMetricsSubmitter() = 0;
   virtual NSCAPI::nagiosReturn submitMetrics(const std::string &request) = 0;
   virtual bool has_command_line_exec() = 0;

@@ -160,6 +160,7 @@ nsclient::core::plugin_manager::plugin_manager(path_instance path_, logging::log
       metrics_submitters_(log_instance_),
       facts_fetchers_(log_instance_),
       diagnostics_fetchers_(log_instance_),
+      discovery_fetchers_(log_instance_),
       plugin_cache_(log_instance_),
       event_subscribers_(log_instance_) {}
 
@@ -472,7 +473,7 @@ void nsclient::core::plugin_manager::start_plugins(NSCAPI::moduleLoadMode mode) 
 
 std::vector<nsclient::core::plugin_manager::walk_closing> nsclient::core::plugin_manager::close_walks(const unsigned long plugin_id) {
   std::vector<simple_plugins_list::closing> closings;
-  for (simple_plugins_list *list : {&metrics_fetchers_, &metrics_submitters_, &facts_fetchers_, &diagnostics_fetchers_}) {
+  for (simple_plugins_list *list : {&metrics_fetchers_, &metrics_submitters_, &facts_fetchers_, &diagnostics_fetchers_, &discovery_fetchers_}) {
     const simple_plugins_list::closing c = list->close_plugin(plugin_id);
     if (c) closings.push_back(c);
   }
@@ -650,7 +651,7 @@ void nsclient::core::plugin_manager::stop_plugins() {
   // not come back.
   const std::vector<logging::logging_subscriber_instance> still_handling = log_instance_->clear_subscribers();
   std::vector<plugin_type> still_walked;
-  for (simple_plugins_list *list : {&metrics_fetchers_, &metrics_submitters_, &facts_fetchers_, &diagnostics_fetchers_}) {
+  for (simple_plugins_list *list : {&metrics_fetchers_, &metrics_submitters_, &facts_fetchers_, &diagnostics_fetchers_, &discovery_fetchers_}) {
     const std::vector<plugin_type> stuck = list->remove_all();
     still_walked.insert(still_walked.end(), stuck.begin(), stuck.end());
   }
@@ -833,6 +834,9 @@ nsclient::core::plugin_manager::plugin_type nsclient::core::plugin_manager::add_
     }
     if (plugin->hasDiagnosticsFetcher()) {
       diagnostics_fetchers_.add_plugin(plugin);
+    }
+    if (plugin->hasDiscoveryFetcher()) {
+      discovery_fetchers_.add_plugin(plugin);
     }
     if (plugin->hasMessageHandler()) {
       log_instance_->add_subscriber(plugin);
@@ -1808,7 +1812,103 @@ PB::Diagnostics::DiagnosticsMessage nsclient::core::plugin_manager::collect_diag
 
 namespace {
 std::string utc_now() { return str::format_rfc3339(std::time(nullptr)); }
+
+std::string discovery_request(const PB::Discovery::DiscoveryRequestMessage::Request::Command command, const std::string &probe) {
+  PB::Discovery::DiscoveryRequestMessage message;
+  PB::Discovery::DiscoveryRequestMessage::Request *payload = message.add_payload();
+  payload->set_command(command);
+  payload->set_probe(probe);
+  return message.SerializeAsString();
+}
+
+void discovery_error(PB::Discovery::DiscoveryResponseMessage::Response *payload, const std::string &message) {
+  payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+  payload->mutable_result()->set_message(message);
+}
 }  // namespace
+
+std::string nsclient::core::plugin_manager::query_discovery(const std::string &request) {
+  bool run = false;
+  std::string probe;
+  if (!request.empty()) {
+    PB::Discovery::DiscoveryRequestMessage message;
+    if (message.ParseFromString(request) && message.payload_size() > 0) {
+      run = message.payload(0).command() == PB::Discovery::DiscoveryRequestMessage::Request::RUN;
+      probe = message.payload(0).probe();
+    }
+  }
+
+  PB::Discovery::DiscoveryResponseMessage out;
+  PB::Discovery::DiscoveryResponseMessage::Response *payload = out.add_payload();
+  payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
+  payload->set_probe(probe);
+
+  if (run) {
+    const boost::mutex::scoped_lock lock(discovery_running_mutex_);
+    if (!discovery_running_.insert(probe).second) {
+      payload->set_found(true);
+      payload->set_busy(true);
+      discovery_error(payload, "The probe " + probe + " is already running");
+      return out.SerializeAsString();
+    }
+  }
+  // Released however the walk ends, including when a module throws through it.
+  const std::shared_ptr<void> running(nullptr, [this, run, &probe](void *) {
+    if (!run) return;
+    const boost::mutex::scoped_lock lock(discovery_running_mutex_);
+    discovery_running_.erase(probe);
+  });
+
+  const std::string list_request = discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, "");
+  bool answered = false;
+  // The probe runs inside the walk, while the module's gate is held, so it
+  // cannot be unloaded underneath its own answer.
+  discovery_fetchers_.do_all([&](const plugin_type &plugin) {
+    if (answered) return;
+    const std::string module = plugin->getModule();
+    try {
+      std::string listed;
+      plugin->fetchDiscovery(list_request, listed);
+      PB::Discovery::DiscoveryResponseMessage list;
+      if (!list.ParseFromString(listed) || list.payload_size() == 0) return;
+      bool declares = false;
+      for (const PB::Discovery::Probe &p : list.payload(0).probes()) {
+        if (!run) {
+          PB::Discovery::Probe *entry = payload->add_probes();
+          *entry = p;
+          entry->set_module(module);
+        } else if (p.name() == probe) {
+          declares = true;
+        }
+      }
+      if (!declares) return;
+      answered = true;
+      payload->set_found(true);
+      payload->set_module(module);
+      std::string response;
+      plugin->fetchDiscovery(discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::RUN, probe), response);
+      PB::Discovery::DiscoveryResponseMessage answer;
+      if (!answer.ParseFromString(response) || answer.payload_size() == 0) {
+        discovery_error(payload, module + " returned an answer that is not a valid discovery message");
+        return;
+      }
+      const PB::Discovery::DiscoveryResponseMessage::Response &a = answer.payload(0);
+      *payload->mutable_result() = a.result();
+      *payload->mutable_records() = a.records();
+    } catch (const plugin_exception &e) {
+      if (run && answered) discovery_error(payload, e.reason());
+      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + e.reason());
+    } catch (const std::exception &e) {
+      if (run && answered) discovery_error(payload, utf8::utf8_from_native(e.what()));
+      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + utf8::utf8_from_native(e.what()));
+    }
+  });
+  if (run && !answered) {
+    payload->set_found(false);
+    discovery_error(payload, "No loaded module answers the probe " + probe);
+  }
+  return out.SerializeAsString();
+}
 
 void nsclient::core::plugin_manager::log_fact_problem_once(const std::string &key, const std::string &message, std::set<std::string> &failing) {
   failing.insert(key);

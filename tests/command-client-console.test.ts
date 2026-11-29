@@ -444,6 +444,24 @@ describe("nscp test console", () => {
     expect(out).toMatch(/facts \[path\|refresh\]/);
   });
 
+  // Discovery: the probes the loaded modules answer, or one run now. Which
+  // modules this console has loaded varies by platform, so the listing is
+  // either a list or the "nothing answers" line - never empty output.
+  it("lists the discovery probes, or says nothing answers", async () => {
+    const out = await runConsole("discover\nexit\n");
+    expect(out).toMatch(/Probes:|No loaded module answers any discovery probe\./);
+  });
+
+  it("says so when no loaded module answers a probe", async () => {
+    const out = await runConsole("discover no.such\nexit\n");
+    expect(out).toMatch(/No loaded module answers the probe no\.such \(see: discover\)/);
+  });
+
+  it("offers discover in the built-in help", async () => {
+    const out = await runConsole("help\nexit\n");
+    expect(out).toMatch(/discover \[probe\]/);
+  });
+
   // Diagnostics are off unless `capture diagnostics` is on, which this
   // configuration leaves alone: the verb says so rather than printing nothing.
   it("says diagnostics are disabled when capture is off", async () => {

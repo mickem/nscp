@@ -480,6 +480,29 @@ NSCAPI::errorReturn NSAPIDiagnosticsQuery(const char *request_buffer, const unsi
   return NSCAPI::api_return_codes::hasFailed;
 }
 
+// Discovery (libs/protobuf/discovery.proto): a serialised
+// PB::Discovery::DiscoveryRequestMessage in - LIST, or RUN one probe - and a
+// DiscoveryResponseMessage out. The plugin manager routes a RUN to the module
+// that declares the probe and keeps nothing it returns; this is only the ABI
+// boundary. Who may ask is the caller's business (WEBServer gates it behind
+// `discovery.run`), so nothing here logs a probe's answer.
+NSCAPI::errorReturn NSAPIDiscoveryQuery(const char *request_buffer, const unsigned int request_buffer_len, char **response_buffer,
+                                        unsigned int *response_buffer_len) {
+  try {
+    const std::string request = request_buffer == nullptr ? std::string() : std::string(request_buffer, request_buffer_len);
+    const std::string response = mainClient->get_plugin_manager()->query_discovery(request);
+    *response_buffer_len = static_cast<unsigned int>(response.size());
+    *response_buffer = new char[*response_buffer_len + 10];
+    memcpy(*response_buffer, response.c_str(), *response_buffer_len);
+    return NSCAPI::api_return_codes::isSuccess;
+  } catch (const std::exception &e) {
+    LOG_ERROR(mainClient, "Discovery query error: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR(mainClient, "Unknown discovery query error");
+  }
+  return NSCAPI::api_return_codes::hasFailed;
+}
+
 nscapi::core_api::FUNPTR NSAPILoader(const char *buffer) {
   if (strcmp(buffer, "NSAPIGetApplicationName") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIGetApplicationName);
   if (strcmp(buffer, "NSAPIGetApplicationVersionStr") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIGetApplicationVersionStr);
@@ -502,6 +525,7 @@ nscapi::core_api::FUNPTR NSAPILoader(const char *buffer) {
   if (strcmp(buffer, "NSAPIFactsQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIFactsQuery);
   if (strcmp(buffer, "NSAPIFailuresQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIFailuresQuery);
   if (strcmp(buffer, "NSAPIDiagnosticsQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIDiagnosticsQuery);
+  if (strcmp(buffer, "NSAPIDiscoveryQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIDiscoveryQuery);
   if (strcmp(buffer, "NSAPISetLogOption") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPISetLogOption);
   mainClient->get_logger()->critical("api", __FILE__, __LINE__, "Function not found: " + std::string(buffer));
   return NULL;

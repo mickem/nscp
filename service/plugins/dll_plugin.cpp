@@ -49,6 +49,7 @@ nsclient::core::dll_plugin::dll_plugin(const unsigned int id, const boost::files
       fFetchMetrics(nullptr),
       fFetchFacts(nullptr),
       fFetchDiagnostics(nullptr),
+      fFetchDiscovery(nullptr),
       fSubmitMetrics(nullptr),
       fOnEvent(nullptr) {
   load_dll();
@@ -510,6 +511,27 @@ NSCAPI::nagiosReturn nsclient::core::dll_plugin::fetchDiagnostics(std::string &r
   return ret;
 }
 
+NSCAPI::nagiosReturn nsclient::core::dll_plugin::fetchDiscovery(const std::string &request, std::string &response) {
+  if (!isLoaded() || !loaded_ || fFetchDiscovery == nullptr) throw plugin_exception(get_alias_or_name(), "Library is not loaded");
+  char *buffer = nullptr;
+  unsigned int len = 0;
+  NSCAPI::nagiosReturn ret = NSCAPI::api_return_codes::hasFailed;
+  {
+    dispatch_lock dispatch(*this);
+    if (!dispatch.entered()) throw plugin_exception(get_alias_or_name(), "Library is unloading");
+    try {
+      ret = fFetchDiscovery(get_id(), request.c_str(), static_cast<unsigned int>(request.size()), &buffer, &len);
+    } catch (...) {
+      throw plugin_exception(get_alias_or_name(), "Unhanded exception in fFetchDiscovery.");
+    }
+  }
+  if (buffer != nullptr) {
+    response = std::string(buffer, len);
+    deleteBuffer(&buffer);
+  }
+  return ret;
+}
+
 NSCAPI::nagiosReturn nsclient::core::dll_plugin::submitMetrics(const std::string &request) {
   return submitMetrics(request.c_str(), static_cast<unsigned int>(request.size()));
 }
@@ -643,6 +665,7 @@ void nsclient::core::dll_plugin::unload_dll() {
   fFetchMetrics = nullptr;
   fFetchFacts = nullptr;
   fFetchDiagnostics = nullptr;
+  fFetchDiscovery = nullptr;
   fSubmitMetrics = nullptr;
   fOnEvent = nullptr;
   module_.unload_library();
@@ -733,6 +756,8 @@ void nsclient::core::dll_plugin::loadRemoteProcs_(void) {
     // Optional, like NSFetchFacts: a module built before diagnostics existed
     // does not export it and is simply not asked.
     fFetchDiagnostics = (nscapi::plugin_api::lpFetchDiagnostics)module_.load_proc("NSFetchDiagnostics");
+    // Optional too: only a module that declares discovery probes exports it.
+    fFetchDiscovery = (nscapi::plugin_api::lpFetchDiscovery)module_.load_proc("NSFetchDiscovery");
     fSubmitMetrics = (nscapi::plugin_api::lpSubmitMetrics)module_.load_proc("NSSubmitMetrics");
     fOnEvent = (nscapi::plugin_api::lpOnEvent)module_.load_proc("NSOnEvent");
   } catch (plugin_exception &e) {

@@ -60,6 +60,9 @@ NSCP_CREATE_TEST(
         # So is the diagnostics renderer.
         ${NSCP_INCLUDEDIR}/client/diagnostics_renderer.hpp
         ${NSCP_INCLUDEDIR}/client/diagnostics_renderer_test.cpp
+        # And the discovery renderer, which reuses the facts one for records.
+        ${NSCP_INCLUDEDIR}/client/discovery_renderer.hpp
+        ${NSCP_INCLUDEDIR}/client/discovery_renderer_test.cpp
     LIBRARIES
         GTest::gtest_main
         nscp_protobuf
