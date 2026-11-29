@@ -23,6 +23,20 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# The Docker engine is installed on the runner but is not always running when
+# a job starts; one run failed every scenario with "failed to connect to the
+# docker API". Start it and wait, and fail once, here, if it will not come up.
+function Test-Docker {
+  docker version --format '{{.Server.Os}}' 2>$null | Out-Null
+  return $LASTEXITCODE -eq 0
+}
+if (-not (Test-Docker)) {
+  Write-Host "* The Docker engine is not answering; starting the docker service"
+  Start-Service docker -ErrorAction SilentlyContinue
+  for ($attempt = 1; $attempt -le 30 -and -not (Test-Docker); $attempt++) { Start-Sleep -Seconds 2 }
+  if (-not (Test-Docker)) { throw "The Docker engine is not running and could not be started" }
+}
+
 $msi = Get-ChildItem $Path -Filter "*-$Platform.msi" | Select-Object -First 1
 if (-not $msi) { throw "No $Platform MSI found in $Path" }
 if ($Platform -eq 'x64') {
