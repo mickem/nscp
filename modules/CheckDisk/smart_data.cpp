@@ -4,6 +4,7 @@
 #include "smart_data.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -96,6 +97,21 @@ bool sg_transport_failed(const unsigned host_status, const unsigned driver_statu
 
 smart_state ata_read_failure_state(const bool ata_bus, const bool refused_by_driver) {
   return ata_bus && !refused_by_driver ? smart_state::error : smart_state::unsupported;
+}
+
+smart_state open_failure_state(const bool smart_bus, const bool access_denied) {
+  if (!smart_bus) return smart_state::unsupported;
+  return access_denied ? smart_state::denied : smart_state::error;
+}
+
+bool is_virtual_disk_model(const std::string &model) {
+  std::string m;
+  for (const char c : model) m.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  static const char *markers[] = {"virtual hd", "virtual disk", "vmware", "qemu", "vbox", "virtualbox", "xen", "virtio"};
+  for (const char *marker : markers) {
+    if (m.find(marker) != std::string::npos) return true;
+  }
+  return false;
 }
 }  // namespace detail
 
@@ -281,13 +297,35 @@ void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute>
   for (const smart_attribute &a : attributes) {
     if (a.prefailure() && a.failing_now()) prefail_failing = true;
   }
+  // A RETURN STATUS the drive answered is its verdict, computed by the
+  // firmware from these same thresholds; the attribute test stands in only
+  // when there is none. A pre-failure attribute at its threshold under a
+  // PASSED status still counts in failing_attributes, which warns.
   if (status_failed != nullptr) {
-    drive.health = (*status_failed || prefail_failing) ? smart_health::failed : smart_health::passed;
+    drive.health = *status_failed ? smart_health::failed : smart_health::passed;
   } else if (prefail_failing) {
     drive.health = smart_health::failed;
   } else {
     drive.health = attributes.empty() ? smart_health::unknown : smart_health::passed;
   }
+}
+
+bool apply_failure_predict(smart_drive &drive, const bool have_status, const bool predict_failure, const std::vector<unsigned char> &data,
+                           const std::vector<unsigned char> &thresholds) {
+  std::vector<smart_attribute> attributes;
+  if (!data.empty()) {
+    try {
+      attributes = parse_ata_attributes(data, thresholds);
+    } catch (const std::exception &) {
+      attributes.clear();
+    }
+  }
+  if (!have_status && attributes.empty()) return false;
+  drive.source = "wmi";
+  drive.state = smart_state::available;
+  drive.error.clear();
+  apply_ata_attributes(drive, attributes, have_status ? &predict_failure : nullptr);
+  return true;
 }
 
 void apply_nvme_health_log(smart_drive &drive, const std::vector<unsigned char> &log) {

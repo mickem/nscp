@@ -338,21 +338,7 @@ std::map<int, wmi_predict> read_wmi() {
   return out;
 }
 
-bool apply_wmi(smart_drive &drive, const wmi_predict &p) {
-  if (!p.have_status && p.data.empty()) return false;
-  std::vector<smart_attribute> attributes;
-  try {
-    if (!p.data.empty()) attributes = parse_ata_attributes(p.data, p.thresholds);
-  } catch (const std::exception &) {
-    attributes.clear();
-  }
-  drive.source = "wmi";
-  drive.state = smart_state::available;
-  drive.error.clear();
-  const bool failed = p.predict_failure;
-  apply_ata_attributes(drive, attributes, p.have_status ? &failed : nullptr);
-  return true;
-}
+bool apply_wmi(smart_drive &drive, const wmi_predict &p) { return apply_failure_predict(drive, p.have_status, p.predict_failure, p.data, p.thresholds); }
 
 }  // namespace
 
@@ -374,20 +360,29 @@ std::vector<smart_drive> read_drives() {
     const int bus = read_descriptor(probe, drive);
     drive.protocol = bus_protocol(bus);
 
+    // Virtual disks first: a Hyper-V Gen1 or VMware disk sits on an emulated
+    // ATA or SCSI bus, so neither the bus nor how the open or the SMART read
+    // fails says what it is - its model does. Nothing is opened for them.
+    if (bus == bus_virtual || bus == bus_file_backed_virtual || bus == bus_spaces || detail::is_virtual_disk_model(drive.model)) {
+      drive.protocol = "virtual";
+      drive.state = smart_state::unsupported;
+      drive.error = "virtual disk";
+      drives.push_back(drive);
+      continue;
+    }
+    const bool smart_bus = bus == bus_ata || bus == bus_sata || bus == bus_nvme;
+
     // SMART commands need a read/write handle, which needs an elevated agent.
     HANDLE rw = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     const DWORD open_error = rw == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
     handle_guard rw_guard(rw);
 
     if (rw == INVALID_HANDLE_VALUE) {
-      drive.state = open_error == ERROR_ACCESS_DENIED ? smart_state::denied : smart_state::error;
+      drive.state = detail::open_failure_state(smart_bus, open_error == ERROR_ACCESS_DENIED);
       drive.error = open_error == ERROR_ACCESS_DENIED ? "access denied opening " + drive.drive + " (the agent must run elevated)"
                                                       : "failed to open " + drive.drive + ": " + last_error_text(open_error);
     } else if (bus == bus_nvme) {
       read_nvme(rw, drive);
-    } else if (bus == bus_virtual || bus == bus_file_backed_virtual || bus == bus_spaces) {
-      drive.state = smart_state::unsupported;
-      drive.error = "virtual disk";
     } else {
       // Every other bus is worth a try - some RAID and USB drivers pass SMART
       // through - but only an ATA/SATA disk is expected to answer, so only

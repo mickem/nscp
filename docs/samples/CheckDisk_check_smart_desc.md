@@ -25,11 +25,14 @@ of quietly reporting healthy drives.
 #### Drives without SMART
 
 Virtual disks (virtio, Hyper-V, Storage Spaces), hardware RAID volumes and SAS
-disks have no ATA or NVMe SMART to read; they get `smart_state=unsupported`. On
-Windows a disk on any bus other than ATA/SATA or NVMe (USB, SD, SAS, iSCSI,
-RAID) is still asked, since some drivers pass SMART through, but a failure there
-is `unsupported` rather than `error`; only a failed read of an ATA/SATA or NVMe
-drive is an `error`. The
+disks have no ATA or NVMe SMART to read; they get `smart_state=unsupported`. A
+hypervisor's emulated disk is recognised by its model (`Msft Virtual Disk`,
+`Virtual HD`, `VMware`, `QEMU`, `VBOX`, Xen, virtio) as well as by its bus, since
+a Hyper-V Gen1 or VMware disk sits on an emulated ATA or SCSI bus. On Windows a
+disk on any bus other than ATA/SATA or NVMe (USB, SD, SAS, iSCSI, RAID) is still
+asked, since some drivers pass SMART through, but a failure there - including
+failing to open the disk - is `unsupported` rather than `error` or `denied`;
+only an ATA/SATA or NVMe drive that cannot be opened or read warns. The
 default filter (`smart_state != 'unsupported'`) drops them, so a virtual machine
 lands in the empty state — `UNKNOWN: No drives with SMART data found`. Add
 `empty-state=ok` when the check is deployed to physical and virtual hosts alike.

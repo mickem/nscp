@@ -7,6 +7,12 @@
 
 #include <stdexcept>
 
+#ifndef WIN32
+#include <boost/filesystem.hpp>
+
+#include "smart_source_linux.hpp"
+#endif
+
 // nscapi::plugin_singleton is defined once per test binary: in
 // check_disk_io_test.cpp (Windows) or check_disk_unix_test.cpp (Unix).
 
@@ -435,3 +441,122 @@ TEST(SmartCheck, ReaderIsNotCalledForBadOptions) {
   EXPECT_FALSE(called);
   EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
 }
+
+// --- review fixes: verdict, open failures, virtual disks, WMI ----------------
+
+TEST(SmartAta, PassedStatusIsTheVerdict) {
+  // A pre-failure attribute at its threshold under a PASSED RETURN STATUS
+  // leaves the drive PASSED, and still counts as failing (which warns).
+  bytes data, thresholds;
+  make_ata({{5, 0x0033, 30, 30, 1800, 36}}, data, thresholds);
+  smart_drive d;
+  d.drive = "/dev/sda";
+  d.state = smart_state::available;
+  const bool failed = false;
+  apply_ata_attributes(d, parse_ata_attributes(data, thresholds), &failed);
+  EXPECT_EQ(d.health, smart_health::passed);
+  EXPECT_EQ(d.get_failing_attributes(), 1);
+  PB::Commands::QueryResponseMessage::Response response;
+  EXPECT_EQ(run_check({d}, {}, response), PB::Common::ResultCode::WARNING) << join_lines(response);
+}
+
+TEST(SmartAta, OpenFailureStateByBus) {
+  using smart_check::detail::open_failure_state;
+  EXPECT_EQ(open_failure_state(true, true), smart_state::denied);
+  EXPECT_EQ(open_failure_state(true, false), smart_state::error);
+  // USB, SAS, RAID, unknown: not a drive SMART is read from, whatever the open said.
+  EXPECT_EQ(open_failure_state(false, true), smart_state::unsupported);
+  EXPECT_EQ(open_failure_state(false, false), smart_state::unsupported);
+}
+
+TEST(SmartAta, VirtualDiskModels) {
+  using smart_check::detail::is_virtual_disk_model;
+  for (const char *m : {"Msft Virtual Disk", "Virtual HD", "VMware Virtual disk", "QEMU HARDDISK", "VBOX HARDDISK", "Xen PVDISK", "Red Hat VirtIO"}) {
+    EXPECT_TRUE(is_virtual_disk_model(m)) << m;
+  }
+  for (const char *m : {"WDC WD40EFRX-68N32N0", "Samsung SSD 980 1TB", "ST4000DM004-2CV104", "INTEL SSDSC2KB960G8", ""}) {
+    EXPECT_FALSE(is_virtual_disk_model(m)) << m;
+  }
+}
+
+TEST(SmartWmi, NothingUsableLeavesTheDriveAlone) {
+  smart_drive d;
+  d.state = smart_state::error;
+  d.error = "SMART read failed";
+  // No status row and no data, or data that does not decode: unchanged.
+  EXPECT_FALSE(smart_check::apply_failure_predict(d, false, false, bytes(), bytes()));
+  EXPECT_FALSE(smart_check::apply_failure_predict(d, false, false, bytes(40, 1), bytes()));
+  bytes empty_table(512, 0);  // decodes, but holds no attribute
+  EXPECT_FALSE(smart_check::apply_failure_predict(d, false, false, empty_table, bytes()));
+  EXPECT_EQ(d.state, smart_state::error);
+  EXPECT_EQ(d.error, "SMART read failed");
+}
+
+TEST(SmartWmi, StatusAloneIsAVerdict) {
+  smart_drive d;
+  d.state = smart_state::unsupported;
+  EXPECT_TRUE(smart_check::apply_failure_predict(d, true, true, bytes(), bytes()));
+  EXPECT_EQ(d.state, smart_state::available);
+  EXPECT_EQ(d.source, "wmi");
+  EXPECT_EQ(d.health, smart_health::failed);
+}
+
+TEST(SmartWmi, AttributesWithoutStatus) {
+  bytes data, thresholds;
+  make_ata({{5, 0x0033, 100, 100, 3, 36}}, data, thresholds);
+  smart_drive d;
+  d.state = smart_state::unsupported;
+  EXPECT_TRUE(smart_check::apply_failure_predict(d, false, false, data, thresholds));
+  EXPECT_EQ(d.state, smart_state::available);
+  EXPECT_EQ(d.health, smart_health::passed);
+  EXPECT_EQ(d.reallocated_sectors, 3);
+}
+
+#ifndef WIN32
+namespace {
+namespace fs = boost::filesystem;
+struct fake_sysfs {
+  fs::path root;
+  fake_sysfs() : root(fs::temp_directory_path() / fs::unique_path("smart-sysfs-%%%%-%%%%")) { fs::create_directories(root); }
+  ~fake_sysfs() {
+    boost::system::error_code ec;
+    fs::remove_all(root, ec);
+  }
+  // A /sys/block/<ns> whose device link points at `target` (created as a directory).
+  std::string block(const std::string &ns, const fs::path &target) {
+    fs::create_directories(target);
+    const fs::path dir = root / "block" / ns;
+    fs::create_directories(dir);
+    fs::create_directory_symlink(target, dir / "device");
+    return dir.string();
+  }
+};
+}  // namespace
+
+TEST(SmartLinux, NvmeControllerWithoutMultipath) {
+  fake_sysfs sys;
+  const std::string ns = sys.block("nvme0n1", sys.root / "devices" / "pci0000:00" / "nvme" / "nvme0");
+  EXPECT_EQ(smart_check::linux_source::nvme_controller_of(ns), "nvme0");
+}
+
+TEST(SmartLinux, NvmeControllerBehindNativeMultipath) {
+  // nvme1n1 is the head of subsystem 1, served by controllers nvme2 and nvme10:
+  // the name's "nvme1" is not a controller at all.
+  fake_sysfs sys;
+  const fs::path subsys = sys.root / "devices" / "virtual" / "nvme-subsystem" / "nvme-subsys1";
+  const std::string ns = sys.block("nvme1n1", subsys);
+  fs::create_directories(sys.root / "ctrl" / "nvme10");
+  fs::create_directories(sys.root / "ctrl" / "nvme2");
+  fs::create_directory_symlink(sys.root / "ctrl" / "nvme10", subsys / "nvme10");
+  fs::create_directory_symlink(sys.root / "ctrl" / "nvme2", subsys / "nvme2");
+  fs::create_directories(subsys / "nvme1n1");  // namespaces are listed there too
+  EXPECT_EQ(smart_check::linux_source::nvme_controller_of(ns), "nvme2");
+}
+
+TEST(SmartLinux, NvmeControllerUnknownShape) {
+  fake_sysfs sys;
+  EXPECT_EQ(smart_check::linux_source::nvme_controller_of((sys.root / "block" / "missing").string()), "");
+  const std::string ns = sys.block("nvme0n1", sys.root / "devices" / "something-else");
+  EXPECT_EQ(smart_check::linux_source::nvme_controller_of(ns), "");
+}
+#endif

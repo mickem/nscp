@@ -2,14 +2,14 @@ windows:
 - source: '`\\.\PhysicalDrive0` to `\\.\PhysicalDrive127` opened with no access rights, then `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty`)'
   provides: the drive list, drive, model, serial, firmware, protocol (bus type)
   privilege: none
-  note: Read for every drive, so an unelevated agent still lists the drives it cannot read SMART from. Virtual, file-backed and Storage Spaces disks stop here as `smart_state=unsupported` and are dropped by the default filter.
+  note: Read for every drive, so an unelevated agent still lists the drives it cannot read SMART from. Virtual, file-backed and Storage Spaces disks, and disks whose model names a hypervisor's emulated disk (`Msft Virtual Disk`, `Virtual HD`, `VMware`, `QEMU`, `VBOX`, Xen, virtio) whatever bus they sit on, stop here as `smart_state=unsupported` and are dropped by the default filter.
 - source: '`SMART_RCV_DRIVE_DATA` (IDENTIFY, READ ATTRIBUTES, READ THRESHOLDS) and `SMART_SEND_DRIVE_COMMAND` (RETURN STATUS) on a read/write handle to `\\.\PhysicalDriveN`'
   provides: 'SMART attributes, health, predict_failure and media of ATA/SATA drives (`source=ioctl`); also tried on USB, SAS, iSCSI and RAID buses, as some drivers pass SMART through'
   privilege: elevated
   note: Opening the read/write handle needs an elevated agent; the service runs as LocalSystem.
   requires:
   - a storage driver that passes SMART commands through (the inbox ATA/AHCI miniports do; many RAID and vendor drivers do not)
-  without: 'Access denied gives `smart_state=denied` "access denied opening \\.\PhysicalDriveN (the agent must run elevated)", which the default warning fires on. A driver that refuses the command gives `unsupported` (or `error` on an ATA/SATA bus); the WMI fallback below is then tried.'
+  without: 'On an ATA/SATA or NVMe bus, access denied gives `smart_state=denied` "access denied opening \\.\PhysicalDriveN (the agent must run elevated)", which the default warning fires on; on any other bus a failed open is `unsupported`. A driver that refuses the command gives `unsupported` (or `error` on an ATA/SATA bus); the WMI fallback below is then tried.'
 - source: '`IOCTL_STORAGE_QUERY_PROPERTY` with an NVMe protocol-specific query (`StorageDeviceProtocolSpecificProperty`, then `StorageAdapterProtocolSpecificProperty`) for the SMART / Health Information log page, on a read/write handle to `\\.\PhysicalDriveN`'
   provides: health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=ioctl`)
   privilege: elevated
@@ -24,12 +24,12 @@ windows:
   requires:
   - Windows Management Instrumentation (`Winmgmt`) service
   - a storage driver that publishes the FailurePredict classes
-  without: The drive keeps the state the IOCTL path gave it (`denied`, `unsupported` or `error`).
+  without: The drive keeps the state the IOCTL path gave it (`denied`, `unsupported` or `error`), also when WMI has an instance for it but neither a status nor an attribute that decodes.
 linux:
 - source: '`/sys/block/<dev>` (`device/vendor`, `device/model`, `device/rev`) and `/sys/class/nvme/<controller>` (`model`, `serial`, `firmware_rev`)'
   provides: the drive list, drive, model, firmware, NVMe serial, protocol
   privilege: none
-  note: Loop, RAM, device-mapper, md, optical, MMC and other pseudo devices, and devices without a `device` link, are skipped. `vd*` / `xvd*` disks are reported as `smart_state=unsupported` ("virtual disk") and dropped by the default filter.
+  note: Loop, RAM, device-mapper, md, optical, MMC and other pseudo devices, and devices without a `device` link, are skipped. `vd*` / `xvd*` disks, and `sd*` / `hd*` disks whose vendor and model name a hypervisor's emulated disk (`QEMU HARDDISK`, `VMware`, `Msft Virtual Disk`, `VBOX`, ...), are reported as `smart_state=unsupported` ("virtual disk") and dropped by the default filter. An NVMe namespace is mapped to its controller through its `device` link, which under native multipath leads to `nvme-subsysN` and its controllers.
 - source: '`SG_IO` with an ATA PASS-THROUGH(16) CDB (IDENTIFY DEVICE, SMART READ DATA, READ THRESHOLDS, RETURN STATUS) on `/dev/sdX` and `/dev/hdX`, opened `O_RDONLY | O_NONBLOCK`'
   provides: SMART attributes, serial, model, firmware, media, health and predict_failure of ATA/SATA drives (`source=sg_io`)
   privilege: elevated

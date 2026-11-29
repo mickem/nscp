@@ -8,6 +8,8 @@
 // the NVMe admin command CAP_SYS_ADMIN, so an agent running as an ordinary
 // user gets smart_state=denied rather than silently reading nothing.
 
+#include "smart_source_linux.hpp"
+
 #include <fcntl.h>
 #include <scsi/sg.h>
 #include <sys/ioctl.h>
@@ -148,6 +150,14 @@ void read_ata(smart_drive &drive, const fs::path &sys) {
   drive.protocol = read_sysfs(sys / "device" / "vendor") == "ATA" ? "ata" : "scsi";
   drive.model = read_sysfs(sys / "device" / "model");
   drive.firmware = read_sysfs(sys / "device" / "rev");
+  // An emulated disk (QEMU HARDDISK, VMware Virtual disk, Msft Virtual Disk)
+  // may even answer SMART, with nothing behind it.
+  if (detail::is_virtual_disk_model(read_sysfs(sys / "device" / "vendor") + " " + drive.model)) {
+    drive.protocol = "virtual";
+    drive.state = smart_state::unsupported;
+    drive.error = "virtual disk";
+    return;
+  }
 
   const int fd = ::open(drive.drive.c_str(), O_RDONLY | O_NONBLOCK);
   if (fd < 0) {
@@ -282,6 +292,28 @@ void read_nvme(smart_drive &drive, const std::string &controller, const std::str
 
 }  // namespace
 
+namespace linux_source {
+std::string nvme_controller_of(const std::string &namespace_dir) {
+  static const std::regex controller("^nvme[0-9]+$");
+  static const std::regex subsystem("^nvme-subsys[0-9]+$");
+  boost::system::error_code ec;
+  const fs::path device = fs::canonical(fs::path(namespace_dir) / "device", ec);
+  if (ec) return "";
+  const std::string base = device.filename().string();
+  if (std::regex_match(base, controller)) return base;
+  if (!std::regex_match(base, subsystem)) return "";
+  std::vector<std::string> controllers;
+  for (fs::directory_iterator it(device, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (std::regex_match(name, controller)) controllers.push_back(name);
+  }
+  if (controllers.empty()) return "";
+  // nvme10 sorts before nvme2 as text; compare the numbers.
+  std::sort(controllers.begin(), controllers.end(), [](const std::string &a, const std::string &b) { return std::stoi(a.substr(4)) < std::stoi(b.substr(4)); });
+  return controllers.front();
+}
+}  // namespace linux_source
+
 std::vector<smart_drive> read_drives() {
   std::vector<smart_drive> drives;
   const fs::path block("/sys/block");
@@ -302,7 +334,10 @@ std::vector<smart_drive> read_drives() {
     smart_drive drive;
     std::smatch m;
     if (std::regex_match(name, m, nvme_namespace)) {
-      const std::string controller = m[1];
+      // The name's nvmeX is the subsystem under native multipath, so ask
+      // sysfs; the prefix is only the fallback for a tree of neither shape.
+      std::string controller = linux_source::nvme_controller_of(sys.string());
+      if (controller.empty()) controller = m[1];
       // One controller may have several namespaces; its health log is one.
       if (!nvme_seen.insert(controller).second) continue;
       drive.drive = "/dev/" + controller;

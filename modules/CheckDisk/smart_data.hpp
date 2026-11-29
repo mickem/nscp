@@ -116,7 +116,8 @@ std::vector<smart_attribute> parse_ata_attributes(const std::vector<unsigned cha
 
 // Fills the drive's derived values (temperature, hours, counters, wear) from
 // drive.attributes, and the health verdict: `status_failed` is the SMART
-// RETURN STATUS result when the reader got one. Without one, a pre-failure
+// RETURN STATUS result when the reader got one, and is then the verdict on its
+// own. Without one, a pre-failure
 // attribute at or below its threshold is the drive's own definition of failed.
 void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute> &attributes, const bool *status_failed);
 
@@ -163,6 +164,27 @@ bool sg_transport_failed(unsigned host_status, unsigned driver_status);
 // or when the driver refused the command outright, the device simply does
 // not offer ATA SMART and is `unsupported`.
 smart_state ata_read_failure_state(bool ata_bus, bool refused_by_driver);
+
+// The state of a drive the agent could not open for SMART commands. As with
+// a failed read, only a drive on a bus that carries SMART (ATA/SATA, NVMe) is
+// `denied` or `error`; a disk behind anything else would not have answered
+// even if opened, so it is `unsupported`.
+smart_state open_failure_state(bool smart_bus, bool access_denied);
+
+// True for the disk models hypervisors give their emulated disks (Hyper-V,
+// VMware, QEMU/KVM, VirtualBox, Xen, virtio). They sit on an emulated ATA or
+// SCSI bus, so the bus type alone does not say they are virtual, and they
+// either have no SMART or answer with something meaningless.
+bool is_virtual_disk_model(const std::string &model);
 }  // namespace detail
+
+// Applies what root\WMI's MSStorageDriver_FailurePredict* classes gave for
+// one drive: the PredictFailure verdict (when `have_status`) and the
+// VendorSpecific attribute / threshold sectors (either may be empty). Leaves
+// the drive untouched and returns false when that adds up to nothing - no
+// status row and no attribute that decodes - so a drive the IOCTLs could not
+// read keeps its warning instead of turning into an empty "available".
+bool apply_failure_predict(smart_drive &drive, bool have_status, bool predict_failure, const std::vector<unsigned char> &data,
+                           const std::vector<unsigned char> &thresholds);
 
 }  // namespace smart_check
