@@ -432,6 +432,10 @@ void NSClientT::boot_load_all_plugin_files() {
 
 bool NSClientT::boot_load_single_plugin(const std::string &plugin) {
   try {
+    // `nscp client --module <Module> --query ...` comes this way rather than
+    // through boot_load_active_plugins(): a command removed from the agent is
+    // removed for it too.
+    plugins_->load_disabled_commands();
     return plugins_->load_single_plugin(std::move(plugin));
   } catch (const std::exception &e) {
     LOG_ERROR_CORE_STD("Exception loading modules: " + utf8::utf8_from_native(e.what()));

@@ -6,7 +6,8 @@
  * an alias that wraps it. Lifting the entry and reloading brings it back.
  *
  * Runs over REST: the listing is a REST resource, and the reload has to happen
- * inside one long-lived agent.
+ * inside one long-lived agent. The one-shot client at the end loads its module
+ * by name instead of from [/modules], which is a different way into the agent.
  */
 import request from "supertest";
 import {
@@ -131,5 +132,30 @@ describe("core disabled commands", () => {
     // The entry that stayed is still in force.
     expect((await executeQuery(key, "check_warning")).result).toBe(UNKNOWN);
     expect(await listQueries()).toContain("check_critical");
+  });
+});
+
+describe("core disabled commands (nscp client)", () => {
+  const nscp = new NscpInstance();
+
+  beforeAll(async () => {
+    await nscp.configure({
+      "/settings/core": { "disabled commands": "check_critical" },
+    });
+  });
+
+  async function query(command: string, args: string[] = []): Promise<string> {
+    const r = await nscp.run(["client", "--module", "CheckHelpers", "--boot", "--query", command, ...args], {
+      allowFailure: true,
+    });
+    return r.all ?? `${r.stdout}\n${r.stderr}`;
+  }
+
+  it("is gone for a module loaded by name as well", async () => {
+    const gone = await query("check_critical", ["message=tdc-ran"]);
+    expect(gone).toContain("No handler for command: check_critical");
+    expect(gone).not.toContain("tdc-ran");
+
+    expect(await query("check_ok", ["message=tdc-ran"])).toContain("tdc-ran");
   });
 });
