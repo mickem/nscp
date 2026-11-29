@@ -3,6 +3,7 @@
 
 #include "CheckExternalScripts.h"
 
+#include <scripts/script_files.hpp>
 #include <config.h>
 
 #include <boost/filesystem.hpp>
@@ -293,6 +294,22 @@ bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMod
   }
   return true;
 }
+namespace {
+// The listing as records: the path below the root as the id, the spelling a
+// setting takes, and the file name.
+void describe_scripts(const std::list<scripts::files::listed_script> &listed, nscapi::discovery::response &response) {
+  for (const scripts::files::listed_script &s : listed) response.record(s.id).value("script", s.script).value("name", s.name);
+}
+}  // namespace
+
+void CheckExternalScripts::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() != "scripts.external") return;
+  // The folder `ext-scr list` walks, spelled as it spells it: what
+  // `ext-scr add` and a command setting take.
+  if (!provider_) return response.failed("External scripts are not loaded");
+  describe_scripts(scripts::files::list_for_discovery(provider_->get_root(), provider_->get_layout().base), response);
+}
+
 bool CheckExternalScripts::unloadModule() {
   process::kill_all();
   return true;

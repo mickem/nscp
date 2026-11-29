@@ -5,6 +5,7 @@
 
 #include <boost/filesystem.hpp>
 #include <memory>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -27,6 +28,11 @@ class PythonScript : public nscapi::impl::simple_plugin {
   std::vector<std::pair<std::string, std::string> > pending_scripts_;
 
  public:
+  // Discovery probe (module.json "discovery"): the scripts under the
+  // configured script root, by name, for the web UI's script picker. Lists
+  // the root and nothing above it; runs only when asked.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
+
   PythonScript() {}
   virtual ~PythonScript() {}
   // Module calls

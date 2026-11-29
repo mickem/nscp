@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 
 namespace mssql_facts {
@@ -171,6 +172,14 @@ void publish(const selection &what, const snapshot &snap, const std::time_t take
     }
   }
   out.gathered(set_mssql, taken_at);
+}
+
+void describe_databases(const std::vector<database> &databases, nscapi::discovery::response &out) {
+  for (const database &d : databases) {
+    nscapi::facts::section record = out.record(d.id);
+    record.value("recovery_model", d.recovery_model).value("collation", d.collation).value("read_only", d.read_only);
+    if (d.compatibility_level > 0) record.value("compatibility_level", d.compatibility_level);
+  }
 }
 
 }  // namespace mssql_facts

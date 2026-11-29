@@ -183,5 +183,34 @@ inline std::list<std::string> list_files(const fs::path &dir, const fs::path &sc
   return ret;
 }
 
+// One script for the `scripts.*` discovery probes: what a picker offers.
+struct listed_script {
+  // The path below the scripts folder (`dir`), with `/` separators. Never
+  // reaches above it: the probes name what is in the configured root and
+  // nothing else.
+  std::string id;
+  // The spelling `list` prints (relative to `spelled_from`, or absolute
+  // within `dir`): what a script or command setting takes.
+  std::string script;
+  // The file name alone.
+  std::string name;
+};
+
+// The scripts under `dir` for a discovery probe, `lib` helpers left out as
+// `list` leaves them out. A folder that is not there is no scripts, not an
+// error: a runtime nobody has written a script for yet has no folder.
+inline std::list<listed_script> list_for_discovery(const fs::path &dir, const fs::path &spelled_from) {
+  std::list<listed_script> ret;
+  for (const std::string &s : list_files(dir, spelled_from, false)) {
+    const fs::path spelled(s);
+    const fs::path full = spelled.is_absolute() ? spelled : spelled_from / spelled;
+    const fs::path rel = full.lexically_normal().lexically_relative(dir.lexically_normal());
+    if (rel.empty() || *rel.begin() == "..") continue;
+    ret.push_back(listed_script{rel.generic_string(), s, rel.filename().string()});
+  }
+  ret.sort([](const listed_script &a, const listed_script &b) { return a.id < b.id; });
+  return ret;
+}
+
 }  // namespace files
 }  // namespace scripts

@@ -228,3 +228,29 @@ TEST_F(ScriptFiles, ListFilesIsRelativeToScriptsAndSkipsLib) {
 }
 
 TEST_F(ScriptFiles, ListFilesOfAMissingFolderIsEmpty) { EXPECT_TRUE(sf::list_files(root / "missing", scripts, true).empty()); }
+
+// The discovery listing: what is below the folder, by its path there, with
+// the spelling a setting takes beside it; lib helpers and anything above the
+// folder left out.
+TEST_F(ScriptFiles, DiscoveryListsTheFolderAndNothingAboveIt) {
+  const std::list<sf::listed_script> listed = sf::list_for_discovery(root, scripts);
+  std::vector<std::string> ids;
+  for (const sf::listed_script &s : listed) ids.push_back(s.id);
+  EXPECT_EQ(ids, (std::vector<std::string>{"foo.lua", "sub/bar.lua"}));
+  EXPECT_EQ(listed.front().name, "foo.lua");
+  EXPECT_EQ(fs::path(listed.front().script).generic_string(), "lua/foo.lua");
+  EXPECT_EQ(fs::path(listed.back().script).generic_string(), "lua/sub/bar.lua");
+}
+
+// A folder outside the base it is spelled from (the unix layout of external
+// scripts) keeps an absolute spelling, still inside the folder.
+TEST_F(ScriptFiles, DiscoveryOfAFolderOutsideTheBaseSpellsItAbsolute) {
+  const std::list<sf::listed_script> listed = sf::list_for_discovery(root, outside);
+  ASSERT_EQ(listed.size(), 2u);
+  EXPECT_EQ(listed.front().id, "foo.lua");
+  EXPECT_EQ(fs::path(listed.front().script), root / "foo.lua");
+}
+
+TEST_F(ScriptFiles, DiscoveryOfAMissingFolderIsEmpty) {
+  EXPECT_TRUE(sf::list_for_discovery(base / "nope", scripts).empty());
+}

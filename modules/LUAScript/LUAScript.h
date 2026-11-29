@@ -8,6 +8,7 @@
 #include <lua/lua_core.hpp>
 #include <lua/lua_script.hpp>
 #include <memory>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <scripts/script_interface.hpp>
@@ -32,6 +33,11 @@ class LUAScript : public nscapi::impl::simple_plugin {
   void start_scripts();
 
  public:
+  // Discovery probe (module.json "discovery"): the scripts under the
+  // configured script root, by name, for the web UI's script picker. Lists
+  // the root and nothing above it; runs only when asked.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
+
   LUAScript() {}
   virtual ~LUAScript() {}
   // Module calls
