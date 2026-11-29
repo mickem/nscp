@@ -1,7 +1,6 @@
-# Temporary diagnostic, not for merging (#1776).
-#  - container: can a published MSI be installed in a clean servercore
-#    container, and what does it do to the Visual C++ runtime there?
-#  - msm: which runtime version is inside the v141 and v143 merge modules?
+# Temporary diagnostic, not for merging (#1776): build a stand-in MSI that
+# carries both Visual C++ runtime merge modules, and run it through install,
+# upgrade and uninstall scenarios in clean servercore containers.
 name: Probe merge modules
 
 on:
@@ -12,12 +11,21 @@ permissions:
   contents: read
 
 jobs:
-  msm:
+  stub:
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
     - uses: actions/checkout@v4
     - uses: ./.github/actions/update-msvc
-    - name: Read the runtime version inside each merge module
+    - name: Read the component identities of the merge modules
       shell: pwsh
       run: ./.github/scripts/probe-msm-version.ps1
+    - name: Build the stand-in MSIs
+      shell: pwsh
+      run: ./.github/probe/build.ps1
+    - name: Download the 0.27.0 MSI
+      shell: pwsh
+      run: curl.exe -sSL --fail -o work\NSCP.msi https://github.com/mickem/nscp/releases/download/0.27.0/NSCP-0.27.0-x64.msi
+    - name: Run the scenarios
+      shell: pwsh
+      run: ./.github/probe/run.ps1

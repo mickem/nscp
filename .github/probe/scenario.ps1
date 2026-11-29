@@ -1,0 +1,40 @@
+# Temporary diagnostic for #1776, runs INSIDE a clean servercore container.
+# -Steps is a ';' separated list; each step is "<msi-name> [msiexec args]" to
+# install, or "remove <msi-name>" to uninstall.
+param([string]$Steps)
+$ErrorActionPreference = 'Continue'
+function Show-State($label) {
+  Write-Host "   -- $label"
+  $found = $false
+  foreach ($pattern in 'vcruntime140*.dll', 'msvcp140*.dll') {
+    Get-ChildItem 'C:\Windows\System32' -Filter $pattern -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'clr0400' } | ForEach-Object {
+      $found = $true
+      "      {0,-16} {1}" -f ($_.VersionInfo.FileVersion -split ' ')[0], $_.Name
+    }
+  }
+  if (-not $found) { Write-Host "      (no runtime)" }
+  foreach ($key in 'HKLM:\Software\NSCP stub\Installer', 'HKLM:\Software\Other product\Installer') {
+    $v = (Get-ItemProperty $key -ErrorAction SilentlyContinue).vcruntime
+    if ($v) { Write-Host "      remembered in ${key}: $v" }
+  }
+  $nscp = 'C:\Program Files\NSClient++\nscp.exe'
+  if (Test-Path $nscp) { & $nscp --version; Write-Host "      nscp --version exit code: $LASTEXITCODE" }
+}
+$n = 0
+foreach ($step in ($Steps -split ';')) {
+  $n++
+  $parts = $step.Trim() -split '\s+'
+  if ($parts[0] -eq 'remove') {
+    $msiArgs = @('/x', "C:\work\$($parts[1]).msi")
+  } else {
+    $msiArgs = @('/i', "C:\work\$($parts[0]).msi") + @($parts | Select-Object -Skip 1)
+  }
+  $log = "C:\work\log-$n.txt"
+  $p = Start-Process msiexec.exe -ArgumentList ($msiArgs + @('/qn', '/l*v', $log)) -Wait -PassThru
+  Write-Host "   step $n: msiexec $($msiArgs -join ' ') -> exit $($p.ExitCode)"
+  if ($p.ExitCode -ne 0 -and (Test-Path $log)) {
+    Get-Content $log | Select-String -Pattern 'Return value 3|Error \d{4}|VCRUNTIME' | Select-Object -First 12 | ForEach-Object { "      " + $_.Line }
+  }
+  Show-State "after step $n"
+}
+exit 0
