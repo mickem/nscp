@@ -82,8 +82,11 @@ the servers a caller may name in a UNC path:
 remote hosts = fs01, fs02.example.com
 ```
 
-`*` (the default) is any server and `none` is no server. It holds whatever
-`file access` is set to; a file defined under `[/settings/logfile/files]` or
+`*` (the default) is any server and `none` is no server. In `[/settings/disk]`
+it also covers `check_uncpath` and a share named as a drive to
+`check_drivesize`. A path is held against the list as written and as it
+resolves, so a drive letter mapped to a share, or a link that leads to one,
+counts as the server it lands on. It holds whatever `file access` is set to; a file defined under `[/settings/logfile/files]` or
 `[/settings/disk/files]` is the operator's own and is always used. See
 [Restricting what a check may read](../concepts/check-access.md#which-servers-a-caller-may-name).
 
@@ -95,8 +98,15 @@ is refused with `Refusing pattern …`, and a root ending in a separator is no
 longer joined with a second one.
 
 The `allowed` mode of `file access` refuses device names before it resolves
-them. `check_files`, `check_single_file` and `check_largest_files` refuse such
-a path as they would a missing one, and `check_disk_write` refuses it outright.
+them. `check_files`, `check_single_file` and `check_disk_write` refuse such a
+path outright (`Refusing <path>: it names a device or a pipe, not a file`),
+whatever `ignore-missing` or `empty-state` say, and `check_largest_files`
+reports it as not a folder.
+
+`check_disk_write` is the one check that writes, and a client that writes to
+a pipe is the one a pipe's server may act as. It now creates, reads back and
+deletes its test file through the same reader, with the same limit on the
+open, instead of through the C runtime.
 
 **What to do:** upgrade. Until then, on Windows hosts where callers may pass
 arguments, set `file access = predefined` in `[/settings/logfile]` and

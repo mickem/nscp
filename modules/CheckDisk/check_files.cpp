@@ -5,7 +5,7 @@
 
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/split.hpp>
-#include <files/device_path.hpp>
+#include <files/safe_file.hpp>
 #include <memory>
 #include <nscapi/nscapi_program_options.hpp>
 #include <parsers/filter/cli_helper.hpp>
@@ -92,6 +92,17 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
     return nscapi::protobuf::functions::set_response_bad(
         *response, "Refusing pattern '" + context.pattern +
                        "': it must be a file mask, not a path, while 'file access' is restricted (see [/settings/disk] in the configuration)");
+  }
+
+  // A root which names a device or a pipe, or sits on a share that is not a
+  // file system, is refused here and by name: the scanner's own guard only
+  // logs and yields nothing, which would read as an empty folder (and as OK
+  // under ignore-missing or empty-state=ok).
+  for (const std::string &path : file_list) {
+    std::string why;
+    if (safe_file::refused_before_open(path, why)) {
+      return nscapi::protobuf::functions::set_response_bad(*response, "Refusing " + path + ": " + why);
+    }
   }
 
 #ifdef WIN32

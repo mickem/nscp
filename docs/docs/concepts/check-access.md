@@ -565,8 +565,10 @@ remote hosts = none
 
 A server is matched by the name the caller used, ignoring case: `fs01`,
 `fs01.example.com` and its address are three different entries, so list the
-spelling your checks use. The setting is separate from `file access` and holds
-in every mode; a path defined in the `files` section is yours, not the
+spelling your checks use. A drive letter mapped to a share, and a link that
+leads to one, count as the server they land on. In `[/settings/disk]` the list
+also covers `check_uncpath` and a share named as a drive to `check_drivesize`.
+The setting is separate from `file access` and holds in every mode; a path defined in the `files` section is yours, not the
 caller's, and is always used. A refusal names the setting:
 
 ```

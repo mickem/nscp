@@ -4,8 +4,9 @@
 #pragma once
 
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/detail/utf8_codecvt_facet.hpp>
 #include <check/access_policy.hpp>
-#include <files/device_path.hpp>
+#include <files/safe_file.hpp>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -143,6 +144,27 @@ class path_policy {
     remote_hosts_.swap(hosts);
   }
 
+  // True when the list is anything but `*`.
+  bool restricts_remote() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return !remote_any_;
+  }
+
+  // refuses_remote() for a path which may reach a server without saying so:
+  // a drive letter mapped to a share is held against the list by the UNC name
+  // it stands for, and refused when Windows will not say what that is.
+  bool refuses_remote_target(const std::string &path, std::string &why) const {
+    if (refuses_remote(path, why)) return true;
+    if (!restricts_remote()) return false;
+    std::string unc;
+    if (!safe_file::network_drive(path, unc)) return false;
+    if (unc.empty()) {
+      why = "it is on a network drive whose server could not be determined, so it cannot be held against 'remote hosts'";
+      return true;
+    }
+    return refuses_remote(unc, why);
+  }
+
   // True, with the reason, when `token` is a UNC path on a server which is
   // not in `remote hosts`. Lexical and the same on every platform so it can
   // be tested anywhere; resolve() consults it on Windows only, where such a
@@ -175,6 +197,43 @@ class path_policy {
     return entries_.size();
   }
 
+  // A name is UTF-8 from the wire to the open, and has to stay that through
+  // the resolver. boost::filesystem reads and writes a narrow string in the
+  // ANSI code page on Windows, so a path that went in as UTF-8 came back out
+  // of weakly_canonical in ANSI - and the reader then had to guess, per
+  // string, which of the two it had been handed. These two are the only way
+  // a string becomes a path and back, so there is nothing left to guess. Text
+  // that is not UTF-8 at all (a setting saved in the code page) is read the
+  // old way rather than refused.
+  static boost::filesystem::path to_path(const std::string &text) {
+#ifdef WIN32
+    try {
+      return boost::filesystem::path(text, utf8_facet());
+    } catch (const std::exception &) {
+      return boost::filesystem::path(text);
+    }
+#else
+    return boost::filesystem::path(text);
+#endif
+  }
+  static std::string from_path(const boost::filesystem::path &path) {
+#ifdef WIN32
+    try {
+      return path.string(utf8_facet());
+    } catch (const std::exception &) {
+      return path.string();
+    }
+#else
+    return path.string();
+#endif
+  }
+#ifdef WIN32
+  static const boost::filesystem::detail::utf8_codecvt_facet &utf8_facet() {
+    static const boost::filesystem::detail::utf8_codecvt_facet facet;
+    return facet;
+  }
+#endif
+
   // Normalise a path the way resolve() does, so a caller can match a candidate
   // without going through the mode machinery (used by the tests).
   static std::string canonical(const std::string &path) {
@@ -184,15 +243,15 @@ class path_policy {
     // `\` does not separate, it must not be folded at all.
     const std::string input = to_separators(path);
     boost::system::error_code ec;
-    const boost::filesystem::path resolved = boost::filesystem::weakly_canonical(boost::filesystem::path(input), ec);
+    const boost::filesystem::path resolved = boost::filesystem::weakly_canonical(to_path(input), ec);
     // weakly_canonical needs the filesystem to resolve symlinks; when it
     // cannot (a path on a volume which is gone, a permission error on a parent
     // directory) fall back to a purely lexical normalisation. That still
     // flattens `..`, so the traversal case stays closed; only symlink
     // resolution is lost, and an entry which is not reachable cannot be read
     // by the check either.
-    const boost::filesystem::path out = ec ? boost::filesystem::path(input).lexically_normal() : resolved;
-    return trim_trailing_separator(to_separators(out.string()));
+    const boost::filesystem::path out = ec ? to_path(input).lexically_normal() : resolved;
+    return trim_trailing_separator(to_separators(from_path(out)));
   }
 
   // Resolve a caller-supplied token into the physical path the check would
@@ -251,13 +310,13 @@ class path_policy {
     }
 #endif
     boost::system::error_code ec;
-    const boost::filesystem::path canonical_path = boost::filesystem::weakly_canonical(boost::filesystem::path(input), ec);
+    const boost::filesystem::path canonical_path = boost::filesystem::weakly_canonical(to_path(input), ec);
     if (ec) {
       why = "it could not be resolved (" + ec.message() + ")";
       return false;
     }
-    resolved = trim_trailing_separator(to_separators(canonical_path.string()));
-    if (resolved.empty() || !boost::filesystem::path(resolved).is_absolute()) {
+    resolved = trim_trailing_separator(to_separators(from_path(canonical_path)));
+    if (resolved.empty() || !to_path(resolved).is_absolute()) {
       why = "it is not an absolute path";
       return false;
     }
@@ -292,7 +351,7 @@ class path_policy {
                              (prefix.size() > 2 && prefix[0] == '/' && prefix[1] == '/' && prefix.find('/', 2) == std::string::npos);
       if (!root_name) {
         boost::system::error_code ec;
-        const boost::filesystem::file_status st = boost::filesystem::symlink_status(boost::filesystem::path(prefix), ec);
+        const boost::filesystem::file_status st = boost::filesystem::symlink_status(to_path(prefix), ec);
         // Not found is the normal end of the walk (a file which does not
         // exist yet); boost reports it with the error code set as well as
         // through the status, so test the status first.
@@ -402,8 +461,14 @@ class path_policy {
 
 #ifdef WIN32
     {
+      // Held as written, and then as it resolves: a path which names no
+      // server can still land on one, through a mapped drive or a link. The
+      // second look only happens when the list is narrower than `*`, and
+      // never on a device name - resolving one would open it.
       std::string why;
-      if (refuses_remote(token, why)) {
+      bool refused = refuses_remote_target(token, why);
+      if (!refused && restricts_remote() && !safe_file::is_win32_device_path(token)) refused = refuses_remote_target(canonical(token), why);
+      if (refused) {
         return decision::refuse("Refusing file '" + token + "': " + why + " (see [" + base_.get_settings_path() + "] in the configuration)");
       }
     }
@@ -417,6 +482,13 @@ class path_policy {
         if (!resolve_physical(token, resolved, why)) {
           return decision::refuse("Refusing file '" + token + "': " + why + " (see [" + base_.get_settings_path() + "] in the configuration)");
         }
+#ifdef WIN32
+        // What is opened is the resolved path, so that is what must be on a
+        // listed server too.
+        if (refuses_remote_target(resolved, why)) {
+          return decision::refuse("Refusing file '" + token + "': " + why + " (see [" + base_.get_settings_path() + "] in the configuration)");
+        }
+#endif
         if (matches_allow_list(resolved)) return decision::accept(resolved);
         return decision::refuse("Refusing file '" + token + "': it is not in 'allowed files' (see [" + base_.get_settings_path() + "] in the configuration)");
       }
@@ -484,7 +556,7 @@ class path_policy {
       // exist yet (see the header comment). Only a file which is there now is
       // pinned to that one file.
       boost::system::error_code ec;
-      const boost::filesystem::file_status status = boost::filesystem::status(boost::filesystem::path(item), ec);
+      const boost::filesystem::file_status status = boost::filesystem::status(to_path(item), ec);
       const bool is_file = !ec && boost::filesystem::exists(status) && !boost::filesystem::is_directory(status);
       e.is_directory = !is_file;
       e.text = canonical(item);

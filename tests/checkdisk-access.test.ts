@@ -308,4 +308,61 @@ describeWithModules("CheckDisk")("CheckDisk file access modes", () => {
       expect(out).not.toMatch(/Refusing pattern/);
     });
   });
+
+  // --- every check that reaches a server is held to 'remote hosts' ------------
+  //
+  // check_uncpath exists to reach one, and check_drivesize takes a share as
+  // a drive. Both refuse before anything connects, so the servers named here
+  // need not exist.
+  describe("remote hosts on the other disk checks", () => {
+    afterAll(async () => {
+      await nscp.configure({ "/settings/disk": { "file access": "any", "allowed files": "-", "remote hosts": "*" } });
+    });
+
+    itOnWindows("check_uncpath and check_drivesize refuse a server which is not listed", async () => {
+      await nscp.configure({
+        "/settings/disk": { "file access": "any", "allowed files": "-", "remote hosts": "nscp-it-fs01" },
+      });
+      const unc = await query("check_uncpath", ["path=\\\\nscp-it-evil\\share"]);
+      expect(unc.code).toBe(UNKNOWN);
+      expect(unc.out).toMatch(/the server 'nscp-it-evil' is not in 'remote hosts'/);
+
+      const drive = await query("check_drivesize", ["drive=\\\\nscp-it-evil\\share"]);
+      expect(drive.code).toBe(UNKNOWN);
+      expect(drive.out).toMatch(/the server 'nscp-it-evil' is not in 'remote hosts'/);
+
+      // A local drive is not this setting's business.
+      const local = await query("check_drivesize", ["drive=c", "warning=used > 100%", "critical=used > 100%"]);
+      expect(local.out).not.toMatch(/remote hosts/);
+    });
+  });
+
+  // --- a device or a pipe is refused, not reported as an empty folder --------
+  describe("device and pipe names", () => {
+    itOnWindows("check_files, check_single_file and check_disk_write refuse one by name", async () => {
+      await setAccess("any");
+      for (const name of ["\\\\.\\pipe\\nscp-it-pipe", "\\\\localhost\\IPC$\\nscp-it-pipe"]) {
+        // ignore-missing and empty-state=ok must not turn the refusal into OK.
+        const files = await query("check_files", [`path=${name}`, "ignore-missing=true", "empty-state=ok"]);
+        expect(files.code).toBe(UNKNOWN);
+        expect(files.out).toMatch(/Refusing .*names a device or a pipe/);
+
+        const single = await query("check_single_file", [`file=${name}`, "ignore-missing=true"]);
+        expect(single.code).toBe(UNKNOWN);
+        expect(single.out).toMatch(/Refusing .*names a device or a pipe/);
+
+        const write = await query("check_disk_write", [`file=${name}`]);
+        expect(write.code).toBe(UNKNOWN);
+        expect(write.out).toMatch(/Refusing .*names a device or a pipe/);
+      }
+    });
+
+    itOnWindows("check_disk_write still writes, reads back and removes an ordinary file", async () => {
+      await setAccess("any");
+      const target = path.join(scratch, "write-test-\u00e5\u00e4\u00f6.tmp");
+      const { out } = await query("check_disk_write", [`file=${target}`, "size=4k"]);
+      expect(out).not.toMatch(/failed to|Refusing/);
+      expect(fs.existsSync(target)).toBe(false);
+    });
+  });
 });

@@ -944,6 +944,9 @@ NSCP_CREATE_TEST(
     access_policy_test
     SOURCES
         ${NSCP_INCLUDEDIR}/check/access_policy_test.cpp
+        # path_policy asks safe_file what a drive letter is mapped to.
+        ${NSCP_SAFE_FILE_CPP}
+        ${SAFE_FILE_TEST_EXTRA}
     LIBRARIES
         GTest::gtest_main
         ${Boost_FILESYSTEM_LIBRARY}

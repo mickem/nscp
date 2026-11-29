@@ -5,6 +5,8 @@
 
 #include <windows.h>
 
+#include <fcntl.h>
+#include <io.h>
 #include <lm.h>
 
 #include <error/error.hpp>
@@ -14,6 +16,7 @@
 #include <vector>
 
 #pragma comment(lib, "netapi32.lib")
+#pragma comment(lib, "mpr.lib")
 
 namespace safe_file {
 
@@ -115,7 +118,7 @@ share_state examine_share(const std::string &path, std::string &reason) {
   return state;
 }
 
-void *detail::create_for_read(const std::string &path) {
+void *detail::create_for_read(const std::string &path, unsigned long *error) {
   const std::wstring wide = to_wide(path);
   // SECURITY_IDENTIFICATION: should the name still reach a local named pipe
   // (a symbolic link, a spelling the name check does not know), its server
@@ -125,7 +128,88 @@ void *detail::create_for_read(const std::string &path) {
   // share of a UNC path before it gets here.
   const HANDLE h = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                                FILE_ATTRIBUTE_NORMAL | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+  // Taken here: the caller's GetLastError() would run after `wide` has been
+  // freed, and nothing promises a free leaves the last error alone.
+  if (error != nullptr) *error = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
   return h == INVALID_HANDLE_VALUE ? nullptr : h;
+}
+
+void *detail::create_new_for_write(const std::string &path, unsigned long *error) {
+  const std::wstring wide = to_wide(path);
+  const HANDLE h = CreateFileW(wide.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_NEW,
+                               FILE_ATTRIBUTE_NORMAL | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+  if (error != nullptr) *error = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+  return h == INVALID_HANDLE_VALUE ? nullptr : h;
+}
+
+bool network_drive(const std::string &path, std::string &unc) {
+  unc.clear();
+  std::string p = detail::fold_separators(path);
+  if (p.compare(0, 4, "\\\\?\\") == 0) p = p.substr(4);
+  if (p.size() < 2 || p[1] != ':' || !((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z'))) return false;
+  const wchar_t root[] = {static_cast<wchar_t>(p[0]), L':', L'\\', 0};
+  if (GetDriveTypeW(root) != DRIVE_REMOTE) return false;
+  const wchar_t device[] = {static_cast<wchar_t>(p[0]), L':', 0};
+  wchar_t remote[1024];
+  DWORD size = sizeof(remote) / sizeof(remote[0]);
+  if (WNetGetConnectionW(device, remote, &size) == NO_ERROR) unc = utf8::cvt<std::string>(std::wstring(remote)) + p.substr(2);
+  return true;
+}
+
+bool refused_before_open(const std::string &path, std::string &why) {
+  if (is_win32_device_path(path)) {
+    why = "it names a device or a pipe, not a file";
+    return true;
+  }
+  std::string reason;
+  if (examine_share(path, reason) == share_state::not_file_system) {
+    why = "its share is not a file system";
+    return true;
+  }
+  return false;
+}
+
+bool remove(const std::string &path, std::string &error) {
+  if (DeleteFileW(to_wide(path).c_str())) return true;
+  error = error::lookup::last_error(static_cast<unsigned long>(GetLastError()));
+  return false;
+}
+
+FILE *create_new(const std::string &path, std::string &error, bool &exists) {
+  exists = false;
+  if (refused_before_open(path, error)) return nullptr;
+  std::string reason;
+  if (examine_share(path, reason) == share_state::unreachable) {
+    error = reason;
+    return nullptr;
+  }
+  unsigned long code = 0;
+  const HANDLE h = as_handle(detail::create_new_for_write(path, &code));
+  if (h == INVALID_HANDLE_VALUE) {
+    exists = code == ERROR_FILE_EXISTS || code == ERROR_ALREADY_EXISTS;
+    error = error::lookup::last_error(code);
+    return nullptr;
+  }
+  // CREATE_NEW made a file or it made nothing; anything else that answered
+  // (a pipe reached through a link) is closed again, having been told only
+  // who called.
+  if (GetFileType(h) != FILE_TYPE_DISK) {
+    CloseHandle(h);
+    error = "not a regular file";
+    return nullptr;
+  }
+  const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(h), _O_WRONLY | _O_BINARY);
+  if (fd == -1) {
+    CloseHandle(h);
+    error = "could not attach to the file";
+    return nullptr;
+  }
+  FILE *f = _fdopen(fd, "wb");
+  if (f == nullptr) {
+    _close(fd);
+    error = "could not attach to the file";
+  }
+  return f;
 }
 
 file::file(file &&other) noexcept : handle_(other.handle_), read_error_(other.read_error_) { other.handle_ = nullptr; }
@@ -169,9 +253,10 @@ bool file::open(const std::string &path, std::string &error) {
     default:
       break;
   }
-  const HANDLE h = as_handle(detail::create_for_read(path));
+  unsigned long open_error = 0;
+  const HANDLE h = as_handle(detail::create_for_read(path, &open_error));
   if (h == INVALID_HANDLE_VALUE) {
-    const std::string reason = error::lookup::last_error();
+    const std::string reason = error::lookup::last_error(open_error);
     error = "Failed to open file: " + shown + ": " + reason;
     return false;
   }

@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <files/safe_file.hpp>
 
@@ -61,6 +62,23 @@ bool file::open(const std::string &path, std::string &error) {
   const int flags = ::fcntl(fd, F_GETFL);
   if (flags >= 0) ::fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
   return true;
+}
+
+FILE *create_new(const std::string &path, std::string &error, bool &exists) {
+  exists = false;
+  // glibc and the BSDs take the C11 "x" (exclusive) flag.
+  FILE *f = ::fopen(path.c_str(), "wbx");
+  if (f == nullptr) {
+    exists = errno == EEXIST;
+    error = std::strerror(errno);
+  }
+  return f;
+}
+
+bool remove(const std::string &path, std::string &error) {
+  if (::unlink(path.c_str()) == 0) return true;
+  error = std::strerror(errno);
+  return false;
 }
 
 bool file::read(char *buf, const std::size_t len, std::size_t &got) {

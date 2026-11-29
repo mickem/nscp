@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <files/device_path.hpp>
 #include <files/device_streambuf.hpp>
 #include <memory>
@@ -113,12 +114,45 @@ inline share_state examine_share(const std::string &, std::string &) { return sh
 namespace detail {
 // The CreateFileW call file::open() makes once the name has passed
 // is_win32_device_path(), before the handle is examined: a HANDLE as void*,
-// nullptr on failure, which the caller closes. Exposed so the unit test can
-// connect to a pipe through it and read the impersonation level the pipe's
-// server is given.
-void *create_for_read(const std::string &path);
+// nullptr on failure - with the Win32 error in `error`, read before anything
+// else could replace it - which the caller closes. Exposed so the unit test
+// can connect to a pipe through it and read the impersonation level the
+// pipe's server is given.
+void *create_for_read(const std::string &path, unsigned long *error = nullptr);
+// The same for the one check that writes (check_disk_write): a new file,
+// created exclusively, with the same limit on what a pipe's server may do. A
+// client which writes is exactly the client a default open lets a pipe's
+// server act as.
+void *create_new_for_write(const std::string &path, unsigned long *error = nullptr);
 }  // namespace detail
+
+// True when `path` is on a drive letter mapped to a share, with the UNC name
+// it stands for in `unc` (empty when Windows will not say). A mapped drive
+// reaches a server as surely as `\\server\share` does, so it is held against
+// `remote hosts` by the name it stands for.
+bool network_drive(const std::string &path, std::string &unc);
+
+// True, with the reason, when nothing may be opened at `path` at all: it
+// names a device or a pipe, or it is on a share which is not a file system.
+// For the Win32 calls a check makes on a caller's path that are not
+// file::open() - GetFileAttributes and FindFirstFile open it just the same.
+// A share that could not be examined is not a refusal here: the caller goes
+// on to report the path as missing, having touched nothing on it.
+bool refused_before_open(const std::string &path, std::string &why);
+#else
+inline bool network_drive(const std::string &, std::string &) { return false; }
+inline bool refused_before_open(const std::string &, std::string &) { return false; }
 #endif
+
+// Create `path` for writing, and only if nothing is there yet: a FILE* opened
+// "wb", or nullptr with `error` set and `exists` saying whether the reason is
+// that the file already exists. On Windows the name and the share are held to
+// the same rules as a read and the open carries SECURITY_IDENTIFICATION; on
+// POSIX an exclusive create cannot land on an existing FIFO or device.
+FILE *create_new(const std::string &path, std::string &error, bool &exists);
+
+// Delete the file create_new() made, by the same reading of its name.
+bool remove(const std::string &path, std::string &error);
 
 // open() wrapped in a seekable std::streambuf; nullptr (and `error`) on
 // failure. Wrap the result in a std::istream.

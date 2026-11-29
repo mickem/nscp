@@ -73,7 +73,25 @@ inline bool is_dos_device_name(const std::string &name) {
   for (const char *n : fixed) {
     if (iequals(base, n)) return true;
   }
-  if (base.size() == 4 && (base[3] >= '0' && base[3] <= '9') && (iequals(base.substr(0, 3), "COM") || iequals(base.substr(0, 3), "LPT"))) return true;
+  // COM1-COM9 and LPT1-LPT9; there is no COM0 or LPT0.
+  if (base.size() == 4 && (base[3] >= '1' && base[3] <= '9') && (iequals(base.substr(0, 3), "COM") || iequals(base.substr(0, 3), "LPT"))) return true;
+  return false;
+}
+// A folded path in a namespace that is not a file system, whatever its last
+// element is called: the NT object namespace, the Win32 device namespace, a
+// pipe or mailslot share, and what the long-path prefix reaches other than a
+// drive path or a share (`\\?\C:` is the volume, `\\?\GLOBALROOT\...`,
+// `\\?\Volume{...}`, `\\?\pipe\x`).
+inline bool is_device_namespace(const std::string &folded) {
+  if (folded.compare(0, 4, "\\??\\") == 0) return true;
+  if (folded.compare(0, 4, "\\\\.\\") == 0) return true;
+  std::size_t prefix = 0;
+  std::string host, share;
+  if (split_unc(folded, prefix, host, share)) return is_ipc_share_name(share);
+  if (folded.compare(0, 4, "\\\\?\\") == 0) {
+    const std::string rest = folded.substr(4);
+    return !(rest.size() >= 3 && std::isalpha(static_cast<unsigned char>(rest[0])) && rest[1] == ':' && rest[2] == '\\');
+  }
   return false;
 }
 }  // namespace detail
@@ -98,23 +116,10 @@ inline bool is_dos_device_name(const std::string &name) {
 // refused_by_name() says no. `/` and `\` are both separators here.
 inline bool is_win32_device_path(const std::string &raw) {
   const std::string path = detail::fold_separators(raw);
-  if (path.compare(0, 4, "\\??\\") == 0) return true;   // the NT object namespace
-  if (path.compare(0, 4, "\\\\.\\") == 0) return true;  // the Win32 device namespace
-  std::size_t prefix = 0;
-  std::string host, share;
-  const bool unc = detail::split_unc(path, prefix, host, share);
-  if (unc && detail::is_ipc_share_name(share)) return true;
-  if (!unc && path.compare(0, 4, "\\\\?\\") == 0) {
-    // The long-path prefix: fine in front of a drive path (\\?\C:\x) or a
-    // share (\\?\UNC\host\share\x, handled above), and the device namespace
-    // otherwise (\\?\C: is the volume, \\?\GLOBALROOT\..., \\?\Volume{...},
-    // \\?\pipe\x).
-    const std::string rest = path.substr(4);
-    if (rest.size() >= 3 && std::isalpha(static_cast<unsigned char>(rest[0])) && rest[1] == ':' && rest[2] == '\\') {
-      return detail::is_dos_device_name(rest.substr(rest.find_last_of('\\') + 1));
-    }
-    return true;
-  }
+  if (detail::is_device_namespace(path)) return true;
+  // `\\?\` switches Win32's path parsing off, the DOS device names with it:
+  // `\\?\C:\logs\con` is a file called con.
+  if (path.compare(0, 4, "\\\\?\\") == 0) return false;
   // A bare drive (`C:`) is the current directory on that drive, not a device;
   // only the last element can be a DOS device name that matters.
   const std::size_t last = path.find_last_of('\\');
@@ -170,7 +175,14 @@ inline std::string join_mask(const std::string &root, const std::string &mask) {
 // has to still be on it.
 inline bool mask_leaves_root(const std::string &root, const std::string &mask) {
   const std::string joined = join_mask(root, mask);
-  if (is_win32_device_path(joined) && !is_win32_device_path(root)) return true;
+  // A device namespace always; a DOS device name only when the mask's last
+  // element is a name and not a wildcard. `con.*` and `nul*` are searches for
+  // files called that, and a search opens no device.
+  const std::string folded = detail::fold_separators(joined);
+  const std::size_t last = folded.find_last_of('\\');
+  const bool wildcard = folded.find_first_of("*?", last == std::string::npos ? 0 : last) != std::string::npos;
+  if (detail::is_device_namespace(folded) && !detail::is_device_namespace(detail::fold_separators(root))) return true;
+  if (!wildcard && is_win32_device_path(joined) && !is_win32_device_path(root)) return true;
   std::string root_share, joined_share, host;
   const bool root_on_share = unc_share_root(root, root_share);
   if (unc_share_root(joined, joined_share)) {

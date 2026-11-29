@@ -884,8 +884,22 @@ std::list<drive_container> find_drives(std::vector<std::string> drives, std::vec
 }
 void add_custom_options(po::options_description desc) {}
 
+namespace {
+// A drive named as a share, or as a letter mapped to one, makes the agent log
+// on to that server: hold each against `remote hosts`. Empty when all pass.
+std::string refused_remote_drive(const std::vector<std::string> &drives, const check::access::path_policy *remote) {
+  if (remote == nullptr) return std::string();
+  for (const std::string &d : drives) {
+    std::string why;
+    const std::string as_path = d.size() == 1 ? d + ":" : d;
+    if (remote->refuses_remote_target(as_path, why)) return "Refusing drive '" + d + "': " + why + " (see [/settings/disk] in the configuration)";
+  }
+  return std::string();
+}
+}  // namespace
+
 void check_drive::check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-                        const trend_map &trends, const change_map &changes) {
+                        const trend_map &trends, const change_map &changes, const check::access::path_policy *remote) {
   // `fetch-only` short-circuits the filter machinery and emits one line per
   // mounted volume in `<<<df>>>` format: device fs total_kb used_kb avail_kb pct% mountpoint.
   for (int i = 0; i < request.arguments_size(); i++) {
@@ -998,6 +1012,11 @@ void check_drive::check(const PB::Commands::QueryRequestMessage::Request &reques
   drive_container total_dc("total", "total", "total", "", true, 0, drive_container::df_none);
   std::shared_ptr<filter_obj> total_obj(new filter_obj(total_dc));
   if (total) total_obj->make_total();
+
+  {
+    const std::string refusal = refused_remote_drive(drives, remote);
+    if (!refusal.empty()) return nscapi::protobuf::functions::set_response_bad(*response, refusal);
+  }
 
   std::vector<std::string> not_found;
   const std::list<drive_container> resolved = find_drives(drives, not_found);

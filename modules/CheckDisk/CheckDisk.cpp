@@ -139,10 +139,12 @@ bool CheckDisk::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     .add_string("remote hosts", sh::string_fun_key([this](const auto& value) { file_access_.set_remote_hosts(value); }, "*"),
         "REMOTE HOSTS",
         "Comma separated list of the servers a caller may name in a UNC path (\\\\server\\share\\folder) given to check_files, check_single_file, "
-        "check_largest_files or check_disk_write: * (the default) is any server, which is how every earlier release behaved, and none is no server at all.\n"
+        "check_largest_files, check_disk_write or check_uncpath, or as a drive to check_drivesize: * (the default) is any server, which is how every "
+        "earlier release behaved, and none is no server at all.\n"
         "Using a path on a share makes the agent log on to that server with its own account, so a caller who may name any server can point that "
         "logon at a machine of their choosing. A server is matched by the name the caller used, ignoring case: fs01 and fs01.example.com are two "
-        "entries. It applies whatever 'file access' is set to, except that a path defined in [/settings/disk/files] is always used. Windows only.")
+        "entries. A drive letter mapped to a share is held against the list by the server it is mapped to. It applies whatever 'file access' is set to, "
+        "except that a path defined in [/settings/disk/files] is always used. Windows only.")
     .add_string("disable", sh::string_key(&fresh->disable_, ""),
         "Disable automatic checks",
         "A comma separated list of checks to disable in the collector: disk_io, disk_free, trend. "
@@ -337,7 +339,7 @@ void CheckDisk::check_disk_write(const PB::Commands::QueryRequestMessage::Reques
 
 void CheckDisk::check_uncpath(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   try {
-    uncpath_check::check::check_uncpath(request, response);
+    uncpath_check::check::check_uncpath(request, response, &file_access_);
   } catch (const std::exception &e) {
     nscapi::protobuf::functions::set_response_bad(*response, "Failed to check UNC path: " + std::string(e.what()));
   }
@@ -480,14 +482,14 @@ void CheckDisk::checkDriveSize(PB::Commands::QueryRequestMessage::Request &reque
   const std::shared_ptr<collector_thread> collector = get_collector_ptr();
   const collector_thread::trend_snapshot trends = collector ? collector->get_drive_trends() : collector_thread::trend_snapshot();
   const collector_thread::change_snapshot changes = collector ? collector->get_used_changes() : collector_thread::change_snapshot();
-  check_drive::check(request, response, deref_trends(trends), deref_changes(changes));
+  check_drive::check(request, response, deref_trends(trends), deref_changes(changes), &file_access_);
 }
 
 void CheckDisk::check_drivesize(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   const std::shared_ptr<collector_thread> collector = get_collector_ptr();
   const collector_thread::trend_snapshot trends = collector ? collector->get_drive_trends() : collector_thread::trend_snapshot();
   const collector_thread::change_snapshot changes = collector ? collector->get_used_changes() : collector_thread::change_snapshot();
-  check_drive::check(request, response, deref_trends(trends), deref_changes(changes));
+  check_drive::check(request, response, deref_trends(trends), deref_changes(changes), &file_access_);
 }
 
 void CheckDisk::checkFiles(PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {

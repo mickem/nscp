@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ctime>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -217,6 +219,38 @@ TEST(SafeFile, ReadAllReportsAMissingFile) {
   EXPECT_NE(std::string::npos, error.find("Failed to open file")) << error;
 }
 
+// The write half, for the one check that writes: a new file or nothing.
+TEST(SafeFile, CreateNewMakesAFileOnceAndRemoveDeletesIt) {
+  const std::string path = ::testing::TempDir() + "nscp_safe_file_test_new_" + std::to_string(static_cast<long long>(std::time(nullptr))) + ".tmp";
+  std::string error;
+  bool exists = true;
+  FILE *f = safe_file::create_new(path, error, exists);
+  ASSERT_NE(nullptr, f) << error;
+  EXPECT_FALSE(exists);
+  EXPECT_EQ(5u, fwrite("hello", 1, 5, f));
+  fclose(f);
+
+  // It is there now, so a second create is refused and says that is why.
+  EXPECT_EQ(nullptr, safe_file::create_new(path, error, exists));
+  EXPECT_TRUE(exists);
+
+  std::string out;
+  EXPECT_EQ(read_status::ok, read_all(path, 0, out, error)) << error;
+  EXPECT_EQ("hello", out);
+
+  EXPECT_TRUE(safe_file::remove(path, error)) << error;
+  EXPECT_FALSE(safe_file::remove(path, error));
+  EXPECT_FALSE(error.empty());
+}
+
+TEST(SafeFile, CreateNewInAMissingFolderFailsWithoutSayingItExists) {
+  std::string error;
+  bool exists = true;
+  EXPECT_EQ(nullptr, safe_file::create_new(::testing::TempDir() + "nscp_safe_file_no_such_dir/x.tmp", error, exists));
+  EXPECT_FALSE(exists);
+  EXPECT_FALSE(error.empty());
+}
+
 #ifndef _WIN32
 TEST(SafeFilePosix, CharacterDeviceIsRefusedBeforeAnythingIsRead) {
   // /dev/zero reports a size of 0 and never ends.
@@ -368,7 +402,9 @@ TEST(DevicePath, AMaskThatJoinsToAnotherServerShareOrDeviceLeavesTheRoot) {
   } stays[] = {{"C:\\logs", "*.*"},       {"C:\\logs", "*.log"},          {"C:\\logs", "sub\\*.log"}, {"C:\\", "*.*"}, {"C:", "*.log"},
                {"\\\\fs01\\logs", "*.log"}, {"\\\\FS01\\Logs\\app", "sub\\*"}, {"//fs01/logs/", "*.*"},   {"\\", "*.log"}, {"\\logs", "*.log"},
                // The root of the current drive and a sub-path stay on that drive.
-               {"\\", "evil\\share\\*"},      {"/", "evil/share/*"},            {"C:\\", "evil\\share\\*"}};
+               {"\\", "evil\\share\\*"},      {"/", "evil/share/*"},            {"C:\\", "evil\\share\\*"},
+               // A wildcard search for files named like a device opens no device.
+               {"C:\\logs", "con.*"},        {"C:\\logs", "nul*"},           {"C:\\logs", "sub\\aux?.log"}};
   EXPECT_EQ("\\evil\\share\\*", safe_file::join_mask("\\", "evil\\share\\*"));
   EXPECT_EQ("C:\\logs\\*.log", safe_file::join_mask("C:\\logs", "*.log"));
   EXPECT_EQ("C:/logs/*.log", safe_file::join_mask("C:/logs/", "*.log"));
@@ -377,7 +413,8 @@ TEST(DevicePath, AMaskThatJoinsToAnotherServerShareOrDeviceLeavesTheRoot) {
 
 TEST(DevicePath, DosDeviceNamesAreDevicesInAnyDirectory) {
   for (const char *p :
-       {"CON", "con.txt", "C:\\logs\\nul", "C:\\logs\\COM1.log", "C:\\logs\\lpt9", "C:\\logs\\CONIN$", "C:\\logs\\aux .txt", "C:nul", "\\\\?\\C:\\logs\\con"}) {
+       {"CON", "con.txt", "C:\\logs\\nul", "C:\\logs\\COM1.log", "C:\\logs\\lpt9", "C:\\logs\\CONIN$", "C:\\logs\\aux .txt", "C:nul", "C:\\logs\\com1",
+        "\\\\fs01\\logs\\nul"}) {
     EXPECT_TRUE(is_win32_device_path(p)) << p;
   }
 }
@@ -385,7 +422,9 @@ TEST(DevicePath, DosDeviceNamesAreDevicesInAnyDirectory) {
 TEST(DevicePath, FilesAreNotDevices) {
   for (const char *p : {"C:\\logs\\app.log", "C:/logs/app.log", "\\\\?\\C:\\logs\\app.log", "\\\\server\\share\\app.log", "\\\\?\\UNC\\server\\share\\app.log",
                         "\\\\server\\pipes\\app.log", "C:\\logs\\console.log", "C:\\logs\\com10.log", "C:\\logs\\com.log", "C:\\pipe\\x.log", "/var/log/syslog",
-                        "relative.log", "C:\\con\\x.log"}) {
+                        "relative.log", "C:\\con\\x.log",
+                        // Win32 has no COM0 or LPT0, and does no device-name mapping at all behind the long-path prefix.
+                        "C:\\logs\\com0", "C:\\logs\\LPT0.txt", "\\\\?\\C:\\logs\\con", "\\\\?\\C:\\logs\\nul.txt", "\\\\?\\C:\\logs\\COM1:"}) {
     EXPECT_FALSE(is_win32_device_path(p)) << p;
   }
 }
@@ -456,6 +495,14 @@ struct handle_holder {
   HANDLE h;
   explicit handle_holder(void *handle) : h(handle == nullptr ? INVALID_HANDLE_VALUE : static_cast<HANDLE>(handle)) {}
   handle_holder(handle_holder &&o) noexcept : h(o.h) { o.h = INVALID_HANDLE_VALUE; }
+  handle_holder &operator=(handle_holder &&o) noexcept {
+    if (this != &o) {
+      if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+      h = o.h;
+      o.h = INVALID_HANDLE_VALUE;
+    }
+    return *this;
+  }
   ~handle_holder() {
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
   }
@@ -496,6 +543,48 @@ TEST(SafeFileWin, ADefaultOpenThatWritesGrantsImpersonation) {
       },
       true);
   EXPECT_EQ(static_cast<int>(SecurityImpersonation), g.level) << "error " << g.error;
+}
+
+// The open check_disk_write makes: it writes, and still the server only
+// learns who called.
+TEST(SafeFileWin, AWriterThroughTheSafeOpenIsNotImpersonable) {
+  const granted g = impersonation_granted(
+      pipe_name(L"safe-writer"),
+      [](const std::string &path) {
+        handle_holder h(safe_file::detail::create_new_for_write(path));
+        if (h.h == INVALID_HANDLE_VALUE) {
+          // A pipe that already exists is not "new": fall back to the plain
+          // open with the same flags, which is what the test is about.
+          h = handle_holder(CreateFileW(utf8::cvt<std::wstring>(path).c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
+        }
+        EXPECT_NE(INVALID_HANDLE_VALUE, h.h) << GetLastError();
+        DWORD written = 0;
+        EXPECT_TRUE(WriteFile(h.h, "x", 1, &written, nullptr)) << GetLastError();
+        return h;
+      },
+      true);
+  EXPECT_EQ(static_cast<int>(SecurityIdentification), g.level) << "error " << g.error;
+}
+
+// And the write path refuses a pipe by name before any of that.
+TEST(SafeFileWin, CreateNewRefusesAPipeAndADevice) {
+  for (const char *name : {"\\\\.\\pipe\\nscp-safe-file-test-create", "\\\\localhost\\IPC$\\nscp-safe-file-test-create", "\\\\.\\PhysicalDrive0", "NUL"}) {
+    std::string error;
+    bool exists = true;
+    EXPECT_EQ(nullptr, safe_file::create_new(name, error, exists)) << name;
+    EXPECT_FALSE(exists) << name;
+    EXPECT_NE(std::string::npos, error.find("names a device or a pipe")) << error;
+  }
+}
+
+TEST(SafeFileWin, ALocalDriveIsNotANetworkDrive) {
+  wchar_t windows_dir[MAX_PATH];
+  ASSERT_NE(0u, GetWindowsDirectoryW(windows_dir, MAX_PATH));
+  std::string unc = "untouched";
+  EXPECT_FALSE(safe_file::network_drive(utf8::cvt<std::string>(windows_dir), unc));
+  EXPECT_FALSE(safe_file::network_drive("\\\\fs01\\share\\x", unc));
+  EXPECT_FALSE(safe_file::network_drive("relative.log", unc));
 }
 
 TEST(SafeFileWin, PipeServerOnlyLearnsWhoConnected) {
