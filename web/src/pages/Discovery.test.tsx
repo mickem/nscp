@@ -10,6 +10,7 @@ const probes = [
     kind: "detail",
     description: "The performance (PDH) counters on this host",
     module: "CheckSystem",
+    instance: "CheckSystem",
     url: "/api/v2/discovery/pdh.counters",
   },
 ];
@@ -17,6 +18,7 @@ const probes = [
 const answer = {
   probe: "pdh.counters",
   module: "CheckSystem",
+  instance: "CheckSystem",
   records: [
     { id: "\\Memory\\Available Bytes", object: "Memory", counter: "Available Bytes" },
     { id: "\\Processor\\% Processor Time", object: "Processor", counter: "% Processor Time" },
@@ -70,5 +72,32 @@ describe("Discovery", () => {
     await waitFor(() => expect(screen.getByText("pdh.counters")).toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(screen.getByText("Probe failed: access denied")).toBeInTheDocument());
+  });
+
+  it("asks the instance its card belongs to when a module is loaded twice", async () => {
+    const sql = (instance: string) => ({
+      name: "mssql.databases",
+      kind: "detail",
+      description: "Databases the saved login can see",
+      module: "CheckMSSQL",
+      instance,
+      url: "/api/v2/discovery/mssql.databases",
+    });
+    const asked: string[] = [];
+    installFetchMock({
+      "/api/v2/discovery": jsonResponse([sql("CheckMSSQL"), sql("reporting")]),
+      "/api/v2/discovery/mssql.databases": (req) => {
+        const module = new URL(req.url, "http://localhost").searchParams.get("module") ?? "";
+        asked.push(module);
+        return jsonResponse({ probe: "mssql.databases", module: "CheckMSSQL", instance: module, records: [] });
+      },
+    });
+    renderWithProviders(<Discovery />);
+
+    await waitFor(() => expect(screen.getByText("as reporting")).toBeInTheDocument());
+    const runs = screen.getAllByRole("button", { name: "Run" });
+    expect(runs).toHaveLength(2);
+    await userEvent.click(runs[1]);
+    await waitFor(() => expect(asked).toEqual(["reporting"]));
   });
 });

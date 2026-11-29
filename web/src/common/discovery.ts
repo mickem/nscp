@@ -2,6 +2,14 @@
 export interface DiscoveryFailure {
   status?: number;
   message: string;
+  /** 409: the modules that answer the probe, one per instance, to choose from. */
+  candidates?: DiscoveryCandidate[];
+}
+
+/** One module (instance) that answers a probe, from a 409. */
+export interface DiscoveryCandidate {
+  module: string;
+  instance: string;
 }
 
 /**
@@ -27,6 +35,20 @@ export function discoveryFailure(error: unknown): DiscoveryFailure | undefined {
       };
     case 404:
       return { status, message: message || "No loaded module answers this probe." };
+    case 409: {
+      // Several modules answer and none was named: the body is JSON naming them.
+      try {
+        const body = JSON.parse(message) as { error?: string; candidates?: DiscoveryCandidate[] };
+        const candidates = body.candidates ?? [];
+        return {
+          status,
+          message: body.error || `Several modules answer this probe (${candidates.map((c) => c.instance).join(", ")}).`,
+          candidates,
+        };
+      } catch {
+        return { status, message: message || "Several modules answer this probe." };
+      }
+    }
     case 429:
       return { status, message: message || "The probe is already running; try again in a moment." };
     default:

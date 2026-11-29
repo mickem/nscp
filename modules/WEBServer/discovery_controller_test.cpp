@@ -21,6 +21,7 @@ std::string listing() {
   probe->set_kind("detail");
   probe->set_description("Performance counters");
   probe->set_module("CheckSystem");
+  probe->set_instance("CheckSystem");
   return message.SerializeAsString();
 }
 
@@ -43,6 +44,7 @@ TEST(DiscoveryController, ListsEachProbeWithItsModuleAndUrl) {
   EXPECT_EQ(probe.at("name").as_string(), "pdh.counters");
   EXPECT_EQ(probe.at("kind").as_string(), "detail");
   EXPECT_EQ(probe.at("module").as_string(), "CheckSystem");
+  EXPECT_EQ(probe.at("instance").as_string(), "CheckSystem");
   EXPECT_EQ(probe.at("url").as_string(), "/api/v2/discovery/pdh.counters");
 }
 
@@ -107,4 +109,37 @@ TEST(DiscoveryHelper, AnEmptyRequestIsAListAndRunsNothing) {
   const nscapi::discovery::request request("");
   EXPECT_TRUE(request.is_list());
   EXPECT_TRUE(request.probe().empty());
+}
+
+TEST(DiscoveryController, SeveralModulesAnsweringIsAConflictListingThem) {
+  PB::Discovery::DiscoveryResponseMessage message;
+  PB::Discovery::DiscoveryResponseMessage::Response *payload = message.add_payload();
+  payload->set_found(true);
+  payload->set_ambiguous(true);
+  payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+  payload->mutable_result()->set_message("Several modules answer the probe mssql.databases (CheckMSSQL, reporting): name the one to ask");
+  for (const char *instance : {"CheckMSSQL", "reporting"}) {
+    PB::Discovery::Probe *p = payload->add_probes();
+    p->set_name("mssql.databases");
+    p->set_module("CheckMSSQL");
+    p->set_instance(instance);
+  }
+  const discovery_controller::run_result result = discovery_controller::render_run(message.SerializeAsString(), "mssql.databases");
+  ASSERT_EQ(result.code, 409);
+  const json::object root = json::parse(result.body).as_object();
+  const json::array &candidates = root.at("candidates").as_array();
+  ASSERT_EQ(candidates.size(), 2u);
+  EXPECT_EQ(candidates[1].as_object().at("instance").as_string(), "reporting");
+  EXPECT_EQ(candidates[1].as_object().at("module").as_string(), "CheckMSSQL");
+}
+
+TEST(DiscoveryController, AnAnswerNamesTheInstanceThatGaveIt) {
+  nscapi::discovery::response response;
+  response.record("db1");
+  PB::Discovery::DiscoveryResponseMessage message = response.to_message("mssql.databases");
+  message.mutable_payload(0)->set_module("CheckMSSQL");
+  message.mutable_payload(0)->set_instance("reporting");
+  const discovery_controller::run_result result = discovery_controller::render_run(message.SerializeAsString(), "mssql.databases");
+  ASSERT_EQ(result.code, 200);
+  EXPECT_EQ(json::parse(result.body).as_object().at("instance").as_string(), "reporting");
 }

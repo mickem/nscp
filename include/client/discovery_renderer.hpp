@@ -22,7 +22,11 @@ inline std::string render_discovery_list(const std::string &envelope) {
   if (payload.probes_size() == 0) return "No loaded module answers any discovery probe.";
   std::string out = "Probes:";
   for (const PB::Discovery::Probe &probe : payload.probes()) {
-    out += "\n  " + probe.name() + " (" + probe.kind() + ", " + probe.module() + ")";
+    // The instance is what `discover <probe> <module>` takes; the module name
+    // is added when they differ (a module loaded under an alias).
+    const std::string who = probe.instance().empty() || probe.instance() == probe.module() ? probe.module()
+                                                                                           : probe.instance() + " = " + probe.module();
+    out += "\n  " + probe.name() + " (" + probe.kind() + ", " + who + ")";
     if (!probe.description().empty()) out += ": " + probe.description();
   }
   return out;
@@ -34,11 +38,22 @@ inline std::string render_discovery_run(const std::string &envelope, const std::
     return "Discovery is not available in this agent.";
   }
   const PB::Discovery::DiscoveryResponseMessage::Response &payload = message.payload(0);
-  if (!payload.found()) return "No loaded module answers the probe " + probe + " (see: discover)";
+  if (!payload.found()) {
+    return (payload.result().message().empty() ? "No loaded module answers the probe " + probe : payload.result().message()) + " (see: discover)";
+  }
+  if (payload.ambiguous()) {
+    std::string out = "Several modules answer " + probe + ":";
+    for (const PB::Discovery::Probe &p : payload.probes()) {
+      out += "\n  " + p.instance() + (p.instance() == p.module() ? "" : " (" + p.module() + ")");
+    }
+    return out + "\nName one: discover " + probe + " <module>";
+  }
   if (payload.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
     return "Probe " + probe + " failed: " + payload.result().message();
   }
-  std::string out = "Probe: " + payload.probe() + " (" + payload.module() + ")";
+  const std::string who = payload.instance().empty() || payload.instance() == payload.module() ? payload.module()
+                                                                                               : payload.instance() + " = " + payload.module();
+  std::string out = "Probe: " + payload.probe() + " (" + who + ")";
   if (!payload.result().message().empty()) out += "\nWarning: " + payload.result().message();
   out += "\nRecords: " + std::to_string(payload.records().values_size());
   PB::Facts::Value records;

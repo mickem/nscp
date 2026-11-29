@@ -66,3 +66,29 @@ TEST(DiscoveryRenderer, AFailedProbeSaysWhy) {
   payload->mutable_result()->set_message("access denied");
   EXPECT_EQ(client::render_discovery_run(message.SerializeAsString(), "pdh.counters"), "Probe pdh.counters failed: access denied");
 }
+
+TEST(DiscoveryRenderer, NamesTheAliasWhenAModuleIsLoadedUnderOne) {
+  PB::Discovery::DiscoveryResponseMessage message;
+  PB::Discovery::Probe *probe = payload_of(message)->add_probes();
+  probe->set_name("mssql.databases");
+  probe->set_kind("detail");
+  probe->set_module("CheckMSSQL");
+  probe->set_instance("reporting");
+  const std::string out = client::render_discovery_list(message.SerializeAsString());
+  EXPECT_NE(out.find("mssql.databases (detail, reporting = CheckMSSQL)"), std::string::npos) << out;
+}
+
+TEST(DiscoveryRenderer, SeveralAnsweringListsThemAndSaysHowToPick) {
+  PB::Discovery::DiscoveryResponseMessage message;
+  PB::Discovery::DiscoveryResponseMessage::Response *payload = payload_of(message);
+  payload->set_found(true);
+  payload->set_ambiguous(true);
+  for (const char *instance : {"CheckMSSQL", "reporting"}) {
+    PB::Discovery::Probe *p = payload->add_probes();
+    p->set_name("mssql.databases");
+    p->set_module("CheckMSSQL");
+    p->set_instance(instance);
+  }
+  EXPECT_EQ(client::render_discovery_run(message.SerializeAsString(), "mssql.databases"),
+            "Several modules answer mssql.databases:\n  CheckMSSQL\n  reporting (CheckMSSQL)\nName one: discover mssql.databases <module>");
+}

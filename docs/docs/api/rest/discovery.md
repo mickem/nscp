@@ -50,6 +50,7 @@ GET /api/v2/discovery
     "kind": "detail",
     "description": "The performance (PDH) counters on this host, for the counter picker",
     "module": "CheckSystem",
+    "instance": "CheckSystem",
     "url": "https://localhost:8443/api/v2/discovery/pdh.counters"
   }
 ]
@@ -61,6 +62,7 @@ GET /api/v2/discovery
 | `kind`        | `presence` (what is installed and running on the host) or `detail` (what a loaded module sees).         |
 | `description` | What the probe answers, from the module's `module.json`.                                                 |
 | `module`      | The module that answers it.                                                                              |
+| `instance`    | The alias that module was loaded under, or its name when it has none. A module loaded twice lists each probe once per instance. |
 | `url`         | Where to `POST` to run it.                                                                               |
 
 ### Example
@@ -74,12 +76,20 @@ curl -s -k -u admin https://localhost:8443/api/v2/discovery | python -m json.too
 Runs one probe now and returns what it found. A probe takes no arguments: what
 it reads is decided by the module's saved settings, never by the caller, so a
 probe cannot be pointed at a host, a path or a login of the caller's choosing.
-A body or query string on the request is ignored.
+
+The one thing a caller may add is `module`, which says *whose* saved settings
+to use when more than one loaded module answers the probe - typically one
+module loaded twice under two aliases, such as two CheckMSSQL with different
+connections. It matches an `instance` from the listing first, then a module
+name. Without it, the probe runs on the only module that answers it; when
+several do, the agent refuses with `409` and lists them rather than pick one.
+A body or any other query parameter is ignored.
 
 | Key       | Value                       |
 |-----------|-----------------------------|
 | Verb      | POST                        |
 | Address   | /api/v2/discovery/`<probe>` |
+| Query     | `module` (optional)         |
 | Privilege | discovery.run               |
 
 ### Request
@@ -94,6 +104,7 @@ POST /api/v2/discovery/pdh.counters
 {
   "probe": "pdh.counters",
   "module": "CheckSystem",
+  "instance": "CheckSystem",
   "records": [
     { "id": "\\Memory\\Available Bytes", "object": "Memory", "counter": "Available Bytes" },
     { "id": "\\Processor\\% Processor Time", "object": "Processor", "counter": "% Processor Time" }
@@ -109,14 +120,29 @@ the probe answered but had to drop something, such as a record without an id.
 |--------|-----------------------------------------------------------------------------------------------------------|
 | 200    | The probe answered.                                                                                       |
 | 403    | The caller lacks `discovery.run`.                                                                          |
-| 404    | No loaded module answers a probe of that name.                                                            |
-| 429    | The same probe is already running for another caller. One run of each probe at a time; try again shortly. |
+| 404    | No loaded module answers a probe of that name (or, with `module`, that module does not).                  |
+| 409    | Several loaded modules answer the probe and `module` did not pick one. The JSON body lists `candidates`.  |
+| 429    | The same probe is already running on that module for another caller. One run at a time; try again shortly. |
 | 500    | The probe failed; the body says why.                                                                      |
 
 ### Example
 
 ```
 curl -s -k -u admin -X POST https://localhost:8443/api/v2/discovery/pdh.counters | python -m json.tool
+curl -s -k -u admin -X POST "https://localhost:8443/api/v2/discovery/mssql.databases?module=reporting"
+```
+
+A `409` names the modules to choose from:
+
+```json
+{
+  "error": "Several modules answer the probe mssql.databases (CheckMSSQL, reporting): name the one to ask",
+  "probe": "mssql.databases",
+  "candidates": [
+    { "module": "CheckMSSQL", "instance": "CheckMSSQL" },
+    { "module": "CheckMSSQL", "instance": "reporting" }
+  ]
+}
 ```
 
 ## Probes
@@ -131,5 +157,10 @@ counter provider on the first enumeration in a process. Later listings are
 quicker. A client calling it should allow for that in its HTTP timeout, and a
 second call made while the first is still running gets `429`.
 
+A probe name belongs to one module: the build refuses two modules declaring
+the same name, and when an out-of-tree module does it the agent logs a warning
+as the module is loaded.
+
 The same probes are reachable from the `nscp test` console: `discover` lists
-them and `discover <probe>` runs one.
+them, `discover <probe>` runs one and `discover <probe> <module>` runs it on
+the named module.

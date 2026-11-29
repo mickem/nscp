@@ -47,6 +47,19 @@ describe("discoveryFailure", () => {
       discoveryFailure({ status: 500, data: { error: "Probe failed: access denied", status: 500 } })?.message,
     ).toBe("Probe failed: access denied");
   });
+  it("names the candidates when several modules answer", () => {
+    const body = JSON.stringify({
+      error: "Several modules answer",
+      probe: "mssql.databases",
+      candidates: [
+        { module: "CheckMSSQL", instance: "CheckMSSQL" },
+        { module: "CheckMSSQL", instance: "reporting" },
+      ],
+    });
+    const failure = discoveryFailure({ status: 409, data: { error: body, status: 409 } });
+    expect(failure?.message).toBe("Several modules answer");
+    expect(failure?.candidates?.map((c) => c.instance)).toEqual(["CheckMSSQL", "reporting"]);
+  });
   it("is nothing when there is no error", () => {
     expect(discoveryFailure(undefined)).toBeUndefined();
   });
