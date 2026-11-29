@@ -4,9 +4,12 @@
 #include "odbc_query.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
+#include <regex>
 #include <str/utf8.hpp>
 #include <vector>
 
@@ -253,9 +256,68 @@ std::string quote_connection_value(const std::string &value) {
   return quoted;
 }
 
+namespace {
+
+std::string lowered(const std::string &value) {
+  std::string out;
+  for (const char c : value) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return out;
+}
+
+bool is_modern_driver(const std::string &driver) { return driver.compare(0, 12, "ODBC Driver ") == 0; }
+
+bool is_legacy_driver(const std::string &driver) { return lowered(driver) == "sql server"; }
+
+std::string joined_options(const std::vector<std::string> &options) {
+  std::string named;
+  for (const std::string &option : options) {
+    if (named.find(option + "=") != std::string::npos) continue;
+    if (!named.empty()) named += ", ";
+    named += option + "=";
+  }
+  return named;
+}
+
+// What a server the request names may look like: host, host\INSTANCE,
+// host,port or host\INSTANCE,port, where host is a DNS name, an IPv4 address
+// or a bracketed IPv6 address. Nothing else - no protocol prefix, no UNC or
+// pipe path - so it can be emitted behind "tcp:" without being parsed.
+bool is_plain_tcp_server(const std::string &server) {
+  static const std::regex shape(R"(^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(\\[A-Za-z0-9_$#-]+)?(,[0-9]{1,5})?$)");
+  return std::regex_match(server, shape);
+}
+
+}  // namespace
+
+std::string connection_option_error(const connection_info &info) {
+  if (!info.raw_connection_string.empty()) return "";
+  for (const char c : info.driver) {
+    if (c == ';' || c == '{' || c == '}' || static_cast<unsigned char>(c) < 0x20)
+      return "Invalid driver name: it must not contain ';', '{', '}' or control characters";
+  }
+  if (!info.encrypt.empty() && (info.driver.empty() || is_modern_driver(info.driver))) {
+    static const char *allowed[] = {"yes", "no", "mandatory", "optional", "strict"};
+    if (std::find(std::begin(allowed), std::end(allowed), lowered(info.encrypt)) == std::end(allowed))
+      return "Invalid encrypt value '" + info.encrypt + "': use yes, no, mandatory, optional or strict";
+  }
+  return "";
+}
+
 std::string connection_info::to_connection_string(const std::string &resolved_driver) const {
   if (!raw_connection_string.empty()) return raw_connection_string;
-  std::string cs = "Driver={" + resolved_driver + "};Server=" + quote_connection_value(server) + ";";
+  // Second line of defence behind with_session(): also covers the facts round
+  // and values that came from the settings. resolved_driver is checked, since
+  // it is what is actually emitted.
+  connection_info emitted = *this;
+  emitted.driver = resolved_driver;
+  const std::string invalid = connection_option_error(emitted);
+  if (!invalid.empty()) throw odbc_exception(invalid);
+  // The legacy driver takes no protocol prefix; it is told the network
+  // library instead (DBMSSOCN is TCP/IP).
+  const bool legacy = is_legacy_driver(resolved_driver);
+  const std::string target = force_tcp && !legacy ? "tcp:" + server : server;
+  std::string cs = "Driver={" + resolved_driver + "};Server=" + quote_connection_value(target) + ";";
+  if (force_tcp && legacy) cs += "Network=DBMSSOCN;";
   if (!database.empty()) cs += "Database=" + quote_connection_value(database) + ";";
   if (user.empty() && password.empty())
     cs += "Trusted_Connection=yes;";
@@ -264,12 +326,51 @@ std::string connection_info::to_connection_string(const std::string &resolved_dr
   // Encrypt/TrustServerCertificate are only understood by the modern
   // "ODBC Driver NN for SQL Server" drivers; Driver 18 defaults Encrypt=yes,
   // which rejects the typical self-signed instance certificate.
-  if (resolved_driver.compare(0, 12, "ODBC Driver ") == 0) {
+  if (is_modern_driver(resolved_driver)) {
     if (!encrypt.empty()) cs += "Encrypt=" + encrypt + ";";
     if (trust_server_cert) cs += "TrustServerCertificate=yes;";
   }
   cs += "APP=NSClient++;";
   return cs;
+}
+
+std::string resolve_request_mode(connection_info &info) {
+  // Every rule is about which options the request named; the only value
+  // looked at is the shape of a server the request brings itself.
+  if (info.user_from_request != info.password_from_request)
+    return "user= and password= go together: name both for a SQL login of the request's own, or neither to use the configured one.";
+  if (info.user_from_request && info.user.empty())
+    return "An empty user= selects Windows integrated authentication as the agent's account, which a request cannot choose: leave user= and "
+           "password= out to use the configured login, or pass a SQL login.";
+
+  if (info.target_named) {
+    if (!info.inline_options.empty())
+      return "target= selects a server configured in [/settings/mssql/targets], so it cannot be combined with " + joined_options(info.inline_options) +
+             ", which describe a connection of the request's own.";
+    const auto it = info.targets.find(info.target);
+    if (it == info.targets.end()) return "Unknown target '" + info.target + "': it is not defined in [/settings/mssql/targets].";
+    if (!info.raw_connection_string.empty())
+      return "target= cannot be used while /settings/mssql has a connection string: the connection string would win over the target's server.";
+    info.server = it->second;
+    return "";
+  }
+
+  if (info.inline_options.empty()) return "";
+
+  // The request's own connection: its own server, over TCP, with its own login.
+  const bool server_named = std::find(info.inline_options.begin(), info.inline_options.end(), "server") != info.inline_options.end();
+  if (!server_named || !info.user_from_request)
+    return "The request names its own connection (" + joined_options(info.inline_options) +
+           "), so it must name the server= and supply its own SQL login with user= and password=: the credentials configured in /settings/mssql "
+           "(or Windows integrated authentication as the agent's account) are only used for the connection configured there, or for a server "
+           "listed in [/settings/mssql/targets] with target=.";
+  if (!is_plain_tcp_server(info.server))
+    return "The server '" + info.server +
+           "' is not host, host\\INSTANCE or host,port: a server the request names is reached over TCP only, so a protocol prefix or a named pipe "
+           "(which would connect over SMB as the agent's account) is refused.";
+  info.force_tcp = true;
+  info.raw_connection_string.clear();
+  return "";
 }
 
 std::string session::pick_driver(const std::vector<std::string> &installed) {

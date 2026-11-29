@@ -23,6 +23,17 @@ load a plugin or read a file it chooses. Credentials can be kept out of
 `nsclient.ini` entirely via `defaults file` pointing at a permission-protected
 my.cnf-style file.
 
+A request either uses the configured connection or describes its own, never
+a mix. Without `host=`, `port=` or `tls=` it connects as configured (host or
+socket, user and password or defaults file) and may only pick the database, the
+timeouts, credentials of its own, or another server the operator listed under
+`[/settings/mysql/targets]` (`<name> = <host>[:<port>]`) with `target=<name>`.
+Naming any of those three describes a connection of the request's own, which
+must name its `host=` and bring its own `user=` and `password=`, and gets
+neither the configured socket nor the defaults file -
+otherwise anyone able to run a check could have the configured password sent to
+a server of their choosing.
+
 
 ## Enable module
 
@@ -121,7 +132,7 @@ OK: mariadb 11.8.8-MariaDB-ubu2404, uptime 771002s, connections 3/151 (1%)|'mari
 **An unreachable or refusing server is clearly reported (UNKNOWN):**
 
 ```
-check_mysql host=127.0.0.1 port=9999 timeout=2
+check_mysql host=127.0.0.1 port=9999 user=monitor password=secret timeout=2
 Failed to connect to MySQL server '127.0.0.1:9999': Can't connect to server on '127.0.0.1' (110)
 ```
 
@@ -161,9 +172,13 @@ OK: mysql 8.4.11, uptime 1011s, connections 1/151 (0%)
 <a id="check_mysql_options"></a>
 #### Command-line Arguments
 
+<a id="check_mysql_target"></a>
+<a id="check_mysql_host"></a>
+<a id="check_mysql_port"></a>
 <a id="check_mysql_database"></a>
 <a id="check_mysql_user"></a>
 <a id="check_mysql_password"></a>
+<a id="check_mysql_tls"></a>
 
         
         
@@ -173,36 +188,20 @@ OK: mysql 8.4.11, uptime 1011s, connections 1/151 (0%)
         
         
         
-| Option                                      | Default Value | Description                              |
-|---------------------------------------------|---------------|------------------------------------------|
-| [host](#check_mysql_host)                   | localhost     | MySQL/MariaDB server to connect to.      |
-| [port](#check_mysql_port)                   | 3306          | TCP port of the server.                  |
-| database                                    |               | Default database (schema) to connect to. |
-| user                                        |               | User to authenticate with.               |
-| password                                    |               | Password to authenticate with.           |
-| [tls](#check_mysql_tls)                     | false         | Require TLS on the connection.           |
-| [timeout](#check_mysql_timeout)             | 10            | Connection timeout in seconds.           |
-| [query-timeout](#check_mysql_query-timeout) | 30            | Query (read/write) timeout in seconds.   |
+        
+| Option                                      | Default Value | Description                                                                                                                                                                                 |
+|---------------------------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                      |               | A server listed in [/settings/mysql/targets] to connect to with the configured credentials, instead of the configured server.                                                               |
+| host                                        |               | MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql). Naming it requires user and password; for another server with the configured credentials, use target=. |
+| port                                        |               | TCP port of the server (default: the configured port). Naming it requires user and password.                                                                                                |
+| database                                    |               | Default database (schema) to connect to.                                                                                                                                                    |
+| user                                        |               | User to authenticate with. Without host, port or tls it logs in to the configured server; with any of them it is required.                                                                  |
+| password                                    |               | Password to authenticate with.                                                                                                                                                              |
+| tls                                         | N/A           | Require TLS on the connection (default: the configured tls). Naming it requires user and password.                                                                                          |
+| [timeout](#check_mysql_timeout)             | 10            | Connection timeout in seconds.                                                                                                                                                              |
+| [query-timeout](#check_mysql_query-timeout) | 30            | Query (read/write) timeout in seconds.                                                                                                                                                      |
 
 
-
-<h5 id="check_mysql_host">host:</h5>
-
-MySQL/MariaDB server to connect to.
-
-*Default Value:* `localhost`
-
-<h5 id="check_mysql_port">port:</h5>
-
-TCP port of the server.
-
-*Default Value:* `3306`
-
-<h5 id="check_mysql_tls">tls:</h5>
-
-Require TLS on the connection.
-
-*Default Value:* `false`
 
 <h5 id="check_mysql_timeout">timeout:</h5>
 
@@ -358,9 +357,13 @@ No query specified (use query=<SQL>)
 #### Command-line Arguments
 
 <a id="check_mysql_query_query"></a>
+<a id="check_mysql_query_target"></a>
+<a id="check_mysql_query_host"></a>
+<a id="check_mysql_query_port"></a>
 <a id="check_mysql_query_database"></a>
 <a id="check_mysql_query_user"></a>
 <a id="check_mysql_query_password"></a>
+<a id="check_mysql_query_tls"></a>
 
         
         
@@ -371,37 +374,21 @@ No query specified (use query=<SQL>)
         
         
         
-| Option                                            | Default Value | Description                              |
-|---------------------------------------------------|---------------|------------------------------------------|
-| query                                             |               | The SQL query to execute.                |
-| [host](#check_mysql_query_host)                   | localhost     | MySQL/MariaDB server to connect to.      |
-| [port](#check_mysql_query_port)                   | 3306          | TCP port of the server.                  |
-| database                                          |               | Default database (schema) to connect to. |
-| user                                              |               | User to authenticate with.               |
-| password                                          |               | Password to authenticate with.           |
-| [tls](#check_mysql_query_tls)                     | false         | Require TLS on the connection.           |
-| [timeout](#check_mysql_query_timeout)             | 10            | Connection timeout in seconds.           |
-| [query-timeout](#check_mysql_query_query-timeout) | 30            | Query (read/write) timeout in seconds.   |
+        
+| Option                                            | Default Value | Description                                                                                                                                                                                 |
+|---------------------------------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| query                                             |               | The SQL query to execute.                                                                                                                                                                   |
+| target                                            |               | A server listed in [/settings/mysql/targets] to connect to with the configured credentials, instead of the configured server.                                                               |
+| host                                              |               | MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql). Naming it requires user and password; for another server with the configured credentials, use target=. |
+| port                                              |               | TCP port of the server (default: the configured port). Naming it requires user and password.                                                                                                |
+| database                                          |               | Default database (schema) to connect to.                                                                                                                                                    |
+| user                                              |               | User to authenticate with. Without host, port or tls it logs in to the configured server; with any of them it is required.                                                                  |
+| password                                          |               | Password to authenticate with.                                                                                                                                                              |
+| tls                                               | N/A           | Require TLS on the connection (default: the configured tls). Naming it requires user and password.                                                                                          |
+| [timeout](#check_mysql_query_timeout)             | 10            | Connection timeout in seconds.                                                                                                                                                              |
+| [query-timeout](#check_mysql_query_query-timeout) | 30            | Query (read/write) timeout in seconds.                                                                                                                                                      |
 
 
-
-<h5 id="check_mysql_query_host">host:</h5>
-
-MySQL/MariaDB server to connect to.
-
-*Default Value:* `localhost`
-
-<h5 id="check_mysql_query_port">port:</h5>
-
-TCP port of the server.
-
-*Default Value:* `3306`
-
-<h5 id="check_mysql_query_tls">tls:</h5>
-
-Require TLS on the connection.
-
-*Default Value:* `false`
 
 <h5 id="check_mysql_query_timeout">timeout:</h5>
 
@@ -456,10 +443,11 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ## Configuration
 
-| Path / Section                                  | Description |
-|-------------------------------------------------|-------------|
-| [/settings/mysql](#/settings/mysql)             |             |
-| [/settings/mysql/facts](#/settings/mysql/facts) |             |
+| Path / Section                                  | Description   |
+|-------------------------------------------------|---------------|
+| [/settings/mysql](#/settings/mysql)             |               |
+| [/settings/mysql/facts](#/settings/mysql/facts) |               |
+| [/settings/mysql/targets](#mysql-targets)       | MYSQL TARGETS |
 
 
 ### /settings/mysql <a id="/settings/mysql"></a>
@@ -771,4 +759,15 @@ Collect the \`mysql.databases\` fact set: one record per database (schema) the c
 [/settings/mysql/facts]
 # MYSQL DATABASES FACTS
 mysql.databases=false
+```
+
+### MYSQL TARGETS <a id="/settings/mysql/targets"></a>
+
+Other MySQL/MariaDB servers the checks may connect to with the credentials configured above, as <name> = <host> or <host>:<port>. A request selects one with target=<name>; the user, password or defaults file and the TLS setting are the ones configured above. A request that names a host= of its own instead has to bring its own user and password.
+
+
+
+```ini
+# Other MySQL/MariaDB servers the checks may connect to with the credentials configured above, as <name> = <host> or <host>:<port>. A request selects one with target=<name>; the user, password or defaults file and the TLS setting are the ones configured above. A request that names a host= of its own instead has to bring its own user and password.
+[/settings/mysql/targets]
 ```

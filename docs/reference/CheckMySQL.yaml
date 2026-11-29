@@ -110,6 +110,15 @@ common:
             this is off.'
           sample: false
           title: MYSQL DATABASES FACTS
+    /settings/mysql/targets:
+      info:
+        advanced: false
+        description: Other MySQL/MariaDB servers the checks may connect to with the credentials configured
+          above, as <name> = <host> or <host>:<port>. A request selects one with target=<name>; the user,
+          password or defaults file and the TLS setting are the ones configured above. A request that
+          names a host= of its own instead has to bring its own user and password.
+        subkey: false
+        title: MYSQL TARGETS
   queries:
     check_mysql:
       common_fields:
@@ -188,21 +197,37 @@ common:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: MySQL/MariaDB server to connect to.
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mysql/targets] to connect to with the configured
+          credentials, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mysql/targets] to connect to with the configured
+          credentials, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql).
+          Naming it requires user and password; for another server with the configured credentials, use
+          target=.'
         name: host
         repeatable: false
         required: false
-        short_description: MySQL/MariaDB server to connect to.
+        short_description: 'MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql).
+          Naming it requires user and password; for another server with the configured credentials, use
+          target=.'
       - content_type: 2
-        default_value: '3306'
-        is_simple: false
-        long_description: TCP port of the server.
+        default_value: ''
+        is_simple: true
+        long_description: 'TCP port of the server (default: the configured port). Naming it requires user
+          and password.'
         name: port
         repeatable: false
         required: false
-        short_description: TCP port of the server.
+        short_description: 'TCP port of the server (default: the configured port). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -214,11 +239,13 @@ common:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: User to authenticate with.
+        long_description: User to authenticate with. Without host, port or tls it logs in to the configured
+          server; with any of them it is required.
         name: user
         repeatable: false
         required: false
-        short_description: User to authenticate with.
+        short_description: User to authenticate with. Without host, port or tls it logs in to the configured
+          server; with any of them it is required.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -228,13 +255,15 @@ common:
         required: false
         short_description: Password to authenticate with.
       - content_type: 4
-        default_value: 'false'
-        is_simple: false
-        long_description: Require TLS on the connection.
+        default_value: ''
+        is_simple: true
+        long_description: 'Require TLS on the connection (default: the configured tls). Naming it requires
+          user and password.'
         name: tls
         repeatable: false
         required: false
-        short_description: Require TLS on the connection.
+        short_description: 'Require TLS on the connection (default: the configured tls). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -306,21 +335,37 @@ common:
         required: false
         short_description: The SQL query to execute.
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: MySQL/MariaDB server to connect to.
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mysql/targets] to connect to with the configured
+          credentials, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mysql/targets] to connect to with the configured
+          credentials, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql).
+          Naming it requires user and password; for another server with the configured credentials, use
+          target=.'
         name: host
         repeatable: false
         required: false
-        short_description: MySQL/MariaDB server to connect to.
+        short_description: 'MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql).
+          Naming it requires user and password; for another server with the configured credentials, use
+          target=.'
       - content_type: 2
-        default_value: '3306'
-        is_simple: false
-        long_description: TCP port of the server.
+        default_value: ''
+        is_simple: true
+        long_description: 'TCP port of the server (default: the configured port). Naming it requires user
+          and password.'
         name: port
         repeatable: false
         required: false
-        short_description: TCP port of the server.
+        short_description: 'TCP port of the server (default: the configured port). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -332,11 +377,13 @@ common:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: User to authenticate with.
+        long_description: User to authenticate with. Without host, port or tls it logs in to the configured
+          server; with any of them it is required.
         name: user
         repeatable: false
         required: false
-        short_description: User to authenticate with.
+        short_description: User to authenticate with. Without host, port or tls it logs in to the configured
+          server; with any of them it is required.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -346,13 +393,15 @@ common:
         required: false
         short_description: Password to authenticate with.
       - content_type: 4
-        default_value: 'false'
-        is_simple: false
-        long_description: Require TLS on the connection.
+        default_value: ''
+        is_simple: true
+        long_description: 'Require TLS on the connection (default: the configured tls). Naming it requires
+          user and password.'
         name: tls
         repeatable: false
         required: false
-        short_description: Require TLS on the connection.
+        short_description: 'Require TLS on the connection (default: the configured tls). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false

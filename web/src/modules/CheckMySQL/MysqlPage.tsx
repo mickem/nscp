@@ -1,6 +1,6 @@
 // The MySQL page: which server and how, how the agent logs in, and the
 // fact sets.
-import { FormControlLabel, Radio, RadioGroup, Stack } from "@mui/material";
+import { Alert, AlertTitle, FormControlLabel, Radio, RadioGroup, Stack } from "@mui/material";
 import { useState } from "react";
 import { readStored } from "../kit/changes.ts";
 import { tableIni } from "../kit/keys.ts";
@@ -8,14 +8,7 @@ import PanelShell, { AdvancedSection, KeyField, PanelSection } from "../kit/Pane
 import RiskBanner from "../kit/RiskBanner.tsx";
 import type { FieldSpec } from "../kit/socketServer.ts";
 import { usePanel } from "../kit/usePanel.ts";
-import {
-  MYSQL_FACTS,
-  MYSQL_MODULE,
-  MYSQL_PATH,
-  MYSQL_TABLE,
-  OVERRIDE_RISK,
-  tlsRisk,
-} from "./mysql.ts";
+import { MYSQL_FACTS, MYSQL_MODULE, MYSQL_PATH, MYSQL_TABLE, CALLER_NOTE, tlsRisk } from "./mysql.ts";
 
 type Via = "tcp" | "socket";
 type Login = "here" | "file";
@@ -68,11 +61,7 @@ export default function MysqlPage() {
             if (next === "tcp") panel.set(MYSQL_PATH, "socket", "");
           }}
         >
-          <FormControlLabel
-            value="tcp"
-            control={<Radio size="small" />}
-            label="Over the network (TCP)"
-          />
+          <FormControlLabel value="tcp" control={<Radio size="small" />} label="Over the network (TCP)" />
           <FormControlLabel
             value="socket"
             control={<Radio size="small" />}
@@ -87,9 +76,7 @@ export default function MysqlPage() {
               kind: "text",
               help: "localhost is reached over TCP too.",
             })}
-            <Stack sx={{ minWidth: 120 }}>
-              {f({ key: "port", label: "Port", kind: "number" })}
-            </Stack>
+            <Stack sx={{ minWidth: 120 }}>{f({ key: "port", label: "Port", kind: "number" })}</Stack>
           </Stack>
         ) : (
           f({
@@ -116,7 +103,10 @@ export default function MysqlPage() {
       </PanelSection>
 
       <PanelSection title="Login">
-        <RiskBanner risk={OVERRIDE_RISK} />
+        <Alert severity="info">
+          <AlertTitle>{CALLER_NOTE.title}</AlertTitle>
+          {CALLER_NOTE.reason}
+        </Alert>
         <RadioGroup
           value={shownLogin}
           onChange={(e) => {
@@ -128,11 +118,7 @@ export default function MysqlPage() {
             }
           }}
         >
-          <FormControlLabel
-            value="here"
-            control={<Radio size="small" />}
-            label="A user and password set here"
-          />
+          <FormControlLabel value="here" control={<Radio size="small" />} label="A user and password set here" />
           <FormControlLabel
             value="file"
             control={<Radio size="small" />}
