@@ -36,21 +36,26 @@ namespace mysql_options {
 // load - the allowlist is the option table itself. See the CheckDocker
 // is_local_docker_endpoint() guard for the same UNC/SMB reasoning.
 //
-// `allow host override` is not here either: it decides whether host/port/tls
-// may move the configured credentials, so a request must not set it for
-// itself. with_runner() enforces it (mysql_client::connection_override_refusal()).
+// host, port and tls record that the request named them, which puts the
+// request in inline mode: it must then bring its own user= and password=
+// (see mysql_client::resolve_request_mode()). They deliberately have no
+// default_value, which boost would report as named.
 inline void add_connection_options(boost::program_options::options_description &desc, mysql_client::connection_info &info) {
   namespace po = boost::program_options;
+  const auto named = [&info](const char *option) { return [&info, option](const auto &) { info.inline_options.push_back(option); }; };
   // clang-format off
   desc.add_options()
-    ("host", po::value<std::string>(&info.host)->default_value(info.host), "MySQL/MariaDB server to connect to. Changing it while credentials are configured requires user and password, unless /settings/mysql sets allow host override.")
-    ("port", po::value<int>(&info.port)->default_value(info.port), "TCP port of the server. Changing it while credentials are configured requires user and password, unless /settings/mysql sets allow host override.")
+    ("host", po::value<std::string>(&info.host)->notifier(named("host")),
+      "MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql). Naming it requires user and password.")
+    ("port", po::value<int>(&info.port)->notifier(named("port")),
+      "TCP port of the server (default: the configured port). Naming it requires user and password.")
     ("database", po::value<std::string>(&info.database), "Default database (schema) to connect to.")
     ("user", po::value<std::string>(&info.user)->notifier([&info](const std::string &) { info.user_from_request = true; }),
-      "User to authenticate with.")
+      "User to authenticate with. Without host, port or tls it logs in to the configured server; with any of them it is required.")
     ("password", po::value<std::string>(&info.password)->notifier([&info](const std::string &) { info.password_from_request = true; }),
       "Password to authenticate with.")
-    ("tls", po::value<bool>(&info.tls)->implicit_value(true)->default_value(info.tls), "Require TLS on the connection. Turning it off where /settings/mysql requires it needs user and password, unless allow host override is set.")
+    ("tls", po::value<bool>(&info.tls)->implicit_value(true)->notifier(named("tls")),
+      "Require TLS on the connection (default: the configured tls). Naming it requires user and password.")
     ("timeout", po::value<int>(&info.connect_timeout)->default_value(info.connect_timeout), "Connection timeout in seconds.")
     ("query-timeout", po::value<int>(&info.query_timeout)->default_value(info.query_timeout), "Query (read/write) timeout in seconds.")
     ;
@@ -98,13 +103,13 @@ void run_with_runner(const mysql_client::session_factory &factory, const mysql_c
 }
 
 // The same, for a check: a failure becomes the response's UNKNOWN line.
-// `configured` is the module's /settings/mysql defaults the request started
-// from; a request that moves the configured credentials to a server of its
-// choosing is refused here, before the factory is asked to connect.
+// `info` is the configured defaults with the request's options applied; the
+// request's connection mode is resolved here, before the factory is asked to
+// connect.
 template <class TBody>
-void with_runner(const mysql_client::session_factory &factory, const mysql_client::connection_info &configured, const mysql_client::connection_info &info,
-                 PB::Commands::QueryResponseMessage::Response *response, TBody body) {
-  const std::string refused = mysql_client::connection_override_refusal(configured, info);
+void with_runner(const mysql_client::session_factory &factory, mysql_client::connection_info info, PB::Commands::QueryResponseMessage::Response *response,
+                 TBody body) {
+  const std::string refused = mysql_client::resolve_request_mode(info);
   if (!refused.empty()) return fail(response, refused);
   run_with_runner(factory, info, [response](const std::string &message) { fail(response, message); }, body);
 }

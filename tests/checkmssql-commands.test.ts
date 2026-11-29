@@ -59,8 +59,9 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
 
   it("check_mssql with a nonexistent driver hits the connect contract deterministically", async () => {
     // IM002 (driver not found) fails identically on every machine, no network involved.
-    // A SQL login of the request's own: with the default (integrated) authentication
-    // a request-chosen driver is refused before the driver manager is asked.
+    // A SQL login of the request's own: naming server= or driver= describes
+    // a connection of the request's own, which never gets the configured
+    // credentials (here, integrated authentication as the agent's account).
     const out = await query("check_mssql", [
       "server=localhost",
       "driver=No Such Driver 99",
@@ -72,19 +73,40 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
     expect(out).toMatch(/IM002/);
   });
 
-  it("refuses to take integrated authentication to a server the request names", async () => {
-    // Nothing configured: the connection would authenticate as the agent's
-    // own account, so moving it needs `allow host override` - and nothing is
-    // contacted, which is why there is no "Failed to connect" here.
+  it("refuses a connection the request names without its own SQL login", async () => {
+    // Nothing configured, so the configured connection is integrated
+    // authentication as the agent's account - which must not travel to a
+    // server, driver or transport the request chose. Nothing is contacted,
+    // which is why there is no "Failed to connect" here.
     for (const args of [
       ["server=attacker.invalid"],
       ["driver=SQL Server"],
-      ["connection-string=Server=attacker.invalid;Trusted_Connection=yes;"],
+      ["encrypt=no"],
+      ["trust-cert=false"],
     ]) {
       const out = await query("check_mssql", args);
-      expect(out).toMatch(/allow host override/);
+      expect(out).toMatch(/user= and password=/);
       expect(out).not.toMatch(CONNECT_FAILED);
     }
+  });
+
+  it("does not take a connection string from the request", async () => {
+    const out = await query("check_mssql", [
+      "connection-string=Server=attacker.invalid;Trusted_Connection=yes;",
+    ]);
+    expect(out).not.toMatch(CONNECT_FAILED);
+    expect(out).toMatch(/connection-string/);
+  });
+
+  it("refuses an encrypt value that would inject connection attributes", async () => {
+    const out = await query("check_mssql", [
+      "server=attacker.invalid",
+      "user=nobody",
+      "password=nothing",
+      "encrypt=no;Trusted_Connection=yes",
+    ]);
+    expect(out).toMatch(/Invalid encrypt value/);
+    expect(out).not.toMatch(CONNECT_FAILED);
   });
 
   it("lets a request with its own SQL login choose the server", async () => {
@@ -95,14 +117,20 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
       "password=nothing",
       "timeout=2",
     ]);
-    expect(out).not.toMatch(/allow host override/);
+    expect(out).not.toMatch(/user= and password=/);
     expect(out).toMatch(CONNECT_FAILED);
   });
 
   it("accepts REST-style single-token key=value arguments (valued boolean)", async () => {
     // trust-cert=true as one token is how REST passes booleans; bool_switch
-    // would reject it with "does not take any arguments".
-    const out = await query("check_mssql", ["timeout=5", "trust-cert=true"]);
+    // would reject it with "does not take any arguments". trust-cert names a
+    // connection of the request's own, so it brings a login too.
+    const out = await query("check_mssql", [
+      "timeout=5",
+      "trust-cert=true",
+      "user=nobody",
+      "password=nothing",
+    ]);
     expect(out).not.toMatch(/does not take any arguments/i);
     expect(out).toMatch(STATUS_OR_CONNECT_FAILED);
   });

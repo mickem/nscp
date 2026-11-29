@@ -34,12 +34,11 @@ struct connection_info {
   int login_timeout = 10;             // seconds, SQL_ATTR_LOGIN_TIMEOUT
   int query_timeout = 30;             // seconds, SQL_ATTR_QUERY_TIMEOUT
 
-  // Not connection parameters: bookkeeping for connection_override_refusal().
-  // allow_host_override comes from /settings/mssql only and is never a request
-  // option; the *_from_request flags are set by add_connection_options() when
-  // the request itself names the option, as opposed to inheriting the
-  // configured value.
-  bool allow_host_override = false;
+  // Not connection parameters: set by add_connection_options() for
+  // resolve_request_mode(). `inline_options` lists the destination options
+  // the request named itself (server, driver, encrypt, trust-cert); the
+  // *_from_request flags whether it named user= / password=.
+  std::vector<std::string> inline_options;
   bool user_from_request = false;
   bool password_from_request = false;
 
@@ -58,18 +57,24 @@ struct connection_info {
 // and `driver` must not contain ';', '{', '}' or a control character.
 std::string connection_option_error(const connection_info &info);
 
-// Whether a request may connect with `requested`, given the module's
-// `configured` defaults. Returns the refusal message, or "" when allowed.
+// Decide how a check request connects, adjusting `info` (the configured
+// defaults with the request's options applied) in place. Returns the refusal
+// message, or "" when the request may connect.
 //
-// The configured login - or, with none, Windows integrated authentication as
-// the account the agent runs as - goes to whatever server the connection
-// names. So a request that moves the destination (server, driver,
-// connection-string) or weakens how the server is authenticated (trust-cert,
-// encrypt) is refused unless it brings its own SQL login (user= and
-// password=), or /settings/mssql opted in with `allow host override`. A
-// connection string from the request picks its own authentication,
-// Trusted_Connection=yes included, so it always needs the opt-in.
-std::string connection_override_refusal(const connection_info &configured, const connection_info &requested);
+// Configured credentials never leave the configured connection, and a
+// connection the request describes never inherits them:
+//
+//  - Target mode: the request names no destination option. It connects as
+//    configured in /settings/mssql - the configured login, a configured
+//    connection string, or Windows integrated authentication as the agent's
+//    account - and may only choose the database, the timeouts and a login of
+//    its own for that server.
+//  - Inline mode: the request names server=, driver=, encrypt= or
+//    trust-cert=. It must bring its own SQL login (user= and password=, user
+//    not empty: integrated authentication is never available inline), and a
+//    configured connection string is dropped, since it carries configured
+//    credentials and would win over everything the request said.
+std::string resolve_request_mode(connection_info &info);
 
 struct cell {
   std::string text;

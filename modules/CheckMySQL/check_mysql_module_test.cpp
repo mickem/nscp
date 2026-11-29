@@ -111,14 +111,12 @@ TEST_F(CheckMySQLModule, LoadRegistersItsKeysWithTheDocumentedDefaults) {
   EXPECT_EQ(core().default_for(kRoot, "tls"), "false");
   EXPECT_EQ(core().default_for(kRoot, "timeout"), "10");
   EXPECT_EQ(core().default_for(kRoot, "query timeout"), "30");
-  EXPECT_EQ(core().default_for(kRoot, "allow host override"), "false");
 }
 
-// The opt-in is read from the settings and reaches the guard: with it set, a
-// request that moves the configured password is let through to the connect
-// (which fails here, on the missing socket - but as a connect failure, not
-// as the refusal).
-TEST_F(CheckMySQLModule, AllowHostOverrideIsReadFromTheSettings) {
+// Through the module: a request naming its own host is refused while it
+// relies on the configured credentials, and with its own it gets as far as
+// the connect (which fails here, as a connect failure, not as the refusal).
+TEST_F(CheckMySQLModule, InlineConnectionsNeedTheRequestsOwnCredentials) {
   core().set_setting(kRoot, "user", "monitor");
   core().set_setting(kRoot, "password", "configured-secret");
   core().set_setting(kRoot, "timeout", "1");
@@ -126,14 +124,12 @@ TEST_F(CheckMySQLModule, AllowHostOverrideIsReadFromTheSettings) {
   const response_type refused = check_mysql({"host=127.0.0.1", "port=1"});
   EXPECT_EQ(refused.result(), PB::Common::ResultCode::UNKNOWN);
   ASSERT_GT(refused.lines_size(), 0);
-  EXPECT_NE(refused.lines(0).message().find("allow host override"), std::string::npos) << refused.lines(0).message();
+  EXPECT_NE(refused.lines(0).message().find("user= and password="), std::string::npos) << refused.lines(0).message();
 
-  core().set_setting(kRoot, "allow host override", "true");
-  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
-  const response_type allowed = check_mysql({"host=127.0.0.1", "port=1"});
-  EXPECT_EQ(allowed.result(), PB::Common::ResultCode::UNKNOWN);
-  ASSERT_GT(allowed.lines_size(), 0);
-  EXPECT_NE(allowed.lines(0).message().find("Failed to connect to MySQL server '127.0.0.1:1'"), std::string::npos) << allowed.lines(0).message();
+  const response_type inline_own = check_mysql({"host=127.0.0.1", "port=1", "user=other", "password=its-own"});
+  EXPECT_EQ(inline_own.result(), PB::Common::ResultCode::UNKNOWN);
+  ASSERT_GT(inline_own.lines_size(), 0);
+  EXPECT_NE(inline_own.lines(0).message().find("Failed to connect to MySQL server '127.0.0.1:1'"), std::string::npos) << inline_own.lines(0).message();
 }
 
 TEST_F(CheckMySQLModule, ThePasswordIsRegisteredAsSensitive) {

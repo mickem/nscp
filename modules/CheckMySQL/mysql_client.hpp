@@ -36,12 +36,11 @@ struct connection_info {
   int connect_timeout = 10;   // seconds
   int query_timeout = 30;     // seconds (read/write timeout per query)
 
-  // Not connection parameters: bookkeeping for connection_override_refusal().
-  // allow_host_override comes from /settings/mysql only and is never a request
-  // option; the *_from_request flags are set by add_connection_options() when
-  // the request itself names the option, as opposed to inheriting the
-  // configured value.
-  bool allow_host_override = false;
+  // Not connection parameters: set by add_connection_options() for
+  // resolve_request_mode(). `inline_options` lists the destination options
+  // the request named itself (host, port, tls); the *_from_request flags
+  // whether it named user= / password=.
+  std::vector<std::string> inline_options;
   bool user_from_request = false;
   bool password_from_request = false;
 
@@ -77,16 +76,23 @@ typedef std::function<result(const std::string &sql)> query_runner;
 // the connection cannot be established. Injectable for unit tests.
 typedef std::function<query_runner(const connection_info &info)> session_factory;
 
-// Whether a request may connect with `requested`, given the module's
-// `configured` defaults. Returns the refusal message, or "" when allowed.
+// Decide how a check request connects, adjusting `info` (the configured
+// defaults with the request's options applied) in place. Returns the refusal
+// message, or "" when the request may connect.
 //
-// The configured user and password (or the [client] credentials of the
-// configured defaults file) go to whatever host the connection names. So a
-// request that moves the destination (host, port) or drops the configured TLS
-// requirement is refused unless it brings its own user= and password=, or
-// /settings/mysql opted in with `allow host override`. With no credentials
-// configured there is nothing to protect, and the request is unaffected.
-std::string connection_override_refusal(const connection_info &configured, const connection_info &requested);
+// Configured credentials never leave the configured connection, and a
+// connection the request describes never inherits them:
+//
+//  - Target mode: the request names no destination option. It connects as
+//    configured in /settings/mysql - host or socket, user and password or the
+//    defaults file - and may only choose the database, the timeouts and
+//    credentials of its own for that server.
+//  - Inline mode: the request names host=, port= or tls=. It must bring its
+//    own user= and password=, and the configured socket and defaults file are
+//    dropped: the socket would win over the host the request named, and the
+//    defaults file carries configured credentials the connector falls back
+//    to.
+std::string resolve_request_mode(connection_info &info);
 
 // Classify a server as mysql / mariadb / percona from its version string and
 // version_comment ("10.11.14-MariaDB-ubu2404", "Percona Server (GPL), ...").

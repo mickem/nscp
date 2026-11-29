@@ -247,12 +247,13 @@ TEST(CheckMysqlQuery, StatementWithoutResultSetIsUnknown) {
   EXPECT_NE(join_lines(response).find("no result set"), std::string::npos) << join_lines(response);
 }
 
-// --- allow host override -----------------------------------------------------
+// --- target mode / inline mode ----------------------------------------------
 //
-// The configured user/password go to whatever host the request names, so a
-// request that moves the destination (or drops the configured TLS) while those
-// credentials would travel is refused - before the factory is asked to connect
-// - unless it brings its own, or /settings/mysql opted in.
+// Configured credentials never leave the configured connection: a request
+// that names host=, port= or tls= describes its own connection and must bring
+// its own user= and password=, and nothing credential-bearing from
+// /settings/mysql is carried into it. Refused before the factory is asked to
+// connect.
 
 namespace {
 
@@ -275,108 +276,102 @@ PB::Common::ResultCode run_health_with(const mysql_client::connection_info &defa
 
 }  // namespace
 
-TEST(CheckMysqlHostOverride, MovingTheConfiguredCredentialsIsRefusedWithoutConnecting) {
-  for (const std::string &arg : {std::string("host=attacker.example"), std::string("port=3307")}) {
+TEST(CheckMysqlRequestMode, TargetModeUsesTheConfiguredConnection) {
+  connect_probe probe;
+  PB::Commands::QueryResponseMessage::Response response;
+  EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"database=app", "timeout=3"}, response), PB::Common::ResultCode::OK)
+      << join_lines(response);
+  ASSERT_TRUE(probe.called);
+  EXPECT_EQ(probe.seen.host, "db.internal");
+  EXPECT_EQ(probe.seen.password, "configured-secret");
+  EXPECT_EQ(probe.seen.database, "app");
+  EXPECT_EQ(probe.seen.connect_timeout, 3);
+}
+
+TEST(CheckMysqlRequestMode, EachDestinationOptionNeedsTheRequestsOwnCredentials) {
+  // Even repeating the configured value, and even asking for more (tls=true):
+  // naming the option is what describes a connection of the request's own.
+  for (const std::string &arg : {std::string("host=attacker.example"), std::string("host=db.internal"), std::string("port=3307"), std::string("tls=true")}) {
     connect_probe probe;
     PB::Commands::QueryResponseMessage::Response response;
     EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {arg}, response), PB::Common::ResultCode::UNKNOWN) << arg;
-    EXPECT_FALSE(probe.called) << arg << ": the configured password was sent to the request's destination";
+    EXPECT_FALSE(probe.called) << arg << ": connected with the configured credentials";
     const std::string msg = join_lines(response);
-    EXPECT_NE(msg.find("allow host override"), std::string::npos) << msg;
+    EXPECT_NE(msg.find("user= and password="), std::string::npos) << msg;
+    EXPECT_NE(msg.find(arg.substr(0, arg.find('=') + 1)), std::string::npos) << msg;
     EXPECT_EQ(msg.find("configured-secret"), std::string::npos) << msg;
   }
 }
 
-TEST(CheckMysqlHostOverride, DroppingTheConfiguredTlsIsRefused) {
-  mysql_client::connection_info defaults = configured_with_password();
-  defaults.tls = true;
-  connect_probe probe;
-  PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(defaults, probe.factory(), {"tls=false"}, response), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
-  EXPECT_FALSE(probe.called);
-  EXPECT_NE(join_lines(response).find("tls"), std::string::npos) << join_lines(response);
+TEST(CheckMysqlRequestMode, OneOfUserAndPasswordIsNotEnough) {
+  for (const std::string &cred : {std::string("user=other"), std::string("password=its-own")}) {
+    connect_probe probe;
+    PB::Commands::QueryResponseMessage::Response response;
+    EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"host=other.example", cred}, response), PB::Common::ResultCode::UNKNOWN) << cred;
+    EXPECT_FALSE(probe.called) << cred;
+  }
 }
 
-TEST(CheckMysqlHostOverride, RequiringTlsOrRepeatingTheConfiguredHostIsAllowed) {
+TEST(CheckMysqlRequestMode, InlineModeConnectsWithTheRequestsOwnCredentials) {
   connect_probe probe;
   PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"host=db.internal", "port=3306", "tls=true", "database=app"}, response),
-            PB::Common::ResultCode::OK)
-      << join_lines(response);
-  ASSERT_TRUE(probe.called);
-  EXPECT_TRUE(probe.seen.tls);
-  EXPECT_EQ(probe.seen.database, "app");
-}
-
-TEST(CheckMysqlHostOverride, ARequestWithItsOwnCredentialsMayMoveTheDestination) {
-  connect_probe probe;
-  PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"host=other.example", "user=other", "password=its-own"}, response),
+  EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"host=other.example", "tls=true", "user=other", "password=its-own"}, response),
             PB::Common::ResultCode::OK)
       << join_lines(response);
   ASSERT_TRUE(probe.called);
   EXPECT_EQ(probe.seen.host, "other.example");
+  EXPECT_TRUE(probe.seen.tls);
+  EXPECT_EQ(probe.seen.user, "other");
   EXPECT_EQ(probe.seen.password, "its-own");
 }
 
-TEST(CheckMysqlHostOverride, OnlyTheUserIsNotTheRequestsOwnCredentials) {
-  // user= alone still sends the configured password along.
+TEST(CheckMysqlRequestMode, InlineModeDropsTheConfiguredSocketAndDefaultsFile) {
+  // The socket would win over the host the request named, and the connector
+  // falls back to the defaults file's [client] credentials for an empty
+  // password - the configured ones.
+  mysql_client::connection_info defaults = configured_with_password();
+  defaults.socket = "/var/run/mysqld/mysqld.sock";
+  defaults.defaults_file = "/etc/nscp/my.cnf";
+  defaults.plugin_dir = "/opt/mysql/plugin";
   connect_probe probe;
   PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"host=other.example", "user=other"}, response), PB::Common::ResultCode::UNKNOWN);
-  EXPECT_FALSE(probe.called);
+  EXPECT_EQ(run_health_with(defaults, probe.factory(), {"host=other.example", "user=other", "password="}, response), PB::Common::ResultCode::OK)
+      << join_lines(response);
+  ASSERT_TRUE(probe.called);
+  EXPECT_EQ(probe.seen.socket, "");
+  EXPECT_EQ(probe.seen.defaults_file, "");
+  // A deployment property, not a credential: kept.
+  EXPECT_EQ(probe.seen.plugin_dir, "/opt/mysql/plugin");
 }
 
-TEST(CheckMysqlHostOverride, EmptyCredentialsDoNotCountWithADefaultsFile) {
-  // An empty user/password reaches the connector as NULL, which falls back to
-  // the defaults file's [client] credentials - the configured ones.
+TEST(CheckMysqlRequestMode, TargetModeKeepsTheConfiguredSocketAndDefaultsFile) {
   mysql_client::connection_info defaults;
+  defaults.socket = "/var/run/mysqld/mysqld.sock";
   defaults.defaults_file = "/etc/nscp/my.cnf";
   connect_probe probe;
   PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(defaults, probe.factory(), {"host=attacker.example", "user=", "password="}, response), PB::Common::ResultCode::UNKNOWN)
-      << join_lines(response);
-  EXPECT_FALSE(probe.called);
-}
-
-TEST(CheckMysqlHostOverride, NothingConfiguredMeansNothingToProtect) {
-  connect_probe probe;
-  PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(mysql_client::connection_info(), probe.factory(), {"host=other.example", "port=3307"}, response), PB::Common::ResultCode::OK)
-      << join_lines(response);
-  EXPECT_TRUE(probe.called);
-}
-
-TEST(CheckMysqlHostOverride, AConfiguredSocketPinsTheDestination) {
-  // With a socket configured host and port are not used, so they move nothing.
-  mysql_client::connection_info defaults = configured_with_password();
-  defaults.socket = "/var/run/mysqld/mysqld.sock";
-  connect_probe probe;
-  PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(defaults, probe.factory(), {"host=attacker.example"}, response), PB::Common::ResultCode::OK) << join_lines(response);
-  EXPECT_TRUE(probe.called);
-}
-
-TEST(CheckMysqlHostOverride, TheSettingPermitsIt) {
-  mysql_client::connection_info defaults = configured_with_password();
-  defaults.allow_host_override = true;
-  connect_probe probe;
-  PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(defaults, probe.factory(), {"host=other.example"}, response), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(run_health_with(defaults, probe.factory(), {"user=other", "password=its-own"}, response), PB::Common::ResultCode::OK) << join_lines(response);
   ASSERT_TRUE(probe.called);
-  EXPECT_EQ(probe.seen.host, "other.example");
-  EXPECT_EQ(probe.seen.password, "configured-secret");
+  EXPECT_EQ(probe.seen.socket, "/var/run/mysqld/mysqld.sock");
+  EXPECT_EQ(probe.seen.defaults_file, "/etc/nscp/my.cnf");
 }
 
-TEST(CheckMysqlHostOverride, TheSettingIsNotARequestOption) {
+TEST(CheckMysqlRequestMode, NothingConfiguredStillNeedsCredentialsInline) {
+  // One rule, whatever is configured.
   connect_probe probe;
   PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"allow-host-override=true", "host=attacker.example"}, response),
-            PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(run_health_with(mysql_client::connection_info(), probe.factory(), {"host=other.example"}, response), PB::Common::ResultCode::UNKNOWN);
   EXPECT_FALSE(probe.called);
 }
 
-TEST(CheckMysqlQueryHostOverride, TheQueryCheckIsGuardedToo) {
+TEST(CheckMysqlRequestMode, AllowHostOverrideIsNotARequestOption) {
+  connect_probe probe;
+  PB::Commands::QueryResponseMessage::Response response;
+  EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"allow-host-override=true"}, response), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_FALSE(probe.called);
+}
+
+TEST(CheckMysqlQueryRequestMode, TheQueryCheckIsGuardedToo) {
   connect_probe probe;
   PB::Commands::QueryResponseMessage::Response response;
   PB::Commands::QueryRequestMessage::Request request;
@@ -386,5 +381,5 @@ TEST(CheckMysqlQueryHostOverride, TheQueryCheckIsGuardedToo) {
   check_mysql_query_command::check_with(configured_with_password(), request, &response, probe.factory());
   EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
   EXPECT_FALSE(probe.called);
-  EXPECT_NE(join_lines(response).find("allow host override"), std::string::npos) << join_lines(response);
+  EXPECT_NE(join_lines(response).find("user= and password="), std::string::npos) << join_lines(response);
 }

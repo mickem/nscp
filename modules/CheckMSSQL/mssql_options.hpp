@@ -15,26 +15,35 @@ namespace mssql_options {
 // pre-populated with the module's /settings/mssql defaults, so options only
 // override what the user passes explicitly.
 //
-// `allow host override` is deliberately not here: it decides whether these
-// options may move the configured credentials to another server, so a request
-// that could set it would decide that for itself. with_session() enforces it
-// (see mssql_odbc::connection_override_refusal()).
+// The destination options (server, driver, encrypt, trust-cert) record that
+// the request named them, which puts the request in inline mode: it must then
+// bring its own user= and password= (see mssql_odbc::resolve_request_mode()).
+// They deliberately have no default_value, which boost would report as named.
+// `connection-string` is not a request option at all: a connection string
+// picks its own authentication (Trusted_Connection=yes included), so it is
+// configured only in /settings/mssql. Because parse_options() rejects any
+// option not registered here, a request that sends one gets "Invalid command
+// line".
 inline void add_connection_options(boost::program_options::options_description &desc, mssql_odbc::connection_info &info) {
   namespace po = boost::program_options;
+  const auto named = [&info](const char *option) { return [&info, option](const auto &) { info.inline_options.push_back(option); }; };
   // clang-format off
   desc.add_options()
-    ("server", po::value<std::string>(&info.server)->default_value(info.server), "SQL Server to connect to: host, host\\INSTANCE or host,port. Changing it requires user and password, unless /settings/mssql sets allow host override.")
+    ("server", po::value<std::string>(&info.server)->notifier(named("server")),
+      "SQL Server to connect to: host, host\\INSTANCE or host,port (default: the server configured in /settings/mssql). Naming it requires user and password.")
     ("database", po::value<std::string>(&info.database), "Database (initial catalog) to connect to (default: the login's default database).")
     ("user", po::value<std::string>(&info.user)->notifier([&info](const std::string &) { info.user_from_request = true; }),
-      "SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication.")
+      "SQL login to authenticate with. Without server, driver, encrypt or trust-cert it logs in to the configured server; with any of them it is required.")
     ("password", po::value<std::string>(&info.password)->notifier([&info](const std::string &) { info.password_from_request = true; }),
       "Password for the SQL login.")
-    ("driver", po::value<std::string>(&info.driver), "ODBC driver to use (default: newest installed SQL Server driver). Changing it requires user and password, unless /settings/mssql sets allow host override.")
-    ("connection-string", po::value<std::string>(&info.raw_connection_string), "Raw ODBC connection string; overrides all other connection options. Only accepted when /settings/mssql sets allow host override.")
+    ("driver", po::value<std::string>(&info.driver)->notifier(named("driver")),
+      "ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.")
     ("timeout", po::value<int>(&info.login_timeout)->default_value(info.login_timeout), "Connection (login) timeout in seconds.")
     ("query-timeout", po::value<int>(&info.query_timeout)->default_value(info.query_timeout), "Query timeout in seconds.")
-    ("trust-cert", po::value<bool>(&info.trust_server_cert)->implicit_value(true)->default_value(info.trust_server_cert), "Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only). Turning it on where /settings/mssql has it off requires user and password, unless allow host override is set.")
-    ("encrypt", po::value<std::string>(&info.encrypt), "Connection encryption: yes, no, mandatory, optional or strict (modern ODBC drivers only). Changing it requires user and password, unless /settings/mssql sets allow host override.")
+    ("trust-cert", po::value<bool>(&info.trust_server_cert)->implicit_value(true)->notifier(named("trust-cert")),
+      "Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.")
+    ("encrypt", po::value<std::string>(&info.encrypt)->notifier(named("encrypt")),
+      "Connection encryption: yes, no, mandatory, optional or strict (modern ODBC drivers only). Naming it requires user and password.")
     ;
   // clang-format on
 }
@@ -80,18 +89,15 @@ void run_with_session(const mssql_odbc::connection_info &info, TReport report, T
 }
 
 // The same, for a check: a failure becomes the response's UNKNOWN line.
-// `configured` is the module's /settings/mssql defaults the request started
-// from; a request that moves the configured credentials to a server of its
-// choosing is refused here, before anything is contacted.
+// `info` is the configured defaults with the request's options applied; the
+// request's connection mode is resolved here, before anything is contacted.
 template <class TBody>
-void with_session(const mssql_odbc::connection_info &configured, const mssql_odbc::connection_info &info,
-                  PB::Commands::QueryResponseMessage::Response *response, TBody body) {
-  // Validated first, and whoever's credentials are in play: a value that can
-  // inject connection-string attributes would otherwise slip past the
-  // override guard on a request that brings its own login.
-  const std::string invalid = mssql_odbc::connection_option_error(info);
-  if (!invalid.empty()) return fail(response, invalid);
-  const std::string refused = mssql_odbc::connection_override_refusal(configured, info);
+void with_session(mssql_odbc::connection_info info, PB::Commands::QueryResponseMessage::Response *response, TBody body) {
+  // Validated first, whichever mode the request is in: a value that can
+  // inject connection-string attributes would otherwise turn a request's own
+  // login into integrated authentication as the agent's account.
+  std::string refused = mssql_odbc::connection_option_error(info);
+  if (refused.empty()) refused = mssql_odbc::resolve_request_mode(info);
   if (!refused.empty()) return fail(response, refused);
   run_with_session(info, [response](const std::string &message) { fail(response, message); }, body);
 }

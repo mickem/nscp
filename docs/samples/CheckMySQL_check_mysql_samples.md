@@ -22,7 +22,7 @@ OK: mariadb 11.8.8-MariaDB-ubu2404, uptime 771002s, connections 3/151 (1%)|'mari
 **An unreachable or refusing server is clearly reported (UNKNOWN):**
 
 ```
-check_mysql host=127.0.0.1 port=9999 timeout=2
+check_mysql host=127.0.0.1 port=9999 user=monitor password=secret timeout=2
 Failed to connect to MySQL server '127.0.0.1:9999': Can't connect to server on '127.0.0.1' (110)
 ```
 

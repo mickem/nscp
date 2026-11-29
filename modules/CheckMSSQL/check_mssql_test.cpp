@@ -92,12 +92,12 @@ TEST(ConnectionString, RawConnectionStringWinsOverEverything) {
 
 // --- driver selection ------------------------------------------------------------
 
-// --- allow host override ---------------------------------------------------------
+// --- target mode / inline mode ----------------------------------------------------
 //
-// The configured login - or, with none, Windows integrated authentication as
-// the agent's account - goes to whatever server the connection names, so a
-// request may move the destination or weaken the certificate check only with
-// its own SQL login, or when /settings/mssql opted in.
+// Configured credentials - the configured login, a configured connection
+// string, or Windows integrated authentication as the agent's account -
+// never leave the configured connection: a request that names server=,
+// driver=, encrypt= or trust-cert= must bring its own SQL login.
 
 namespace {
 
@@ -110,140 +110,116 @@ mssql_odbc::connection_info configured_login() {
   return configured;
 }
 
-}  // namespace
-
-TEST(HostOverride, UnchangedDestinationIsAllowed) {
-  const mssql_odbc::connection_info configured = configured_login();
-  mssql_odbc::connection_info requested = configured;
-  requested.database = "app";
-  requested.login_timeout = 3;
-  EXPECT_EQ(mssql_odbc::connection_override_refusal(configured, requested), "");
+mssql_odbc::connection_info inline_request(std::initializer_list<const char *> named) {
+  mssql_odbc::connection_info info = configured_login();
+  for (const char *option : named) info.inline_options.push_back(option);
+  return info;
 }
 
-TEST(HostOverride, EachDestinationOptionIsRefusedWithTheConfiguredLogin) {
-  const mssql_odbc::connection_info configured = configured_login();
-  struct {
-    const char *option;
-    void (*apply)(mssql_odbc::connection_info &);
-  } cases[] = {
-      {"server", [](mssql_odbc::connection_info &i) { i.server = "attacker.example"; }},
-      {"driver", [](mssql_odbc::connection_info &i) { i.driver = "SQL Server"; }},
-      {"trust-cert", [](mssql_odbc::connection_info &i) { i.trust_server_cert = true; }},
-      {"encrypt", [](mssql_odbc::connection_info &i) { i.encrypt = "no"; }},
-  };
-  for (const auto &c : cases) {
-    mssql_odbc::connection_info requested = configured;
-    c.apply(requested);
-    const std::string refused = mssql_odbc::connection_override_refusal(configured, requested);
-    EXPECT_NE(refused.find(c.option), std::string::npos) << c.option << ": " << refused;
-    EXPECT_NE(refused.find("allow host override"), std::string::npos) << refused;
-    EXPECT_NE(refused.find("SQL login configured"), std::string::npos) << refused;
+}  // namespace
+
+TEST(RequestMode, TargetModeIsUnchanged) {
+  mssql_odbc::connection_info info = configured_login();
+  info.database = "app";
+  info.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db.internal;Trusted_Connection=yes;";
+  EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "");
+  EXPECT_EQ(info.password, "configured-secret");
+  EXPECT_NE(info.raw_connection_string, "");
+}
+
+TEST(RequestMode, EachDestinationOptionNeedsTheRequestsOwnLogin) {
+  for (const char *option : {"server", "driver", "encrypt", "trust-cert"}) {
+    mssql_odbc::connection_info info = inline_request({option});
+    const std::string refused = mssql_odbc::resolve_request_mode(info);
+    EXPECT_NE(refused.find(std::string(option) + "="), std::string::npos) << option << ": " << refused;
+    EXPECT_NE(refused.find("user= and password="), std::string::npos) << refused;
     EXPECT_EQ(refused.find("configured-secret"), std::string::npos) << refused;
   }
 }
 
-TEST(HostOverride, IntegratedAuthenticationIsProtectedToo) {
-  // Nothing configured: the connection authenticates as the agent's account.
-  const mssql_odbc::connection_info configured;
-  mssql_odbc::connection_info requested = configured;
-  requested.server = "attacker.example";
-  const std::string refused = mssql_odbc::connection_override_refusal(configured, requested);
-  EXPECT_NE(refused.find("integrated authentication"), std::string::npos) << refused;
-
-  // An explicitly empty user and password is still integrated authentication.
-  requested.user_from_request = true;
-  requested.password_from_request = true;
-  EXPECT_NE(mssql_odbc::connection_override_refusal(configured, requested), "");
+TEST(RequestMode, IntegratedAuthenticationIsNeverInline) {
+  // An explicitly empty user and password selects integrated authentication.
+  mssql_odbc::connection_info info = inline_request({"server"});
+  info.user.clear();
+  info.password.clear();
+  info.user_from_request = true;
+  info.password_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info), "");
 }
 
-TEST(HostOverride, RequiringCertificateValidationIsAllowed) {
-  mssql_odbc::connection_info configured = configured_login();
-  configured.trust_server_cert = true;
-  mssql_odbc::connection_info requested = configured;
-  requested.trust_server_cert = false;
-  EXPECT_EQ(mssql_odbc::connection_override_refusal(configured, requested), "");
+TEST(RequestMode, OneOfUserAndPasswordIsNotEnough) {
+  mssql_odbc::connection_info info = inline_request({"server"});
+  info.user = "other";
+  info.user_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info), "");
 }
 
-TEST(HostOverride, ARequestWithItsOwnLoginMayMoveTheDestination) {
-  const mssql_odbc::connection_info configured = configured_login();
-  mssql_odbc::connection_info requested = configured;
-  requested.server = "other.example";
-  requested.trust_server_cert = true;
-  requested.user = "other";
-  requested.password = "its-own";
-  requested.user_from_request = true;
-  requested.password_from_request = true;
-  EXPECT_EQ(mssql_odbc::connection_override_refusal(configured, requested), "");
-
-  // user= alone still sends the configured password.
-  requested.password = configured.password;
-  requested.password_from_request = false;
-  EXPECT_NE(mssql_odbc::connection_override_refusal(configured, requested), "");
+TEST(RequestMode, InlineModeDropsAConfiguredConnectionString) {
+  // It carries configured credentials and would win over the request's server.
+  mssql_odbc::connection_info info = inline_request({"server", "trust-cert"});
+  info.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db.internal;UID=monitor;PWD=configured-secret;";
+  info.server = "other.example";
+  info.user = "other";
+  info.password = "its-own";
+  info.user_from_request = true;
+  info.password_from_request = true;
+  EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "");
+  EXPECT_EQ(info.raw_connection_string, "");
+  const std::string cs = info.to_connection_string("ODBC Driver 18 for SQL Server");
+  EXPECT_NE(cs.find("Server=other.example;"), std::string::npos) << cs;
+  EXPECT_NE(cs.find("UID=other;PWD=its-own;"), std::string::npos) << cs;
 }
 
-TEST(HostOverride, ARequestConnectionStringNeedsTheOptIn) {
-  // Even with a user and password: the connection string decides the
-  // authentication itself (Trusted_Connection=yes) and wins over both.
-  const mssql_odbc::connection_info configured = configured_login();
-  mssql_odbc::connection_info requested = configured;
-  requested.raw_connection_string = "Driver={SQL Server};Server=attacker.example;Trusted_Connection=yes;";
-  requested.user = "other";
-  requested.password = "its-own";
-  requested.user_from_request = true;
-  requested.password_from_request = true;
-  const std::string refused = mssql_odbc::connection_override_refusal(configured, requested);
-  EXPECT_NE(refused.find("connection-string"), std::string::npos) << refused;
-}
-
-TEST(HostOverride, AConfiguredConnectionStringPinsTheDestination) {
-  // The configured connection string wins over server= and friends, so they move nothing.
-  mssql_odbc::connection_info configured;
-  configured.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db.internal;Trusted_Connection=yes;";
-  mssql_odbc::connection_info requested = configured;
-  requested.server = "attacker.example";
-  requested.driver = "SQL Server";
-  EXPECT_EQ(mssql_odbc::connection_override_refusal(configured, requested), "");
-}
-
-TEST(HostOverride, TheSettingPermitsIt) {
-  mssql_odbc::connection_info configured;
-  configured.allow_host_override = true;
-  mssql_odbc::connection_info requested = configured;
-  requested.server = "other.example";
-  requested.raw_connection_string = "Server=other.example;Trusted_Connection=yes;";
-  EXPECT_EQ(mssql_odbc::connection_override_refusal(configured, requested), "");
-}
-
-// End to end through a check: the refusal is the response, and no connection
-// is attempted (there is no SQL Server here - a connect would report
-// "Failed to connect to SQL Server" instead).
-TEST(HostOverride, ChecksRefuseBeforeConnecting) {
-  for (const std::string &command : {std::string("check_mssql"), std::string("check_mssql_query")}) {
-    PB::Commands::QueryRequestMessage::Request request;
-    request.set_command(command);
-    request.add_arguments("server=attacker.example");
-    if (command == "check_mssql_query") request.add_arguments("query=SELECT 1");
-    PB::Commands::QueryResponseMessage::Response response;
-    if (command == "check_mssql")
-      check_mssql_command::check(configured_login(), request, &response);
-    else
-      check_mssql_query_command::check(configured_login(), request, &response);
-    EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << command;
-    const std::string msg = join_lines(response);
-    EXPECT_NE(msg.find("allow host override"), std::string::npos) << command << ": " << msg;
-    EXPECT_EQ(msg.find("Failed to connect"), std::string::npos) << command << ": " << msg;
+// Through the option parser: the options a request names put it in inline
+// mode, and nothing is contacted when that is refused (there is no SQL Server
+// here - a connect would report "Failed to connect to SQL Server").
+TEST(RequestMode, ChecksRefuseBeforeConnecting) {
+  for (const std::string &arg : {std::string("server=attacker.example"), std::string("server=db.internal"), std::string("driver=SQL Server"),
+                                 std::string("encrypt=no"), std::string("trust-cert=false")}) {
+    for (const std::string &command : {std::string("check_mssql"), std::string("check_mssql_query")}) {
+      PB::Commands::QueryRequestMessage::Request request;
+      request.set_command(command);
+      request.add_arguments(arg);
+      if (command == "check_mssql_query") request.add_arguments("query=SELECT 1");
+      PB::Commands::QueryResponseMessage::Response response;
+      if (command == "check_mssql")
+        check_mssql_command::check(configured_login(), request, &response);
+      else
+        check_mssql_query_command::check(configured_login(), request, &response);
+      EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << command << " " << arg;
+      const std::string msg = join_lines(response);
+      EXPECT_NE(msg.find("user= and password="), std::string::npos) << command << " " << arg << ": " << msg;
+      EXPECT_EQ(msg.find("Failed to connect"), std::string::npos) << command << " " << arg << ": " << msg;
+    }
   }
 }
 
-TEST(HostOverride, TheSettingIsNotARequestOption) {
+TEST(RequestMode, TargetModeOptionsDoNotChangeTheMode) {
+  // database=, the timeouts and a login of the request's own for the
+  // configured server are target mode: they get as far as the connect.
   PB::Commands::QueryRequestMessage::Request request;
   request.set_command("check_mssql");
-  request.add_arguments("allow-host-override=true");
-  request.add_arguments("server=attacker.example");
+  request.add_arguments("database=app");
+  request.add_arguments("timeout=1");
+  request.add_arguments("user=other");
+  request.add_arguments("password=its-own");
+  mssql_odbc::connection_info defaults;
+  defaults.driver = "No Such Driver 99";  // fails at once, no network
   PB::Commands::QueryResponseMessage::Response response;
-  check_mssql_command::check(configured_login(), request, &response);
-  EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
-  EXPECT_EQ(join_lines(response).find("Failed to connect"), std::string::npos) << join_lines(response);
+  check_mssql_command::check(defaults, request, &response);
+  EXPECT_NE(join_lines(response).find("Failed to connect to SQL Server"), std::string::npos) << join_lines(response);
+}
+
+TEST(RequestMode, ConnectionStringAndAllowHostOverrideAreNotRequestOptions) {
+  for (const std::string &arg : {std::string("connection-string=Server=attacker.example;Trusted_Connection=yes;"), std::string("allow-host-override=true")}) {
+    PB::Commands::QueryRequestMessage::Request request;
+    request.set_command("check_mssql");
+    request.add_arguments(arg);
+    PB::Commands::QueryResponseMessage::Response response;
+    check_mssql_command::check(configured_login(), request, &response);
+    EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << arg;
+    EXPECT_EQ(join_lines(response).find("Failed to connect"), std::string::npos) << arg << ": " << join_lines(response);
+  }
 }
 
 // --- connection-string injection ------------------------------------------------

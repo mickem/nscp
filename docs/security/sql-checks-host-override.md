@@ -31,31 +31,37 @@ The checks are reachable over REST with `queries.execute` (both seeded roles
 carry it, and the core permission policy is off by default), and over NRPE
 with the non-default `allow arguments = true`.
 
-A request that would move the configured credentials is now refused before
-anything is contacted, unless it brings its own `user=` and `password=` or the
-module opts in with the new `allow host override` setting (default `false`),
-the same opt-in the client targets have. A request that changes none of those
-options, and - for CheckMySQL - a module with no credentials configured, are
-unaffected. Asking for more protection is never refused: `tls=true`, or
-`trust-cert=false` where the configuration trusts the certificate. A
-`connection-string=` from the request picks its own authentication
-(`Trusted_Connection=yes` included), so it always needs the opt-in.
+A request now either uses the configured connection or describes its own, and
+the two never mix:
 
-CheckMSSQL now also validates the two connection values it does not
-brace-quote, for every request, own credentials or not: `encrypt` must be one
-of `yes`, `no`, `true`, `false`, `mandatory`, `optional` or `strict`, and
-`driver` must not contain `;`, `{`, `}` or a control character. Either could
-otherwise end its attribute and append its own - `encrypt=no;Trusted_Connection=yes`
-would turn a request's own SQL login into integrated authentication as the
-agent's account, past the guard above.
+- **Configured connection.** A request that names none of the destination
+  options connects as configured and may only choose the database, the
+  timeouts, or a login of its own for that server.
+- **The request's own connection.** Naming `server=`, `driver=`, `encrypt=` or
+  `trust-cert=` (SQL Server) or `host=`, `port=` or `tls=` (MySQL) requires the
+  request's own `user=` and `password=`, or it is refused before anything is
+  contacted. Nothing credential-bearing is carried over: not the configured
+  login, not integrated authentication (a SQL Server request must name a
+  non-empty user), not a configured SQL Server `connection string`, not the
+  MySQL `defaults file` or `socket`.
+- **`connection-string` is no longer a request option.** A connection string
+  picks its own authentication, `Trusted_Connection=yes` included, so it is
+  configured only as `connection string` in `/settings/mssql`.
+
+CheckMSSQL also validates the two connection values it does not brace-quote:
+`encrypt` must be one of `yes`, `no`, `true`, `false`, `mandatory`, `optional`
+or `strict`, and `driver` must not contain `;`, `{`, `}` or a control
+character. Either could otherwise end its attribute and append its own -
+`encrypt=no;Trusted_Connection=yes` would turn a request's own SQL login into
+integrated authentication as the agent's account.
 
 CheckMSSQL also gains `trust server certificate` (default `true`, the previous
-behaviour) and `encrypt` settings, so certificate validation can be turned on
-for every check rather than per request.
+behaviour) and `encrypt` settings, so certificate validation for the
+configured connection is set where that connection is.
 
-**What to do:** a request that points a check at another server without
-supplying credentials now fails with a message naming `allow host override`.
-Pass `user=` and `password=` with the request, configure the server in
-`/settings/mssql` / `/settings/mysql`, or set `allow host override = true`
-there to keep the old behaviour. Where the SQL Server instance has a
-certificate the agent trusts, set `trust server certificate = false`.
+**What to do:** a request that names its own server, port, driver or
+transport option without its own `user=` and `password=` now fails, as does
+`connection-string=`. Pass the credentials with the request, or configure the
+connection in `/settings/mssql` / `/settings/mysql` and leave those options
+out. Where the SQL Server instance has a certificate the agent trusts, set
+`trust server certificate = false`.
