@@ -17,6 +17,8 @@ function Show-State($label) {
   if ($shared) {
     $shared.PSObject.Properties | Where-Object { $_.Name -match '\\vcruntime140(_1)?\.dll$' } | ForEach-Object { "      SharedDLLs count {0} for {1}" -f $_.Value, (Split-Path $_.Name -Leaf) }
   }
+  $v = (Get-ItemProperty 'HKLM:\Software\NSCP stub\Installer' -ErrorAction SilentlyContinue).vcruntime
+  if ($v) { Write-Host "      remembered choice: $v" }
   $nscp = 'C:\Program Files\NSClient++\nscp.exe'
   if (Test-Path $nscp) { & $nscp --version; Write-Host "      nscp --version exit code: $LASTEXITCODE" }
 }
@@ -31,7 +33,9 @@ foreach ($step in ($Steps -split ';')) {
     Show-State "after step $n"
     continue
   }
-  if ($parts[0] -eq 'remove') {
+  if ($parts[0] -eq 'repair') {
+    $msiArgs = @('/fomus', "C:\work\$($parts[1]).msi")
+  } elseif ($parts[0] -eq 'remove') {
     $msiArgs = @('/x', "C:\work\$($parts[1]).msi")
   } else {
     $msiArgs = @('/i', "C:\work\$($parts[0]).msi") + @($parts | Select-Object -Skip 1)

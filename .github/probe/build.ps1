@@ -17,12 +17,28 @@ function Build($file, $name, $version, $upgradeCode, $crt) {
   & "$wix\light.exe" -nologo -sice:ICE03 -out "..\..\work\$file.msi" "$file.wixobj" | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "light failed for $file" }
 }
-Build 'default-v1' 'NSCP stub' '0.90.0.0' $nscp $default
-Build 'default-v2' 'NSCP stub' '0.99.0.0' $nscp $default
-Build 'agent-v1' 'NSCP stub' '0.90.0.0' $nscp $agentOnly
-Build 'agent-v2' 'NSCP stub' '0.99.0.0' $nscp $agentOnly
 Build 'other-default' 'Other product' '1.0.0.0' $other $default
 Build 'other-agent' 'Other product' '1.0.0.0' $other $agentOnly
+
+$agentDir = (Get-ChildItem $redist -Directory | Where-Object { $_.Name -like '14.16.*' } | Select-Object -First 1).FullName + '\x64\Microsoft.VC141.CRT'
+Write-Host "agent-only loose files: $agentDir"
+Get-ChildItem $agentDir | ForEach-Object { "   {0,-16} {1}" -f ($_.VersionInfo.FileVersion -split ' ')[0], $_.Name }
+function BuildSingle($file, $version, [string[]]$sice) {
+  Write-Host "== building $file ($version) suppressing: $($sice -join ' ')"
+  & "$wix\candle.exe" -nologo -arch x64 "-dName=NSCP stub" "-dVersion=$version" "-dUpgradeCode=$nscp" "-dCrtDefault=$default" "-dCrtAgentOnlyDir=$agentDir" -out "$file.wixobj" single.wxs | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw "candle failed" }
+  $sflags = @($sice | ForEach-Object { "-sice:$_" })
+  & "$wix\light.exe" -nologo @sflags -out "..\..\work\$file.msi" "$file.wixobj" 2>&1 | Where-Object { $_ -notmatch 'ICE03' } | Out-Host
+  $script:lightCode = $LASTEXITCODE
+}
+# Once with only the long-name check suppressed, to see what validation says
+# about the same ComponentId appearing twice.
+BuildSingle 'unsuppressed' '0.90.0.0' @('ICE03')
+Write-Host "   light exit code with only ICE03 suppressed: $lightCode"
+BuildSingle 'single-v1' '0.90.0.0' @('ICE03', 'ICE08', 'ICE30')
+if ($lightCode -ne 0) { throw "light failed for single-v1" }
+BuildSingle 'single-v2' '0.99.0.0' @('ICE03', 'ICE08', 'ICE30')
+if ($lightCode -ne 0) { throw "light failed for single-v2" }
 Pop-Location
 Copy-Item (Join-Path $redist 'v143\vc_redist.x64.exe') work\redist-1444.exe
 curl.exe -sSL --fail -o work\redist-1429.exe https://aka.ms/vs/16/release/vc_redist.x64.exe
