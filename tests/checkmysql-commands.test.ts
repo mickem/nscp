@@ -204,6 +204,7 @@ describe("CheckMySQL inline connections", () => {
         password: "configured-secret",
         timeout: "2",
       },
+      "/settings/mysql/targets": { nowhere: "127.0.0.2:1" },
     });
   });
 
@@ -232,6 +233,14 @@ describe("CheckMySQL inline connections", () => {
     ]);
     expect(out).not.toMatch(/user= and password=/);
     expect(out).toMatch(/Failed to connect to MySQL server '127\.0\.0\.1:1'/);
+  });
+
+  it("takes the configured credentials to a server listed in targets", async () => {
+    if (!moduleBuilt()) return;
+    const out = await query("check_mysql", ["target=nowhere"]);
+    expect(out).toMatch(/Failed to connect to MySQL server '127\.0\.0\.2:1'/);
+    const unknown = await query("check_mysql", ["target=elsewhere"]);
+    expect(unknown).toMatch(/Unknown target 'elsewhere'/);
   });
 
   it("uses the configured connection when the request names none", async () => {

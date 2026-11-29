@@ -472,8 +472,8 @@ sometimes the entire query chosen by the caller:
 | Check | Arguments | What a caller decides |
 |-------|-----------|-----------------------|
 | `check_wmi` | `target=`, `user=`, `password=`, `namespace=` | which machine is queried over DCOM, and with which account |
-| `check_mysql` | `host=`, `port=`, `user=`, `password=`, `database=` | which MySQL/MariaDB server is connected to, and with which account |
-| `check_mssql` | `server=`, `user=`, `password=`, `database=`, `driver=`, `encrypt=`, `trust-cert=` | which SQL Server is connected to, and with which login |
+| `check_mysql` | `target=`, `host=`, `port=`, `user=`, `password=`, `database=` | which MySQL/MariaDB server is connected to, and with which account |
+| `check_mssql` | `target=`, `server=`, `user=`, `password=`, `database=`, `driver=`, `encrypt=`, `trust-cert=` | which SQL Server is connected to, and with which login |
 | `check_uncpath` | `path=`, `user=`, `password=` | which SMB share this host authenticates to |
 
 These are the checks' purpose — monitoring a database from the agent that sits
@@ -515,7 +515,11 @@ credentials elsewhere. A request either uses the connection configured in
 and then has to bring its own `user=` and `password=`. For SQL Server that
 includes the default, credential-less setup: its configured connection is
 Windows integrated authentication as the agent's own account, which is never
-used for a server the caller named.
+used for a server the caller named (and such a server is reached over TCP only,
+since a named pipe would authenticate over SMB as that account). Other servers
+the configured credentials may reach are listed under
+`[/settings/mssql/targets]` / `[/settings/mysql/targets]` and selected with
+`target=` - the same named-target shape as `check_wmi`.
 
 ## What a refusal looks like
 

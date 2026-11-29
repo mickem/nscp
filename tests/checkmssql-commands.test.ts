@@ -90,6 +90,29 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
     }
   });
 
+  it("reaches a request's own server over TCP only, never a named pipe", async () => {
+    // A named pipe is SMB, which authenticates as the agent's account
+    // whatever SQL login the request brought.
+    for (const server of [
+      "np:\\\\attacker.invalid\\pipe\\sql\\query",
+      "\\\\attacker.invalid\\pipe\\sql\\query",
+    ]) {
+      const out = await query("check_mssql", [
+        `server=${server}`,
+        "user=nobody",
+        "password=nothing",
+      ]);
+      expect(out).toMatch(/named pipe/);
+      expect(out).not.toMatch(CONNECT_FAILED);
+    }
+  });
+
+  it("refuses an empty login, which would select integrated authentication", async () => {
+    const out = await query("check_mssql", ["user=", "password="]);
+    expect(out).toMatch(/integrated authentication/);
+    expect(out).not.toMatch(CONNECT_FAILED);
+  });
+
   it("does not take a connection string from the request", async () => {
     const out = await query("check_mssql", [
       "connection-string=Server=attacker.invalid;Trusted_Connection=yes;",

@@ -69,6 +69,17 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
+    // clang-format off
+    settings.alias().add_path_to_settings()
+      ("targets", sh::fun_values_path([&fresh](const auto &key, const auto &value) { fresh.targets[key] = value; }),
+        "SQL SERVER TARGETS", "Other SQL Servers the checks may connect to with the connection configured above, as <name> = <server> (host, "
+        "host\\INSTANCE or host,port). A request selects one with target=<name>; the login - the configured SQL login, or Windows integrated "
+        "authentication as the agent's account - driver and certificate settings are the ones configured above. A request that names a server= "
+        "of its own instead has to bring its own user and password.",
+        "SQL SERVER TARGET", "A server the configured login may connect to, selected with target=<name>.")
+      ;
+    // clang-format on
+
     bool facts_server = false;
     bool facts_databases = false;
     // clang-format off

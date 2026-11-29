@@ -31,4 +31,7 @@ loaded, and shows what it answered; it is off while there are unsaved changes.
 Both database pages say what a check caller can do with the connection: use
 it as configured, or name a server of its own and bring its own login - the
 configured one is never sent elsewhere. The MSSQL page also sets *Trust server
-certificate* and *Encrypt*, and flags a certificate that is not checked.
+certificate* and *Encrypt*, and flags a certificate that is not checked. Both
+list *Other servers* (`[/settings/<mssql|mysql>/targets]`) the configured login
+may reach with `target=`, each with a button that runs the health check against
+it.

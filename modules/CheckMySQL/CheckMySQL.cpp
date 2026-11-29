@@ -55,6 +55,16 @@ bool CheckMySQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
+    // clang-format off
+    settings.alias().add_path_to_settings()
+      ("targets", sh::fun_values_path([&fresh](const auto &key, const auto &value) { fresh.targets[key] = value; }),
+        "MYSQL TARGETS", "Other MySQL/MariaDB servers the checks may connect to with the credentials configured above, as <name> = <host> or "
+        "<host>:<port>. A request selects one with target=<name>; the user, password or defaults file and the TLS setting are the ones "
+        "configured above. A request that names a host= of its own instead has to bring its own user and password.",
+        "MYSQL TARGET", "A server the configured credentials may connect to, selected with target=<name>.")
+      ;
+    // clang-format on
+
     bool facts_server = false;
     bool facts_databases = false;
     // clang-format off

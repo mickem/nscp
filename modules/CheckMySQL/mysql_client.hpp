@@ -5,6 +5,7 @@
 
 #include <exception>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -36,10 +37,16 @@ struct connection_info {
   int connect_timeout = 10;   // seconds
   int query_timeout = 30;     // seconds (read/write timeout per query)
 
+  // Named servers from [/settings/mysql/targets] (name = host or host:port),
+  // selected by a request with target=<name>. Settings only.
+  std::map<std::string, std::string> targets;
+
   // Not connection parameters: set by add_connection_options() for
-  // resolve_request_mode(). `inline_options` lists the destination options
-  // the request named itself (host, port, tls); the *_from_request flags
-  // whether it named user= / password=.
+  // resolve_request_mode(). `target` is the request's target=;
+  // `inline_options` lists the destination options the request named itself
+  // (host, port, tls); the *_from_request flags whether it named user= /
+  // password=.
+  std::string target;
   std::vector<std::string> inline_options;
   bool user_from_request = false;
   bool password_from_request = false;
@@ -85,13 +92,16 @@ typedef std::function<query_runner(const connection_info &info)> session_factory
 //
 //  - Target mode: the request names no destination option. It connects as
 //    configured in /settings/mysql - host or socket, user and password or the
-//    defaults file - and may only choose the database, the timeouts and
-//    credentials of its own for that server.
+//    defaults file - optionally to another server listed in
+//    [/settings/mysql/targets] (target=<name>), and may only choose the
+//    database, the timeouts and credentials of its own.
 //  - Inline mode: the request names host=, port= or tls=. It must bring its
-//    own user= and password=, and the configured socket and defaults file are
-//    dropped: the socket would win over the host the request named, and the
-//    defaults file carries configured credentials the connector falls back
-//    to.
+//    own user= and password=, and the configured defaults file is dropped:
+//    it carries configured credentials the connector falls back to. A
+//    configured socket is dropped only for a request that names host= (the
+//    socket would win over it); port= alone does not apply to a socket and
+//    is refused rather than silently moving the request to TCP, and tls=
+//    alone keeps it.
 std::string resolve_request_mode(connection_info &info);
 
 // Classify a server as mysql / mariadb / percona from its version string and

@@ -16,8 +16,11 @@ my.cnf-style file.
 A request either uses the configured connection or describes its own, never
 a mix. Without `host=`, `port=` or `tls=` it connects as configured (host or
 socket, user and password or defaults file) and may only pick the database, the
-timeouts or credentials of its own. Naming any of those three describes a
-connection of the request's own, which must bring its own `user=` and
-`password=` and gets neither the configured socket nor the defaults file -
+timeouts, credentials of its own, or another server the operator listed under
+`[/settings/mysql/targets]` (`<name> = <host>[:<port>]`) with `target=<name>`.
+Naming any of those three describes a connection of the request's own, which
+must bring its own `user=` and `password=` and does not get the defaults file
+(a configured socket is replaced only by a `host=`; `port=` alone is refused
+there) -
 otherwise anyone able to run a check could have the configured password sent to
 a server of their choosing.

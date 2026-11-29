@@ -38,7 +38,9 @@ windows:
         encrypt:
           advanced: true
           default_value: ''
-          description: 'Connection encryption (Encrypt=; modern ODBC drivers only): yes, no, mandatory, optional or, for ODBC Driver 18, strict. Empty leaves the driver''s default. A request that sets encrypt= must bring its own user and password.'
+          description: 'Connection encryption (Encrypt=; modern ODBC drivers only): yes, no, mandatory,
+            optional or, for ODBC Driver 18, strict. Empty leaves the driver''s default. A request that
+            sets encrypt= must bring its own user and password.'
           sample: false
           title: ENCRYPT
         hostname:
@@ -68,7 +70,12 @@ windows:
         trust server certificate:
           advanced: true
           default_value: 'true'
-          description: 'Accept the server''s TLS certificate without validating it (TrustServerCertificate=yes; modern ODBC drivers only). On by default because ODBC Driver 18 encrypts by default and SQL Server''s self-generated certificate does not validate; turn it off once the instance has a certificate the agent trusts, so a host impersonating the server cannot collect the login. A request that sets trust-cert= describes its own connection and must bring its own user and password.'
+          description: Accept the server's TLS certificate without validating it (TrustServerCertificate=yes;
+            modern ODBC drivers only). On by default because ODBC Driver 18 encrypts by default and SQL
+            Server's self-generated certificate does not validate; turn it off once the instance has a
+            certificate the agent trusts, so a host impersonating the server cannot collect the login.
+            A request that sets trust-cert= describes its own connection and must bring its own user and
+            password.
           sample: false
           title: TRUST SERVER CERTIFICATE
         user:
@@ -109,6 +116,16 @@ windows:
             Nothing is collected while this is off.'
           sample: false
           title: MSSQL DATABASES FACTS
+    /settings/mssql/targets:
+      info:
+        advanced: false
+        description: Other SQL Servers the checks may connect to with the connection configured above,
+          as <name> = <server> (host, host\INSTANCE or host,port). A request selects one with target=<name>;
+          the login - the configured SQL login, or Windows integrated authentication as the agent's account
+          - driver and certificate settings are the ones configured above. A request that names a server=
+          of its own instead has to bring its own user and password.
+        subkey: false
+        title: SQL SERVER TARGETS
   queries:
     check_mssql:
       common_fields:
@@ -178,13 +195,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -196,13 +227,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -214,19 +245,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -244,23 +269,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_availability_groups:
       common_fields:
       - count
@@ -368,13 +397,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -386,13 +429,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -404,19 +447,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -434,23 +471,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_backup:
       common_fields:
       - count
@@ -543,13 +584,27 @@ windows:
         short_description: Count snapshot (VSS/third-party agent) backups when computing the ages. Excluded
           by default for the same reason.
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -561,13 +616,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -579,19 +634,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -609,23 +658,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_blocking:
       common_fields:
       - count
@@ -715,13 +768,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -733,13 +800,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -751,19 +818,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -781,23 +842,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_counters:
       common_fields:
       - count
@@ -888,13 +953,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -906,13 +985,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -924,19 +1003,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -954,23 +1027,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_databases:
       common_fields:
       - count
@@ -1061,13 +1138,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1079,13 +1170,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1097,19 +1188,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -1127,23 +1212,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_integrity:
       common_fields:
       - count
@@ -1206,13 +1295,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1224,13 +1327,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1242,19 +1345,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -1272,23 +1369,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_jobs:
       common_fields:
       - count
@@ -1362,13 +1463,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1380,13 +1495,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1398,19 +1513,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -1428,23 +1537,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_query:
       common_fields:
       - count
@@ -1500,13 +1613,27 @@ windows:
         required: false
         short_description: The T-SQL query to execute.
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1518,13 +1645,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1536,19 +1663,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -1566,23 +1687,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_sessions:
       common_fields:
       - count
@@ -1664,13 +1789,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1682,13 +1821,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1700,19 +1839,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -1730,23 +1863,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_tempdb:
       common_fields:
       - count
@@ -1831,13 +1968,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1849,13 +2000,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -1867,19 +2018,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -1897,23 +2042,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_transactions:
       common_fields:
       - count
@@ -1997,13 +2146,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -2015,13 +2178,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -2033,19 +2196,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -2063,23 +2220,27 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
     check_mssql_waits:
       common_fields:
       - count
@@ -2189,13 +2350,27 @@ windows:
         experimental: true
       params:
       - content_type: 2
-        default_value: localhost
-        is_simple: false
-        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        default_value: ''
+        is_simple: true
+        long_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+        name: target
+        repeatable: false
+        required: false
+        short_description: A server listed in [/settings/mssql/targets] to connect to with the configured
+          login, instead of the configured server.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
         name: server
         repeatable: false
         required: false
-        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port.'
+        short_description: 'SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default:
+          the server configured in /settings/mssql). Naming it requires user and password; for another
+          server with the configured login, use target=.'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -2207,13 +2382,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        long_description: SQL login to authenticate with, instead of the configured one; must not be empty.
+          Required with server, driver, encrypt or trust-cert.
         name: user
         repeatable: false
         required: false
-        short_description: SQL login to authenticate with; leave empty (together with password) to use
-          Windows integrated authentication.
+        short_description: SQL login to authenticate with, instead of the configured one; must not be
+          empty. Required with server, driver, encrypt or trust-cert.
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -2225,19 +2400,13 @@ windows:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
+        long_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
         name: driver
         repeatable: false
         required: false
-        short_description: 'ODBC driver to use (default: newest installed SQL Server driver).'
-      - content_type: 2
-        default_value: ''
-        is_simple: true
-        long_description: Raw ODBC connection string; overrides all other connection options.
-        name: connection-string
-        repeatable: false
-        required: false
-        short_description: Raw ODBC connection string; overrides all other connection options.
+        short_description: 'ODBC driver to use (default: the configured one, else the newest installed
+          SQL Server driver). Naming it requires user and password.'
       - content_type: 2
         default_value: '10'
         is_simple: false
@@ -2255,20 +2424,24 @@ windows:
         required: false
         short_description: Query timeout in seconds.
       - content_type: 4
-        default_value: 'true'
-        is_simple: false
-        long_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        default_value: ''
+        is_simple: true
+        long_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
         name: trust-cert
         repeatable: false
         required: false
-        short_description: Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers
-          only).
+        short_description: 'Trust the server certificate without validating it (TrustServerCertificate=yes,
+          modern ODBC drivers only; default: the configured trust server certificate). Naming it requires
+          user and password.'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        long_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'
         name: encrypt
         repeatable: false
         required: false
-        short_description: 'Force connection encryption on or off: yes or no (modern ODBC drivers only).'
+        short_description: 'Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver
+          11 and newer; strict needs 18). Naming it requires user and password.'

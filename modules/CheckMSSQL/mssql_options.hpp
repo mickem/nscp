@@ -15,7 +15,9 @@ namespace mssql_options {
 // pre-populated with the module's /settings/mssql defaults, so options only
 // override what the user passes explicitly.
 //
-// The destination options (server, driver, encrypt, trust-cert) record that
+// target= picks a server from [/settings/mssql/targets], which the configured
+// login may go to. The destination options (server, driver, encrypt,
+// trust-cert) record that
 // the request named them, which puts the request in inline mode: it must then
 // bring its own user= and password= (see mssql_odbc::resolve_request_mode()).
 // They deliberately have no default_value, which boost would report as named.
@@ -29,11 +31,13 @@ inline void add_connection_options(boost::program_options::options_description &
   const auto named = [&info](const char *option) { return [&info, option](const auto &) { info.inline_options.push_back(option); }; };
   // clang-format off
   desc.add_options()
+    ("target", po::value<std::string>(&info.target),
+      "A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.")
     ("server", po::value<std::string>(&info.server)->notifier(named("server")),
-      "SQL Server to connect to: host, host\\INSTANCE or host,port (default: the server configured in /settings/mssql). Naming it requires user and password.")
+      "SQL Server to connect to: host, host\\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=.")
     ("database", po::value<std::string>(&info.database), "Database (initial catalog) to connect to (default: the login's default database).")
     ("user", po::value<std::string>(&info.user)->notifier([&info](const std::string &) { info.user_from_request = true; }),
-      "SQL login to authenticate with. Without server, driver, encrypt or trust-cert it logs in to the configured server; with any of them it is required.")
+      "SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.")
     ("password", po::value<std::string>(&info.password)->notifier([&info](const std::string &) { info.password_from_request = true; }),
       "Password for the SQL login.")
     ("driver", po::value<std::string>(&info.driver)->notifier(named("driver")),
@@ -43,7 +47,7 @@ inline void add_connection_options(boost::program_options::options_description &
     ("trust-cert", po::value<bool>(&info.trust_server_cert)->implicit_value(true)->notifier(named("trust-cert")),
       "Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.")
     ("encrypt", po::value<std::string>(&info.encrypt)->notifier(named("encrypt")),
-      "Connection encryption: yes, no, mandatory, optional or strict (modern ODBC drivers only). Naming it requires user and password.")
+      "Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.")
     ;
   // clang-format on
 }
@@ -93,11 +97,12 @@ void run_with_session(const mssql_odbc::connection_info &info, TReport report, T
 // request's connection mode is resolved here, before anything is contacted.
 template <class TBody>
 void with_session(mssql_odbc::connection_info info, PB::Commands::QueryResponseMessage::Response *response, TBody body) {
-  // Validated first, whichever mode the request is in: a value that can
-  // inject connection-string attributes would otherwise turn a request's own
-  // login into integrated authentication as the agent's account.
-  std::string refused = mssql_odbc::connection_option_error(info);
-  if (refused.empty()) refused = mssql_odbc::resolve_request_mode(info);
+  // The mode first (it decides whether a configured connection string stays
+  // in charge), then the values that will be emitted: one that can inject
+  // connection-string attributes would otherwise turn a request's own login
+  // into integrated authentication as the agent's account.
+  std::string refused = mssql_odbc::resolve_request_mode(info);
+  if (refused.empty()) refused = mssql_odbc::connection_option_error(info);
   if (!refused.empty()) return fail(response, refused);
   run_with_session(info, [response](const std::string &message) { fail(response, message); }, body);
 }

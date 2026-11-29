@@ -44,8 +44,23 @@ hostname = localhost\SQLEXPRESS   ; host, host\INSTANCE or host,port
 ; password = secret               ; stored as a masked setting
 ```
 
-Any check can still override these per invocation (`server=`, `user=`,
-`password=`, `database=`, `timeout=`).
+A check can still pick the database and the timeouts per invocation
+(`database=`, `timeout=`, `query-timeout=`). To reach **another instance with the
+same credentials** (or Windows authentication), list it under
+`[/settings/mssql/targets]` and select it with `target=`:
+
+```ini
+[/settings/mssql/targets]
+express = DBSRV01\SQLEXPRESS
+reports = db1.example.com,1433
+```
+
+A check that names a server of its own instead (`server=`, and likewise
+`driver=`, `encrypt=`, `trust-cert=`) describes its own connection: it has to
+bring its own `user=` and `password=`, reaches the server over TCP only, and
+never gets the configured credentials or Windows authentication. That is what
+stops anyone who may run checks from sending the agent's login - or its machine
+account - to a server of their choosing.
 
 ### Permissions
 
@@ -122,10 +137,12 @@ UNKNOWN: Failed to connect to SQL Server 'localhost': [08001/17] [Microsoft][ODB
 check_mssql "warning=uptime < 1h"
 ```
 
-**Check a named instance or a remote host:**
+**Check a named instance or a remote host** - one listed under
+`[/settings/mssql/targets]` (with the configured credentials), or any host with a
+login of the check's own:
 
 ```
-check_mssql "server=DBSRV01\SQLEXPRESS"
+check_mssql target=express
 check_mssql "server=db1.example.com,1433" user=nscp_monitor password=...
 ```
 

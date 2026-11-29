@@ -113,6 +113,20 @@ TEST_F(CheckMySQLModule, LoadRegistersItsKeysWithTheDocumentedDefaults) {
   EXPECT_EQ(core().default_for(kRoot, "query timeout"), "30");
 }
 
+// [/settings/mysql/targets] is read from the settings and reaches the
+// connect with the configured credentials (refused at the TCP connect here).
+TEST_F(CheckMySQLModule, TargetsAreReadFromTheSettings) {
+  core().set_setting(kRoot, "user", "monitor");
+  core().set_setting(kRoot, "password", "configured-secret");
+  core().set_setting(kRoot, "timeout", "1");
+  core().set_keys("mysql/targets", {{"nowhere", "127.0.0.1:1"}});
+  ASSERT_TRUE(load());
+  const response_type r = check_mysql({"target=nowhere"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::UNKNOWN);
+  ASSERT_GT(r.lines_size(), 0);
+  EXPECT_NE(r.lines(0).message().find("Failed to connect to MySQL server '127.0.0.1:1'"), std::string::npos) << r.lines(0).message();
+}
+
 // Through the module: a request naming its own host is refused while it
 // relies on the configured credentials, and with its own it gets as far as
 // the connect (which fails here, as a connect failure, not as the refusal).

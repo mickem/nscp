@@ -166,7 +166,7 @@ TEST(RequestMode, InlineModeDropsAConfiguredConnectionString) {
   EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "");
   EXPECT_EQ(info.raw_connection_string, "");
   const std::string cs = info.to_connection_string("ODBC Driver 18 for SQL Server");
-  EXPECT_NE(cs.find("Server=other.example;"), std::string::npos) << cs;
+  EXPECT_NE(cs.find("Server=tcp:other.example;"), std::string::npos) << cs;
   EXPECT_NE(cs.find("UID=other;PWD=its-own;"), std::string::npos) << cs;
 }
 
@@ -222,6 +222,108 @@ TEST(RequestMode, ConnectionStringAndAllowHostOverrideAreNotRequestOptions) {
   }
 }
 
+// --- named targets, empty logins, named pipes -------------------------------------
+
+TEST(RequestMode, ATargetUsesTheConfiguredLoginOnItsServer) {
+  mssql_odbc::connection_info info;  // integrated authentication
+  info.targets["second"] = "DBSRV01\\SQLEXPRESS";
+  info.target = "second";
+  EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "");
+  EXPECT_EQ(info.server, "DBSRV01\\SQLEXPRESS");
+  EXPECT_FALSE(info.force_tcp);  // the operator chose it, as configured
+  EXPECT_NE(info.to_connection_string("ODBC Driver 18 for SQL Server").find("Trusted_Connection=yes;"), std::string::npos);
+}
+
+TEST(RequestMode, UnknownTargetsMixingAndAConfiguredConnectionStringAreRefused) {
+  mssql_odbc::connection_info unknown;
+  unknown.target = "nope";
+  EXPECT_NE(mssql_odbc::resolve_request_mode(unknown).find("[/settings/mssql/targets]"), std::string::npos);
+
+  mssql_odbc::connection_info mixed = configured_login();
+  mixed.targets["second"] = "db2";
+  mixed.target = "second";
+  mixed.inline_options.push_back("server");
+  EXPECT_NE(mssql_odbc::resolve_request_mode(mixed).find("cannot be combined"), std::string::npos);
+
+  mssql_odbc::connection_info cs = configured_login();
+  cs.raw_connection_string = "Driver={SQL Server};Server=db1;Trusted_Connection=yes;";
+  cs.targets["second"] = "db2";
+  cs.target = "second";
+  EXPECT_NE(mssql_odbc::resolve_request_mode(cs).find("connection string"), std::string::npos);
+}
+
+TEST(RequestMode, AnEmptyLoginIsRefusedInTargetModeToo) {
+  // Would turn the configured SQL login into the agent's account on the
+  // configured server, running the caller's query as the service.
+  mssql_odbc::connection_info info = configured_login();
+  info.user.clear();
+  info.password.clear();
+  info.user_from_request = true;
+  info.password_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info).find("integrated authentication"), std::string::npos);
+
+  // A SQL login of the request's own for the configured server is fine.
+  mssql_odbc::connection_info own = configured_login();
+  own.user = "other";
+  own.password = "its-own";
+  own.user_from_request = true;
+  own.password_from_request = true;
+  EXPECT_EQ(mssql_odbc::resolve_request_mode(own), "");
+}
+
+namespace {
+mssql_odbc::connection_info inline_own_login(const std::string &server) {
+  mssql_odbc::connection_info info = inline_request({"server"});
+  info.server = server;
+  info.user = "x";
+  info.password = "y";
+  info.user_from_request = true;
+  info.password_from_request = true;
+  return info;
+}
+}  // namespace
+
+TEST(RequestMode, ARequestsServerIsReachedOverTcpOnly) {
+  // A named pipe is SMB, which authenticates as the agent's account whatever
+  // SQL login came with the request.
+  for (const char *pipe :
+       {"np:\\\\attacker\\pipe\\sql\\query", "NP:attacker", "\\\\attacker\\pipe\\sql\\query", "attacker\\pipe\\sql", "lpc:.", "admin:db1", "via:db1"}) {
+    mssql_odbc::connection_info info = inline_own_login(pipe);
+    EXPECT_NE(mssql_odbc::resolve_request_mode(info), "") << pipe;
+  }
+  mssql_odbc::connection_info info = inline_own_login("db1.example.com,1433");
+  ASSERT_EQ(mssql_odbc::resolve_request_mode(info), "");
+  EXPECT_TRUE(info.force_tcp);
+  EXPECT_NE(info.to_connection_string("ODBC Driver 18 for SQL Server").find("Server=tcp:db1.example.com,1433;"), std::string::npos);
+  const std::string legacy = info.to_connection_string("SQL Server");
+  EXPECT_NE(legacy.find("Server=db1.example.com,1433;Network=DBMSSOCN;"), std::string::npos) << legacy;
+
+  // An explicit tcp: prefix is kept once, not doubled.
+  mssql_odbc::connection_info tcp = inline_own_login("tcp:db1\\INST");
+  ASSERT_EQ(mssql_odbc::resolve_request_mode(tcp), "");
+  EXPECT_NE(tcp.to_connection_string("ODBC Driver 17 for SQL Server").find("Server=tcp:db1\\INST;"), std::string::npos);
+}
+
+TEST(ConnectionOptions, OnlyWhatIsEmittedIsValidated) {
+  // A leftover encrypt setting does not fail a connection that never uses it.
+  mssql_odbc::connection_info cs;
+  cs.encrypt = "bogus";
+  cs.driver = "bad;driver";
+  cs.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db1;Trusted_Connection=yes;";
+  EXPECT_EQ(mssql_odbc::connection_option_error(cs), "");
+
+  mssql_odbc::connection_info legacy;
+  legacy.driver = "SQL Server";
+  legacy.encrypt = "bogus";
+  EXPECT_EQ(mssql_odbc::connection_option_error(legacy), "");
+  EXPECT_NO_THROW(legacy.to_connection_string("SQL Server"));
+
+  // An auto-detected driver may be a modern one, so encrypt is checked.
+  mssql_odbc::connection_info detected;
+  detected.encrypt = "bogus";
+  EXPECT_NE(mssql_odbc::connection_option_error(detected), "");
+}
+
 // --- connection-string injection ------------------------------------------------
 //
 // driver and encrypt are not brace-quoted, so a ';' in either would append
@@ -230,11 +332,11 @@ TEST(RequestMode, ConnectionStringAndAllowHostOverrideAreNotRequestOptions) {
 
 TEST(ConnectionOptions, EncryptMustBeAKnownValue) {
   mssql_odbc::connection_info info;
-  for (const char *ok : {"", "yes", "no", "YES", "true", "false", "Mandatory", "optional", "strict"}) {
+  for (const char *ok : {"", "yes", "no", "YES", "Mandatory", "optional", "strict"}) {
     info.encrypt = ok;
     EXPECT_EQ(mssql_odbc::connection_option_error(info), "") << ok;
   }
-  for (const char *bad : {"no;Trusted_Connection=yes", "yes;", "maybe", "{no}"}) {
+  for (const char *bad : {"no;Trusted_Connection=yes", "yes;", "maybe", "{no}", "true", "false"}) {
     info.encrypt = bad;
     EXPECT_NE(mssql_odbc::connection_option_error(info), "") << bad;
   }

@@ -6,6 +6,7 @@ import type { Risk } from "../kit/RiskBanner.tsx";
 export const MSSQL_MODULE = "CheckMSSQL";
 export const MSSQL_PATH = "/settings/mssql";
 export const MSSQL_FACTS = `${MSSQL_PATH}/facts`;
+export const MSSQL_TARGETS = `${MSSQL_PATH}/targets`;
 
 export const MSSQL_TABLE: KeyTable = {
   [MSSQL_PATH]: {
@@ -53,7 +54,7 @@ const on = (v: string) => v.toLowerCase() === "true" || v === "1";
 export const CALLER_NOTE = {
   title: "Checks use this connection, or one the caller brings a login for",
   reason:
-    "A check that names no server, driver, encrypt or trust-cert connects as configured here - with the login below, or Windows authentication as the agent's account. A check that names any of them must supply its own user and password: the login configured here is never sent to a server the caller chose.",
+    "A check that names no server, driver, encrypt or trust-cert connects as configured here - with the login below, or Windows authentication as the agent's account. A check that names any of them must supply its own user and password: the login configured here is never sent to a server the caller chose. List other servers it may go to under Other servers; a check reaches one with target=<name>.",
 };
 
 export function trustRisk(trust: string, cs: string): Risk | null {

@@ -6,6 +6,7 @@ import type { Risk } from "../kit/RiskBanner.tsx";
 export const MYSQL_MODULE = "CheckMySQL";
 export const MYSQL_PATH = "/settings/mysql";
 export const MYSQL_FACTS = `${MYSQL_PATH}/facts`;
+export const MYSQL_TARGETS = `${MYSQL_PATH}/targets`;
 
 export const MYSQL_TABLE: KeyTable = {
   [MYSQL_PATH]: {
@@ -34,7 +35,7 @@ const on = (v: string) => v.toLowerCase() === "true" || v === "1";
 export const CALLER_NOTE = {
   title: "Checks use this connection, or one the caller brings a login for",
   reason:
-    "A check that names no host, port or tls connects as configured here. A check that names any of them must supply its own user and password: the login and option file configured here are never sent to a server the caller chose.",
+    "A check that names no host, port or tls connects as configured here. A check that names any of them must supply its own user and password: the login and option file configured here are never sent to a server the caller chose. List other servers they may go to under Other servers; a check reaches one with target=<name>.",
 };
 
 export function tlsRisk(tls: string, socket: string): Risk | null {

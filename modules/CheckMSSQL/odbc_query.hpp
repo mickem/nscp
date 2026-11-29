@@ -4,6 +4,7 @@
 #pragma once
 
 #include <exception>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -34,10 +35,20 @@ struct connection_info {
   int login_timeout = 10;             // seconds, SQL_ATTR_LOGIN_TIMEOUT
   int query_timeout = 30;             // seconds, SQL_ATTR_QUERY_TIMEOUT
 
+  // Connect over TCP only, never named pipes: set by resolve_request_mode()
+  // for a server the request named (see there).
+  bool force_tcp = false;
+
+  // Named servers from [/settings/mssql/targets] (name = server), selected by
+  // a request with target=<name>. Settings only.
+  std::map<std::string, std::string> targets;
+
   // Not connection parameters: set by add_connection_options() for
-  // resolve_request_mode(). `inline_options` lists the destination options
-  // the request named itself (server, driver, encrypt, trust-cert); the
-  // *_from_request flags whether it named user= / password=.
+  // resolve_request_mode(). `target` is the request's target=;
+  // `inline_options` lists the destination options the request named itself
+  // (server, driver, encrypt, trust-cert); the *_from_request flags whether it
+  // named user= / password=.
+  std::string target;
   std::vector<std::string> inline_options;
   bool user_from_request = false;
   bool password_from_request = false;
@@ -55,6 +66,11 @@ struct connection_info {
 // switch a request's own SQL login to integrated authentication as the
 // agent's account. So `encrypt` must be one of the values the drivers define
 // and `driver` must not contain ';', '{', '}' or a control character.
+//
+// Only what would be emitted is checked: nothing when a connection string is
+// in charge, and `encrypt` only for a driver that is given it (an empty
+// `driver` is auto-detected and may be one), so a leftover setting nobody
+// uses does not fail every check.
 std::string connection_option_error(const connection_info &info);
 
 // Decide how a check request connects, adjusting `info` (the configured
@@ -67,13 +83,19 @@ std::string connection_option_error(const connection_info &info);
 //  - Target mode: the request names no destination option. It connects as
 //    configured in /settings/mssql - the configured login, a configured
 //    connection string, or Windows integrated authentication as the agent's
-//    account - and may only choose the database, the timeouts and a login of
-//    its own for that server.
+//    account - optionally to another server listed in
+//    [/settings/mssql/targets] (target=<name>), and may only choose the
+//    database, the timeouts and a SQL login of its own. It may not select
+//    integrated authentication itself: an explicitly empty user= would turn
+//    a configured SQL login into the agent's account.
 //  - Inline mode: the request names server=, driver=, encrypt= or
 //    trust-cert=. It must bring its own SQL login (user= and password=, user
 //    not empty: integrated authentication is never available inline), and a
 //    configured connection string is dropped, since it carries configured
-//    credentials and would win over everything the request said.
+//    credentials and would win over everything the request said. The server
+//    is reached over TCP only: a named pipe is SMB, which authenticates as
+//    the agent's account whatever SQL login the request brought, so an
+//    np: or UNC server is refused and a plain one is pinned to TCP.
 std::string resolve_request_mode(connection_info &info);
 
 struct cell {

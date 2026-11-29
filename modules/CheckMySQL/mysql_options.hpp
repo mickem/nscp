@@ -45,8 +45,10 @@ inline void add_connection_options(boost::program_options::options_description &
   const auto named = [&info](const char *option) { return [&info, option](const auto &) { info.inline_options.push_back(option); }; };
   // clang-format off
   desc.add_options()
+    ("target", po::value<std::string>(&info.target),
+      "A server listed in [/settings/mysql/targets] to connect to with the configured credentials, instead of the configured server.")
     ("host", po::value<std::string>(&info.host)->notifier(named("host")),
-      "MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql). Naming it requires user and password.")
+      "MySQL/MariaDB server to connect to (default: the one configured in /settings/mysql). Naming it requires user and password; for another server with the configured credentials, use target=.")
     ("port", po::value<int>(&info.port)->notifier(named("port")),
       "TCP port of the server (default: the configured port). Naming it requires user and password.")
     ("database", po::value<std::string>(&info.database), "Default database (schema) to connect to.")

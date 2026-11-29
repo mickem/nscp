@@ -41,33 +41,48 @@ A request now either uses the configured connection or describes its own, and
 the two never mix:
 
 - **Configured connection.** A request that names none of the destination
-  options connects as configured and may only choose the database, the
-  timeouts, or a login of its own for that server.
+  options connects as configured. It may choose the database, the timeouts,
+  a SQL login of its own, and - with `target=<name>` - another server the
+  operator listed under `[/settings/mssql/targets]` or
+  `[/settings/mysql/targets]`. It may not select integrated authentication
+  itself: an explicitly empty `user=` would have turned a configured SQL login
+  into the agent's account on the configured server, running the caller's
+  query (`check_mssql_query`) as the service.
 - **The request's own connection.** Naming `server=`, `driver=`, `encrypt=` or
   `trust-cert=` (SQL Server) or `host=`, `port=` or `tls=` (MySQL) requires the
   request's own `user=` and `password=`, or it is refused before anything is
   contacted. Nothing credential-bearing is carried over: not the configured
   login, not integrated authentication (a SQL Server request must name a
   non-empty user), not a configured SQL Server `connection string`, not the
-  MySQL `defaults file` or `socket`.
+  MySQL `defaults file`.
+- **A request's own SQL Server is reached over TCP only.** A named pipe is SMB,
+  and SMB authenticates as the agent's account whatever SQL login the request
+  brought, so `server=np:\\attacker\pipe\sql\query` with a throwaway
+  login would still have sent the machine account. A UNC or `\pipe\` server
+  and any protocol prefix other than `tcp:` are refused, and a plain server is
+  pinned to TCP (`tcp:` for the modern drivers, `Network=DBMSSOCN` for the
+  legacy `SQL Server` driver). Servers the operator configured, the default and
+  the targets, are used as written.
 - **`connection-string` is no longer a request option.** A connection string
   picks its own authentication, `Trusted_Connection=yes` included, so it is
   configured only as `connection string` in `/settings/mssql`.
 
 CheckMSSQL also validates the two connection values it does not brace-quote:
-`encrypt` must be one of `yes`, `no`, `true`, `false`, `mandatory`, `optional`
-or `strict`, and `driver` must not contain `;`, `{`, `}` or a control
-character. Either could otherwise end its attribute and append its own -
-`encrypt=no;Trusted_Connection=yes` would turn a request's own SQL login into
-integrated authentication as the agent's account.
+`encrypt` must be one of `yes`, `no`, `mandatory`, `optional` or `strict`, and
+`driver` must not contain `;`, `{`, `}` or a control character. Either could
+otherwise end its attribute and append its own - `encrypt=no;Trusted_Connection=yes`
+would turn a request's own SQL login into integrated authentication as the
+agent's account. Only values that are emitted are checked, so a leftover
+`encrypt` is ignored under a configured connection string or the legacy driver.
 
 CheckMSSQL also gains `trust server certificate` (default `true`, the previous
 behaviour) and `encrypt` settings, so certificate validation for the
 configured connection is set where that connection is.
 
 **What to do:** a request that names its own server, port, driver or
-transport option without its own `user=` and `password=` now fails, as does
-`connection-string=`. Pass the credentials with the request, or configure the
-connection in `/settings/mssql` / `/settings/mysql` and leave those options
-out. Where the SQL Server instance has a certificate the agent trusts, set
-`trust server certificate = false`.
+transport option without its own `user=` and `password=` now fails, as do
+`connection-string=`, an empty `user=`, and a named-pipe server. To reach
+another server with the configured credentials, list it under
+`[/settings/mssql/targets]` / `[/settings/mysql/targets]` and pass `target=`;
+otherwise pass the credentials with the request. Where the SQL Server instance
+has a certificate the agent trusts, set `trust server certificate = false`.
