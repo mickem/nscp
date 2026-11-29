@@ -23,22 +23,30 @@ inline void import_string(std::string &object, const std::string &parent) {
 
 inline std::string make_obj_path(const std::string &base_path, const std::string &alias) { return base_path + "/" + alias; }
 
-// The raw setting strings an object's read() ended up with, keyed by the path
-// relative to the object's own section ("" for the section itself) and the key.
+// The raw setting strings an object has in effect, keyed by the path relative
+// to the object's own section ("" for the section itself) and the key: its own
+// values, plus whatever it inherited (the map is copied from the parent when
+// the object is cloned). Only consulted to register a child's keys with the
+// value it inherits as their default; values themselves are never replayed.
 typedef std::map<std::pair<std::string, std::string>, std::string> effective_settings_map;
 
-// Reads an object's settings so that a key missing from its own section takes
-// the value its parent ended up with, and only a root object (no parent) falls
-// back to the built-in default a key was registered with.
+// Reads an object's settings so that a key missing from its own section keeps
+// the value the object was cloned with - its parent's - and only a root object
+// (not cloned) falls back to the built-in default a key was registered with.
 //
-// The object keeps the raw strings it read (`effective`, copied from the parent
-// when it was cloned). A lookup under the object's own section answers with the
-// object's own value when the section has the key, else with the inherited raw
-// string, else with the caller's default; whatever it answers with is recorded
-// for the object's own children. Handing back the raw string, rather than
-// leaving the cloned property alone, means a key's post-processing (path
-// expansion, `insecure`'s side effects, `host`/`port` folding into `address`)
-// runs again on the child exactly as it did on the parent.
+// The proxy answers inherits_missing_keys() for the object's own section, which
+// tells typed_key::notify to leave a missing key alone instead of storing its
+// built-in default. Nothing of the parent's is re-applied: the clone already
+// holds the parent's processed values (paths expanded, `host`/`port` folded
+// into `address`), and replaying the raw strings would re-run each key's side
+// effects (NRPE's `insecure`) on an object that already has them.
+//
+// For a cloned object (`child`), keys under its section are registered as
+// advanced, so `--add-defaults` does not write the built-in value into the
+// child and pin it there, and with the inherited value as their default, so
+// `--remove-defaults` only drops a child's key when it matches the parent. A
+// sensitive key keeps its built-in default: a registered default is shown to
+// anyone who can read the key descriptions.
 //
 // Everything else is passed through. `effective` must outlive the proxy: it is
 // only meant to live for the duration of one read().
@@ -46,6 +54,7 @@ class inheriting_settings_proxy : public settings_helper::settings_impl_interfac
   settings_helper::settings_impl_interface_ptr inner_;
   std::string own_path_;
   effective_settings_map *effective_;
+  bool child_;
 
   bool relative_path(const std::string &path, std::string &rel) const {
     if (path == own_path_) {
@@ -60,8 +69,8 @@ class inheriting_settings_proxy : public settings_helper::settings_impl_interfac
   }
 
  public:
-  inheriting_settings_proxy(settings_helper::settings_impl_interface_ptr inner, std::string own_path, effective_settings_map *effective)
-      : inner_(std::move(inner)), own_path_(std::move(own_path)), effective_(effective) {}
+  inheriting_settings_proxy(settings_helper::settings_impl_interface_ptr inner, std::string own_path, effective_settings_map *effective, const bool child)
+      : inner_(std::move(inner)), own_path_(std::move(own_path)), effective_(effective), child_(child) {}
 
   settings_helper::settings_impl_interface_ptr inner() const { return inner_; }
 
@@ -71,6 +80,11 @@ class inheriting_settings_proxy : public settings_helper::settings_impl_interfac
     return proxy;
   }
 
+  bool inherits_missing_keys(const std::string path) override {
+    std::string rel;
+    return child_ && relative_path(path, rel);
+  }
+
   std::string get_string(const std::string path, const std::string key, const std::string def) override {
     std::string rel;
     if (!effective_ || !relative_path(path, rel)) return inner_->get_string(path, key, def);
@@ -78,14 +92,9 @@ class inheriting_settings_proxy : public settings_helper::settings_impl_interfac
     // operator wrote ("ca =") still counts as set and overrides the parent.
     static const std::string missing("\x01$$nscp-inherit-missing$$\x01");
     const std::string own = inner_->get_string(path, key, missing);
-    const auto k = std::make_pair(rel, key);
-    if (own != missing) {
-      (*effective_)[k] = own;
-      return own;
-    }
-    const auto it = effective_->find(k);
-    if (it != effective_->end()) return it->second;
-    return def;
+    if (own == missing) return def;
+    (*effective_)[std::make_pair(rel, key)] = own;
+    return own;
   }
 
   void register_path(std::string path, std::string title, std::string description, bool advanced, bool sample) override {
@@ -93,6 +102,14 @@ class inheriting_settings_proxy : public settings_helper::settings_impl_interfac
   }
   void register_key(std::string path, std::string key, std::string type, std::string title, std::string description, std::string defValue, bool advanced,
                     bool sample, bool sensitive) override {
+    std::string rel;
+    if (child_ && relative_path(path, rel)) {
+      advanced = true;
+      if (!sensitive && effective_) {
+        const auto it = effective_->find(std::make_pair(rel, key));
+        if (it != effective_->end()) defValue = it->second;
+      }
+    }
     inner_->register_key(path, key, type, title, description, defValue, advanced, sample, sensitive);
   }
   void register_subkey(std::string path, std::string title, std::string description, bool advanced, bool sample) override {
@@ -331,6 +348,7 @@ struct object_handler : boost::noncopyable {
     object_instance object;
     if (proxy) {
       loading_guard guard(loading_, alias);
+      bool cloned = false;
       const std::list<std::string> keys = proxy->get_keys(make_obj_path(path, alias));
       const std::string parent_name = proxy->get_string(make_obj_path(path, alias), "parent", "default");
       const bool parent_cycle = !parent_name.empty() && parent_name != alias && !has_object(parent_name) && is_loading(parent_name);
@@ -348,6 +366,7 @@ struct object_handler : boost::noncopyable {
           parent = add(proxy, parent_name, "", true);
         if (parent) {
           object = factory->clone(parent, alias, path);
+          cloned = true;
           object->make_template(false);
         } else {
           throw nsclient::nsclient_exception("Failed to create settings object for: " + alias);
@@ -358,11 +377,10 @@ struct object_handler : boost::noncopyable {
       object->set_value(value);
       settings_helper::settings_impl_interface_ptr read_proxy = proxy;
       if (object->inherits_settings()) {
-        // A root object (created, not cloned) starts with nothing to inherit,
-        // so it reads its own keys or the built-in defaults as before; going
-        // through the proxy still records what it ended up with, for its
-        // children.
-        read_proxy = std::make_shared<inheriting_settings_proxy>(proxy, object->get_path(), object->get_effective_settings());
+        // A root object (created, not cloned) reads its own keys or the
+        // built-in defaults as before; going through the proxy still records
+        // what it ended up with, for its children's key registrations.
+        read_proxy = std::make_shared<inheriting_settings_proxy>(proxy, object->get_path(), object->get_effective_settings(), cloned);
       }
       object->read(read_proxy, keys.empty() && alias != "default", false);
     } else {

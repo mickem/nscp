@@ -42,7 +42,13 @@ Also: `submit_icinga` no longer overwrites the target's `tls version` with
 target) and rely on other targets *not* taking them - most importantly
 `allow host override = true`, `verify mode = none` or a non-default `ca` on
 `default`, which now also apply to every target that does not set its own.
-Set the key explicitly on each target that must keep the built-in value. A
-configuration written with `--add-defaults` already pins every key on every
-target and is unaffected. See the
+Set the key explicitly on each target that must keep the built-in value.
+
+`nscp settings --generate --add-defaults` no longer writes a target's keys
+into its section (only `default`'s), since a key written there is the
+target's own and would stop it inheriting; `--remove-defaults` now only drops
+a target's key when it matches what the target would inherit. A configuration
+generated with `--add-defaults` by an earlier version already has every key
+written into every target, so those targets keep the values written there and
+inherit nothing until the keys are removed. See the
 [security notice](../security/notices.md#client-targets-inherit-their-parents-security-settings).
