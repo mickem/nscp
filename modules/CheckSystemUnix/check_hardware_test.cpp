@@ -682,9 +682,30 @@ TEST(CheckHardwareUnix, GatherModuleOfUnknownSizeDoesNotSumMemory) {
   EXPECT_EQ(h.slots.value(), 2);
   EXPECT_EQ(h.memory.value(), 128LL * 0x8000000);
   EXPECT_EQ(h.memory_source, "sysfs");
+  EXPECT_EQ(h.module_list, "A1: 8GB; A2: unknown");
 }
 
 // --- the check ----------------------------------------------------------------------------
+
+TEST(CheckHardwareUnix, HelpAndBadArgumentsAreAnsweredWithoutAnInventory) {
+  // The no-data result must not swallow `help` or an argument error: on a
+  // host without DMI (and on macOS) the options are still parsed first.
+  FakeRoot fs;
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_EQ(h.unavailable, hardware_check::no_dmi_message);
+  PB::Commands::QueryResponseMessage::Response help;
+  run_check(h, {"help"}, help);
+  EXPECT_NE(join_lines(help).find("detail-syntax"), std::string::npos) << join_lines(help);
+  EXPECT_EQ(join_lines(help).find("No hardware inventory available"), std::string::npos);
+  PB::Commands::QueryResponseMessage::Response bad;
+  EXPECT_EQ(run_check(h, {"no-such-option=1"}, bad), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_NE(join_lines(bad).find("no-such-option"), std::string::npos) << join_lines(bad);
+  hardware_info unsupported;
+  unsupported.unavailable = "check_hardware is not supported on macOS yet";
+  PB::Commands::QueryResponseMessage::Response r;
+  EXPECT_EQ(run_check(unsupported, {}, r), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(r), "check_hardware is not supported on macOS yet");
+}
 
 TEST(CheckHardwareUnix, RendersInventoryLine) {
   FakeRoot fs;

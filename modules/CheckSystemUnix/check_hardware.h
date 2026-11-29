@@ -61,11 +61,16 @@ struct hardware_info {
   bool dmi_ok;     // /sys/class/dmi/id was there
   bool smbios_ok;  // the SMBIOS table parsed
   std::string gather_errors;
+  // Why no inventory can be reported at all (no DMI source, a platform
+  // without a reader); empty when one can. check_from()
+  // answers UNKNOWN with this text instead of rendering a partial row.
+  std::string unavailable;
 
   hardware_info() : chassis_type(0), memory_source("none"), dmi_ok(false), smbios_ok(false) {}
 
   // Derive modules/memory/memory_speed/module_list from module_details.
-  // Called when the SMBIOS table was read.
+  // Called when the SMBIOS table was read. memory stays unset unless every
+  // module reports its size.
   void recompute();
 
   std::string get_vendor() const { return vendor; }

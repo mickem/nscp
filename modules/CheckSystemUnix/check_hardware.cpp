@@ -447,7 +447,7 @@ void hardware_info::recompute() {
     if (m.speed > 0 && (slowest == 0 || m.speed < slowest)) slowest = m.speed;
     if (!module_list.empty()) module_list += "; ";
     module_list += m.locator.empty() ? "?" : m.locator;
-    module_list += ": " + str::format::format_byte_units(m.capacity);
+    module_list += ": " + (m.capacity > 0 ? str::format::format_byte_units(m.capacity) : std::string("unknown"));
     if (m.speed > 0) module_list += "@" + str::xtos(m.speed) + "MHz";
   }
   // A module of unknown size makes the sum a partial figure, not a total.
@@ -587,9 +587,11 @@ hardware_info gather_hardware_from(const std::string &root) {
 
   if (out.chassis_type > 0) out.chassis = chassis_type_to_string(out.chassis_type);
 
+  if (!out.dmi_ok && !out.smbios_ok && out.unavailable.empty()) out.unavailable = no_dmi_message;
+
   if (!out.memory) {
-    // Without the SMBIOS table, the memory the kernel manages in hotplug
-    // blocks is the closest unprivileged answer to "installed memory".
+    // Without a module total from the SMBIOS table, the memory the kernel
+    // manages in hotplug blocks is the closest answer to "installed memory".
     const std::string mem = root + "/sys/devices/system/memory";
     std::string block_raw;
     if (read_bounded(mem + "/block_size_bytes", 64, block_raw, nullptr)) {
@@ -622,11 +624,6 @@ hardware_info gather_hardware_from(const std::string &root) {
 }
 
 void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const hardware_info &info) {
-  if (!info.dmi_ok && !info.smbios_ok) {
-    // No identity source at all: an inventory row of empty strings would be a
-    // misleading OK.
-    return nscapi::protobuf::functions::set_response_bad(*response, no_dmi_message);
-  }
   modern_filter::data_container data;
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
 
@@ -641,6 +638,15 @@ void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::C
 
   if (!filter_helper.parse_options()) return;
   if (!filter_helper.build_filter(filter)) return;
+
+  // Only after the options are parsed, so that `help` and a mistyped argument
+  // are answered on a host with nothing to inventory too.
+  if (!info.unavailable.empty()) return nscapi::protobuf::functions::set_response_bad(*response, info.unavailable);
+  if (!info.dmi_ok && !info.smbios_ok) {
+    // No identity source at all: an inventory row of empty strings would be a
+    // misleading OK.
+    return nscapi::protobuf::functions::set_response_bad(*response, no_dmi_message);
+  }
 
   const std::shared_ptr<hardware_info> record(new hardware_info(info));
   filter.match(record);

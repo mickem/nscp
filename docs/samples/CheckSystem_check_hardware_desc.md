@@ -101,7 +101,11 @@ unreadable one: `modules`, `slots` and `memory_speed` are
 total, rather than a partial count that a threshold such as `modules < 8`
 would act on. Likewise `memory` is the sum of the modules only when every
 module reports its size; otherwise it is the kernel's total (`memory_source`
-`sysfs`). The identity fields read before the damage are kept.
+`sysfs`), and the module that did not report one shows as `unknown` in
+`module_list`. The identity fields read before the damage are kept.
+
+`help` and argument errors are answered before any of this, so they work on a
+host with no inventory (and on macOS) too.
 
 ##### macOS
 
