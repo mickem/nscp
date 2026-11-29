@@ -19,6 +19,11 @@ function Show-State($label) {
   }
   $v = (Get-ItemProperty 'HKLM:\Software\NSCP stub\Installer' -ErrorAction SilentlyContinue).vcruntime
   if ($v) { Write-Host "      remembered choice: $v" }
+  foreach ($key in 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64') {
+    $r = Get-ItemProperty $key -ErrorAction SilentlyContinue
+    if ($r) { Write-Host ("      redist key {0}: Installed={1} Version={2}" -f ($key -replace '^.*SOFTWARE\\', ''), $r.Installed, $r.Version) }
+  }
+  if (Test-Path 'C:\Program Files\NSCP stub') { Write-Host "      stub installed: $((Get-ChildItem 'C:\Program Files\NSCP stub').Name -join ', ')" }
   $nscp = 'C:\Program Files\NSClient++\nscp.exe'
   if (Test-Path $nscp) { & $nscp --version; Write-Host "      nscp --version exit code: $LASTEXITCODE" }
 }
@@ -44,7 +49,7 @@ foreach ($step in ($Steps -split ';')) {
   $p = Start-Process msiexec.exe -ArgumentList ($msiArgs + @('/qn', '/l*v', $log)) -Wait -PassThru
   Write-Host "   step ${n}: msiexec $($msiArgs -join ' ') -> exit $($p.ExitCode)"
   if ($p.ExitCode -ne 0 -and (Test-Path $log)) {
-    Get-Content $log | Select-String -Pattern 'Return value 3|Error \d{4}|VCRUNTIME' | Select-Object -First 12 | ForEach-Object { "      " + $_.Line }
+    Get-Content $log | Select-String -Pattern 'Return value 3|Error \d{4}|Visual C\+\+ runtime feature' | Select-Object -First 12 | ForEach-Object { "      " + $_.Line }
   }
   Show-State "after step $n"
 }

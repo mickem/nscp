@@ -1,24 +1,25 @@
 # Temporary diagnostic for #1776: run every scenario in its own clean container.
 $scenarios = [ordered]@{
-  'clean, default'                                              = 'single-v2'
-  'clean, default, repair, uninstall'                           = 'single-v2; repair single-v2; remove single-v2'
-  'clean, agent-only, repair, uninstall'                        = 'single-v2 VCRUNTIME=agent-only; repair single-v2; remove single-v2'
-  'clean, agent-only in capitals'                               = 'single-v2 VCRUNTIME=AGENT-ONLY'
-  'clean, invalid value'                                        = 'single-v2 VCRUNTIME=bogus'
-  'agent-only, upgrade with no property (remembered)'           = 'single-v1 VCRUNTIME=agent-only; single-v2'
-  'agent-only, upgrade back to default'                         = 'single-v1 VCRUNTIME=agent-only; single-v2 VCRUNTIME=default'
-  'default, upgrade to agent-only, then uninstall'              = 'single-v1; single-v2 VCRUNTIME=agent-only; remove single-v2'
-  'default, upgrade with no property'                           = 'single-v1; single-v2'
-  'real 0.27.0, upgrade to agent-only, then uninstall'          = 'NSCP; single-v2 VCRUNTIME=agent-only; remove single-v2'
-  'real 0.27.0, upgrade to default'                             = 'NSCP; single-v2'
-  'redistributable 14.29, agent-only, repair, uninstall'        = 'REDIST; single-v2 VCRUNTIME=agent-only; repair single-v2; remove single-v2'
-  'redistributable 14.29, default, uninstall'                   = 'REDIST; single-v2; remove single-v2'
-  'redistributable 14.29, agent-only, upgrade to default'       = 'REDIST; single-v1 VCRUNTIME=agent-only; single-v2 VCRUNTIME=default'
-  'other product 14.44, agent-only, ours removed'               = 'other-default; single-v2 VCRUNTIME=agent-only; remove single-v2'
-  'other product 14.16, agent-only, other removed'              = 'other-agent; single-v2 VCRUNTIME=agent-only; remove other-agent'
-  'agent-only, then redistributable 14.29, then uninstall ours' = 'single-v2 VCRUNTIME=agent-only; REDIST; remove single-v2'
+  'clean, default'                                         = 'feature-v2'
+  'clean, feature deselected'                              = 'feature-v2 REMOVE=VCRuntime'
+  'clean, ADDLOCAL=ALL and feature deselected'             = 'feature-v2 ADDLOCAL=ALL REMOVE=VCRuntime'
+  'clean, ADDLOCAL without the feature'                    = 'feature-v2 ADDLOCAL=Main,Extra'
+  'clean, feature deselected, check overridden'            = 'feature-v2 REMOVE=VCRuntime SKIP_VCRUNTIME_CHECK=1'
+  'clean, another feature deselected'                      = 'feature-v2 REMOVE=Extra'
+  'redistributable 14.29, feature deselected, uninstall'   = 'REDIST29; feature-v2 REMOVE=VCRuntime; remove feature-v2'
+  'redistributable 14.29, ADDLOCAL=ALL deselected'         = 'REDIST29; feature-v2 ADDLOCAL=ALL REMOVE=VCRuntime'
+  'redistributable 14.29, default, uninstall'              = 'REDIST29; feature-v2; remove feature-v2'
+  'redistributable 14.29, deselected, repair, upgrade deselected' = 'REDIST29; feature-v1 REMOVE=VCRuntime; repair feature-v1; feature-v2 REMOVE=VCRuntime'
+  'redistributable 14.29, deselected, upgrade with default' = 'REDIST29; feature-v1 REMOVE=VCRuntime; feature-v2'
+  'sole owner, upgrade deselected'                         = 'feature-v1; feature-v2 REMOVE=VCRuntime'
+  'sole owner, upgrade deselected, check overridden'       = 'feature-v1; feature-v2 REMOVE=VCRuntime SKIP_VCRUNTIME_CHECK=1'
+  'real 0.27.0, upgrade deselected'                        = 'NSCP; feature-v2 REMOVE=VCRuntime'
+  'real 0.27.0, redistributable 14.44, upgrade deselected' = 'NSCP; REDIST44; feature-v2 REMOVE=VCRuntime'
+  'real 0.27.0, redistributable 14.29, upgrade deselected' = 'NSCP; REDIST29; feature-v2 REMOVE=VCRuntime'
+  'other product 14.44, feature deselected'                = 'other-default; feature-v2 REMOVE=VCRuntime'
+  'default, then remove just the feature later'            = 'feature-v2; feature-v2 REMOVE=VCRuntime'
 }
-foreach ($k in @($scenarios.Keys)) { $scenarios[$k] = $scenarios[$k] -replace 'REDIST', 'exe redist-1429 /install /quiet /norestart' }
+foreach ($k in @($scenarios.Keys)) { $scenarios[$k] = $scenarios[$k] -replace 'REDIST29', 'exe redist-1429 /install /quiet /norestart' -replace 'REDIST44', 'exe redist-1444 /install /quiet /norestart' }
 Copy-Item .github\probe\scenario.ps1 work\
 foreach ($name in $scenarios.Keys) {
   Write-Host "== $name"

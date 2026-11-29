@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Temporary diagnostic for #1776, not for merging: the runtime as a feature
+     that can be deselected, plus a check that refuses to deselect it when
+     Microsoft's redistributable is not installed. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="NSCP stub" Language="1033" Version="$(var.Version)" Manufacturer="probe" UpgradeCode="0B36E3B7-0042-452d-B376-57E0C07ADDBB">
+    <Package InstallerVersion="405" Compressed="yes" Platform="x64" InstallScope="perMachine" />
+    <Upgrade Id="0B36E3B7-0042-452d-B376-57E0C07ADDBB">
+      <UpgradeVersion Property="OLDERVERSIONBEINGUPGRADED" IncludeMinimum="yes" Minimum="0.3.0.0" IncludeMaximum="no" Maximum="$(var.Version)" />
+    </Upgrade>
+    <Media Id="1" Cabinet="probe.cab" EmbedCab="yes" />
+
+    <Property Id="VCREDIST_INSTALLED_64">
+      <RegistrySearch Id="VcRedistInstalled64" Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Name="Installed" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="VCREDIST_INSTALLED_32">
+      <RegistrySearch Id="VcRedistInstalled32" Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Name="Installed" Type="raw" Win64="no" />
+    </Property>
+    <CustomAction Id="VCRuntimeMissing" Error="The Visual C++ runtime feature was deselected, but the Microsoft Visual C++ Redistributable is not installed. Install it first, or leave the feature selected." />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Merge Id="Crt" SourceFile="$(var.Crt)" DiskId="1" Language="0" />
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLLOCATION" Name="NSCP stub">
+          <Component Id="Marker" Guid="*" Win64="yes">
+            <File Id="MarkerFile" Source="stub.wxs" KeyPath="yes" />
+          </Component>
+          <Component Id="Extra" Guid="*" Win64="yes">
+            <File Id="ExtraFile" Source="feature.wxs" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Level="1" Absent="disallow">
+      <ComponentRef Id="Marker" />
+      <Feature Id="VCRuntime" Title="Visual C++ runtime" Level="1" Absent="allow">
+        <MergeRef Id="Crt" />
+      </Feature>
+      <Feature Id="Extra" Level="1" Absent="allow">
+        <ComponentRef Id="Extra" />
+      </Feature>
+    </Feature>
+
+    <InstallExecuteSequence>
+      <Custom Action="VCRuntimeMissing" After="CostFinalize">NOT Installed AND NOT (&amp;VCRuntime = 3) AND NOT VCREDIST_INSTALLED_64 AND NOT VCREDIST_INSTALLED_32 AND NOT (SKIP_VCRUNTIME_CHECK = 1)</Custom>
+      <RemoveExistingProducts After="InstallExecute" />
+    </InstallExecuteSequence>
+  </Product>
+</Wix>
