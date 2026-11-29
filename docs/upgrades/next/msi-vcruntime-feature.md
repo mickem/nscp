@@ -20,8 +20,8 @@ machine has a redistributable that is version 14.16 or later and at least as
 new as the Visual C++ runtime already on it. Anything less would leave the
 agent, or every program on the machine, without a working runtime;
 `SKIP_VCRUNTIME_CHECK=1` overrides that. On a machine where an earlier
-NSClient++ already raised the runtime, that means updating the redistributable
-once before the first upgrade that deselects the feature. Nothing changes for a
+NSClient++ already raised the runtime, that means bringing the redistributable
+up to that version once, before the first upgrade that deselects the feature. Nothing changes for a
 default install or for `ADDLOCAL=ALL`. A refused install has this line in its
 log:
 

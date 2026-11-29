@@ -900,9 +900,11 @@ process uses the Visual C++ runtime, plan for that in one of these ways:
       it shipped itself, and a newer runtime consists of more files. Letting
       go of NSClient++'s claim would then delete just the extra ones and leave
       a runtime that no longer loads, for every program on the machine. On
-      such a machine, update the redistributable first. Its files are already
-      that version, so the update replaces nothing and closes nothing; it only
-      takes over the claim.
+      such a machine, bring the redistributable up to the runtime's version
+      first. A redistributable of exactly the version on the machine replaces
+      nothing and closes nothing, since the files are already that version; it
+      only takes over the claim. A newer one is an ordinary runtime update,
+      to be done in a maintenance window.
 
     The log lines starting `Visual C++ runtime in the system folder` and
     `Visual C++ Redistributable for` show what the installer found.
