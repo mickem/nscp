@@ -1205,10 +1205,11 @@ TEST(CheckMssqlTransactions, DefaultThresholdExpressionParses) {
   PB::Commands::QueryRequestMessage::Request request;
   PB::Commands::QueryResponseMessage::Response response;
   request.set_command("check_mssql_transactions");
-  request.add_arguments("server=localhost");
 
-  // Configured rather than passed: a request-chosen driver would be refused
-  // by the host-override guard before the driver manager is asked.
+  // The configured connection (localhost, integrated authentication) with
+  // the driver configured rather than passed: a request that named server=
+  // or driver= would describe its own connection, and be refused without a
+  // login of its own before the driver manager is asked.
   mssql_odbc::connection_info defaults;
   defaults.driver = "No Such Driver 99";
   check_mssql_transactions_command::check(defaults, request, &response);
@@ -1223,10 +1224,11 @@ TEST(CheckMssql, ConnectFailureReturnsUnknownWithContractMessage) {
   PB::Commands::QueryRequestMessage::Request request;
   PB::Commands::QueryResponseMessage::Response response;
   request.set_command("check_mssql");
-  request.add_arguments("server=localhost");
 
-  // Configured rather than passed: a request-chosen driver would be refused
-  // by the host-override guard before the driver manager is asked.
+  // The configured connection (localhost, integrated authentication) with
+  // the driver configured rather than passed: a request that named server=
+  // or driver= would describe its own connection, and be refused without a
+  // login of its own before the driver manager is asked.
   mssql_odbc::connection_info defaults;
   defaults.driver = "No Such Driver 99";
   check_mssql_command::check(defaults, request, &response);
