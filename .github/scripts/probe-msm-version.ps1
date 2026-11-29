@@ -5,18 +5,17 @@ $installer = New-Object -ComObject WindowsInstaller.Installer
 function Invoke-Com($obj, $name, $kind, $callArgs) {
   return $obj.GetType().InvokeMember($name, $kind, $null, $obj, $callArgs)
 }
-Get-ChildItem $root -Recurse -Filter 'Microsoft_VC*_CRT_x*.msm' | Where-Object { $_.Name -notmatch 'Debug' } | ForEach-Object {
+Get-ChildItem $root -Recurse -Filter 'Microsoft_VC*_CRT_x*.msm' | Where-Object { $_.Name -notmatch 'Debug' -and $_.FullName -notmatch 'v143' } | ForEach-Object {
   Write-Host "== $($_.FullName.Substring($root.Length))"
   try {
     $db = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @($_.FullName, 0)
-    $view = Invoke-Com $db 'OpenView' 'InvokeMethod' @('SELECT `FileName`, `Version` FROM `File`')
+    $view = Invoke-Com $db 'OpenView' 'InvokeMethod' @('SELECT `Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath` FROM `Component`')
     $null = Invoke-Com $view 'Execute' 'InvokeMethod' $null
     while ($true) {
       $rec = Invoke-Com $view 'Fetch' 'InvokeMethod' $null
       if (-not $rec) { break }
-      $name = Invoke-Com $rec 'StringData' 'GetProperty' @(1)
-      $version = Invoke-Com $rec 'StringData' 'GetProperty' @(2)
-      "   {0,-16} {1}" -f $version, $name
+      $f = 1..6 | ForEach-Object { Invoke-Com $rec 'StringData' 'GetProperty' @($_) }
+      "   {0} attr={1} dir={2} key={3} cond=[{4}] id={5}" -f $f[1], $f[3], ($f[2] -replace '\..*',''), ($f[5] -replace '\..*',''), $f[4], ($f[0] -replace '\..*','')
     }
   } catch {
     Write-Host "   ! $($_.Exception.Message)"

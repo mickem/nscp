@@ -12,27 +12,6 @@ permissions:
   contents: read
 
 jobs:
-  container:
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Download the 0.27.0 MSI
-      shell: pwsh
-      run: |
-        New-Item -ItemType Directory -Force work | Out-Null
-        curl.exe -sSL --fail -o work\NSCP.msi https://github.com/mickem/nscp/releases/download/0.27.0/NSCP-0.27.0-x64.msi
-        Copy-Item .github\scripts\probe-container-install.ps1 work\
-        Get-ChildItem work
-
-    - name: Install it in a clean servercore container
-      shell: pwsh
-      run: |
-        docker version --format '{{.Server.Os}} {{.Server.Version}}'
-        docker images
-        docker run --rm -v "${PWD}\work:C:\work" mcr.microsoft.com/windows/servercore:ltsc2022 powershell -NoProfile -ExecutionPolicy Bypass -File C:\work\probe-container-install.ps1
-
   msm:
     runs-on: windows-2022
     timeout-minutes: 45
