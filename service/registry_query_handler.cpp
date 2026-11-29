@@ -167,6 +167,12 @@ void registry_query_handler::add_module(PB::Registry::RegistryResponseMessage::R
   kvp = rpp->mutable_info()->add_metadata();
   kvp->set_key("alias");
   kvp->set_value(plugin.alias);
+  // What kind of module it is, for grouping it in listings (module.json).
+  if (!plugin.category.empty()) {
+    kvp = rpp->mutable_info()->add_metadata();
+    kvp->set_key("category");
+    kvp->set_value(plugin.category);
+  }
   kvp = rpp->mutable_info()->add_metadata();
   kvp->set_key("enabled");
   kvp->set_value(is_enabled ? "true" : "false");
@@ -198,7 +204,10 @@ void registry_query_handler::inventory_modules(const PB::Registry::RegistryReque
     plugin_cache_item itm = inventory_plugin_on_disk(tmp_list, q.name());
     if (!itm.dll.empty()) {
       add_module(rp, itm, false);
-      plugins_->get_plugin_cache()->add_plugins(tmp_list);
+      // One module looked up by name is not a scan of the folder: marking the
+      // cache complete here made every later ?all=true listing skip the scan
+      // and show only the loaded modules.
+      plugins_->get_plugin_cache()->remember_plugins(tmp_list);
     }
     return;
   }
@@ -354,7 +363,7 @@ plugin_cache_item registry_query_handler::inventory_plugin_on_disk(nsclient::cor
   plugin_cache_item itm;
   try {
     bool loaded = false;
-    plugin_type instance = plugins_->only_load_module(plugin, "", loaded);
+    plugin_type instance = plugins_->probe_module(plugin, loaded);
     if (!loaded) {
       return itm;
     }
@@ -364,6 +373,7 @@ plugin_cache_item registry_query_handler::inventory_plugin_on_disk(nsclient::cor
     itm.id = instance->get_id();
     itm.is_loaded = false;
     itm.experimental = instance->is_experimental();
+    itm.category = instance->get_category();
     list.push_back(itm);
   } catch (const std::exception &e) {
     LOG_ERROR_CORE("Failed to load " + plugin + ": " + utf8::utf8_from_native(e.what()));

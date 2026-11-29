@@ -1,16 +1,14 @@
 // The frame every module page shares: a card with its sections, the changes
-// a save would make, Save / Discard, and Show config.
+// a save would make, Save / Discard, and Show config - the last three in a
+// bar the page pins to the bottom of the window.
 import {
   Accordion,
   AccordionDetails,
   AccordionSummary,
-  Box,
-  Button,
   Card,
   CardContent,
   CardHeader,
   Divider,
-  Paper,
   Stack,
   Typography,
 } from "@mui/material";
@@ -18,10 +16,11 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { ReactNode, useContext, useState } from "react";
 import { createPortal } from "react-dom";
 import { Settings } from "../../api/api.ts";
-import NscpAlert from "../../components/atoms/NscpAlert.tsx";
-import { applyToStored, describeChange, SettingChange, toIni } from "./changes.ts";
+import { applyToStored, SettingChange } from "./changes.ts";
+import { listsIni } from "./listsIni.ts";
 import { PageFrameContext } from "./pageFrame.ts";
 import ConfigDialog from "./ConfigDialog.tsx";
+import SaveBar, { PanelTest } from "./SaveBar.tsx";
 import SecretField from "./SecretField.tsx";
 import type { Panel } from "./usePanel.ts";
 import ValueField, { ValueKind } from "./ValueField.tsx";
@@ -110,85 +109,11 @@ interface ShellProps {
   // The INI fragment for a stored state (the stored settings with the
   // unsaved changes applied).
   ini: (stored: Settings[], includeDefaults: boolean) => string;
+  // A cheap, read-only check that shows the module reaches what it is
+  // configured for (a server, an engine, a cluster). It runs against what the
+  // agent has loaded, so not while there are unsaved changes.
+  test?: PanelTest;
   children: ReactNode;
-}
-
-// The stored sections under the page's lists, as INI rows.
-function listSections(
-  stored: Settings[],
-  paths: string[],
-): Array<[string, Array<[string, string]>]> {
-  const byPath = new Map<string, Array<[string, string]>>();
-  for (const s of stored) {
-    if (s.key === "" || !paths.some((p) => s.path === p || s.path.startsWith(p + "/"))) continue;
-    byPath.set(s.path, [...(byPath.get(s.path) ?? []), [s.key, s.value]]);
-  }
-  return [...byPath.entries()].sort(([a], [b]) => a.localeCompare(b));
-}
-
-// The panel's unsaved changes, Save and Discard: a bar pinned to the bottom
-// of the window, always there so Save is never hunted for, and in reach
-// while the reader scrolls through the lists below the panel.
-function SaveBar({
-  panel,
-  changes,
-  problem,
-}: {
-  panel: Panel;
-  changes: SettingChange[];
-  problem: string | null;
-}) {
-  const [details, setDetails] = useState(true);
-  const pending = changes.length > 0;
-  return (
-    <Paper
-      elevation={6}
-      role="region"
-      aria-label="Unsaved changes"
-      sx={{ p: 1.5, mt: 1, borderTop: 2, borderColor: pending ? "warning.main" : "divider" }}
-    >
-      <Stack spacing={1}>
-        {problem && <NscpAlert severity="warning" text={problem} />}
-        {panel.error && <NscpAlert severity="error" text={panel.error} />}
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-          <Typography variant="body2" sx={{ flexGrow: 1 }}>
-            {pending
-              ? `${changes.length} unsaved ${changes.length === 1 ? "change" : "changes"}`
-              : panel.saved
-                ? "Changed. Use Save and reload to store the settings and apply them."
-                : "No unsaved changes."}
-          </Typography>
-          {pending && (
-            <Button size="small" onClick={() => setDetails(!details)}>
-              {details ? "Hide changes" : "Show changes"}
-            </Button>
-          )}
-          <Button onClick={panel.discard} disabled={panel.busy || !pending}>
-            Discard
-          </Button>
-          <Button
-            variant="contained"
-            onClick={() => void panel.save(changes)}
-            disabled={panel.busy || !pending || !!problem}
-            loading={panel.busy}
-          >
-            Save
-          </Button>
-        </Stack>
-        {pending && details && (
-          <Box
-            component="ul"
-            sx={{ fontFamily: "monospace", fontSize: 13, my: 0, pl: 3 }}
-            aria-label="Pending changes"
-          >
-            {changes.map((c) => (
-              <li key={`${c.path}/${c.key}`}>{describeChange(c)}</li>
-            ))}
-          </Box>
-        )}
-      </Stack>
-    </Paper>
-  );
 }
 
 export default function PanelShell({
@@ -198,18 +123,28 @@ export default function PanelShell({
   changes,
   problem,
   ini,
+  test,
   children,
 }: ShellProps) {
   const [showConfig, setShowConfig] = useState(false);
   const frame = useContext(PageFrameContext);
-  const bar = <SaveBar panel={panel} changes={changes} problem={problem} />;
+  const bar = (
+    <SaveBar
+      moduleId={panel.moduleId}
+      changes={changes}
+      onSaveChanges={panel.save}
+      onDiscard={panel.discard}
+      busy={panel.busy}
+      error={panel.error}
+      problem={problem}
+      saved={panel.saved}
+      test={test}
+      onShowConfig={() => setShowConfig(true)}
+    />
+  );
   return (
     <Card>
-      <CardHeader
-        title={<Typography variant="h6">{title}</Typography>}
-        subheader={subheader}
-        action={<Button onClick={() => setShowConfig(true)}>Show config</Button>}
-      />
+      <CardHeader title={<Typography variant="h6">{title}</Typography>} subheader={subheader} />
       <CardContent>
         <Stack spacing={3} divider={<Divider flexItem />}>
           {children}
@@ -227,7 +162,7 @@ export default function PanelShell({
           }
           render={(includeDefaults) => {
             const stored = applyToStored(panel.stored, changes);
-            const lists = toIni(listSections(stored, frame?.collectionPaths ?? []));
+            const lists = listsIni(stored, frame?.collectionPaths ?? []);
             const own = ini(stored, includeDefaults);
             return lists ? `${own}\n\n${lists}` : own;
           }}
