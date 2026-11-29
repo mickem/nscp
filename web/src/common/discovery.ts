@@ -2,6 +2,14 @@
 export interface DiscoveryFailure {
   status?: number;
   message: string;
+  /** 409: the modules that answer the probe, one per instance, to choose from. */
+  candidates?: DiscoveryCandidate[];
+}
+
+/** One module (instance) that answers a probe, from a 409. */
+export interface DiscoveryCandidate {
+  module: string;
+  instance: string;
 }
 
 /**
@@ -30,9 +38,13 @@ export function discoveryFailure(error: unknown): DiscoveryFailure | undefined {
     case 409: {
       // Several modules answer and none was named: the body is JSON naming them.
       try {
-        const body = JSON.parse(message) as { candidates?: { instance: string }[] };
-        const names = (body.candidates ?? []).map((c) => c.instance).join(", ");
-        return { status, message: `Several modules answer this probe (${names}); pick one on the Discovery page.` };
+        const body = JSON.parse(message) as { error?: string; candidates?: DiscoveryCandidate[] };
+        const candidates = body.candidates ?? [];
+        return {
+          status,
+          message: body.error || `Several modules answer this probe (${candidates.map((c) => c.instance).join(", ")}).`,
+          candidates,
+        };
       } catch {
         return { status, message: message || "Several modules answer this probe." };
       }

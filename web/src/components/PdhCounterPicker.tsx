@@ -21,11 +21,15 @@ export default function PdhCounterPicker({ onPick }: Props) {
   const [answer, setAnswer] = useState<DiscoveryAnswer | undefined>(undefined);
   const [error, setError] = useState<unknown>(undefined);
   const [elapsed, setElapsed] = useState<number | undefined>(undefined);
+  // The instance to ask, once chosen: CheckSystem loaded twice (under an
+  // alias) answers pdh.counters twice, and the agent refuses to pick one.
+  const [module, setModule] = useState<string | undefined>(undefined);
 
-  const load = async () => {
+  const load = async (from: string | undefined = module) => {
     setError(undefined);
+    setModule(from);
     const started = performance.now();
-    const result = await runProbe({ probe: "pdh.counters" });
+    const result = await runProbe({ probe: "pdh.counters", module: from });
     setElapsed(Math.round(performance.now() - started));
     if ("data" in result) setAnswer(result.data);
     else setError(result.error);
@@ -51,7 +55,9 @@ export default function PdhCounterPicker({ onPick }: Props) {
               The counters on this host, from the <code>pdh.counters</code> discovery probe. Click one to add it to the
               arguments; instances are not listed, so replace <code>\Object\</code> with <code>\Object(instance)\</code>{" "}
               where you need one.
-              {elapsed !== undefined && answer && ` Listed in ${elapsed} ms.`}
+              {elapsed !== undefined && answer && ` Listed in ${elapsed} ms`}
+              {answer && module && ` from ${module}`}
+              {elapsed !== undefined && answer && "."}
             </Typography>
             {isLoading && (
               <Alert severity="info">
@@ -59,7 +65,20 @@ export default function PdhCounterPicker({ onPick }: Props) {
                 while Windows loads its counter providers; later ones are quicker.
               </Alert>
             )}
-            {failure && <Alert severity={failure.status === 403 ? "warning" : "error"}>{failure.message}</Alert>}
+            {failure && failure.candidates && failure.candidates.length > 0 ? (
+              <Alert severity="info">
+                More than one module lists performance counters here. Pick the one to list them from:
+                <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: "wrap" }}>
+                  {failure.candidates.map((c) => (
+                    <Button key={c.instance} size="small" variant="outlined" onClick={() => load(c.instance)}>
+                      {c.instance === c.module ? c.module : `${c.instance} (${c.module})`}
+                    </Button>
+                  ))}
+                </Stack>
+              </Alert>
+            ) : (
+              failure && <Alert severity={failure.status === 403 ? "warning" : "error"}>{failure.message}</Alert>
+            )}
             {answer && (
               <DiscoveryRecords
                 records={answer.records}
@@ -74,7 +93,7 @@ export default function PdhCounterPicker({ onPick }: Props) {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={load} loading={isLoading}>
+          <Button onClick={() => load()} loading={isLoading}>
             List again
           </Button>
           <Button onClick={() => setOpen(false)}>Close</Button>

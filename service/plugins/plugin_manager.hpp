@@ -263,10 +263,26 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // already running on that module answers `busy` rather than queueing.
   // Nothing the probe returns is kept.
   std::string query_discovery(const std::string &request);
-  // Log, once per clash, a probe name that more than one *module* declares
-  // (name -> module, one entry per declaring module instance). The same
-  // module loaded under two aliases is not a clash.
-  void warn_about_probe_clashes(const std::multimap<std::string, std::string> &declared);
+  // One probe a loaded module declares, stamped with the module and the
+  // instance (alias) that declares it.
+  struct discovery_declaration {
+    unsigned int plugin_id;
+    PB::Discovery::Probe probe;
+  };
+  // A discovery module that could not say which probes it answers, and why.
+  struct discovery_unreachable {
+    std::string module;
+    std::string instance;
+    std::string reason;
+  };
+  // Ask every discovery module which probes it answers.
+  void list_discovery_declarations(std::vector<discovery_declaration> &declared, std::vector<discovery_unreachable> &unreachable);
+  // Log, once per clash, a probe name that more than one *module* declares.
+  // The same module loaded under two aliases is not a clash.
+  void warn_about_probe_clashes(const std::vector<discovery_declaration> &declared);
+  // The same, for the modules loaded now: called when modules are loaded, so
+  // an out-of-tree module's clash is reported when it arrives.
+  void check_probe_clashes();
 
   // The module names (not the aliases) of every loaded plugin, in load order
   // and with a module loaded twice listed twice: the `agent` fact set is what

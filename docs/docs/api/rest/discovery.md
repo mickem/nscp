@@ -158,7 +158,8 @@ quicker. A client calling it should allow for that in its HTTP timeout, and a
 second call made while the first is still running gets `429`.
 
 A probe name belongs to one module: the build refuses two modules declaring
-the same name, and the agent logs a warning when an out-of-tree module does.
+the same name, and when an out-of-tree module does it the agent logs a warning
+as the module is loaded.
 
 The same probes are reachable from the `nscp test` console: `discover` lists
 them, `discover <probe>` runs one and `discover <probe> <module>` runs it on

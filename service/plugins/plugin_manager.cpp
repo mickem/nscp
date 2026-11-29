@@ -431,6 +431,7 @@ bool nsclient::core::plugin_manager::load_single_plugin(const std::string &plugi
       if (instance->has_start()) {
         instance->start_plugin();
       }
+      check_probe_clashes();
     }
     return true;
   } catch (const plugin_exception &e) {
@@ -469,6 +470,7 @@ void nsclient::core::plugin_manager::start_plugins(NSCAPI::moduleLoadMode mode) 
   for (const long &plugin_id : broken) {
     purge_broken_plugin(plugin_id);
   }
+  check_probe_clashes();
 }
 
 std::vector<nsclient::core::plugin_manager::walk_closing> nsclient::core::plugin_manager::close_walks(const unsigned long plugin_id) {
@@ -1827,14 +1829,63 @@ void discovery_error(PB::Discovery::DiscoveryResponseMessage::Response *payload,
 }
 }  // namespace
 
-void nsclient::core::plugin_manager::warn_about_probe_clashes(const std::multimap<std::string, std::string> &declared) {
+void nsclient::core::plugin_manager::list_discovery_declarations(std::vector<discovery_declaration> &declared,
+                                                                  std::vector<discovery_unreachable> &unreachable) {
+  // Cheap: the generated glue answers LIST from module.json.
+  const std::string list_request = discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, "");
+  discovery_fetchers_.do_all([&](const plugin_type &plugin) {
+    const std::string module = plugin->getModule();
+    const std::string instance = plugin->get_alias_or_name();
+    std::string reason;
+    try {
+      std::string listed;
+      plugin->fetchDiscovery(list_request, listed);
+      PB::Discovery::DiscoveryResponseMessage list;
+      if (!list.ParseFromString(listed) || list.payload_size() == 0) {
+        reason = "it returned a list that is not a valid discovery message";
+      } else {
+        for (const PB::Discovery::Probe &p : list.payload(0).probes()) {
+          discovery_declaration d{static_cast<unsigned int>(plugin->get_id()), p};
+          d.probe.set_module(module);
+          d.probe.set_instance(instance);
+          declared.push_back(d);
+        }
+      }
+    } catch (const plugin_exception &e) {
+      reason = e.reason();
+    } catch (const std::exception &e) {
+      reason = utf8::utf8_from_native(e.what());
+    } catch (...) {
+      reason = "unknown error";
+    }
+    if (!reason.empty()) {
+      LOG_DEBUG_CORE_STD("discovery: could not list the probes of " + instance + ": " + reason);
+      unreachable.push_back(discovery_unreachable{module, instance, reason});
+    }
+  });
+}
+
+void nsclient::core::plugin_manager::check_probe_clashes() {
+  // Called once modules are loaded, so a clash is reported when the module
+  // that causes it arrives rather than when someone first asks.
+  try {
+    std::vector<discovery_declaration> declared;
+    std::vector<discovery_unreachable> unreachable;
+    list_discovery_declarations(declared, unreachable);
+    warn_about_probe_clashes(declared);
+  } catch (const std::exception &e) {
+    LOG_DEBUG_CORE_STD("discovery: could not check probe names: " + utf8::utf8_from_native(e.what()));
+  }
+}
+
+void nsclient::core::plugin_manager::warn_about_probe_clashes(const std::vector<discovery_declaration> &declared) {
   // A probe name is namespaced by area (pdh., mssql.), so two *different*
   // modules declaring the same one is an author's mistake - the build refuses
   // it for the modules in this tree, but an out-of-tree module can still do
   // it. The same module loaded twice under two aliases is not a clash: each
   // answers from its own settings and is picked by its alias.
   std::map<std::string, std::set<std::string> > modules_by_probe;
-  for (const std::pair<const std::string, std::string> &d : declared) modules_by_probe[d.first].insert(d.second);
+  for (const discovery_declaration &d : declared) modules_by_probe[d.probe.name()].insert(d.probe.module());
   for (const std::pair<const std::string, std::set<std::string> > &p : modules_by_probe) {
     if (p.second.size() < 2) continue;
     std::string modules;
@@ -1866,58 +1917,55 @@ std::string nsclient::core::plugin_manager::query_discovery(const std::string &r
   payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
   payload->set_probe(probe);
 
-  // Every probe every discovery module declares, stamped with who declares
-  // it. Cheap: the generated glue answers LIST from module.json.
-  struct declaration {
-    unsigned int plugin_id;
-    PB::Discovery::Probe probe;
-  };
-  std::vector<declaration> declared;
-  const std::string list_request = discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, "");
-  discovery_fetchers_.do_all([&](const plugin_type &plugin) {
-    const std::string module = plugin->getModule();
-    try {
-      std::string listed;
-      plugin->fetchDiscovery(list_request, listed);
-      PB::Discovery::DiscoveryResponseMessage list;
-      if (!list.ParseFromString(listed) || list.payload_size() == 0) return;
-      for (const PB::Discovery::Probe &p : list.payload(0).probes()) {
-        declaration d{static_cast<unsigned int>(plugin->get_id()), p};
-        d.probe.set_module(module);
-        d.probe.set_instance(plugin->get_alias_or_name());
-        declared.push_back(d);
-      }
-    } catch (const plugin_exception &e) {
-      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + e.reason());
-    } catch (const std::exception &e) {
-      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + utf8::utf8_from_native(e.what()));
-    }
-  });
-  {
-    std::multimap<std::string, std::string> names;
-    for (const declaration &d : declared) names.insert(std::make_pair(d.probe.name(), d.probe.module()));
-    warn_about_probe_clashes(names);
-  }
+  std::vector<discovery_declaration> declared;
+  std::vector<discovery_unreachable> unreachable;
+  list_discovery_declarations(declared, unreachable);
+  warn_about_probe_clashes(declared);
 
   if (!run) {
-    for (const declaration &d : declared) *payload->add_probes() = d.probe;
+    for (const discovery_declaration &d : declared) *payload->add_probes() = d.probe;
     return out.SerializeAsString();
   }
 
   // Who may answer: the modules declaring the probe, narrowed to the one the
   // caller named - by instance (the alias it was loaded under) first, then by
   // module name, which is unambiguous as long as it is loaded once.
-  std::vector<declaration> candidates;
-  for (const declaration &d : declared) {
+  std::vector<discovery_declaration> candidates;
+  for (const discovery_declaration &d : declared) {
     if (d.probe.name() == probe) candidates.push_back(d);
   }
   if (!wanted.empty()) {
-    std::vector<declaration> by_instance, by_module;
-    for (const declaration &d : candidates) {
+    std::vector<discovery_declaration> by_instance, by_module;
+    for (const discovery_declaration &d : candidates) {
       if (d.probe.instance() == wanted) by_instance.push_back(d);
       if (d.probe.module() == wanted) by_module.push_back(d);
     }
     candidates = by_instance.empty() ? by_module : by_instance;
+  }
+  // An instance that could not say which probes it answers is a hole in the
+  // list above. A caller who named it is told why it cannot be asked. A
+  // caller who named nothing must not be routed past it to another instance
+  // of the same module, which may read a different server: the run is refused
+  // as ambiguous, with the instance that could not be asked among the
+  // choices. An instance of an unrelated module is no such hole - two modules
+  // do not share a probe name (the build refuses it) - so it does not block.
+  std::vector<discovery_unreachable> unasked;
+  for (const discovery_unreachable &u : unreachable) {
+    if (!wanted.empty()) {
+      if (u.instance == wanted || (candidates.empty() && u.module == wanted)) unasked.push_back(u);
+      continue;
+    }
+    for (const discovery_declaration &d : candidates) {
+      if (d.probe.module() == u.module) {
+        unasked.push_back(u);
+        break;
+      }
+    }
+  }
+  if (!wanted.empty() && candidates.empty() && !unasked.empty()) {
+    payload->set_found(true);
+    discovery_error(payload, "Could not ask " + unasked.front().instance + " which probes it answers: " + unasked.front().reason);
+    return out.SerializeAsString();
   }
   if (candidates.empty()) {
     payload->set_found(false);
@@ -1926,11 +1974,30 @@ std::string nsclient::core::plugin_manager::query_discovery(const std::string &r
     return out.SerializeAsString();
   }
   payload->set_found(true);
+  if (wanted.empty() && !unasked.empty()) {
+    std::string names;
+    for (const discovery_declaration &d : candidates) {
+      *payload->add_probes() = d.probe;
+      names += (names.empty() ? "" : ", ") + d.probe.instance();
+    }
+    std::string holes;
+    for (const discovery_unreachable &u : unasked) {
+      PB::Discovery::Probe *p = payload->add_probes();
+      p->set_name(probe);
+      p->set_module(u.module);
+      p->set_instance(u.instance);
+      holes += (holes.empty() ? "" : ", ") + u.instance + " (" + u.reason + ")";
+    }
+    payload->set_ambiguous(true);
+    discovery_error(payload, "The probe " + probe + " is answered by " + names + ", but " + holes +
+                                 " could not be asked whether it answers it too: name the one to ask");
+    return out.SerializeAsString();
+  }
   if (candidates.size() > 1) {
     // Never pick one silently: two modules answering the same probe read two
     // different sets of settings, and the caller has to say which it means.
     std::string names;
-    for (const declaration &d : candidates) {
+    for (const discovery_declaration &d : candidates) {
       *payload->add_probes() = d.probe;
       names += (names.empty() ? "" : ", ") + d.probe.instance();
     }
@@ -1938,7 +2005,7 @@ std::string nsclient::core::plugin_manager::query_discovery(const std::string &r
     discovery_error(payload, "Several modules answer the probe " + probe + " (" + names + "): name the one to ask");
     return out.SerializeAsString();
   }
-  const declaration target = candidates.front();
+  const discovery_declaration target = candidates.front();
   payload->set_module(target.probe.module());
   payload->set_instance(target.probe.instance());
 

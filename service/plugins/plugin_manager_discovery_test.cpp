@@ -64,12 +64,14 @@ class probe_plugin : public nsclient::core::plugin_interface {
   // Called inside a RUN, before it answers.
   std::function<void()> during_run;
   bool throw_on_run = false;
+  bool throw_on_list = false;
 
   bool hasDiscoveryFetcher() override { return true; }
   NSCAPI::nagiosReturn fetchDiscovery(const std::string &request_buffer, std::string &response_buffer) override {
     const nscapi::discovery::request request(request_buffer);
     nscapi::discovery::response response;
     if (request.is_list()) {
+      if (throw_on_list) throw std::runtime_error("list failed");
       for (const std::string &p : probes_) response.probe(p, "detail", module_ + " answers " + p);
       response_buffer = response.serialize("");
       return NSCAPI::api_return_codes::isSuccess;
@@ -316,4 +318,56 @@ TEST_F(DiscoveryTest, the_same_module_loaded_twice_is_not_a_clash) {
   add_reporting_sql();
   ask(request(PB::Discovery::DiscoveryRequestMessage::Request::LIST));
   EXPECT_TRUE(logger_->warnings.empty());
+}
+
+TEST_F(DiscoveryTest, an_instance_that_cannot_list_blocks_an_unnamed_run_of_its_module) {
+  // Two CheckMSSQL; the reporting one cannot say what it answers. Running
+  // the probe with no module named must not quietly go to the other one.
+  auto reporting = add_reporting_sql();
+  reporting->throw_on_list = true;
+  const PB::Discovery::DiscoveryResponseMessage::Response answer = run("mssql.databases");
+  EXPECT_TRUE(answer.found());
+  EXPECT_TRUE(answer.ambiguous());
+  ASSERT_EQ(answer.probes_size(), 2);
+  EXPECT_EQ(answer.probes(0).instance(), "CheckMSSQL");
+  EXPECT_EQ(answer.probes(1).instance(), "reporting");
+  EXPECT_NE(answer.result().message().find("list failed"), std::string::npos);
+  EXPECT_TRUE(sql_->runs.empty());
+}
+
+TEST_F(DiscoveryTest, naming_the_instance_that_answers_still_runs_it) {
+  auto reporting = add_reporting_sql();
+  reporting->throw_on_list = true;
+  const PB::Discovery::DiscoveryResponseMessage::Response answer = run("mssql.databases", "CheckMSSQL");
+  EXPECT_EQ(answer.result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
+  EXPECT_EQ(sql_->runs, std::vector<std::string>{"mssql.databases"});
+}
+
+TEST_F(DiscoveryTest, naming_the_instance_that_cannot_list_says_why) {
+  auto reporting = add_reporting_sql();
+  reporting->throw_on_list = true;
+  const PB::Discovery::DiscoveryResponseMessage::Response answer = run("mssql.databases", "reporting");
+  EXPECT_TRUE(answer.found());
+  EXPECT_FALSE(answer.ambiguous());
+  EXPECT_EQ(answer.result().code(), PB::Common::Result_StatusCodeType_STATUS_ERROR);
+  EXPECT_NE(answer.result().message().find("Could not ask reporting"), std::string::npos);
+  EXPECT_NE(answer.result().message().find("list failed"), std::string::npos);
+}
+
+TEST_F(DiscoveryTest, an_unrelated_module_that_cannot_list_does_not_block) {
+  system_->throw_on_list = true;
+  const PB::Discovery::DiscoveryResponseMessage::Response answer = run("mssql.databases");
+  EXPECT_FALSE(answer.ambiguous());
+  EXPECT_EQ(answer.result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
+}
+
+TEST_F(DiscoveryTest, a_clash_is_reported_when_modules_are_loaded) {
+  auto other = std::make_shared<probe_plugin>(4, "CheckOther", std::vector<std::string>{"pdh.counters"});
+  plugins_->get_discovery_fetchers()->add_plugin(other);
+  plugins_->check_probe_clashes();
+  ASSERT_EQ(logger_->warnings.size(), 1u);
+  EXPECT_NE(logger_->warnings[0].find("CheckOther"), std::string::npos);
+  // And not again when someone then asks.
+  ask(request(PB::Discovery::DiscoveryRequestMessage::Request::LIST));
+  EXPECT_EQ(logger_->warnings.size(), 1u);
 }

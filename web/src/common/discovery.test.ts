@@ -56,9 +56,9 @@ describe("discoveryFailure", () => {
         { module: "CheckMSSQL", instance: "reporting" },
       ],
     });
-    expect(discoveryFailure({ status: 409, data: { error: body, status: 409 } })?.message).toMatch(
-      /CheckMSSQL, reporting/,
-    );
+    const failure = discoveryFailure({ status: 409, data: { error: body, status: 409 } });
+    expect(failure?.message).toBe("Several modules answer");
+    expect(failure?.candidates?.map((c) => c.instance)).toEqual(["CheckMSSQL", "reporting"]);
   });
   it("is nothing when there is no error", () => {
     expect(discoveryFailure(undefined)).toBeUndefined();
