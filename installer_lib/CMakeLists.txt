@@ -294,5 +294,7 @@ target_link_libraries(
     CRYPT32
     ADVAPI32
     Msi.lib
+    # GetFileVersionInfo, for the Visual C++ runtime on disk (DetectVCRedist).
+    Version
 )
 # SET_LIBRARY_OUT_FOLDER_MODULE(${TARGET})

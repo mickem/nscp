@@ -15,14 +15,18 @@ deselect it and the installer never touches the shared runtime:
 msiexec /qn /i NSCP-<version>-x64.msi ADDLOCAL=ALL REMOVE=VCRuntime
 ```
 
-The installer refuses to deselect the feature (exit code 1603) on a machine
-without a redistributable of version 14.16 or later, where doing so would leave
-the agent without a runtime it can use; `SKIP_VCRUNTIME_CHECK=1` overrides that.
-Nothing changes for a default install or for `ADDLOCAL=ALL`. A refused install
-has this line in its log:
+The installer refuses to deselect the feature (exit code 1603) unless the
+machine has a redistributable that is version 14.16 or later and at least as
+new as the Visual C++ runtime already on it. Anything less would leave the
+agent, or every program on the machine, without a working runtime;
+`SKIP_VCRUNTIME_CHECK=1` overrides that. On a machine where an earlier
+NSClient++ already raised the runtime, that means updating the redistributable
+once before the first upgrade that deselects the feature. Nothing changes for a
+default install or for `ADDLOCAL=ALL`. A refused install has this line in its
+log:
 
 ```
-The Visual C++ runtime feature (VCRuntime) is deselected, but no Microsoft Visual C++ Redistributable of version 14.16 or later is installed on this computer. Install the redistributable first, or leave the feature selected.
+The Visual C++ runtime feature (VCRuntime) is deselected, but this computer has no Microsoft Visual C++ Redistributable that is version 14.16 or later and at least as new as its Visual C++ runtime. Install or update the redistributable first, or leave the feature selected.
 ```
 
 **If you install with an explicit feature list** (`ADDLOCAL=MainProgram,...`

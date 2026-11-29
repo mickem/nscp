@@ -505,19 +505,24 @@
          NSClient++ does not satisfy the check.
 
          Being registered is not enough: every 14.x redistributable since
-         Visual Studio 2015 writes that key, and the agent needs 14.16. So
-         DetectVCRedist (installer_lib, rule in vcredist.hpp) reads the key and
-         sets VCREDIST_SUFFICIENT only for Installed = 1 and a version of at
-         least 14.16. A custom action rather than a RegistrySearch, because a
-         search returns the DWORDs as "#1" and "#16", which a condition can
-         neither compare as numbers nor tell from "#0".
+         Visual Studio 2015 writes that key, and the agent needs 14.16. Nor is
+         14.16 enough on a host where an earlier NSClient++ raised the shared
+         runtime above the redistributable: the redistributable only keeps the
+         files it shipped, so dropping this product's claim leaves a newer
+         runtime with files missing, for every program on the host. So
+         DetectVCRedist (installer_lib, rule in vcredist.hpp) sets
+         VCREDIST_SUFFICIENT only for Installed = 1, a version of at least
+         14.16, and one at least as new as the runtime in the system folder. A
+         custom action rather than a RegistrySearch, because a search returns
+         the DWORDs as "#1" and "#16", which a condition can neither compare
+         as numbers nor tell from "#0".
 
          SKIP_VCRUNTIME_CHECK=1 turns the check off, for a host whose runtime
          is provided some other way. -->
     <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
     <Property Id="VCREDIST_ARCH" Value="$(var.arch)" />
     <CustomAction Id="DetectVCRedist" BinaryKey="InstallerHelper" DllEntry="DetectVCRedist" Impersonate="yes" Execute="immediate" Return="ignore" />
-    <CustomAction Id="VCRuntimeMissing" Error="The Visual C++ runtime feature (VCRuntime) is deselected, but no Microsoft Visual C++ Redistributable of version 14.16 or later is installed on this computer. Install the redistributable first, or leave the feature selected." />
+    <CustomAction Id="VCRuntimeMissing" Error="The Visual C++ runtime feature (VCRuntime) is deselected, but this computer has no Microsoft Visual C++ Redistributable that is version 14.16 or later and at least as new as its Visual C++ runtime. Install or update the redistributable first, or leave the feature selected." />
     <?endif?>
 
     <CustomAction Id='NeedUninstall'		BinaryKey='InstallerHelper' DllEntry='NeedUninstall'	Impersonate='yes' Execute="immediate" Return="check" />
@@ -578,18 +583,18 @@
       <Custom Action="PreventDowngrading" After="FindRelatedProducts">NEWERVERSIONDETECTED</Custom>
       <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
       <!-- After CostFinalize, where the feature states are known. It fires
-           when the feature will be absent once this run is done: being removed
-           (action state 2), or not installed and not being installed. That
-           covers a fresh install, an upgrade - a new product, so nothing is
-           installed yet - and removing just the feature later. Not on
-           uninstall, including the old product's own during an upgrade.
+           when this run is what leaves the product without the feature: the
+           feature is being removed (action state 2), or the product is not
+           installed yet - a fresh install, or an upgrade, which installs a new
+           product - and the feature is not being installed. Not on uninstall,
+           including the old product's own during an upgrade.
 
-           It also covers every later repair or change of a product that was
-           installed without the feature: the runtime is still not this
-           product's, so the question is still open. A host installed with
-           SKIP_VCRUNTIME_CHECK=1 has to repeat it then. -->
+           Not on a repair or an unrelated change of a product that already
+           lacks the feature either: nothing about the runtime changes then,
+           and `msiexec /f` takes no properties, so a host installed with
+           SKIP_VCRUNTIME_CHECK=1 could not be repaired at all. -->
       <Custom Action="DetectVCRedist" After="CostFinalize">NOT (REMOVE ~= "ALL")</Custom>
-      <Custom Action="VCRuntimeMissing" After="DetectVCRedist"><![CDATA[NOT (REMOVE ~= "ALL") AND (&VCRuntime = 2 OR (!VCRuntime <> 3 AND &VCRuntime <> 3)) AND NOT VCREDIST_SUFFICIENT AND NOT (SKIP_VCRUNTIME_CHECK = 1)]]></Custom>
+      <Custom Action="VCRuntimeMissing" After="DetectVCRedist"><![CDATA[NOT (REMOVE ~= "ALL") AND (&VCRuntime = 2 OR (NOT Installed AND &VCRuntime <> 3)) AND NOT VCREDIST_SUFFICIENT AND NOT (SKIP_VCRUNTIME_CHECK = 1)]]></Custom>
       <?endif?>
       <!-- Before ScheduleWriteConfig so the deferred halves run in that order
            too: enrollment must succeed (or fail the install) before the

@@ -9,7 +9,7 @@
 #   redist     : run Microsoft's redistributable, and remember the runtime
 #                version it leaves behind as the "baseline"
 #   register   : write a redistributable's registration (Installed, Major,
-#                Minor) into the registry without installing anything, to
+#                Minor, Bld) into the registry without installing anything, to
 #                stand in for a redistributable too old to download reliably
 #   unregister : delete that registration, as if the redistributable had gone
 #   runtime    : none | baseline | bundled | present
@@ -65,12 +65,13 @@ foreach ($step in $scenario.steps) {
     $exit = (Start-Process msiexec.exe -ArgumentList $msiArgs -Wait -PassThru).ExitCode
   } elseif ($step.register) {
     $r = $step.register
-    Write-Host "   $n. registering a redistributable: Installed=$($r.installed) version $($r.major).$($r.minor)"
+    Write-Host "   $n. registering a redistributable: Installed=$($r.installed) version $($r.major).$($r.minor).$($r.build)"
     foreach ($key in $registrations) {
       New-Item $key -Force | Out-Null
       New-ItemProperty $key -Name Installed -PropertyType DWord -Value ([int]$r.installed) -Force | Out-Null
       New-ItemProperty $key -Name Major -PropertyType DWord -Value ([int]$r.major) -Force | Out-Null
       New-ItemProperty $key -Name Minor -PropertyType DWord -Value ([int]$r.minor) -Force | Out-Null
+      New-ItemProperty $key -Name Bld -PropertyType DWord -Value ([int]$r.build) -Force | Out-Null
     }
   } elseif ($step.unregister) {
     Write-Host "   $n. removing the redistributable's registration"

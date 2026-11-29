@@ -1558,16 +1558,40 @@ installer::vcredist::registration read_vcredist_registration(const std::wstring 
   ret.has_installed = read_registry_dword(key, L"Installed", ret.installed);
   ret.has_version_major = read_registry_dword(key, L"Major", ret.version_major);
   ret.has_version_minor = read_registry_dword(key, L"Minor", ret.version_minor);
+  ret.has_build = read_registry_dword(key, L"Bld", ret.build);
   ::RegCloseKey(key);
   return ret;
 }
 
+// The version of the Visual C++ runtime in the system folder, if there is one.
+// This DLL has the architecture of the package it is in, so the system folder
+// it is given is the one that package's runtime lives in: SysWOW64 for the
+// 32-bit package on a 64-bit Windows.
+installer::vcredist::runtime_version read_runtime_on_disk() {
+  wchar_t folder[MAX_PATH];
+  const UINT len = ::GetSystemDirectoryW(folder, MAX_PATH);
+  if (len == 0 || len >= MAX_PATH) return installer::vcredist::runtime_version();
+  const std::wstring file = std::wstring(folder) + L"\\vcruntime140.dll";
+  DWORD ignored = 0;
+  const DWORD size = ::GetFileVersionInfoSizeW(file.c_str(), &ignored);
+  if (size == 0) return installer::vcredist::runtime_version();
+  std::vector<BYTE> data(size);
+  if (!::GetFileVersionInfoW(file.c_str(), 0, size, data.data())) return installer::vcredist::runtime_version();
+  VS_FIXEDFILEINFO *info = NULL;
+  UINT info_len = 0;
+  if (!::VerQueryValueW(data.data(), L"\\", reinterpret_cast<LPVOID *>(&info), &info_len) || info == NULL) {
+    return installer::vcredist::runtime_version();
+  }
+  return installer::vcredist::runtime_version(HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS), HIWORD(info->dwFileVersionLS));
+}
+
 }  // namespace
 
-// Sets VCREDIST_SUFFICIENT when a Microsoft Visual C++ Redistributable the
-// agent can run on is installed, which is what lets the VCRuntime feature be
-// deselected (see VCRuntimeMissing in Product.wxs, and vcredist.hpp for the
-// rule). VCREDIST_ARCH names the architecture of this package's runtime.
+// Sets VCREDIST_SUFFICIENT when a Microsoft Visual C++ Redistributable is
+// installed that the agent can run on and that keeps the runtime on disk whole,
+// which is what lets the VCRuntime feature be deselected (see VCRuntimeMissing
+// in Product.wxs, and vcredist.hpp for the rule). VCREDIST_ARCH names the
+// architecture of this package's runtime.
 //
 // Always succeeds: failing to read the registry leaves the property unset,
 // and the installer then refuses to drop the runtime, which is the safe side.
@@ -1576,13 +1600,15 @@ extern "C" UINT __stdcall DetectVCRedist(MSIHANDLE hInstall) {
   try {
     const std::wstring arch = h.getMsiPropery(L"VCREDIST_ARCH");
     if (arch.empty()) return ERROR_SUCCESS;
+    const installer::vcredist::runtime_version on_disk = read_runtime_on_disk();
+    h.logMessage("Visual C++ runtime in the system folder: " + (on_disk.known ? installer::vcredist::to_string(on_disk) : std::string("none")));
     const REGSAM views[] = {KEY_WOW64_64KEY, KEY_WOW64_32KEY};
     const char *const names[] = {"64-bit", "32-bit"};
     for (int i = 0; i < 2; ++i) {
       const installer::vcredist::registration found = read_vcredist_registration(arch, views[i]);
       h.logMessage("Visual C++ Redistributable for " + utf8::cvt<std::string>(arch) + " in the " + names[i] +
-                   " registry view: " + installer::vcredist::describe(found));
-      if (installer::vcredist::is_sufficient(found)) {
+                   " registry view: " + installer::vcredist::describe(found, on_disk));
+      if (installer::vcredist::is_sufficient(found, on_disk)) {
         h.setPropertyValue(L"VCREDIST_SUFFICIENT", L"1");
         return ERROR_SUCCESS;
       }
