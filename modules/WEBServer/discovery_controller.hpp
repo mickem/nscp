@@ -16,12 +16,15 @@
 //
 //   GET  /api/v2/discovery           the probes the loaded modules answer
 //   POST /api/v2/discovery/<probe>   run one, answer its records
+//        ?module=<alias or name>     which module answers, when several do
 //
 // Both sit behind `discovery.run`, which only the `full` role (`*`) holds:
 // what runs on a host and what a stored login can see is more than an
 // inventory reader should learn, so `facts.get` does not imply it. A probe
-// takes no arguments - the module's saved settings decide what it reads - so
-// the body and query string of the POST are ignored on purpose.
+// takes no arguments - the module's saved settings decide what it reads. The
+// one thing a caller may say is `module`, which picks *whose* saved settings
+// when a module is loaded twice; the body and every other parameter are
+// ignored on purpose.
 //
 // Deliberately apart from /api/v2/facts next door: nothing a probe returns is
 // written to the fact document, a state report or a fleet upload.

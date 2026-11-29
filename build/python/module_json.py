@@ -42,3 +42,8 @@ def command_names(data):
 		names.append(key)
 		names.extend(command_aliases(value))
 	return names
+
+
+def discovery_probe_names(data):
+	"""The discovery probes a module declares in its module.json."""
+	return list((data.get('discovery') or {}).keys())

@@ -37,6 +37,11 @@ message Probe {
 	// The module that answers it. Filled in by the core, which knows which
 	// module it asked; a module leaves it empty.
 	string module = 4;
+	// The alias that module was loaded under, or its name when it has none.
+	// A module can be loaded twice (two CheckMSSQL with different saved
+	// connections), and each answers its probes from its own settings: this
+	// is what tells the two apart and what a caller names to pick one.
+	string instance = 5;
 }
 
 message DiscoveryRequestMessage {
@@ -52,6 +57,10 @@ message DiscoveryRequestMessage {
 		}
 		Command command = 2;
 		string probe = 3;
+		// RUN: which module should answer, by instance (alias) or module name.
+		// Empty asks the only module that answers the probe, and is refused as
+		// ambiguous when several do: the core never picks one silently.
+		string module = 4;
 	};
 
 	PB.Common.Header header = 1;
@@ -79,6 +88,12 @@ message DiscoveryResponseMessage {
 		string module = 7;
 		// A list of objects, each with an `id`: the shape fact records have.
 		PB.Facts.List records = 8;
+		// Several modules answer the probe and the request named none (or a
+		// name that matches several). `probes` then lists the candidates, one
+		// per module, for the caller to choose from.
+		bool ambiguous = 9;
+		// The instance (alias) of the module that answered.
+		string instance = 10;
 	};
 
 	PB.Common.Header header = 1;

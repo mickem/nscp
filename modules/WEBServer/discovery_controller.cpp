@@ -28,6 +28,7 @@ std::string discovery_controller::render_list(const std::string &envelope, const
     node["kind"] = probe.kind();
     node["description"] = probe.description();
     node["module"] = probe.module();
+    node["instance"] = probe.instance();
     node["url"] = base + "/" + probe.name();
     root.push_back(node);
   }
@@ -40,7 +41,25 @@ discovery_controller::run_result discovery_controller::render_run(const std::str
     return {500, "Discovery is not available in this agent"};
   }
   const PB::Discovery::DiscoveryResponseMessage::Response &payload = message.payload(0);
-  if (!payload.found()) return {404, "No loaded module answers the probe " + probe};
+  if (!payload.found()) {
+    return {404, payload.result().message().empty() ? "No loaded module answers the probe " + probe : payload.result().message()};
+  }
+  if (payload.ambiguous()) {
+    // Several modules answer and the caller named none: say which, as JSON,
+    // so a client can offer the choice rather than parse a sentence.
+    json::object out;
+    out["error"] = payload.result().message();
+    out["probe"] = probe;
+    json::array candidates;
+    for (const PB::Discovery::Probe &p : payload.probes()) {
+      json::object c;
+      c["module"] = p.module();
+      c["instance"] = p.instance();
+      candidates.push_back(c);
+    }
+    out["candidates"] = candidates;
+    return {409, json::serialize(out)};
+  }
   if (payload.busy()) return {429, payload.result().message()};
   if (payload.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
     return {500, payload.result().message().empty() ? "The probe " + probe + " failed" : payload.result().message()};
@@ -49,6 +68,7 @@ discovery_controller::run_result discovery_controller::render_run(const std::str
   json::object out;
   out["probe"] = payload.probe();
   out["module"] = payload.module();
+  out["instance"] = payload.instance();
   // A probe that answered but dropped something (a bad key, a record without
   // an id) says so beside the records it did produce.
   if (!payload.result().message().empty()) out["warning"] = payload.result().message();
@@ -69,9 +89,17 @@ void discovery_controller::list_probes(Mongoose::Request &request, boost::smatch
 void discovery_controller::run_probe(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
   if (!session->is_logged_in("discovery.run", request, response)) return;
   const std::string probe = what.str(1);
-  const run_result result = render_run(core->run_discovery(probe), probe);
+  // Which module answers, when several do: by the alias it was loaded under
+  // or by module name. It picks whose saved settings are read, and is the
+  // only thing a caller may say about a probe.
+  const std::string module = request.get("module", "");
+  const run_result result = render_run(core->run_discovery(probe, module), probe);
   if (result.code == 404) {
     response.setCodeNotFound(result.body);
+  } else if (result.code == 409) {
+    response.setCode(409, "Conflict");
+    response.get_headers()["Content-Type"] = "application/json";
+    response.append(result.body);
   } else if (result.code == 429) {
     response.setCode(429, "Too Many Requests");
     response.append(result.body);

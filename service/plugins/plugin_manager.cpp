@@ -1827,14 +1827,37 @@ void discovery_error(PB::Discovery::DiscoveryResponseMessage::Response *payload,
 }
 }  // namespace
 
+void nsclient::core::plugin_manager::warn_about_probe_clashes(const std::multimap<std::string, std::string> &declared) {
+  // A probe name is namespaced by area (pdh., mssql.), so two *different*
+  // modules declaring the same one is an author's mistake - the build refuses
+  // it for the modules in this tree, but an out-of-tree module can still do
+  // it. The same module loaded twice under two aliases is not a clash: each
+  // answers from its own settings and is picked by its alias.
+  std::map<std::string, std::set<std::string> > modules_by_probe;
+  for (const std::pair<const std::string, std::string> &d : declared) modules_by_probe[d.first].insert(d.second);
+  for (const std::pair<const std::string, std::set<std::string> > &p : modules_by_probe) {
+    if (p.second.size() < 2) continue;
+    std::string modules;
+    for (const std::string &m : p.second) modules += (modules.empty() ? "" : ", ") + m;
+    {
+      const boost::mutex::scoped_lock lock(discovery_running_mutex_);
+      if (!discovery_clashes_logged_.insert(p.first + "=" + modules).second) continue;
+    }
+    LOG_WARN_CORE_STD("discovery: the probe " + p.first + " is declared by more than one module (" + modules +
+                      "); a caller has to name the module to run it");
+  }
+}
+
 std::string nsclient::core::plugin_manager::query_discovery(const std::string &request) {
   bool run = false;
   std::string probe;
+  std::string wanted;
   if (!request.empty()) {
     PB::Discovery::DiscoveryRequestMessage message;
     if (message.ParseFromString(request) && message.payload_size() > 0) {
       run = message.payload(0).command() == PB::Discovery::DiscoveryRequestMessage::Request::RUN;
       probe = message.payload(0).probe();
+      wanted = message.payload(0).module();
     }
   }
 
@@ -1843,70 +1866,123 @@ std::string nsclient::core::plugin_manager::query_discovery(const std::string &r
   payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
   payload->set_probe(probe);
 
-  if (run) {
-    const boost::mutex::scoped_lock lock(discovery_running_mutex_);
-    if (!discovery_running_.insert(probe).second) {
-      payload->set_found(true);
-      payload->set_busy(true);
-      discovery_error(payload, "The probe " + probe + " is already running");
-      return out.SerializeAsString();
-    }
-  }
-  // Released however the walk ends, including when a module throws through it.
-  const std::shared_ptr<void> running(nullptr, [this, run, &probe](void *) {
-    if (!run) return;
-    const boost::mutex::scoped_lock lock(discovery_running_mutex_);
-    discovery_running_.erase(probe);
-  });
-
+  // Every probe every discovery module declares, stamped with who declares
+  // it. Cheap: the generated glue answers LIST from module.json.
+  struct declaration {
+    unsigned int plugin_id;
+    PB::Discovery::Probe probe;
+  };
+  std::vector<declaration> declared;
   const std::string list_request = discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, "");
-  bool answered = false;
-  // The probe runs inside the walk, while the module's gate is held, so it
-  // cannot be unloaded underneath its own answer.
   discovery_fetchers_.do_all([&](const plugin_type &plugin) {
-    if (answered) return;
     const std::string module = plugin->getModule();
     try {
       std::string listed;
       plugin->fetchDiscovery(list_request, listed);
       PB::Discovery::DiscoveryResponseMessage list;
       if (!list.ParseFromString(listed) || list.payload_size() == 0) return;
-      bool declares = false;
       for (const PB::Discovery::Probe &p : list.payload(0).probes()) {
-        if (!run) {
-          PB::Discovery::Probe *entry = payload->add_probes();
-          *entry = p;
-          entry->set_module(module);
-        } else if (p.name() == probe) {
-          declares = true;
-        }
+        declaration d{static_cast<unsigned int>(plugin->get_id()), p};
+        d.probe.set_module(module);
+        d.probe.set_instance(plugin->get_alias_or_name());
+        declared.push_back(d);
       }
-      if (!declares) return;
-      answered = true;
-      payload->set_found(true);
-      payload->set_module(module);
+    } catch (const plugin_exception &e) {
+      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + e.reason());
+    } catch (const std::exception &e) {
+      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + utf8::utf8_from_native(e.what()));
+    }
+  });
+  {
+    std::multimap<std::string, std::string> names;
+    for (const declaration &d : declared) names.insert(std::make_pair(d.probe.name(), d.probe.module()));
+    warn_about_probe_clashes(names);
+  }
+
+  if (!run) {
+    for (const declaration &d : declared) *payload->add_probes() = d.probe;
+    return out.SerializeAsString();
+  }
+
+  // Who may answer: the modules declaring the probe, narrowed to the one the
+  // caller named - by instance (the alias it was loaded under) first, then by
+  // module name, which is unambiguous as long as it is loaded once.
+  std::vector<declaration> candidates;
+  for (const declaration &d : declared) {
+    if (d.probe.name() == probe) candidates.push_back(d);
+  }
+  if (!wanted.empty()) {
+    std::vector<declaration> by_instance, by_module;
+    for (const declaration &d : candidates) {
+      if (d.probe.instance() == wanted) by_instance.push_back(d);
+      if (d.probe.module() == wanted) by_module.push_back(d);
+    }
+    candidates = by_instance.empty() ? by_module : by_instance;
+  }
+  if (candidates.empty()) {
+    payload->set_found(false);
+    discovery_error(payload, wanted.empty() ? "No loaded module answers the probe " + probe
+                                            : "No loaded module " + wanted + " answers the probe " + probe);
+    return out.SerializeAsString();
+  }
+  payload->set_found(true);
+  if (candidates.size() > 1) {
+    // Never pick one silently: two modules answering the same probe read two
+    // different sets of settings, and the caller has to say which it means.
+    std::string names;
+    for (const declaration &d : candidates) {
+      *payload->add_probes() = d.probe;
+      names += (names.empty() ? "" : ", ") + d.probe.instance();
+    }
+    payload->set_ambiguous(true);
+    discovery_error(payload, "Several modules answer the probe " + probe + " (" + names + "): name the one to ask");
+    return out.SerializeAsString();
+  }
+  const declaration target = candidates.front();
+  payload->set_module(target.probe.module());
+  payload->set_instance(target.probe.instance());
+
+  // One run of a probe per module at a time: a second caller is told busy
+  // rather than queued behind a connection or a directory walk.
+  const std::string running_key = probe + "@" + target.probe.instance();
+  {
+    const boost::mutex::scoped_lock lock(discovery_running_mutex_);
+    if (!discovery_running_.insert(running_key).second) {
+      payload->set_busy(true);
+      discovery_error(payload, "The probe " + probe + " is already running on " + target.probe.instance());
+      return out.SerializeAsString();
+    }
+  }
+  // Released however the run ends, including when a module throws through it.
+  const std::shared_ptr<void> running(nullptr, [this, &running_key](void *) {
+    const boost::mutex::scoped_lock lock(discovery_running_mutex_);
+    discovery_running_.erase(running_key);
+  });
+
+  bool reached = false;
+  // The probe runs inside the walk, while the module's gate is held, so it
+  // cannot be unloaded underneath its own answer.
+  discovery_fetchers_.do_all([&](const plugin_type &plugin) {
+    if (reached || static_cast<unsigned int>(plugin->get_id()) != target.plugin_id) return;
+    reached = true;
+    try {
       std::string response;
       plugin->fetchDiscovery(discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::RUN, probe), response);
       PB::Discovery::DiscoveryResponseMessage answer;
       if (!answer.ParseFromString(response) || answer.payload_size() == 0) {
-        discovery_error(payload, module + " returned an answer that is not a valid discovery message");
+        discovery_error(payload, target.probe.instance() + " returned an answer that is not a valid discovery message");
         return;
       }
       const PB::Discovery::DiscoveryResponseMessage::Response &a = answer.payload(0);
       *payload->mutable_result() = a.result();
       *payload->mutable_records() = a.records();
     } catch (const plugin_exception &e) {
-      if (run && answered) discovery_error(payload, e.reason());
-      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + e.reason());
+      discovery_error(payload, e.reason());
     } catch (const std::exception &e) {
-      if (run && answered) discovery_error(payload, utf8::utf8_from_native(e.what()));
-      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + utf8::utf8_from_native(e.what()));
+      discovery_error(payload, utf8::utf8_from_native(e.what()));
     }
   });
-  if (run && !answered) {
-    payload->set_found(false);
-    discovery_error(payload, "No loaded module answers the probe " + probe);
-  }
+  if (!reached) discovery_error(payload, target.probe.instance() + " was unloaded before the probe " + probe + " could run");
   return out.SerializeAsString();
 }
 

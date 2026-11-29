@@ -8,11 +8,19 @@ module has, the core looks it up here to say which module to enable.
 Only built modules are listed, so a command whose module does not exist on this
 platform (check_eventlog on Linux) gets no hint. Commands registered at runtime
 (scripts, aliases, external scripts) are absent by nature.
+
+It also refuses two modules declaring the same discovery probe: the core routes
+a probe run by name, so a name two different modules claim can only be run by
+naming the module, and a probe name is meant to be namespaced by area
+(pdh., mssql.). Only modules built on the same platform can be loaded together,
+which is exactly the set checked here.
 """
 import os
 from optparse import OptionParser
 
-from module_json import load_module_json, command_names
+import sys
+
+from module_json import load_module_json, command_names, discovery_probe_names
 
 
 def cstring(value):
@@ -61,6 +69,7 @@ def main():
 		parser.error('--target is required')
 
 	entries = set()
+	probes = {}
 	for folder in folders:
 		if not os.path.isfile(os.path.join(folder, 'module.json')):
 			continue
@@ -70,6 +79,15 @@ def main():
 			continue
 		for command in command_names(data):
 			entries.add((command.lower(), module))
+		for probe in discovery_probe_names(data):
+			probes.setdefault(probe, set()).add(module)
+
+	clashes = sorted((probe, sorted(modules)) for probe, modules in probes.items() if len(modules) > 1)
+	if clashes:
+		for probe, modules in clashes:
+			sys.stderr.write('The discovery probe "%s" is declared by more than one module: %s. '
+			                 'Give each module its own probe name.\n' % (probe, ', '.join(modules)))
+		sys.exit(1)
 
 	content = render(sorted(entries)).encode('utf-8')
 	# Leave an unchanged header alone, so re-running CMake does not rebuild

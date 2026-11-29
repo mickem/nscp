@@ -25,7 +25,7 @@ export default function PdhCounterPicker({ onPick }: Props) {
   const load = async () => {
     setError(undefined);
     const started = performance.now();
-    const result = await runProbe("pdh.counters");
+    const result = await runProbe({ probe: "pdh.counters" });
     setElapsed(Math.round(performance.now() - started));
     if ("data" in result) setAnswer(result.data);
     else setError(result.error);

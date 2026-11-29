@@ -31,6 +31,7 @@ export const responseHandler = (response: Response): Promise<ApiErrorResponse | 
     response.status === 401 ||
     response.status === 403 ||
     response.status === 404 ||
+    response.status === 409 ||
     response.status === 429 ||
     response.status === 500
   ) {
@@ -364,6 +365,8 @@ export interface DiscoveryProbe {
   kind: string;
   description: string;
   module: string;
+  /** The alias the module was loaded under, or its name: what `module` picks when a module is loaded twice. */
+  instance: string;
   url: string;
 }
 
@@ -372,6 +375,7 @@ export interface DiscoveryProbe {
 export interface DiscoveryAnswer {
   probe: string;
   module: string;
+  instance: string;
   warning?: string;
   records: ({ id: string } & Record<string, unknown>)[];
 }
@@ -1050,9 +1054,12 @@ export const nsclientApi = createApi({
     }),
     // Run one probe now. A mutation: every call runs it again on the agent,
     // and the agent keeps nothing, so there is no cached answer to share.
-    runDiscoveryProbe: builder.mutation<DiscoveryAnswer, string>({
-      query: (probe) => ({
-        url: `/v2/discovery/${encodeURIComponent(probe)}`,
+    // `module` (an instance or module name) picks the answering module when
+    // several answer the probe; without it the agent refuses with 409 rather
+    // than guess.
+    runDiscoveryProbe: builder.mutation<DiscoveryAnswer, { probe: string; module?: string }>({
+      query: ({ probe, module }) => ({
+        url: `/v2/discovery/${encodeURIComponent(probe)}${module ? `?module=${encodeURIComponent(module)}` : ""}`,
         method: "POST",
         responseHandler,
       }),

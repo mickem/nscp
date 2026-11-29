@@ -64,6 +64,7 @@ describe("REST discovery controller", () => {
         expect(probe.name).toMatch(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/);
         expect(["presence", "detail"]).toContain(probe.kind);
         expect(typeof probe.module).toBe("string");
+        expect(typeof probe.instance).toBe("string");
         expect(probe.url.endsWith(`/api/v2/discovery/${probe.name}`)).toBe(true);
       }
       // CheckSystem is disabled in the fixture, so its probe is not offered.
@@ -79,6 +80,15 @@ describe("REST discovery controller", () => {
         .trustLocalhost(true)
         .expect(404);
       expect(response.text).toMatch(/pdh\.counters/);
+    });
+
+    it("answers 404 when the named module does not answer the probe", async () => {
+      const response = await request(REST_URL)
+        .post("/api/v2/discovery/pdh.counters?module=CheckMSSQL")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(404);
+      expect(response.text).toMatch(/CheckMSSQL/);
     });
 
     it("answers 404 for a name that is not a probe name", async () => {
@@ -137,6 +147,7 @@ describe("REST discovery controller", () => {
         .expect(200);
       expect(response.body.probe).toBe("pdh.counters");
       expect(response.body.module).toBe("CheckSystem");
+      expect(response.body.instance).toBe("CheckSystem");
       expect(Array.isArray(response.body.records)).toBe(true);
       expect(response.body.records.length).toBeGreaterThan(0);
       for (const record of response.body.records.slice(0, 50)) {
