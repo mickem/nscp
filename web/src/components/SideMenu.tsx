@@ -11,6 +11,7 @@ import ShowChartIcon from "@mui/icons-material/ShowChart";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
 import TableChartOutlinedIcon from "@mui/icons-material/TableChartOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import TravelExploreIcon from "@mui/icons-material/TravelExplore";
 import { useNavigate, useLocation } from "react-router";
 
 export default function SideMenu() {
@@ -87,6 +88,14 @@ export default function SideMenu() {
               <TableChartOutlinedIcon />
             </ListItemIcon>
             <ListItemText primary="Diagnostics" />
+          </ListItemButton>
+        </ListItem>
+        <ListItem disablePadding>
+          <ListItemButton selected={isActive("/discovery")} onClick={() => navigate("/discovery")}>
+            <ListItemIcon>
+              <TravelExploreIcon />
+            </ListItemIcon>
+            <ListItemText primary="Discovery" />
           </ListItemButton>
         </ListItem>
         <ListItem disablePadding>

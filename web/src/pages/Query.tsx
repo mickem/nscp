@@ -38,8 +38,9 @@ import SyntaxArgumentsField, { SyntaxArgumentsFieldHandle } from "../components/
 import QueryHelpPanel from "../components/QueryHelpPanel.tsx";
 import { makeVocabulary } from "../common/queryHelp.ts";
 import { contextAt, CursorContext } from "../common/syntax.ts";
-
-const CMD_REGEXP = /\\?.|^$/g;
+import PdhCounterPicker from "../components/PdhCounterPicker.tsx";
+import { PDH_CHECKS } from "../common/discovery.ts";
+import { splitArguments } from "../common/arguments.ts";
 
 export default function Query() {
   const { id } = useParams();
@@ -78,20 +79,7 @@ export default function Query() {
 
   const doExecuteQuery = async () => {
     setBusy(true);
-    const parsed_args =
-      args.match(CMD_REGEXP)?.reduce(
-        (p, c) => {
-          if (c === '"') {
-            p.quote ^= 1;
-          } else if (!p.quote && c === " ") {
-            p.a.push("");
-          } else {
-            p.a[p.a.length - 1] += c.replace(/\\(.)/, "$1");
-          }
-          return p;
-        },
-        { a: [""], quote: 0 },
-      ).a || [];
+    const parsed_args = splitArguments(args);
     setResult(await executeQuery({ query: id || "", args: parsed_args }).unwrap());
     setBusy(false);
   };
@@ -140,6 +128,13 @@ export default function Query() {
           <Button onClick={doExecuteQuery} color="success" loading={busy}>
             Execute
           </Button>
+          {PDH_CHECKS.includes(query?.name ?? id ?? "") && (
+            <PdhCounterPicker
+              onPick={(argument) =>
+                argumentsRef.current?.insert({ name: "counter", insert: argument, kind: "option", description: "", common: false })
+              }
+            />
+          )}
           <Button onClick={doExecuteHelp}>Get Help</Button>
           <Button onClick={doClear} color="error" disabled={result === undefined}>
             Clear Result

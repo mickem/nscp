@@ -8,7 +8,9 @@ A new admin-only API, `GET /api/v2/discovery` and
 `POST /api/v2/discovery/<probe>`, runs named probes on demand and keeps
 nothing they return; `nscp test` gains `discover` and `discover <probe>` for
 the same. The first probe is `pdh.counters` (CheckSystem, Windows), which the
-web UI's counter picker now reads.
+web UI's counter picker now reads. The web UI gains a *Discovery* page that
+lists the probes, runs one and shows its records with how long it took, and
+the `check_pdh` query page gains *Pick a counter*.
 
 `GET /api/v2/metadata/counters` and its `metadata.get.counters` grant are
 removed: the counter list is `POST /api/v2/discovery/pdh.counters` under the
