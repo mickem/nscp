@@ -11,6 +11,10 @@
 # servercore:ltsc2022 image (the windows-2022 runner).
 param(
   [string]$Path = 'installers/installer-NSCP',
+  # x64 or Win32: which MSI to test. A 32-bit agent uses the 32-bit runtime,
+  # which lives in SysWOW64 and has a redistributable of its own.
+  [ValidateSet('x64', 'Win32')]
+  [string]$Platform = 'x64',
   # The release an upgrade is tested from: the last one whose MSI always
   # installed the runtime.
   [string]$PreviousVersion = '0.27.0',
@@ -19,8 +23,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$msi = Get-ChildItem $Path -Filter '*-x64.msi' | Select-Object -First 1
-if (-not $msi) { throw "No x64 MSI found in $Path" }
+$msi = Get-ChildItem $Path -Filter "*-$Platform.msi" | Select-Object -First 1
+if (-not $msi) { throw "No $Platform MSI found in $Path" }
+if ($Platform -eq 'x64') {
+  $redistArch = 'x64'
+  $systemFolder = 'C:\Windows\System32'
+  $agent = 'C:\Program Files\NSClient++\nscp.exe'
+} else {
+  $redistArch = 'x86'
+  $systemFolder = 'C:\Windows\SysWOW64'
+  $agent = 'C:\Program Files (x86)\NSClient++\nscp.exe'
+}
 Write-Host "* Using MSI file: $($msi.FullName)"
 
 $work = Join-Path ([IO.Path]::GetTempPath()) "nscp-runtime-test"
@@ -38,12 +51,12 @@ function Get-File($url, $target) {
   throw "Could not download $url"
 }
 Write-Host "* Downloading the $PreviousVersion MSI to upgrade from"
-Get-File "https://github.com/mickem/nscp/releases/download/$PreviousVersion/NSCP-$PreviousVersion-x64.msi" (Join-Path $work 'previous.msi')
+Get-File "https://github.com/mickem/nscp/releases/download/$PreviousVersion/NSCP-$PreviousVersion-$Platform.msi" (Join-Path $work 'previous.msi')
 # The Visual Studio 2019 redistributable: a runtime that is sufficient for the
 # agent and older than the one the MSI bundles, standing in for the runtime
 # some other software on the host depends on.
 Write-Host "* Downloading an older Microsoft Visual C++ Redistributable"
-Get-File 'https://aka.ms/vs/16/release/vc_redist.x64.exe' (Join-Path $work 'redist.exe')
+Get-File "https://aka.ms/vs/16/release/vc_redist.$redistArch.exe" (Join-Path $work 'redist.exe')
 
 # The version of the runtime inside an MSI, read from its File table.
 function Get-BundledRuntime($file) {
@@ -88,6 +101,16 @@ $scenarios = [ordered]@{
     @{ install = 'new.msi'; runtime = 'bundled'; agent = 'running' }
     @{ remove = 'new.msi'; runtime = 'present'; agent = 'absent' }
   )
+  # Nothing is asserted about the runtime here: the operator took
+  # responsibility for it. Only that the override lets the install through.
+  'upgrade, runtime deselected, check overridden' = @(
+    @{ install = 'previous.msi'; runtime = 'present'; agent = 'running'; version = $PreviousVersion }
+    @{ install = 'new.msi'; args = ($deselect + 'SKIP_VCRUNTIME_CHECK=1') }
+  )
+  'default install, then removing only the runtime: refused' = @(
+    @{ install = 'new.msi'; runtime = 'bundled'; agent = 'running' }
+    @{ install = 'new.msi'; args = @('REMOVE=VCRuntime'); exit = 1603; runtime = 'bundled'; agent = 'running' }
+  )
   'upgrade, default' = @(
     @{ install = 'previous.msi'; runtime = 'present'; agent = 'running'; version = $PreviousVersion }
     @{ install = 'new.msi'; runtime = 'present'; agent = 'running' }
@@ -108,7 +131,7 @@ foreach ($name in $scenarios.Keys) {
   if ($Matches -and $name -notmatch $Matches) { continue }
   Write-Host ""
   Write-Host "Testing: $name"
-  @{ bundled = $bundled; steps = $scenarios[$name] } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $work 'scenario.json')
+  @{ bundled = $bundled; system = $systemFolder; agent = $agent; steps = $scenarios[$name] } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $work 'scenario.json')
   docker run --rm -v "${work}:C:\work" $Image powershell -NoProfile -ExecutionPolicy Bypass -File C:\work\in-container.ps1
   if ($LASTEXITCODE -ne 0) {
     Write-Host "! Test failed."

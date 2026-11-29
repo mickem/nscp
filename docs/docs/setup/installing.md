@@ -657,6 +657,7 @@ A list of all the MSI options can be found below.
 | OP5_HOSTGROUPS      | Additional hostgroups to add to the host.                                                                               |
 | OP5_CONTACTGROUP    | Additional contactgroups to add to the host.                                                                            |
 | NO_SERVICE          | Set to 1 to disable installing the service (then you can manually create and activate the service when needed)          |
+| SKIP_VCRUNTIME_CHECK | Set to 1 to let the `VCRuntime` feature be deselected on a machine without the Microsoft Visual C++ Redistributable. See [Visual C++ runtime](#visual-c-runtime) |
 | TLS_VERSION         | The TLS version to use (1.0, 1.1, 1.2, *1.3*)                                                                           |
 | TLS_VERIFY_MODE     | The TLS verify mode to use (none, *peer*, fail_if_no_peer_cert)                                                         |
 | TLS_CA              | The CA file to use for TLS connections (defaults to the Windows ROOT store)                                             |
@@ -783,6 +784,7 @@ NSClient++ consists of the following features most which can be disabled when do
 | SampleScripts     | Scripts                | Scripts for checking and testing various aspects of your computer and NSClient++          |
 | Shortcuts         | Shortcuts              | Main Service shortcuts                                                                    |
 | WEBPlugins        | WEB Server             | NSClient WEB Server. Use this to administrate or check NSClient via a browser or REST API |
+| VCRuntime         | Visual C++ runtime     | The Microsoft Visual C++ runtime the agent needs. Deselect it only where the Microsoft redistributable is installed, see [Visual C++ runtime](#visual-c-runtime) |
 | OP5Monitoring     | OP5 Monitoring         | Scripts/config for the op5 monitoring system.                                             |
 
 The NSCA-NG client (`NSCANgClient`) is not an installer feature. A few
@@ -859,12 +861,38 @@ to replace the files. In an interactive install it asks first; in a silent
 install (`/qn`, `/quiet`) there is nobody to ask. On a server where a critical
 process uses the Visual C++ runtime, plan for that in one of these ways:
 
-* **Install the runtime yourself first.** Deploy the
+* **Leave the runtime out of the NSClient++ install.** Install the
   [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe)
-  (`vc_redist.x86.exe` for the Win32 package) in a maintenance window. Once it
-  is at least the version the MSI carries, the NSClient++ install no longer
-  touches it. A runtime installed this way is also kept up to date by Windows
-  Update, which one installed by a merge module is not.
+  yourself (`vc_redist.x86.exe` for the Win32 package), in whatever version
+  from 14.16 up you choose and in a maintenance window of your own, and then
+  deselect the `VCRuntime` feature:
+
+    ```
+    msiexec /qn /i NSCP-<version>-x64.msi ADDLOCAL=ALL REMOVE=VCRuntime
+    ```
+
+    The installer then never writes to the shared runtime, on this install or
+    on a later upgrade that deselects the feature again. The choice is not
+    remembered: an upgrade run without `REMOVE=VCRuntime` installs the bundled
+    runtime as before.
+
+    The installer refuses this (exit code 1603, with a message in the log)
+    when the redistributable is not installed. That is deliberate. If
+    NSClient++ is the only thing that installed the runtime, which is the case
+    on a machine where an earlier NSClient++ brought it, Windows removes the
+    runtime as soon as NSClient++ stops claiming it, and the agent can no
+    longer start. The redistributable keeps its own claim on the files, so
+    with it installed they stay. `SKIP_VCRUNTIME_CHECK=1` turns the check off
+    for a machine whose runtime is provided some other way.
+
+    The ARM64 and legacy packages accept `REMOVE=VCRuntime` too, so one
+    command line works for a whole fleet, but they install no runtime either
+    way.
+* **Install a runtime at least as new as the bundled one first.** Without
+  deselecting anything: once the redistributable on the machine is at least
+  the version the MSI carries, the NSClient++ install no longer touches it. A
+  runtime installed by the redistributable is also kept up to date by Windows
+  Update, which one installed by the MSI is not.
 * **Defer the replacement to the next reboot.** Turn the Restart Manager off
   for this install, so no program is closed and the files in use are replaced
   when the machine next restarts:

@@ -147,8 +147,11 @@ jobs:
   #
   # Pinned to windows-2022: a container shares the host's kernel, and the
   # servercore:ltsc2022 image (cached on that runner) needs a Server 2022 host.
+  #
+  # Only the two packages that bundle the runtime: the legacy build links it
+  # in statically and the ARM64 one carries none.
   installer-runtime:
-    if: inputs.architecture == 'x64'
+    if: inputs.platform == 'x64' || inputs.platform == 'Win32'
     runs-on: windows-2022
     timeout-minutes: 30
 
@@ -162,4 +165,4 @@ jobs:
 
       - name: Run installer runtime tests
         shell: pwsh
-        run: ./tests/msi/test-runtime.ps1
+        run: ./tests/msi/test-runtime.ps1 -Platform ${{ inputs.platform }}

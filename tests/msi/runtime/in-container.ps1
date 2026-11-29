@@ -11,8 +11,8 @@
 #   agent    : running | absent
 $ErrorActionPreference = 'Stop'
 $scenario = Get-Content 'C:\work\scenario.json' -Raw | ConvertFrom-Json
-$system = 'C:\Windows\System32'
-$nscp = 'C:\Program Files\NSClient++\nscp.exe'
+$system = $scenario.system
+$nscp = $scenario.agent
 $script:baseline = $null
 $script:failed = $false
 

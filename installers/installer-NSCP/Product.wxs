@@ -309,10 +309,26 @@
         <ComponentRef Id="NSClientConfig" />
         <ComponentRef Id="NSClientConfigUser" />
 
-        <?if "$(var.Runtime)" = "dynamic"?>
-        <?if "$(var.HasCRTMergeModule)" = "true"?>
-        <MergeRef Id="VCRedist110"/>
+        <!-- The Visual C++ runtime, in a feature of its own so it can be
+             left out: REMOVE=VCRuntime on a host where Microsoft's
+             redistributable is already installed, and an NSClient++ install
+             or upgrade then never replaces the runtime other software on
+             that host has loaded (GitHub #1776). See VCRuntimeMissing below
+             for what stops that from leaving the agent without a runtime.
+
+             The feature exists in every package so one command line works
+             for a whole fleet - REMOVE of a feature a package does not have
+             is an error - but it is empty, and hidden, where the package
+             installs no runtime: the static legacy build links it in, and
+             there is no ARM64 merge module to carry. -->
+        <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
+        <Feature Id="VCRuntime" Title="Visual C++ runtime" Description="The Microsoft Visual C++ runtime NSClient++ needs. Deselect it only where the Microsoft Visual C++ Redistributable is already installed." Level="1" Absent="allow">
+          <MergeRef Id="VCRedist110"/>
+        </Feature>
+        <?else?>
+        <Feature Id="VCRuntime" Title="Visual C++ runtime" Description="This package installs no Visual C++ runtime." Level="1" Absent="allow" Display="hidden" />
         <?endif?>
+        <?if "$(var.Runtime)" = "dynamic"?>
         <ComponentRef Id="LibCommon"/>
         <ComponentRef Id="LibNSCP"/>
         <?endif?>
@@ -476,6 +492,34 @@
     <CustomAction Id="ScheduleEnrollFleet"	BinaryKey="InstallerHelper" DllEntry="ScheduleEnrollFleet"	Impersonate="yes" Execute="immediate" Return="check" />
     <CustomAction Id="ExecEnrollFleet"		  BinaryKey="InstallerHelper" DllEntry="ExecEnrollFleet"	    Impersonate="no" Execute="deferred" Return="check"  />
 
+    <!-- Deselecting the VCRuntime feature is only safe where something else
+         keeps the runtime in place. If this product is the only one that
+         installed it - a host whose runtime came from an earlier NSClient++ -
+         Windows Installer deletes the runtime as soon as no installed feature
+         claims it, and the agent can no longer start.
+
+         Microsoft's redistributable is what makes it safe: it holds its own
+         claim on the same files, so they stay whatever this product does, and
+         it registers itself under VC\Runtimes\<arch>. The merge module this
+         MSI carries does not write that key, so a runtime that only came from
+         NSClient++ does not satisfy the check.
+
+         SKIP_VCRUNTIME_CHECK=1 turns the check off, for a host whose runtime
+         is provided some other way. -->
+    <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
+    <Property Id="VCREDIST_INSTALLED">
+      <RegistrySearch Id="VCRedistInstalled" Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\$(var.arch)" Name="Installed" Type="raw" Win64="$(var.Win64)" />
+    </Property>
+    <?if "$(var.arch)" = "x64"?>
+    <!-- The redistributable writes the key in both registry views; reading
+         the 32-bit one as well costs nothing. -->
+    <Property Id="VCREDIST_INSTALLED_WOW">
+      <RegistrySearch Id="VCRedistInstalledWow" Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\$(var.arch)" Name="Installed" Type="raw" Win64="no" />
+    </Property>
+    <?endif?>
+    <CustomAction Id="VCRuntimeMissing" Error="The Visual C++ runtime feature (VCRuntime) is deselected, but the Microsoft Visual C++ Redistributable is not installed on this computer. Install the redistributable first, or leave the feature selected." />
+    <?endif?>
+
     <CustomAction Id='NeedUninstall'		BinaryKey='InstallerHelper' DllEntry='NeedUninstall'	Impersonate='yes' Execute="immediate" Return="check" />
     <CustomAction Id="PreventDowngrading"	Error="Newer version already installed." />
 
@@ -532,6 +576,15 @@
       <Custom Action="ImportConfig" After="ApplyTool">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
 
       <Custom Action="PreventDowngrading" After="FindRelatedProducts">NEWERVERSIONDETECTED</Custom>
+      <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
+      <!-- After CostFinalize, where the feature states are known. It fires
+           when the feature will be absent once this run is done: being removed
+           (action state 2), or not installed and not being installed. That
+           covers a fresh install, an upgrade - a new product, so nothing is
+           installed yet - and removing just the feature later. Not on
+           uninstall, including the old product's own during an upgrade. -->
+      <Custom Action="VCRuntimeMissing" After="CostFinalize"><![CDATA[NOT (REMOVE ~= "ALL") AND (&VCRuntime = 2 OR (!VCRuntime <> 3 AND &VCRuntime <> 3)) AND NOT VCREDIST_INSTALLED AND NOT VCREDIST_INSTALLED_WOW AND NOT (SKIP_VCRUNTIME_CHECK = 1)]]></Custom>
+      <?endif?>
       <!-- Before ScheduleWriteConfig so the deferred halves run in that order
            too: enrollment must succeed (or fail the install) before the
            configuration gains an include for the fleet-managed file, and it
