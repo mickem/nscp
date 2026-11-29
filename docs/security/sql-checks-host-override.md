@@ -1,7 +1,7 @@
 ---
 title: "SQL checks could send the configured login, or the machine account, to a caller-chosen server"
 fixed_in: next
-severity: "Medium"
+severity: "Medium (needs a caller allowed to run checks with arguments, and the module enabled)"
 modules: [CheckMSSQL, CheckMySQL]
 action: conditional
 ---
@@ -27,9 +27,15 @@ GET /api/v1/queries/check_mssql/commands/execute?server=attacker.example
 - **CheckMySQL** sent the configured `user` / `password`, or the `[client]`
   credentials of the configured `defaults file`, to the named host.
 
-The checks are reachable over REST with `queries.execute` (both seeded roles
-carry it, and the core permission policy is off by default), and over NRPE
-with the non-default `allow arguments = true`.
+Exploiting this needs a caller allowed to run checks with arguments: over
+REST, an account whose role grants `queries.execute` - of the roles the agent
+creates, `full`, `client` and `monitoring` do, `restricted` (checks without
+arguments) does not - or, over NRPE, the non-default `allow arguments = true`.
+The module has to be enabled, and beyond that CheckMSSQL's default
+configuration is the exposed one: with no SQL login set it uses integrated
+authentication, so no credential has to be configured for the machine account
+to be sent. The SQL Server login and the CheckMySQL variants need credentials
+an operator configured.
 
 A request now either uses the configured connection or describes its own, and
 the two never mix:
