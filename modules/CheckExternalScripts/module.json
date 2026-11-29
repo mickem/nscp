@@ -15,6 +15,7 @@
 	"commands" : {
 		"fallback" : "true"
 	},
-	"command line exec" : true
+	"command line exec" : true,
+	"facts" : "on-demand"
 
 }
