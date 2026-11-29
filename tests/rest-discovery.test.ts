@@ -64,7 +64,7 @@ describe("REST discovery controller", () => {
         expect(probe.name).toMatch(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/);
         expect(["presence", "detail"]).toContain(probe.kind);
         expect(typeof probe.module).toBe("string");
-        expect(probe.url).toMatch(new RegExp(`/api/v2/discovery/${probe.name.replace(/\./g, "\\.")}$`));
+        expect(probe.url.endsWith(`/api/v2/discovery/${probe.name}`)).toBe(true);
       }
       // CheckSystem is disabled in the fixture, so its probe is not offered.
       expect(response.body.map((p: { name: string }) => p.name)).not.toContain("pdh.counters");
