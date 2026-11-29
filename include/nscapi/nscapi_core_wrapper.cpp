@@ -6,6 +6,7 @@
 #include <nscapi/nscapi_helper.hpp>
 #include <nscapi/protobuf/facts.hpp>
 #include <nscapi/protobuf/diagnostics.hpp>
+#include <nscapi/protobuf/discovery.hpp>
 #include <nscapi/protobuf/failures.hpp>
 #include <nsclient/nsclient_exception.hpp>
 
@@ -46,6 +47,7 @@ nscapi::core_wrapper::core_wrapper()
       fNSAPIFactsQuery(nullptr),
       fNSAPIFailuresQuery(nullptr),
       fNSAPIDiagnosticsQuery(nullptr),
+      fNSAPIDiscoveryQuery(nullptr),
       fNSAPISetLogOption(nullptr) {}
 nscapi::core_wrapper::~core_wrapper() { delete pimpl; }
 
@@ -367,6 +369,38 @@ std::string nscapi::core_wrapper::get_diagnostics(const std::string &section) co
   return response;
 }
 
+namespace {
+std::string discovery_request(const PB::Discovery::DiscoveryRequestMessage::Request::Command command, const std::string &probe) {
+  PB::Discovery::DiscoveryRequestMessage message;
+  PB::Discovery::DiscoveryRequestMessage::Request *payload = message.add_payload();
+  payload->set_command(command);
+  payload->set_probe(probe);
+  return message.SerializeAsString();
+}
+
+std::string call_discovery(const nscapi::core_wrapper &core, const nscapi::core_api::lpNSAPIDiscoveryQuery query, const std::string &request) {
+  if (!query) return "";
+  char *buffer = nullptr;
+  unsigned int buffer_size = 0;
+  const bool retC = NSCAPI::api_ok(query(request.c_str(), static_cast<unsigned int>(request.size()), &buffer, &buffer_size));
+  std::string response;
+  if (buffer_size > 0 && buffer != nullptr) {
+    response = std::string(buffer, buffer_size);
+  }
+  core.DestroyBuffer(&buffer);
+  if (!retC) return "";
+  return response;
+}
+}  // namespace
+
+std::string nscapi::core_wrapper::list_discovery() const {
+  return call_discovery(*this, fNSAPIDiscoveryQuery, discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, ""));
+}
+
+std::string nscapi::core_wrapper::run_discovery(const std::string &probe) const {
+  return call_discovery(*this, fNSAPIDiscoveryQuery, discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::RUN, probe));
+}
+
 std::string nscapi::core_wrapper::clear_failures() const {
   if (!fNSAPIFailuresQuery) return "";
   const std::string request = nscapi::failures::make_request(PB::Failures::FailuresRequestMessage::Request::CLEAR);
@@ -571,6 +605,7 @@ bool nscapi::core_wrapper::load_endpoints(core_api::lpNSAPILoader f) {
   fNSAPIFactsQuery = reinterpret_cast<core_api::lpNSAPIFactsQuery>(f("NSAPIFactsQuery"));
   fNSAPIFailuresQuery = reinterpret_cast<core_api::lpNSAPIFailuresQuery>(f("NSAPIFailuresQuery"));
   fNSAPIDiagnosticsQuery = reinterpret_cast<core_api::lpNSAPIDiagnosticsQuery>(f("NSAPIDiagnosticsQuery"));
+  fNSAPIDiscoveryQuery = reinterpret_cast<core_api::lpNSAPIDiscoveryQuery>(f("NSAPIDiscoveryQuery"));
 
   return true;
 }

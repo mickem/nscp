@@ -1,13 +1,12 @@
 # Metadata
 
 The metadata API exposes information about what the running NSClient++
-instance knows how to do — performance counters that can be checked,
-submission channels that have a handler, and so on. Use it to discover
+instance knows how to do — submission channels that have a handler, and
+so on. Use it to discover
 what the server can offer rather than to read live values (see
 [Metrics](metrics.md) for that).
 
 * [Index](#index)
-* [Counters](#counters)
 * [Channels](#channels)
 
 The metadata controller is mounted on both `/api/v1/metadata` and
@@ -37,11 +36,6 @@ GET /api/v2/metadata
 ```json
 [
     {
-        "name": "counters",
-        "title": "Performance counters",
-        "url": "https://localhost:8443/api/v2/metadata/counters"
-    },
-    {
         "name": "channels",
         "title": "Registered submission channels",
         "url": "https://localhost:8443/api/v2/metadata/channels"
@@ -55,50 +49,11 @@ GET /api/v2/metadata
 curl -s -k -u admin https://localhost:8443/api/v2/metadata | python -m json.tool
 ```
 
-## Counters
-
-Returns the list of Windows performance counters that the `CheckSystem`
-module has discovered on this host. The response is forwarded verbatim
-from `CheckSystem pdh --list --json --all --no-instances`, so the shape
-matches the CLI output of that command.
-
-This endpoint requires the `CheckSystem` module to be loaded; if it is
-not, the endpoint returns `500` with a body describing the missing module.
-
-On non-Windows hosts the endpoint returns an empty list.
-
-| Key       | Value                       |
-|-----------|-----------------------------|
-| Verb      | GET                         |
-| Address   | /api/v2/metadata/counters   |
-| Privilege | metadata.get.counters       |
-
-### Request
-
-```
-GET /api/v2/metadata/counters
-```
-
-### Response
-
-```json
-[
-    {
-        "name": "\\Processor(_Total)\\% Processor Time",
-        "type": "double"
-    },
-    {
-        "name": "\\Memory\\Available Bytes",
-        "type": "large"
-    }
-]
-```
-
-### Example
-
-```
-curl -s -k -u admin https://localhost:8443/api/v2/metadata/counters | python -m json.tool
-```
+!!! note "Performance counters moved to discovery"
+    The counter list that used to be served at `/api/v2/metadata/counters`
+    (privilege `metadata.get.counters`) is the `pdh.counters` probe of the
+    [Discovery](discovery.md) API now:
+    `POST /api/v2/discovery/pdh.counters`, privilege `discovery.run`.
 
 ## Channels
 

@@ -141,6 +141,7 @@ nav:
       - Scripts: api/rest/scripts.md
       - Logs: api/rest/logs.md
       - Facts: api/rest/facts.md
+      - Discovery: api/rest/discovery.md
       - Results: api/rest/results.md
       - Failed checks: api/rest/failures.md
       - Diagnostics: api/rest/diagnostics.md

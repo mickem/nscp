@@ -356,6 +356,15 @@ export interface MetadataOption {
   label: string;
 }
 
+// One discovery probe's answer (POST /api/v2/discovery/<probe>): records in
+// the shape fact records have, each with an `id`.
+export interface DiscoveryAnswer {
+  probe: string;
+  module: string;
+  warning?: string;
+  records: ({ id: string } & Record<string, unknown>)[];
+}
+
 export interface EventEntry {
   index: number;
   event: string;
@@ -1015,12 +1024,16 @@ export const nsclientApi = createApi({
       providesTags: ["Diagnostics"],
       extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
     }),
+    // The performance counters on this host: the pdh.counters discovery
+    // probe (CheckSystem, Windows). A POST because a probe runs when asked;
+    // it takes no arguments and the agent keeps nothing it returns.
     getCounterMetadata: builder.query<MetadataOption[], void>({
       query: () => ({
-        url: "/v1/metadata/counters",
+        url: "/v2/discovery/pdh.counters",
+        method: "POST",
       }),
-      transformResponse: (raw: string[]) =>
-        Array.isArray(raw) ? raw.map((name) => ({ value: name, label: name })) : [],
+      transformResponse: (raw: DiscoveryAnswer) =>
+        Array.isArray(raw?.records) ? raw.records.map((r) => ({ value: r.id, label: r.id })) : [],
     }),
     getChannelMetadata: builder.query<MetadataOption[], void>({
       query: () => ({

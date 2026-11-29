@@ -55,7 +55,7 @@ export type FieldWidget =
   | { kind: "select"; options: EnumOption[] }
   // Comma-separated combination of a fixed list, rendered as switches.
   | { kind: "multi"; options: string[] }
-  // PDH counter picker backed by /v1/metadata/counters.
+  // PDH counter picker backed by the pdh.counters discovery probe.
   | { kind: "counter" }
   // WEB role picker, populated from the roles defined on the server.
   | { kind: "role" }

@@ -1,0 +1,147 @@
+/**
+ * REST discovery: GET /api/v2/discovery and POST /api/v2/discovery/<probe>
+ * (modules/WEBServer/discovery_controller.cpp).
+ *
+ * Discovery lists what the loaded modules can answer about this host and runs
+ * one probe on demand; nothing is kept. Both routes sit behind
+ * `discovery.run`, which only the `full` role (`*`) holds, so the `client`
+ * user - which can run checks and list modules - is refused.
+ *
+ * The shared fixture disables CheckSystem, so on every platform no module
+ * answers `pdh.counters` until the Windows-only case loads it.
+ */
+import request from "supertest";
+import { NscpInstance, REST_URL, setupRestNscp, onWindows } from "@fixtures/index";
+
+jest.setTimeout(900_000);
+
+async function login(user: string, password: string): Promise<string> {
+  const response = await request(REST_URL).get("/api/v2/login").auth(user, password).trustLocalhost(true).expect(200);
+  return response.body.key;
+}
+
+describe("REST discovery controller", () => {
+  let nscp: NscpInstance;
+  let admin: string;
+  let client: string;
+
+  beforeAll(async () => {
+    nscp = new NscpInstance();
+    await setupRestNscp(nscp);
+    admin = await login("admin", "default-password");
+    client = await login("client", "client-password");
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+  });
+
+  describe("access", () => {
+    it("refuses an anonymous caller", async () => {
+      await request(REST_URL).get("/api/v2/discovery").trustLocalhost(true).expect(403);
+      await request(REST_URL).post("/api/v2/discovery/pdh.counters").trustLocalhost(true).expect(403);
+    });
+
+    it("refuses a role without discovery.run, even one that runs checks", async () => {
+      await request(REST_URL).get("/api/v2/discovery").set("Authorization", `Bearer ${client}`).trustLocalhost(true).expect(403);
+      await request(REST_URL)
+        .post("/api/v2/discovery/pdh.counters")
+        .set("Authorization", `Bearer ${client}`)
+        .trustLocalhost(true)
+        .expect(403);
+    });
+  });
+
+  describe("GET /api/v2/discovery", () => {
+    it("lists the probes the loaded modules answer", async () => {
+      const response = await request(REST_URL)
+        .get("/api/v2/discovery")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(200);
+      expect(Array.isArray(response.body)).toBe(true);
+      for (const probe of response.body) {
+        expect(probe.name).toMatch(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/);
+        expect(["presence", "detail"]).toContain(probe.kind);
+        expect(typeof probe.module).toBe("string");
+        expect(probe.url).toMatch(new RegExp(`/api/v2/discovery/${probe.name.replace(/\./g, "\\.")}$`));
+      }
+      // CheckSystem is disabled in the fixture, so its probe is not offered.
+      expect(response.body.map((p: { name: string }) => p.name)).not.toContain("pdh.counters");
+    });
+  });
+
+  describe("POST /api/v2/discovery/<probe>", () => {
+    it("answers 404 for a probe no loaded module answers", async () => {
+      const response = await request(REST_URL)
+        .post("/api/v2/discovery/pdh.counters")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(404);
+      expect(response.text).toMatch(/pdh\.counters/);
+    });
+
+    it("answers 404 for a name that is not a probe name", async () => {
+      await request(REST_URL)
+        .post("/api/v2/discovery/NotAProbe")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(404);
+    });
+  });
+
+  describe("the hard-wired counter route is gone", () => {
+    it("GET /api/v2/metadata/counters is not routed any more", async () => {
+      await request(REST_URL)
+        .get("/api/v2/metadata/counters")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(404);
+    });
+  });
+
+  // pdh.counters is CheckSystem's, which is Windows only.
+  (onWindows ? describe : describe.skip)("pdh.counters (Windows)", () => {
+    beforeAll(async () => {
+      await request(REST_URL)
+        .get("/api/v2/modules/CheckSystem/commands/load")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(200);
+    });
+
+    afterAll(async () => {
+      await request(REST_URL)
+        .get("/api/v2/modules/CheckSystem/commands/unload")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true);
+    });
+
+    it("is listed once CheckSystem is loaded", async () => {
+      const response = await request(REST_URL)
+        .get("/api/v2/discovery")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(200);
+      const probe = response.body.find((p: { name: string }) => p.name === "pdh.counters");
+      expect(probe).toBeDefined();
+      expect(probe.kind).toBe("detail");
+      expect(probe.module).toBe("CheckSystem");
+    });
+
+    it("answers the counters as records with an id", async () => {
+      const response = await request(REST_URL)
+        .post("/api/v2/discovery/pdh.counters")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(200);
+      expect(response.body.probe).toBe("pdh.counters");
+      expect(response.body.module).toBe("CheckSystem");
+      expect(Array.isArray(response.body.records)).toBe(true);
+      expect(response.body.records.length).toBeGreaterThan(0);
+      for (const record of response.body.records.slice(0, 50)) {
+        expect(record.id).toBe(`\\${record.object}\\${record.counter}`);
+      }
+    });
+  });
+});

@@ -1541,6 +1541,21 @@ void CheckSystem::fetchFacts(const nscapi::facts::request &request, nscapi::fact
   }
 }
 
+void CheckSystem::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "pdh.counters") {
+    // What /api/v2/metadata/counters used to answer (pdh --list --all
+    // --no-instances): every counter of every object, as \object\counter.
+    // Instances are left out on purpose - expanding them is what makes a full
+    // listing slow, and the picker offers the counter, not every instance.
+    const PDH::Enumerations::Objects objects = PDH::Enumerations::EnumObjects(false, true);
+    for (const PDH::Enumerations::Object &obj : objects) {
+      for (const std::string &counter : obj.counters) {
+        response.record("\\" + obj.name + "\\" + counter).value("object", obj.name).value("counter", counter);
+      }
+    }
+  }
+}
+
 void CheckSystem::fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response) {
   // Cheap by contract: the collector ranked the processes on its own thread;
   // this copies the last result. Nothing while the section is off, which is

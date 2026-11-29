@@ -154,6 +154,14 @@ typedef NSCAPI::errorReturn (*lpNSAPIFailuresQuery)(const char *, const unsigned
 // NSAPIDestroyBuffer). Read only, and it never triggers a collection.
 typedef NSCAPI::errorReturn (*lpNSAPIDiagnosticsQuery)(const char *, const unsigned int, char **, unsigned int *);
 
+// Discovery (see libs/protobuf/discovery.proto): named probes an administrator
+// asks about this host, answered at once and kept nowhere. Takes a serialised
+// PB::Discovery::DiscoveryRequestMessage (LIST the probes the loaded modules
+// answer, or RUN one by name) and returns a DiscoveryResponseMessage (free
+// with NSAPIDestroyBuffer). The core routes a RUN to the module that declares
+// the probe, runs at most one of each probe at a time, and stores nothing.
+typedef NSCAPI::errorReturn (*lpNSAPIDiscoveryQuery)(const char *, const unsigned int, char **, unsigned int *);
+
 // Change one logging option at runtime. Takes the same strings as the --log
 // command line switch: a severity ("debug", "trace", ...) or a log-driver
 // option ("console", "no-console", "oneline", "no-std-err"). A module that
@@ -214,6 +222,12 @@ typedef NSCAPI::errorReturn (*lpSubmitMetrics)(unsigned int plugin_id, const cha
 // before diagnostics existed has no NSFetchDiagnostics export and is simply not
 // asked.
 typedef NSCAPI::errorReturn (*lpFetchDiagnostics)(unsigned int plugin_id, char **return_buffer, unsigned int *return_buffer_len);
+// Discovery producer: a serialised PB::Discovery::DiscoveryRequestMessage in
+// (LIST, or RUN one probe), a DiscoveryResponseMessage back. Called only when
+// an administrator asks, never on a schedule. Optional: a module that declares
+// no "discovery" in module.json has no NSFetchDiscovery export.
+typedef NSCAPI::errorReturn (*lpFetchDiscovery)(unsigned int plugin_id, const char *request_buffer, const unsigned int request_buffer_len,
+                                                char **return_buffer, unsigned int *return_buffer_len);
 
 typedef NSCAPI::errorReturn (*lpOnEvent)(unsigned int plugin_id, const char *buffer, const unsigned int buffer_len);
 }  // namespace plugin_api

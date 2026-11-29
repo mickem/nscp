@@ -443,6 +443,28 @@ struct diagnostics_wrapper {
 };
 
 template <class impl_class>
+struct discovery_wrapper {
+  std::shared_ptr<impl_class> instance;
+  explicit discovery_wrapper(std::shared_ptr<impl_class> instance) : instance(instance) {}
+
+  int NSFetchDiscovery(const char *request_buffer, const unsigned int request_buffer_len, char **response_buffer, unsigned int *response_buffer_len) {
+    try {
+      if (!instance) return NSCAPI::api_return_codes::hasFailed;
+      const std::string request = request_buffer == nullptr ? std::string() : std::string(request_buffer, request_buffer_len);
+      std::string reply;
+      const NSCAPI::nagiosReturn retCode = instance->fetchDiscovery(request, reply);
+      helpers::wrap_string(reply, response_buffer, response_buffer_len);
+      return retCode;
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR_EXR("NSFetchDiscovery", e);
+    } catch (...) {
+      NSC_LOG_ERROR_EX("NSFetchDiscovery");
+    }
+    return NSCAPI::api_return_codes::hasFailed;
+  }
+};
+
+template <class impl_class>
 struct event_wrapper {
   std::shared_ptr<impl_class> instance;
   explicit event_wrapper(std::shared_ptr<impl_class> instance) : instance(instance) {}

@@ -35,6 +35,7 @@ class NSCAPI_EXPORT core_wrapper {
   core_api::lpNSAPIFactsQuery fNSAPIFactsQuery;
   core_api::lpNSAPIFailuresQuery fNSAPIFailuresQuery;
   core_api::lpNSAPIDiagnosticsQuery fNSAPIDiagnosticsQuery;
+  core_api::lpNSAPIDiscoveryQuery fNSAPIDiscoveryQuery;
 
  public:
   core_wrapper();
@@ -131,6 +132,13 @@ class NSCAPI_EXPORT core_wrapper {
   // the one named `section`, plus whether diagnostics are collected at all.
   // Never triggers a collection. Empty on a core without the call.
   std::string get_diagnostics(const std::string &section = "") const;
+
+  // Discovery: the probes the loaded modules answer, or one probe's answer,
+  // as a serialised PB::Discovery::DiscoveryResponseMessage. A probe runs
+  // only when this is called - never on a schedule - and the core keeps
+  // nothing it returns. Empty on a core without the call.
+  std::string list_discovery() const;
+  std::string run_discovery(const std::string &probe) const;
 
   // Change one logging option at runtime; takes the same strings as the --log
   // switch (a severity, or a driver option such as "no-console"). Returns

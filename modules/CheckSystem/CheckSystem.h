@@ -8,6 +8,7 @@
 #include <atomic>
 #include <facts/host_facts.hpp>
 #include <nscapi/nscapi_diagnostics_helper.hpp>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
@@ -119,6 +120,11 @@ class CheckSystem : public nscapi::impl::simple_plugin {
   // collector's last ranked process sample and its last services.problems
   // refresh, never walks the process table or the services itself.
   void fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response);
+
+  // Discovery probes (module.json "discovery"): `pdh.counters`, every
+  // counter of every PDH object on this host, without instances. Run only
+  // when an administrator asks; nothing is kept.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
 
   // Legacy checks
   void checkCpu(PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);

@@ -5,6 +5,7 @@
 #include <boost/algorithm/string.hpp>
 #include <boost/function.hpp>
 #include <client/diagnostics_renderer.hpp>
+#include <client/discovery_renderer.hpp>
 #include <client/facts_renderer.hpp>
 #include <client/simple_client.hpp>
 #include <nscapi/macros.hpp>
@@ -336,6 +337,7 @@ const std::vector<command_info> &builtin_commands() {
       {"keywords", "<query>", "list the filter keywords of a query with their descriptions"},
       {"metrics", "[prefix]", "show the metrics collected so far"},
       {"facts", "[path|refresh]", "show the host inventory (facts), a subtree of it, or collect it now"},
+      {"discover", "[probe]", "list the discovery probes the loaded modules answer, or run one now (nothing is kept)"},
       {"diagnostics", "[section]", "list the latest diagnostics tables (what a failed check is recorded with), or show one"},
       {"settings", "", "show the configured settings (keys set in the configuration, not every registered default)"},
       {"exec", "<module> [command] [args]", "run a module's command line, as nscp <module> ... does (exec CheckSystem --list --all)"},
@@ -662,6 +664,15 @@ void cli_client::handle_command(const std::string &command) {
     } else {
       // Anything else is a dotted path into the document; empty is all of it.
       handler->output_message(client::render_facts(handler->get_core()->get_facts(argument), argument));
+    }
+  } else if (is_verb(command, "discover")) {
+    // Bare: what can be asked. With a name: run that probe now. Unlike facts,
+    // nothing is stored - the answer is printed and gone.
+    const std::string probe = boost::algorithm::trim_copy(command.substr(8));
+    if (probe.empty()) {
+      handler->output_message(client::render_discovery_list(handler->get_core()->list_discovery()));
+    } else {
+      handler->output_message(client::render_discovery_run(handler->get_core()->run_discovery(probe), probe));
     }
   } else if (is_verb(command, "diagnostics")) {
     // What the last diagnostics round left; asking never collects.
