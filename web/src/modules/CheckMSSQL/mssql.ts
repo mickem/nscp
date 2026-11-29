@@ -15,6 +15,8 @@ export const MSSQL_TABLE: KeyTable = {
     user: { builtIn: fixed("") },
     password: { builtIn: fixed("") },
     "connection string": { builtIn: fixed("") },
+    "trust server certificate": { builtIn: fixed("true") },
+    encrypt: { builtIn: fixed("") },
     timeout: { builtIn: fixed("10") },
     "query timeout": { builtIn: fixed("30") },
   },
@@ -40,15 +42,29 @@ export function loginOf(user: string, password: string): MssqlLogin {
   return user === "" && password === "" ? "windows" : "sql";
 }
 
-// What every check_mssql_* lets a caller do, whatever is configured: name
-// another server (and driver, connection string, certificate trust) for the
-// configured login to go to.
-export const OVERRIDE_RISK: Risk = {
-  severity: "warning",
-  title: "Checks can be pointed at another server",
+// The values the agent accepts for `encrypt` (odbc_query.cpp,
+// connection_option_error); empty leaves the driver's default.
+export const MSSQL_ENCRYPT = ["", "yes", "no", "mandatory", "optional", "strict"];
+
+const on = (v: string) => v.toLowerCase() === "true" || v === "1";
+
+// What a check caller can and cannot do with this connection
+// (resolve_request_mode in odbc_query.cpp).
+export const CALLER_NOTE = {
+  title: "Checks use this connection, or one the caller brings a login for",
   reason:
-    "Every check_mssql_* takes server=, connection-string= and the like from the caller, and the login configured here goes with them - a SQL password, or the agent's machine account under Windows authentication. Give the checks only to callers you trust, or a login that can do little.",
+    "A check that names no server, driver, encrypt or trust-cert connects as configured here - with the login below, or Windows authentication as the agent's account. A check that names any of them must supply its own user and password: the login configured here is never sent to a server the caller chose.",
 };
+
+export function trustRisk(trust: string, cs: string): Risk | null {
+  if (cs.trim() !== "" || !on(trust)) return null;
+  return {
+    severity: "warning",
+    title: "The server's certificate is not checked",
+    reason:
+      "Trust server certificate accepts any certificate, so a host that impersonates the server can collect the login. Turn it off once the instance has a certificate this host trusts.",
+  };
+}
 
 export function connectionStringRisk(cs: string): Risk | null {
   return /(^|;)\s*(pwd|password)\s*=/i.test(cs)

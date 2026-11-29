@@ -4,12 +4,7 @@ import { ComponentType } from "react";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../api/api";
-import {
-  authenticatedState,
-  installFetchMock,
-  jsonResponse,
-  renderWithProviders,
-} from "../test/test-utils";
+import { authenticatedState, installFetchMock, jsonResponse, renderWithProviders } from "../test/test-utils";
 import MssqlPage from "./CheckMSSQL/MssqlPage";
 import { connectionStringRisk } from "./CheckMSSQL/mssql";
 import MysqlPage from "./CheckMySQL/MysqlPage";
@@ -39,10 +34,10 @@ const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }))
 
 describe("MSSQL", () => {
   const P = "/settings/mssql";
-  it("reads no login as Windows authentication, and says checks can be pointed elsewhere", async () => {
+  it("reads no login as Windows authentication, and says callers bring their own login elsewhere", async () => {
     render(MssqlPage, []);
     expect(await screen.findByRole("radio", { name: /Windows authentication/ })).toBeChecked();
-    expect(screen.getByText("Checks can be pointed at another server")).toBeInTheDocument();
+    expect(screen.getByText("Checks use this connection, or one the caller brings a login for")).toBeInTheDocument();
     expect(screen.queryByLabelText("User")).not.toBeInTheDocument();
   });
 
@@ -53,11 +48,18 @@ describe("MSSQL", () => {
     await userEvent.type(screen.getByLabelText("Password"), "pw");
     await save();
     await waitFor(() =>
-      expect(writes).toEqual([
-        `[${P}] user=monitor`,
-        `[${P}] password=pw`,
-        "[/modules] CheckMSSQL=enabled",
-      ]),
+      expect(writes).toEqual([`[${P}] user=monitor`, `[${P}] password=pw`, "[/modules] CheckMSSQL=enabled"]),
+    );
+  });
+
+  it("says the certificate is not checked until trust server certificate is off", async () => {
+    const writes = render(MssqlPage, []);
+    expect(await screen.findByText("The server's certificate is not checked")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Trust server certificate"));
+    expect(screen.queryByText("The server's certificate is not checked")).not.toBeInTheDocument();
+    await save();
+    await waitFor(() =>
+      expect(writes).toEqual([`[${P}] trust server certificate=false`, "[/modules] CheckMSSQL=enabled"]),
     );
   });
 
@@ -114,11 +116,16 @@ describe("MySQL", () => {
   it("says TLS is not required, and a socket needs no TLS", async () => {
     render(MysqlPage, []);
     expect(await screen.findByText("TLS is not required")).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("radio", { name: "Through a local socket or named pipe" }),
-    );
+    await userEvent.click(screen.getByRole("radio", { name: "Through a local socket or named pipe" }));
     expect(screen.queryByText("TLS is not required")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Port")).not.toBeInTheDocument();
+  });
+
+  it("says callers bring their own login for another server", async () => {
+    render(MysqlPage, []);
+    expect(
+      await screen.findByText("Checks use this connection, or one the caller brings a login for"),
+    ).toBeInTheDocument();
   });
 
   it("takes the login from an option file, dropping the one set here", async () => {
@@ -225,10 +232,9 @@ describe("Kubernetes", () => {
   });
 
   it("flags a token in clear, an unverified server and a stored token", () => {
-    const titles = kubeRisks(
-      get({ "api server": "http://k", token: "t", "verify mode": "none" }),
-      "server",
-    ).map((r) => r.title);
+    const titles = kubeRisks(get({ "api server": "http://k", token: "t", "verify mode": "none" }), "server").map(
+      (r) => r.title,
+    );
     expect(titles).toEqual([
       "The token is sent in clear",
       "The API server is not verified",
@@ -238,13 +244,9 @@ describe("Kubernetes", () => {
 
   it("needs a token once an API server is chosen", async () => {
     render(KubernetesPage, []);
-    await userEvent.click(
-      await screen.findByRole("radio", { name: "An API server and a bearer token" }),
-    );
+    await userEvent.click(await screen.findByRole("radio", { name: "An API server and a bearer token" }));
     await userEvent.type(screen.getByLabelText("API server"), "https://k:6443");
-    expect(
-      screen.getByText("With an API server set, the agent needs a token or a token file."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("With an API server set, the agent needs a token or a token file.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await userEvent.type(screen.getByLabelText("Token file"), "/etc/nscp/kube.token");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();

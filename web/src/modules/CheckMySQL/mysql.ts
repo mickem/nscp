@@ -29,12 +29,12 @@ export const MYSQL_TABLE: KeyTable = {
 
 const on = (v: string) => v.toLowerCase() === "true" || v === "1";
 
-// Checks take host=, port=, user=, password= and tls= from the caller.
-export const OVERRIDE_RISK: Risk = {
-  severity: "warning",
-  title: "Checks can be pointed at another server",
+// What a check caller can and cannot do with this connection
+// (resolve_request_mode in mysql_client.cpp).
+export const CALLER_NOTE = {
+  title: "Checks use this connection, or one the caller brings a login for",
   reason:
-    "Every check_mysql_* takes host=, port= and tls= from the caller, and the user and password configured here go with them. Use a login that can do little, and give the checks only to callers you trust.",
+    "A check that names no host, port or tls connects as configured here. A check that names any of them must supply its own user and password: the login and option file configured here are never sent to a server the caller chose.",
 };
 
 export function tlsRisk(tls: string, socket: string): Risk | null {

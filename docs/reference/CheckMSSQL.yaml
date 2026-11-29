@@ -35,6 +35,12 @@ windows:
             Server driver.
           sample: false
           title: ODBC DRIVER
+        encrypt:
+          advanced: true
+          default_value: ''
+          description: 'Connection encryption (Encrypt=; modern ODBC drivers only): yes, no, mandatory, optional or, for ODBC Driver 18, strict. Empty leaves the driver''s default. A request that sets encrypt= must bring its own user and password.'
+          sample: false
+          title: ENCRYPT
         hostname:
           advanced: false
           default_value: localhost
@@ -59,6 +65,12 @@ windows:
           description: Connection (login) timeout in seconds.
           sample: false
           title: LOGIN TIMEOUT
+        trust server certificate:
+          advanced: true
+          default_value: 'true'
+          description: 'Accept the server''s TLS certificate without validating it (TrustServerCertificate=yes; modern ODBC drivers only). On by default because ODBC Driver 18 encrypts by default and SQL Server''s self-generated certificate does not validate; turn it off once the instance has a certificate the agent trusts, so a host impersonating the server cannot collect the login. A request that sets trust-cert= describes its own connection and must bring its own user and password.'
+          sample: false
+          title: TRUST SERVER CERTIFICATE
         user:
           advanced: false
           default_value: ''
