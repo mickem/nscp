@@ -657,7 +657,7 @@ A list of all the MSI options can be found below.
 | OP5_HOSTGROUPS      | Additional hostgroups to add to the host.                                                                               |
 | OP5_CONTACTGROUP    | Additional contactgroups to add to the host.                                                                            |
 | NO_SERVICE          | Set to 1 to disable installing the service (then you can manually create and activate the service when needed)          |
-| SKIP_VCRUNTIME_CHECK | Set to 1 to let the `VCRuntime` feature be deselected on a machine without the Microsoft Visual C++ Redistributable. See [Visual C++ runtime](#visual-c-runtime) |
+| SKIP_VCRUNTIME_CHECK | Set to 1 to let the `VCRuntime` feature be deselected on a machine without a Microsoft Visual C++ Redistributable of version 14.16 or later. Has to be repeated on a later repair or change. See [Visual C++ runtime](#visual-c-runtime) |
 | TLS_VERSION         | The TLS version to use (1.0, 1.1, 1.2, *1.3*)                                                                           |
 | TLS_VERIFY_MODE     | The TLS verify mode to use (none, *peer*, fail_if_no_peer_cert)                                                         |
 | TLS_CA              | The CA file to use for TLS connections (defaults to the Windows ROOT store)                                             |
@@ -876,14 +876,28 @@ process uses the Visual C++ runtime, plan for that in one of these ways:
     remembered: an upgrade run without `REMOVE=VCRuntime` installs the bundled
     runtime as before.
 
-    The installer refuses this (exit code 1603, with a message in the log)
-    when the redistributable is not installed. That is deliberate. If
-    NSClient++ is the only thing that installed the runtime, which is the case
-    on a machine where an earlier NSClient++ brought it, Windows removes the
-    runtime as soon as NSClient++ stops claiming it, and the agent can no
-    longer start. The redistributable keeps its own claim on the files, so
-    with it installed they stay. `SKIP_VCRUNTIME_CHECK=1` turns the check off
-    for a machine whose runtime is provided some other way.
+    The installer refuses this (exit code 1603) unless a redistributable of
+    version 14.16 or later is installed, and says so in the log:
+
+    ```
+    The Visual C++ runtime feature (VCRuntime) is deselected, but no Microsoft Visual C++ Redistributable of version 14.16 or later is installed on this computer. Install the redistributable first, or leave the feature selected.
+    ```
+
+    That is deliberate. If NSClient++ is the only thing that installed the
+    runtime, which is the case on a machine where an earlier NSClient++
+    brought it, Windows removes the runtime as soon as NSClient++ stops
+    claiming it, and the agent can no longer start. The redistributable keeps
+    its own claim on the files, so with it installed they stay. An older
+    redistributable does not count: every one since Visual Studio 2015
+    registers itself the same way, but the agent needs 14.16. The log line
+    starting `Visual C++ Redistributable for` shows what the installer found.
+
+    `SKIP_VCRUNTIME_CHECK=1` turns the check off for a machine whose runtime
+    is provided some other way. The check is not only made on install: a
+    product installed without the feature is asked again on every later repair
+    or change (`msiexec /f`, adding or removing another feature), so the
+    override has to be repeated there, and a repair is refused if the
+    redistributable has been uninstalled in the meantime.
 
     The ARM64 and legacy packages accept `REMOVE=VCRuntime` too, so one
     command line works for a whole fleet, but they install no runtime either

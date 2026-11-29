@@ -504,20 +504,20 @@
          MSI carries does not write that key, so a runtime that only came from
          NSClient++ does not satisfy the check.
 
+         Being registered is not enough: every 14.x redistributable since
+         Visual Studio 2015 writes that key, and the agent needs 14.16. So
+         DetectVCRedist (installer_lib, rule in vcredist.hpp) reads the key and
+         sets VCREDIST_SUFFICIENT only for Installed = 1 and a version of at
+         least 14.16. A custom action rather than a RegistrySearch, because a
+         search returns the DWORDs as "#1" and "#16", which a condition can
+         neither compare as numbers nor tell from "#0".
+
          SKIP_VCRUNTIME_CHECK=1 turns the check off, for a host whose runtime
          is provided some other way. -->
     <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
-    <Property Id="VCREDIST_INSTALLED">
-      <RegistrySearch Id="VCRedistInstalled" Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\$(var.arch)" Name="Installed" Type="raw" Win64="$(var.Win64)" />
-    </Property>
-    <?if "$(var.arch)" = "x64"?>
-    <!-- The redistributable writes the key in both registry views; reading
-         the 32-bit one as well costs nothing. -->
-    <Property Id="VCREDIST_INSTALLED_WOW">
-      <RegistrySearch Id="VCRedistInstalledWow" Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\$(var.arch)" Name="Installed" Type="raw" Win64="no" />
-    </Property>
-    <?endif?>
-    <CustomAction Id="VCRuntimeMissing" Error="The Visual C++ runtime feature (VCRuntime) is deselected, but the Microsoft Visual C++ Redistributable is not installed on this computer. Install the redistributable first, or leave the feature selected." />
+    <Property Id="VCREDIST_ARCH" Value="$(var.arch)" />
+    <CustomAction Id="DetectVCRedist" BinaryKey="InstallerHelper" DllEntry="DetectVCRedist" Impersonate="yes" Execute="immediate" Return="ignore" />
+    <CustomAction Id="VCRuntimeMissing" Error="The Visual C++ runtime feature (VCRuntime) is deselected, but no Microsoft Visual C++ Redistributable of version 14.16 or later is installed on this computer. Install the redistributable first, or leave the feature selected." />
     <?endif?>
 
     <CustomAction Id='NeedUninstall'		BinaryKey='InstallerHelper' DllEntry='NeedUninstall'	Impersonate='yes' Execute="immediate" Return="check" />
@@ -582,8 +582,14 @@
            (action state 2), or not installed and not being installed. That
            covers a fresh install, an upgrade - a new product, so nothing is
            installed yet - and removing just the feature later. Not on
-           uninstall, including the old product's own during an upgrade. -->
-      <Custom Action="VCRuntimeMissing" After="CostFinalize"><![CDATA[NOT (REMOVE ~= "ALL") AND (&VCRuntime = 2 OR (!VCRuntime <> 3 AND &VCRuntime <> 3)) AND NOT VCREDIST_INSTALLED AND NOT VCREDIST_INSTALLED_WOW AND NOT (SKIP_VCRUNTIME_CHECK = 1)]]></Custom>
+           uninstall, including the old product's own during an upgrade.
+
+           It also covers every later repair or change of a product that was
+           installed without the feature: the runtime is still not this
+           product's, so the question is still open. A host installed with
+           SKIP_VCRUNTIME_CHECK=1 has to repeat it then. -->
+      <Custom Action="DetectVCRedist" After="CostFinalize">NOT (REMOVE ~= "ALL")</Custom>
+      <Custom Action="VCRuntimeMissing" After="DetectVCRedist"><![CDATA[NOT (REMOVE ~= "ALL") AND (&VCRuntime = 2 OR (!VCRuntime <> 3 AND &VCRuntime <> 3)) AND NOT VCREDIST_SUFFICIENT AND NOT (SKIP_VCRUNTIME_CHECK = 1)]]></Custom>
       <?endif?>
       <!-- Before ScheduleWriteConfig so the deferred halves run in that order
            too: enrollment must succeed (or fail the install) before the

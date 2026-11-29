@@ -57,6 +57,10 @@ Get-File "https://github.com/mickem/nscp/releases/download/$PreviousVersion/NSCP
 # some other software on the host depends on.
 Write-Host "* Downloading an older Microsoft Visual C++ Redistributable"
 Get-File "https://aka.ms/vs/16/release/vc_redist.$redistArch.exe" (Join-Path $work 'redist.exe')
+# And the Visual Studio 2017 one: 14.16, the oldest runtime the agent runs on
+# and so the oldest the installer accepts in place of its own.
+Write-Host "* Downloading the oldest supported Microsoft Visual C++ Redistributable"
+Get-File "https://aka.ms/vs/15/release/vc_redist.$redistArch.exe" (Join-Path $work 'redist-min.exe')
 
 # The version of the runtime an MSI carries, read the way the installation
 # docs tell an operator to: extract the package with an administrative install
@@ -76,6 +80,11 @@ $redist = ((Get-Item (Join-Path $work 'redist.exe')).VersionInfo.FileVersion -sp
 Write-Host "* The MSI bundles Visual C++ runtime $bundled; the older redistributable is $redist"
 if ([version]$redist -ge [version]$bundled) {
   throw "The stand-in redistributable ($redist) is not older than the bundled runtime ($bundled), so the scenarios would prove nothing"
+}
+$redistMin = [version]((Get-Item (Join-Path $work 'redist-min.exe')).VersionInfo.FileVersion -split ' ')[0]
+Write-Host "* The oldest supported redistributable is $redistMin"
+if ($redistMin.Major -ne 14 -or $redistMin.Minor -ne 16) {
+  throw "Expected the Visual Studio 2017 redistributable to be 14.16, the installer's minimum; got $redistMin"
 }
 
 $deselect = @('ADDLOCAL=ALL', 'REMOVE=VCRuntime')
@@ -107,9 +116,39 @@ $scenarios = [ordered]@{
     @{ install = 'new.msi'; runtime = 'bundled'; agent = 'running' }
     @{ install = 'new.msi'; args = @('REMOVE=VCRuntime'); exit = 1603; runtime = 'bundled'; agent = 'running' }
   )
+  # Every 14.x redistributable since Visual Studio 2015 registers under the
+  # same key, and the agent needs 14.16. The registration is written by hand:
+  # the check reads nothing else, and a 2015 package is not something to
+  # depend on downloading.
+  'a redistributable older than 14.16 registered, runtime deselected: refused' = @(
+    @{ register = @{ installed = 1; major = 14; minor = 0 } }
+    @{ install = 'new.msi'; args = $deselect; exit = 1603; agent = 'absent' }
+  )
+  # The key outlives an uninstall of the redistributable, with Installed = 0.
+  'an uninstalled redistributable still registered, runtime deselected: refused' = @(
+    @{ register = @{ installed = 0; major = 14; minor = 29 } }
+    @{ install = 'new.msi'; args = $deselect; exit = 1603; agent = 'absent' }
+  )
+  'oldest supported redistributable present, runtime deselected: left alone' = @(
+    @{ redist = 'redist-min.exe' }
+    @{ install = 'new.msi'; args = $deselect; runtime = 'baseline'; agent = 'running' }
+    @{ remove = 'new.msi'; runtime = 'baseline'; agent = 'absent' }
+  )
+  # A product installed without the runtime is asked again on every later
+  # repair or change. The registration is removed by hand to stand in for a
+  # redistributable that has since gone; the runtime files stay, so the agent
+  # keeps running and only the installer's answer is under test.
+  'runtime deselected, redistributable later gone: repair refused until overridden' = @(
+    @{ redist = 'redist.exe' }
+    @{ install = 'new.msi'; args = $deselect; runtime = 'baseline'; agent = 'running' }
+    @{ repair = 'new.msi'; runtime = 'baseline'; agent = 'running' }
+    @{ unregister = $true }
+    @{ repair = 'new.msi'; exit = 1603; runtime = 'baseline'; agent = 'running' }
+    @{ repair = 'new.msi'; args = @('SKIP_VCRUNTIME_CHECK=1'); runtime = 'baseline'; agent = 'running' }
+  )
   'upgrade, default' = @(
     @{ install = 'previous.msi'; runtime = 'present'; agent = 'running'; version = $PreviousVersion }
-    @{ install = 'new.msi'; runtime = 'present'; agent = 'running' }
+    @{ install = 'new.msi'; runtime = 'present'; agent = 'running'; notVersion = $PreviousVersion }
   )
   'upgrade, runtime deselected, no redistributable: refused' = @(
     @{ install = 'previous.msi'; runtime = 'present'; agent = 'running'; version = $PreviousVersion }
@@ -118,7 +157,14 @@ $scenarios = [ordered]@{
   'upgrade, runtime deselected, redistributable installed first' = @(
     @{ install = 'previous.msi'; runtime = 'present'; agent = 'running'; version = $PreviousVersion }
     @{ redist = 'redist.exe' }
-    @{ install = 'new.msi'; args = $deselect; runtime = 'present'; agent = 'running' }
+    @{ install = 'new.msi'; args = $deselect; runtime = 'present'; agent = 'running'; notVersion = $PreviousVersion }
+  )
+  # The same at the minimum the installer accepts: the old product's removal
+  # must leave the runtime in place with only a 14.16 redistributable to keep it.
+  'upgrade, runtime deselected, oldest supported redistributable installed first' = @(
+    @{ install = 'previous.msi'; runtime = 'present'; agent = 'running'; version = $PreviousVersion }
+    @{ redist = 'redist-min.exe' }
+    @{ install = 'new.msi'; args = $deselect; runtime = 'present'; agent = 'running'; notVersion = $PreviousVersion }
   )
 }
 
@@ -127,7 +173,7 @@ foreach ($name in $scenarios.Keys) {
   if ($Matches -and $name -notmatch $Matches) { continue }
   Write-Host ""
   Write-Host "Testing: $name"
-  @{ bundled = $bundled; system = $systemFolder; agent = $agent; steps = $scenarios[$name] } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $work 'scenario.json')
+  @{ bundled = $bundled; system = $systemFolder; agent = $agent; redistArch = $redistArch; steps = $scenarios[$name] } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $work 'scenario.json')
   docker run --rm -v "${work}:C:\work" $Image powershell -NoProfile -ExecutionPolicy Bypass -File C:\work\in-container.ps1
   if ($LASTEXITCODE -ne 0) {
     Write-Host "! Test failed."

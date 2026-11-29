@@ -46,6 +46,7 @@
 #include "installer_helper.hpp"
 #include "keys.hpp"
 #include "nrpe_mode.hpp"
+#include "vcredist.hpp"
 
 const UINT COST_SERVICE_INSTALL = 2000;
 
@@ -1533,6 +1534,65 @@ class temp_ca_bundle {
 //
 // Best effort throughout: not setting the property keeps today's behaviour,
 // which is also the pre-layout behaviour every legacy host already has.
+namespace {
+
+bool read_registry_dword(HKEY key, const wchar_t *name, unsigned long &out) {
+  DWORD value = 0;
+  DWORD size = sizeof(value);
+  DWORD type = 0;
+  if (::RegQueryValueExW(key, name, NULL, &type, reinterpret_cast<LPBYTE>(&value), &size) != ERROR_SUCCESS) return false;
+  if (type != REG_DWORD) return false;
+  out = value;
+  return true;
+}
+
+// What the Visual C++ Redistributable registered for `arch` in one registry
+// view. The redistributable writes both views on a 64-bit Windows, but which
+// one a given version and architecture uses is not something to rely on.
+installer::vcredist::registration read_vcredist_registration(const std::wstring &arch, REGSAM view) {
+  installer::vcredist::registration ret;
+  const std::wstring path = L"SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\" + arch;
+  HKEY key = NULL;
+  if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_QUERY_VALUE | view, &key) != ERROR_SUCCESS) return ret;
+  ret.present = true;
+  ret.has_installed = read_registry_dword(key, L"Installed", ret.installed);
+  ret.has_version_major = read_registry_dword(key, L"Major", ret.version_major);
+  ret.has_version_minor = read_registry_dword(key, L"Minor", ret.version_minor);
+  ::RegCloseKey(key);
+  return ret;
+}
+
+}  // namespace
+
+// Sets VCREDIST_SUFFICIENT when a Microsoft Visual C++ Redistributable the
+// agent can run on is installed, which is what lets the VCRuntime feature be
+// deselected (see VCRuntimeMissing in Product.wxs, and vcredist.hpp for the
+// rule). VCREDIST_ARCH names the architecture of this package's runtime.
+//
+// Always succeeds: failing to read the registry leaves the property unset,
+// and the installer then refuses to drop the runtime, which is the safe side.
+extern "C" UINT __stdcall DetectVCRedist(MSIHANDLE hInstall) {
+  msi_helper h(hInstall, L"DetectVCRedist");
+  try {
+    const std::wstring arch = h.getMsiPropery(L"VCREDIST_ARCH");
+    if (arch.empty()) return ERROR_SUCCESS;
+    const REGSAM views[] = {KEY_WOW64_64KEY, KEY_WOW64_32KEY};
+    const char *const names[] = {"64-bit", "32-bit"};
+    for (int i = 0; i < 2; ++i) {
+      const installer::vcredist::registration found = read_vcredist_registration(arch, views[i]);
+      h.logMessage("Visual C++ Redistributable for " + utf8::cvt<std::string>(arch) + " in the " + names[i] +
+                   " registry view: " + installer::vcredist::describe(found));
+      if (installer::vcredist::is_sufficient(found)) {
+        h.setPropertyValue(L"VCREDIST_SUFFICIENT", L"1");
+        return ERROR_SUCCESS;
+      }
+    }
+    return ERROR_SUCCESS;
+  } catch (...) {
+    return ERROR_SUCCESS;
+  }
+}
+
 extern "C" UINT __stdcall ReadLayout(MSIHANDLE hInstall) {
   msi_helper h(hInstall, L"ReadLayout");
   try {

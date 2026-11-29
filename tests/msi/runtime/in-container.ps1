@@ -3,16 +3,29 @@
 # against the MSIs in C:\work and exits non-zero when an expectation fails.
 #
 # A scenario is a list of steps. Each step does one thing and may then check:
-#   install  : msiexec /i <msi> <args>            exit    - expected exit code (default 0)
-#   remove   : msiexec /x <msi>
-#   redist   : run Microsoft's redistributable, and remember the runtime
-#              version it leaves behind as the "baseline"
-#   runtime  : none | baseline | bundled | present
-#   agent    : running | absent
+#   install    : msiexec /i <msi> <args>          exit - expected exit code (default 0)
+#   repair     : msiexec /fomus <msi> <args>
+#   remove     : msiexec /x <msi>
+#   redist     : run Microsoft's redistributable, and remember the runtime
+#                version it leaves behind as the "baseline"
+#   register   : write a redistributable's registration (Installed, Major,
+#                Minor) into the registry without installing anything, to
+#                stand in for a redistributable too old to download reliably
+#   unregister : delete that registration, as if the redistributable had gone
+#   runtime    : none | baseline | bundled | present
+#   agent      : running | absent
+#   version    : text `nscp --version` must contain
+#   notVersion : text it must not contain - an upgrade that never happened
+#                still leaves a running agent
 $ErrorActionPreference = 'Stop'
 $scenario = Get-Content 'C:\work\scenario.json' -Raw | ConvertFrom-Json
 $system = $scenario.system
 $nscp = $scenario.agent
+# Where the redistributable registers itself; it writes both registry views.
+$registrations = @(
+  "HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\$($scenario.redistArch)",
+  "HKLM:\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\$($scenario.redistArch)"
+)
 $script:baseline = $null
 $script:failed = $false
 
@@ -46,6 +59,22 @@ foreach ($step in $scenario.steps) {
     $msiArgs = @('/i', "C:\work\$($step.install)", '/qn', '/l*v', $log) + @($step.args | Where-Object { $_ })
     Write-Host "   $n. msiexec $($msiArgs -join ' ')"
     $exit = (Start-Process msiexec.exe -ArgumentList $msiArgs -Wait -PassThru).ExitCode
+  } elseif ($step.repair) {
+    $msiArgs = @('/fomus', "C:\work\$($step.repair)", '/qn', '/l*v', $log) + @($step.args | Where-Object { $_ })
+    Write-Host "   $n. msiexec $($msiArgs -join ' ')"
+    $exit = (Start-Process msiexec.exe -ArgumentList $msiArgs -Wait -PassThru).ExitCode
+  } elseif ($step.register) {
+    $r = $step.register
+    Write-Host "   $n. registering a redistributable: Installed=$($r.installed) version $($r.major).$($r.minor)"
+    foreach ($key in $registrations) {
+      New-Item $key -Force | Out-Null
+      New-ItemProperty $key -Name Installed -PropertyType DWord -Value ([int]$r.installed) -Force | Out-Null
+      New-ItemProperty $key -Name Major -PropertyType DWord -Value ([int]$r.major) -Force | Out-Null
+      New-ItemProperty $key -Name Minor -PropertyType DWord -Value ([int]$r.minor) -Force | Out-Null
+    }
+  } elseif ($step.unregister) {
+    Write-Host "   $n. removing the redistributable's registration"
+    foreach ($key in $registrations) { Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue }
   } elseif ($step.remove) {
     $msiArgs = @('/x', "C:\work\$($step.remove)", '/qn', '/l*v', $log)
     Write-Host "   $n. msiexec $($msiArgs -join ' ')"
@@ -87,6 +116,9 @@ foreach ($step in $scenario.steps) {
         if ($LASTEXITCODE -ne 0) { Fail "nscp --version exited with $LASTEXITCODE" }
         if ($step.version -and ("$version" -notmatch [regex]::Escape($step.version))) {
           Fail "expected version $($step.version)"
+        }
+        if ($step.notVersion -and ("$version" -match [regex]::Escape($step.notVersion))) {
+          Fail "still version $($step.notVersion): the upgrade did not replace the agent"
         }
         $service = Get-Service -Name nscp -ErrorAction SilentlyContinue
         if (-not $service -or $service.Status -ne 'Running') {

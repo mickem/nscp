@@ -268,6 +268,8 @@ set(SRCS
     # Header only, and free of MSI, so tests/CMakeLists.txt can build
     # nrpe_mode_test.cpp against it on every platform.
     nrpe_mode.hpp
+    # Likewise, for vcredist_test.cpp.
+    vcredist.hpp
     ${NSCP_INCLUDEDIR}/win/service_control.hpp
     ${NSCP_ERROR_CPP}
     ${NSCP_ERROR_HPP}
