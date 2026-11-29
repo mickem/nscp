@@ -162,42 +162,50 @@ TEST(SmartAta, DerivesCountersAndMeasurements) {
   EXPECT_EQ(d.get_summary(), "PASSED, 31C");
 }
 
-TEST(SmartAta, SsdWearFromLifeRemaining) {
+TEST(SmartAta, WearIsNotGuessedFromAttributes) {
+  // 233 is NAND gigabytes written on some WD/SanDisk SSDs, with a normalised
+  // value that stays at 100: read as "life remaining" it showed 0% worn forever.
   bytes data, thresholds;
-  make_ata({{177, 0x0013, 93, 93, 120, 0}}, data, thresholds);
+  make_ata({{233, 0x0032, 100, 100, 41250, 0}, {177, 0x0013, 5, 5, 120, 0}}, data, thresholds);
   smart_drive d;
   d.media = "ssd";
   apply_ata_attributes(d, parse_ata_attributes(data, thresholds), nullptr);
-  EXPECT_EQ(d.wear, 7);
+  EXPECT_EQ(d.wear, smart_check::not_reported);
 }
 
-TEST(SmartAta, WearIsOnlyReadOnSolidStateDrives) {
-  // 177 and friends mean other things on some hard drives.
-  bytes data, thresholds;
-  make_ata({{177, 0x0013, 5, 5, 120, 0}}, data, thresholds);
-  for (const char *media : {"hdd", "unknown"}) {
-    smart_drive d;
-    d.media = media;
-    apply_ata_attributes(d, parse_ata_attributes(data, thresholds), nullptr);
-    EXPECT_EQ(d.wear, smart_check::not_reported) << media;
-  }
+namespace {
+// Device Statistics log 04h as SMART READ LOG returns 8 sectors: page 07h at 3584.
+bytes device_statistics(const unsigned char used, const unsigned char flags) {
+  bytes log(8 * 512, 0);
+  const std::size_t page = 7 * 512;
+  log[page] = 0x01;  // revision 0001h
+  log[page + 2] = 0x07;
+  log[page + 8] = used;
+  log[page + 15] = flags;
+  return log;
+}
+}  // namespace
+
+TEST(SmartAta, EnduranceUsedFromDeviceStatistics) {
+  using smart_check::endurance_used_from_device_statistics;
+  EXPECT_EQ(endurance_used_from_device_statistics(device_statistics(7, 0xC0)), 7);
+  EXPECT_EQ(endurance_used_from_device_statistics(device_statistics(0, 0xC0)), 0);      // new drive
+  EXPECT_EQ(endurance_used_from_device_statistics(device_statistics(130, 0xC0)), 130);  // past its rating
 }
 
-TEST(SmartAta, WearIgnoresAZeroNormalisedValue) {
-  // A normalised value is 1..253; 0 is an unused slot, not a worn-out drive.
-  // The next candidate (233) is used instead.
-  bytes data, thresholds;
-  make_ata({{231, 0x0013, 0, 0, 0, 0}, {233, 0x0032, 98, 98, 0, 0}}, data, thresholds);
-  smart_drive d;
-  d.media = "ssd";
-  apply_ata_attributes(d, parse_ata_attributes(data, thresholds), nullptr);
-  EXPECT_EQ(d.wear, 2);
-
-  make_ata({{231, 0x0013, 0, 0, 0, 0}}, data, thresholds);
-  smart_drive only_zero;
-  only_zero.media = "ssd";
-  apply_ata_attributes(only_zero, parse_ata_attributes(data, thresholds), nullptr);
-  EXPECT_EQ(only_zero.wear, smart_check::not_reported);
+TEST(SmartAta, EnduranceUsedNeedsAValidStatistic) {
+  using smart_check::endurance_used_from_device_statistics;
+  using smart_check::not_reported;
+  EXPECT_EQ(endurance_used_from_device_statistics(device_statistics(7, 0x80)), not_reported);  // supported, not valid
+  EXPECT_EQ(endurance_used_from_device_statistics(device_statistics(7, 0x00)), not_reported);  // not supported
+  bytes wrong_page = device_statistics(7, 0xC0);
+  wrong_page[7 * 512 + 2] = 0x06;
+  EXPECT_EQ(endurance_used_from_device_statistics(wrong_page), not_reported);
+  bytes wrong_revision = device_statistics(7, 0xC0);
+  wrong_revision[7 * 512] = 0x02;
+  EXPECT_EQ(endurance_used_from_device_statistics(wrong_revision), not_reported);
+  EXPECT_EQ(endurance_used_from_device_statistics(bytes(512, 0)), not_reported);  // page 07h missing
+  EXPECT_EQ(endurance_used_from_device_statistics(bytes()), not_reported);
 }
 
 TEST(SmartAta, MediaFromRotationRate) {

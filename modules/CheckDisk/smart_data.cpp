@@ -277,21 +277,11 @@ void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute>
     }
   }
 
-  // SSD wear: the vendors that report a lifetime keep the percentage
-  // *remaining* in the normalised value of one of these (Kingston/SandForce
-  // 231, Intel 233, Samsung 177, Micron/Crucial 202, WD/SanDisk 169). The same
-  // ids mean other things on some hard drives, so only a drive that says it
-  // is solid-state is read; and a normalised value is 1..253, so 0 is an
-  // unused slot rather than a worn-out drive.
-  for (const int id : {231, 233, 177, 202, 169}) {
-    if (drive.media != "ssd") break;
-    if (const smart_attribute *a = find(attributes, id)) {
-      if (a->current >= 1 && a->current <= 100) {
-        drive.wear = 100 - a->current;
-        break;
-      }
-    }
-  }
+  // Wear is deliberately not taken from the attributes: the "life remaining"
+  // ids (177, 231, 233, 202, 169) mean different things per vendor and
+  // model - 233 is NAND gigabytes written on some WD/SanDisk SSDs - and only
+  // a per-model database can tell them apart. The readers take it from the
+  // standard Device Statistics log instead (endurance_used_from_device_statistics).
 
   bool prefail_failing = false;
   for (const smart_attribute &a : attributes) {
@@ -308,6 +298,18 @@ void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute>
   } else {
     drive.health = attributes.empty() ? smart_health::unknown : smart_health::passed;
   }
+}
+
+long long endurance_used_from_device_statistics(const std::vector<unsigned char> &log) {
+  constexpr std::size_t page = 7 * 512;  // Solid State Device Statistics
+  if (log.size() < page + 16) return not_reported;
+  // Page header: revision 0001h, then the page number.
+  if (log[page] != 0x01 || log[page + 1] != 0x00 || log[page + 2] != 0x07) return not_reported;
+  // Statistic at offset 8: value in the low byte, flags in the top byte
+  // (bit 7 supported, bit 6 valid).
+  const unsigned char flags = log[page + 15];
+  if ((flags & 0xC0) != 0xC0) return not_reported;
+  return log[page + 8];
 }
 
 bool apply_failure_predict(smart_drive &drive, const bool have_status, const bool predict_failure, const std::vector<unsigned char> &data,

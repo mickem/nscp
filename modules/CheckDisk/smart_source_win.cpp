@@ -184,14 +184,16 @@ void read_nvme(const HANDLE h, smart_drive &drive) {
 
 // --- ATA ---------------------------------------------------------------------
 
+// `sector_count` and `sector_number` are the ATA count and LBA low registers;
+// SMART READ LOG puts the number of pages and the log address there.
 bool smart_ioctl(const HANDLE h, const DWORD code, const BYTE command, const BYTE features, std::vector<unsigned char> &out, const DWORD out_bytes,
-                 DWORD &error) {
+                 DWORD &error, const BYTE sector_count = 1, const BYTE sector_number = 1) {
   SENDCMDINPARAMS in;
   ZeroMemory(&in, sizeof(in));
   in.cBufferSize = out_bytes;
   in.irDriveRegs.bFeaturesReg = features;
-  in.irDriveRegs.bSectorCountReg = 1;
-  in.irDriveRegs.bSectorNumberReg = 1;
+  in.irDriveRegs.bSectorCountReg = sector_count;
+  in.irDriveRegs.bSectorNumberReg = sector_number;
   if (command == SMART_CMD) {
     in.irDriveRegs.bCylLowReg = SMART_CYL_LOW;
     in.irDriveRegs.bCylHighReg = SMART_CYL_HI;
@@ -255,6 +257,12 @@ bool read_ata(const HANDLE h, smart_drive &drive, DWORD &ata_error) {
   drive.state = smart_state::available;
   const bool failed = status == 1;
   apply_ata_attributes(drive, parse_ata_attributes(values, thresholds), status >= 0 ? &failed : nullptr);
+  if (drive.media == "ssd") {
+    // SMART READ LOG (D5h), log 04h (Device Statistics), pages 00h-07h.
+    std::vector<unsigned char> statistics;
+    if (smart_ioctl(h, SMART_RCV_DRIVE_DATA, SMART_CMD, 0xD5, statistics, 8 * 512, ignored, 8, 0x04))
+      drive.wear = endurance_used_from_device_statistics(statistics);
+  }
   return true;
 }
 

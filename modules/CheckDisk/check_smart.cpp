@@ -72,8 +72,8 @@ filter_obj_handler::filter_obj_handler() {
   registry_.add_int_var("power_cycles", type_int, [](obj_type o) { return o->power_cycles; }, "Power cycle count (ATA 12, NVMe); -1 when not reported")
       .add_int_perf("c", "", "_power_cycles");
   registry_.add_int_var("wear", type_int, [](obj_type o) { return o->wear; },
-                        "Percent of the rated write endurance used: NVMe percentage used (may exceed 100), or 100 minus the normalised "
-                        "life-remaining attribute of an ATA SSD (231, 233, 177, 202 or 169); -1 when not reported, and always -1 unless media is ssd")
+                        "Percent of the rated write endurance used (may exceed 100): NVMe percentage used, or for an ATA SSD the Percentage Used "
+                        "Endurance Indicator of its Device Statistics log; -1 when not reported, and always -1 unless media is ssd")
       .add_int_perf("%", "", "_wear");
   registry_.add_int_var("available_spare", type_int, [](obj_type o) { return o->available_spare; },
                         "NVMe available spare capacity in percent; -1 when not reported")

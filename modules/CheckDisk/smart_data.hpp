@@ -61,8 +61,8 @@ struct smart_drive {
   std::string firmware;
   std::string protocol;  // ata, nvme, scsi, virtual, unknown
   // ssd, hdd or unknown: ATA IDENTIFY word 217 (nominal media rotation rate),
-  // ssd for every NVMe drive. Gates `wear`, whose attribute ids are not
-  // reserved for life-remaining on spinning drives.
+  // ssd for every NVMe drive. The ATA readers only ask an ssd for its Device
+  // Statistics, where `wear` comes from.
   std::string media = "unknown";
   std::string source;  // how it was read: ioctl, wmi, sg_io, nvme_ioctl
   smart_state state = smart_state::unsupported;
@@ -114,12 +114,20 @@ std::string attribute_name(int id);
 // std::invalid_argument for a buffer shorter than the 362 bytes the table spans.
 std::vector<smart_attribute> parse_ata_attributes(const std::vector<unsigned char> &data, const std::vector<unsigned char> &thresholds);
 
-// Fills the drive's derived values (temperature, hours, counters, wear) from
+// Fills the drive's derived values (temperature, hours, counters) from
 // drive.attributes, and the health verdict: `status_failed` is the SMART
 // RETURN STATUS result when the reader got one, and is then the verdict on its
 // own. Without one, a pre-failure
 // attribute at or below its threshold is the drive's own definition of failed.
 void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute> &attributes, const bool *status_failed);
+
+// The Percentage Used Endurance Indicator (ACS-3 Device Statistics log 04h,
+// Solid State Device Statistics page 07h) from the log as SMART READ LOG
+// returns it for log address 04h and 8 sectors: pages 00h-07h back to back.
+// It is the SATA counterpart of NVMe "percentage used" (0 new, 100 at rated
+// endurance, may exceed 100). not_reported when the buffer is short, page 07h
+// is not there, or the drive marks the statistic unsupported or invalid.
+long long endurance_used_from_device_statistics(const std::vector<unsigned char> &log);
 
 // Decodes an NVMe SMART / Health Information log page into the drive. Throws
 // std::invalid_argument for a buffer shorter than the 512-byte page.

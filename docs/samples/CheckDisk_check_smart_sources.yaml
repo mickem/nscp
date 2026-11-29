@@ -3,8 +3,8 @@ windows:
   provides: the drive list, drive, model, serial, firmware, protocol (bus type)
   privilege: none
   note: Read for every drive, so an unelevated agent still lists the drives it cannot read SMART from. Virtual, file-backed and Storage Spaces disks, and disks whose model names a hypervisor's emulated disk (`Msft Virtual Disk`, `Virtual HD`, `VMware`, `QEMU`, `VBOX`, Xen, virtio) whatever bus they sit on, stop here as `smart_state=unsupported` and are dropped by the default filter.
-- source: '`SMART_RCV_DRIVE_DATA` (IDENTIFY, READ ATTRIBUTES, READ THRESHOLDS) and `SMART_SEND_DRIVE_COMMAND` (RETURN STATUS) on a read/write handle to `\\.\PhysicalDriveN`'
-  provides: 'SMART attributes, health, predict_failure and media of ATA/SATA drives (`source=ioctl`); also tried on USB, SAS, iSCSI and RAID buses, as some drivers pass SMART through'
+- source: '`SMART_RCV_DRIVE_DATA` (IDENTIFY, READ ATTRIBUTES, READ THRESHOLDS, and for an SSD SMART READ LOG of the Device Statistics log 04h) and `SMART_SEND_DRIVE_COMMAND` (RETURN STATUS) on a read/write handle to `\\.\PhysicalDriveN`'
+  provides: 'SMART attributes, health, predict_failure, media and wear (SSD, from the Device Statistics log) of ATA/SATA drives (`source=ioctl`); also tried on USB, SAS, iSCSI and RAID buses, as some drivers pass SMART through'
   privilege: elevated
   note: Opening the read/write handle needs an elevated agent; the service runs as LocalSystem.
   requires:
@@ -30,13 +30,14 @@ linux:
   provides: the drive list, drive, model, firmware, NVMe serial, protocol
   privilege: none
   note: Loop, RAM, device-mapper, md, optical, MMC and other pseudo devices, and devices without a `device` link, are skipped. `vd*` / `xvd*` disks, and `sd*` / `hd*` disks whose vendor and model name a hypervisor's emulated disk (`QEMU HARDDISK`, `VMware`, `Msft Virtual Disk`, `VBOX`, ...), are reported as `smart_state=unsupported` ("virtual disk") and dropped by the default filter. An NVMe namespace is mapped to its controller through its `device` link, which under native multipath leads to `nvme-subsysN` and its controllers.
-- source: '`SG_IO` with an ATA PASS-THROUGH(16) CDB (IDENTIFY DEVICE, SMART READ DATA, READ THRESHOLDS, RETURN STATUS) on `/dev/sdX` and `/dev/hdX`, opened `O_RDONLY | O_NONBLOCK`'
-  provides: SMART attributes, serial, model, firmware, media, health and predict_failure of ATA/SATA drives (`source=sg_io`)
+- source: '`SG_IO` with an ATA PASS-THROUGH(16) CDB (IDENTIFY DEVICE, SMART READ DATA, READ THRESHOLDS, RETURN STATUS, and for an SSD SMART READ LOG of the Device Statistics log 04h) on `/dev/sdX` and `/dev/hdX` whose sysfs vendor is `ATA`, opened `O_RDONLY | O_NONBLOCK`'
+  provides: SMART attributes, serial, model, firmware, media, wear (SSD), health and predict_failure of ATA/SATA drives (`source=sg_io`)
   privilege: elevated
   note: Needs `CAP_SYS_RAWIO` for the ATA pass-through and read access to the device node, which in practice means running the agent as root.
   requires:
-  - a SATA/ATA drive, or a USB bridge that implements SAT
-  without: '`smart_state=denied` "permission denied on /dev/sdX (run the agent as root or grant it CAP_SYS_RAWIO)", which the default warning fires on. A SAS/SCSI disk that rejects ATA pass-through is `unsupported` ("SCSI/SAS log pages are not read").'
+  - a SATA/ATA drive on a libata port (USB, SAS and other SCSI devices are not probed)
+  - the Device Statistics log, for `wear` on an SSD
+  without: '`smart_state=denied` "permission denied on /dev/sdX (run the agent as root or grant it CAP_SYS_RAWIO)", which the default warning fires on. A disk whose vendor is not `ATA` is `unsupported` ("not an ATA disk") without being opened. An SSD without the Device Statistics log reports `wear` -1.'
 - source: '`NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (SMART / Health Information), on `/dev/nvmeN` (or the namespace device `/dev/nvmeNnM` when the controller node is missing)'
   provides: health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=nvme_ioctl`)
   privilege: elevated

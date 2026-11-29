@@ -83,7 +83,9 @@ struct ata_command {
   unsigned char features = 0;
   unsigned char lba_mid = 0;
   unsigned char lba_high = 0;
-  bool data_in = false;  // PIO data-in of one sector, else non-data
+  unsigned char lba_low = 0;
+  unsigned char sectors = 1;  // sector count; the data-in transfer is this many 512-byte sectors
+  bool data_in = false;       // PIO data-in, else non-data
 };
 
 sg_result ata_pass_through(const int fd, const ata_command &cmd, std::vector<unsigned char> &data, std::vector<unsigned char> &sense, std::string &error) {
@@ -97,12 +99,13 @@ sg_result ata_pass_through(const int fd, const ata_command &cmd, std::vector<uns
     cdb[2] = 0x20;    // CK_COND: return the registers in the sense data
   }
   cdb[4] = cmd.features;
-  cdb[6] = 1;  // sector count
+  cdb[6] = cmd.sectors;
+  cdb[8] = cmd.lba_low;
   cdb[10] = cmd.lba_mid;
   cdb[12] = cmd.lba_high;
   cdb[14] = cmd.command;
 
-  data.assign(cmd.data_in ? 512 : 0, 0);
+  data.assign(cmd.data_in ? 512u * cmd.sectors : 0u, 0);
   sense.assign(64, 0);
 
   sg_io_hdr_t io;
@@ -115,7 +118,9 @@ sg_result ata_pass_through(const int fd, const ata_command &cmd, std::vector<uns
   io.dxfer_direction = cmd.data_in ? SG_DXFER_FROM_DEV : SG_DXFER_NONE;
   io.dxfer_len = static_cast<unsigned int>(data.size());
   io.dxferp = data.empty() ? nullptr : data.data();
-  io.timeout = 10000;  // ms; SMART reads are answered from the drive's cache
+  // ms; SMART commands are answered from the drive's cache. Kept short: up to
+  // five run per drive, and the whole check has to fit an NRPE timeout.
+  io.timeout = 3000;
 
   if (::ioctl(fd, SG_IO, &io) < 0) {
     const int err = errno;
@@ -147,15 +152,25 @@ sg_result ata_pass_through(const int fd, const ata_command &cmd, std::vector<uns
 }
 
 void read_ata(smart_drive &drive, const fs::path &sys) {
-  drive.protocol = read_sysfs(sys / "device" / "vendor") == "ATA" ? "ata" : "scsi";
+  const std::string vendor = read_sysfs(sys / "device" / "vendor");
+  drive.protocol = vendor == "ATA" ? "ata" : "scsi";
   drive.model = read_sysfs(sys / "device" / "model");
   drive.firmware = read_sysfs(sys / "device" / "rev");
   // An emulated disk (QEMU HARDDISK, VMware Virtual disk, Msft Virtual Disk)
   // may even answer SMART, with nothing behind it.
-  if (detail::is_virtual_disk_model(read_sysfs(sys / "device" / "vendor") + " " + drive.model)) {
+  if (detail::is_virtual_disk_model(vendor + " " + drive.model)) {
     drive.protocol = "virtual";
     drive.state = smart_state::unsupported;
     drive.error = "virtual disk";
+    return;
+  }
+  // ATA commands only go to a disk on a libata port, which is what an "ATA"
+  // vendor means. Behind anything else - a USB stick, a card reader, a USB
+  // bridge, a SAS HBA - an ATA PASS-THROUGH is at best rejected, and some
+  // USB bridges hang or reset on it, so they are not asked at all.
+  if (drive.protocol != "ata") {
+    drive.state = smart_state::unsupported;
+    drive.error = "not an ATA disk (USB, SAS and other SCSI devices are not probed)";
     return;
   }
 
@@ -231,6 +246,16 @@ void read_ata(smart_drive &drive, const fs::path &sys) {
   drive.state = smart_state::available;
   const bool failed = status == 1;
   apply_ata_attributes(drive, parse_ata_attributes(values, thresholds), status >= 0 ? &failed : nullptr);
+
+  if (drive.media == "ssd") {
+    // SMART READ LOG, log 04h (Device Statistics), pages 00h-07h.
+    ata_command log_cmd = smart_cmd;
+    log_cmd.features = 0xD5;
+    log_cmd.lba_low = 0x04;
+    log_cmd.sectors = 8;
+    std::vector<unsigned char> statistics;
+    if (ata_pass_through(fd, log_cmd, statistics, sense, error) == sg_result::ok) drive.wear = endurance_used_from_device_statistics(statistics);
+  }
 }
 
 // --- NVMe --------------------------------------------------------------------

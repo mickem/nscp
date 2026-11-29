@@ -10,7 +10,7 @@ The data is read natively, with no `smartctl` or vendor tool installed:
 | Windows  | SATA/ATA   | `SMART_RCV_DRIVE_DATA` / `SMART_SEND_DRIVE_COMMAND` on `\\.\PhysicalDriveN` (`source=ioctl`) |
 | Windows  | NVMe       | `IOCTL_STORAGE_QUERY_PROPERTY` for the SMART / Health Information log page (Windows 10 / Server 2016 and later) |
 | Windows  | Anything the IOCTLs cannot reach | `MSStorageDriver_FailurePredictStatus` / `...Data` / `...Thresholds` in `root\WMI` (`source=wmi`) |
-| Linux    | SATA/ATA (and USB bridges that implement SAT) | `SG_IO` with an ATA PASS-THROUGH(16) command (`source=sg_io`) |
+| Linux    | SATA/ATA on a libata port | `SG_IO` with an ATA PASS-THROUGH(16) command (`source=sg_io`) |
 | Linux    | NVMe       | `NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (`source=nvme_ioctl`) |
 
 #### Privileges
@@ -46,13 +46,21 @@ does not report (`temperature`, `wear`, `power_on_hours`, `power_cycles`,
 `available_spare`, `data_written`, `data_read`) read `-1`. So `temperature > 55`
 never fires on a drive without a temperature sensor.
 
-`wear` is the share of the rated write endurance used: the NVMe *percentage
-used* (which may pass 100 on a drive that has outlived its rating), or for an ATA
-SSD 100 minus the normalised value of the first life-remaining attribute found
-(231, 233, 177, 202, 169). Those ids mean other things on some hard drives, so
-an ATA drive's wear is only read when it reports itself as solid-state (`media`
-is `ssd`, from the rotation rate in its IDENTIFY data); a drive read through the
-Windows WMI fallback has no IDENTIFY data and reports no wear. ATA counters are taken from the low 32 bits of the raw
+`wear` is the share of the rated write endurance used, and may pass 100 on a
+drive that has outlived its rating: the NVMe *percentage used*, or for an ATA SSD
+the *Percentage Used Endurance Indicator* from the standard Device Statistics
+log (log 04h, Solid State page 07h, read with SMART READ LOG). It is not taken
+from the vendor "life remaining" attributes (177, 231, 233, 202, 169): those
+mean different things per vendor and model - 233 is NAND gigabytes written on
+some WD/SanDisk SSDs - and only a per-model database can tell them apart. So an
+ATA SSD without the Device Statistics log, a drive that does not report itself
+as solid-state (`media` is `ssd`, from the rotation rate in its IDENTIFY data),
+and a drive read through the Windows WMI fallback report no wear (`-1`).
+
+On Linux, ATA commands are only sent to disks on a libata port (a sysfs vendor
+of `ATA`). USB sticks, card readers, USB-to-SATA bridges and SAS disks are
+`unsupported` without being opened: some USB bridges hang or reset on an ATA
+PASS-THROUGH. ATA counters are taken from the low 32 bits of the raw
 value, which is where every vendor keeps the count.
 
 #### Thresholds
