@@ -41,6 +41,14 @@ unaffected. Asking for more protection is never refused: `tls=true`, or
 `connection-string=` from the request picks its own authentication
 (`Trusted_Connection=yes` included), so it always needs the opt-in.
 
+CheckMSSQL now also validates the two connection values it does not
+brace-quote, for every request, own credentials or not: `encrypt` must be one
+of `yes`, `no`, `true`, `false`, `mandatory`, `optional` or `strict`, and
+`driver` must not contain `;`, `{`, `}` or a control character. Either could
+otherwise end its attribute and append its own - `encrypt=no;Trusted_Connection=yes`
+would turn a request's own SQL login into integrated authentication as the
+agent's account, past the guard above.
+
 CheckMSSQL also gains `trust server certificate` (default `true`, the previous
 behaviour) and `encrypt` settings, so certificate validation can be turned on
 for every check rather than per request.

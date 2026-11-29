@@ -64,7 +64,7 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
         "unless `allow host override` is set.", true)
       .add_string("encrypt", sh::string_key(&fresh.encrypt, ""),
         "ENCRYPT",
-        "Connection encryption (Encrypt=; modern ODBC drivers only): yes, no, or, for ODBC Driver 18, strict. Empty leaves the driver's default. "
+        "Connection encryption (Encrypt=; modern ODBC drivers only): yes, no, mandatory, optional or, for ODBC Driver 18, strict. Empty leaves the driver's default. "
         "A request cannot change this unless `allow host override` is set.", true)
       .add_bool("allow host override", sh::bool_key(&fresh.allow_host_override, false),
         "ALLOW HOST OVERRIDE",

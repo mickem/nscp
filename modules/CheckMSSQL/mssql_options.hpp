@@ -34,7 +34,7 @@ inline void add_connection_options(boost::program_options::options_description &
     ("timeout", po::value<int>(&info.login_timeout)->default_value(info.login_timeout), "Connection (login) timeout in seconds.")
     ("query-timeout", po::value<int>(&info.query_timeout)->default_value(info.query_timeout), "Query timeout in seconds.")
     ("trust-cert", po::value<bool>(&info.trust_server_cert)->implicit_value(true)->default_value(info.trust_server_cert), "Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only). Turning it on where /settings/mssql has it off requires user and password, unless allow host override is set.")
-    ("encrypt", po::value<std::string>(&info.encrypt), "Force connection encryption on or off: yes or no (modern ODBC drivers only). Changing it requires user and password, unless /settings/mssql sets allow host override.")
+    ("encrypt", po::value<std::string>(&info.encrypt), "Connection encryption: yes, no, mandatory, optional or strict (modern ODBC drivers only). Changing it requires user and password, unless /settings/mssql sets allow host override.")
     ;
   // clang-format on
 }
@@ -86,6 +86,11 @@ void run_with_session(const mssql_odbc::connection_info &info, TReport report, T
 template <class TBody>
 void with_session(const mssql_odbc::connection_info &configured, const mssql_odbc::connection_info &info,
                   PB::Commands::QueryResponseMessage::Response *response, TBody body) {
+  // Validated first, and whoever's credentials are in play: a value that can
+  // inject connection-string attributes would otherwise slip past the
+  // override guard on a request that brings its own login.
+  const std::string invalid = mssql_odbc::connection_option_error(info);
+  if (!invalid.empty()) return fail(response, invalid);
   const std::string refused = mssql_odbc::connection_override_refusal(configured, info);
   if (!refused.empty()) return fail(response, refused);
   run_with_session(info, [response](const std::string &message) { fail(response, message); }, body);

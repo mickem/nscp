@@ -46,6 +46,18 @@ struct connection_info {
   std::string to_connection_string(const std::string &resolved_driver) const;
 };
 
+// Whether `info` holds a value the connection-string builder cannot emit
+// safely. Returns the error, or "" when every value is usable.
+//
+// Most values are brace-quoted by quote_connection_value(), but two are not:
+// `driver` sits inside the braces of Driver={...} and `encrypt` is emitted as
+// is. A ';' (or a brace) in either would end the attribute and let the value
+// append attributes of its own - `encrypt=no;Trusted_Connection=yes` would
+// switch a request's own SQL login to integrated authentication as the
+// agent's account. So `encrypt` must be one of the values the drivers define
+// and `driver` must not contain ';', '{', '}' or a control character.
+std::string connection_option_error(const connection_info &info);
+
 // Whether a request may connect with `requested`, given the module's
 // `configured` defaults. Returns the refusal message, or "" when allowed.
 //

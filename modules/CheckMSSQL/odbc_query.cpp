@@ -4,8 +4,10 @@
 #include "odbc_query.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <str/utf8.hpp>
 #include <vector>
@@ -253,8 +255,30 @@ std::string quote_connection_value(const std::string &value) {
   return quoted;
 }
 
+std::string connection_option_error(const connection_info &info) {
+  if (!info.encrypt.empty()) {
+    std::string lowered;
+    for (const char c : info.encrypt) lowered += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static const char *allowed[] = {"yes", "no", "true", "false", "mandatory", "optional", "strict"};
+    if (std::find(std::begin(allowed), std::end(allowed), lowered) == std::end(allowed))
+      return "Invalid encrypt value '" + info.encrypt + "': use yes, no, mandatory, optional or strict";
+  }
+  for (const char c : info.driver) {
+    if (c == ';' || c == '{' || c == '}' || static_cast<unsigned char>(c) < 0x20)
+      return "Invalid driver name: it must not contain ';', '{', '}' or control characters";
+  }
+  return "";
+}
+
 std::string connection_info::to_connection_string(const std::string &resolved_driver) const {
   if (!raw_connection_string.empty()) return raw_connection_string;
+  // Second line of defence behind with_session(): also covers the facts round
+  // and values that came from the settings. resolved_driver is checked too,
+  // since it is what is actually emitted.
+  connection_info emitted = *this;
+  emitted.driver = resolved_driver;
+  const std::string invalid = connection_option_error(emitted);
+  if (!invalid.empty()) throw odbc_exception(invalid);
   std::string cs = "Driver={" + resolved_driver + "};Server=" + quote_connection_value(server) + ";";
   if (!database.empty()) cs += "Database=" + quote_connection_value(database) + ";";
   if (user.empty() && password.empty())

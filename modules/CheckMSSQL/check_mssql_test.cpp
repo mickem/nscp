@@ -246,6 +246,63 @@ TEST(HostOverride, TheSettingIsNotARequestOption) {
   EXPECT_EQ(join_lines(response).find("Failed to connect"), std::string::npos) << join_lines(response);
 }
 
+// --- connection-string injection ------------------------------------------------
+//
+// driver and encrypt are not brace-quoted, so a ';' in either would append
+// attributes of the caller's choosing - Trusted_Connection=yes turning a
+// request's own login into integrated authentication as the agent.
+
+TEST(ConnectionOptions, EncryptMustBeAKnownValue) {
+  mssql_odbc::connection_info info;
+  for (const char *ok : {"", "yes", "no", "YES", "true", "false", "Mandatory", "optional", "strict"}) {
+    info.encrypt = ok;
+    EXPECT_EQ(mssql_odbc::connection_option_error(info), "") << ok;
+  }
+  for (const char *bad : {"no;Trusted_Connection=yes", "yes;", "maybe", "{no}"}) {
+    info.encrypt = bad;
+    EXPECT_NE(mssql_odbc::connection_option_error(info), "") << bad;
+  }
+}
+
+TEST(ConnectionOptions, DriverMustNotCarryAttributes) {
+  mssql_odbc::connection_info info;
+  info.driver = "ODBC Driver 18 for SQL Server";
+  EXPECT_EQ(mssql_odbc::connection_option_error(info), "");
+  for (const char *bad : {"SQL Server};Trusted_Connection=yes;{x", "a;b", "a{b", "a\nb"}) {
+    info.driver = bad;
+    EXPECT_NE(mssql_odbc::connection_option_error(info), "") << bad;
+  }
+}
+
+TEST(ConnectionOptions, TheBuilderRefusesAnInjectedValue) {
+  mssql_odbc::connection_info info;
+  info.user = "x";
+  info.password = "y";
+  info.encrypt = "no;Trusted_Connection=yes";
+  EXPECT_THROW(info.to_connection_string("ODBC Driver 18 for SQL Server"), mssql_odbc::odbc_exception);
+  info.encrypt = "";
+  EXPECT_THROW(info.to_connection_string("SQL Server};Trusted_Connection=yes;{x"), mssql_odbc::odbc_exception);
+}
+
+TEST(ConnectionOptions, ARequestWithItsOwnLoginCannotInjectIntegratedAuthentication) {
+  // The guard exempts a request with its own login, so validation must not
+  // depend on it.
+  for (const std::string &arg : {std::string("encrypt=no;Trusted_Connection=yes"), std::string("driver=SQL Server};Trusted_Connection=yes;{x")}) {
+    PB::Commands::QueryRequestMessage::Request request;
+    request.set_command("check_mssql");
+    request.add_arguments("server=attacker.example");
+    request.add_arguments("user=x");
+    request.add_arguments("password=y");
+    request.add_arguments(arg);
+    PB::Commands::QueryResponseMessage::Response response;
+    check_mssql_command::check(mssql_odbc::connection_info(), request, &response);
+    EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << arg;
+    const std::string msg = join_lines(response);
+    EXPECT_NE(msg.find("Invalid"), std::string::npos) << arg << ": " << msg;
+    EXPECT_EQ(msg.find("Failed to connect"), std::string::npos) << arg << ": " << msg;
+  }
+}
+
 TEST(PickDriver, PrefersNewestModernDriver) {
   const std::vector<std::string> installed = {"SQL Server", "ODBC Driver 17 for SQL Server", "ODBC Driver 18 for SQL Server", "PostgreSQL Unicode"};
   EXPECT_EQ(mssql_odbc::session::pick_driver(installed), "ODBC Driver 18 for SQL Server");
@@ -1071,9 +1128,11 @@ TEST(CheckMssqlTransactions, DefaultThresholdExpressionParses) {
   PB::Commands::QueryResponseMessage::Response response;
   request.set_command("check_mssql_transactions");
   request.add_arguments("server=localhost");
-  request.add_arguments("driver=No Such Driver 99");
 
-  const mssql_odbc::connection_info defaults;
+  // Configured rather than passed: a request-chosen driver would be refused
+  // by the host-override guard before the driver manager is asked.
+  mssql_odbc::connection_info defaults;
+  defaults.driver = "No Such Driver 99";
   check_mssql_transactions_command::check(defaults, request, &response);
 
   EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
@@ -1087,9 +1146,11 @@ TEST(CheckMssql, ConnectFailureReturnsUnknownWithContractMessage) {
   PB::Commands::QueryResponseMessage::Response response;
   request.set_command("check_mssql");
   request.add_arguments("server=localhost");
-  request.add_arguments("driver=No Such Driver 99");
 
-  const mssql_odbc::connection_info defaults;
+  // Configured rather than passed: a request-chosen driver would be refused
+  // by the host-override guard before the driver manager is asked.
+  mssql_odbc::connection_info defaults;
+  defaults.driver = "No Such Driver 99";
   check_mssql_command::check(defaults, request, &response);
 
   EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
