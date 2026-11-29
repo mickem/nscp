@@ -58,21 +58,17 @@ Get-File "https://github.com/mickem/nscp/releases/download/$PreviousVersion/NSCP
 Write-Host "* Downloading an older Microsoft Visual C++ Redistributable"
 Get-File "https://aka.ms/vs/16/release/vc_redist.$redistArch.exe" (Join-Path $work 'redist.exe')
 
-# The version of the runtime inside an MSI, read from its File table.
-function Get-BundledRuntime($file) {
-  $installer = New-Object -ComObject WindowsInstaller.Installer
-  $invoke = { param($o, $name, $kind, $callArgs) $o.GetType().InvokeMember($name, $kind, $null, $o, $callArgs) }
-  $db = & $invoke $installer 'OpenDatabase' 'InvokeMethod' @($file, 0)
-  $view = & $invoke $db 'OpenView' 'InvokeMethod' @('SELECT `FileName`, `Version` FROM `File`')
-  $null = & $invoke $view 'Execute' 'InvokeMethod' $null
-  while ($true) {
-    $record = & $invoke $view 'Fetch' 'InvokeMethod' $null
-    if (-not $record) { return $null }
-    $name = & $invoke $record 'StringData' 'GetProperty' @(1)
-    if ($name -match '(^|\|)vcruntime140\.dll$') {
-      return (& $invoke $record 'StringData' 'GetProperty' @(2))
-    }
-  }
+# The version of the runtime an MSI carries, read the way the installation
+# docs tell an operator to: extract the package with an administrative install
+# and look at the file. No Windows Installer scripting involved.
+function Get-BundledRuntime([string]$file) {
+  $extracted = Join-Path $work 'extracted'
+  $run = Start-Process msiexec.exe -ArgumentList '/a', "`"$file`"", '/qn', "TARGETDIR=`"$extracted`"" -Wait -PassThru
+  if ($run.ExitCode -ne 0) { throw "msiexec /a exited with $($run.ExitCode)" }
+  $dll = Get-ChildItem $extracted -Recurse -Filter 'vcruntime140.dll' | Select-Object -First 1
+  $version = if ($dll) { ($dll.VersionInfo.FileVersion -split ' ')[0] } else { $null }
+  Remove-Item $extracted -Recurse -Force -ErrorAction SilentlyContinue
+  return $version
 }
 $bundled = Get-BundledRuntime (Join-Path $work 'new.msi')
 if (-not $bundled) { throw "The MSI carries no vcruntime140.dll" }
