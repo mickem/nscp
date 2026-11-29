@@ -133,7 +133,7 @@ filter_obj_handler::filter_obj_handler() {
 }
 
 void check_uncpath(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-                   const check::access::path_policy *remote) {
+                   const ::check::access::path_policy *remote) {
   modern_filter::data_container mdata;
   modern_filter::cli_helper<filter_type> filter_helper(request, response, mdata);
   std::vector<std::string> paths;

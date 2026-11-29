@@ -47,7 +47,7 @@ namespace check {
 // only: this check exists to reach a server, so which servers a caller may
 // name is the one thing there is to hold it to. Null holds nothing.
 void check_uncpath(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-                   const check::access::path_policy *remote = nullptr);
+                   const ::check::access::path_policy *remote = nullptr);
 }  // namespace check
 
 }  // namespace uncpath_check

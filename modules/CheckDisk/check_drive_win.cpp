@@ -887,7 +887,7 @@ void add_custom_options(po::options_description desc) {}
 namespace {
 // A drive named as a share, or as a letter mapped to one, makes the agent log
 // on to that server: hold each against `remote hosts`. Empty when all pass.
-std::string refused_remote_drive(const std::vector<std::string> &drives, const check::access::path_policy *remote) {
+std::string refused_remote_drive(const std::vector<std::string> &drives, const ::check::access::path_policy *remote) {
   if (remote == nullptr) return std::string();
   for (const std::string &d : drives) {
     std::string why;
@@ -899,7 +899,7 @@ std::string refused_remote_drive(const std::vector<std::string> &drives, const c
 }  // namespace
 
 void check_drive::check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-                        const trend_map &trends, const change_map &changes, const check::access::path_policy *remote) {
+                        const trend_map &trends, const change_map &changes, const ::check::access::path_policy *remote) {
   // `fetch-only` short-circuits the filter machinery and emits one line per
   // mounted volume in `<<<df>>>` format: device fs total_kb used_kb avail_kb pct% mountpoint.
   for (int i = 0; i < request.arguments_size(); i++) {

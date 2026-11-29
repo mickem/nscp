@@ -25,5 +25,5 @@ struct check_drive {
   // drive named as a share (`drive=\\server\share`) reaches that server, so
   // it is held against `remote hosts`. Null holds nothing.
   static void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-                    const trend_map &trends, const change_map &changes, const check::access::path_policy *remote = nullptr);
+                    const trend_map &trends, const change_map &changes, const ::check::access::path_policy *remote = nullptr);
 };
