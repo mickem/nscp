@@ -38,31 +38,37 @@ to be sent. The SQL Server login and the CheckMySQL variants need credentials
 an operator configured.
 
 A request now either uses the configured connection or describes its own, and
-the two never mix:
+the two never mix. The rules are about which options a request names, not
+their values:
 
 - **Configured connection.** A request that names none of the destination
   options connects as configured. It may choose the database, the timeouts,
   a SQL login of its own, and - with `target=<name>` - another server the
   operator listed under `[/settings/mssql/targets]` or
-  `[/settings/mysql/targets]`. It may not select integrated authentication
+  `[/settings/mysql/targets]`. `user=` and `password=` go together - `user=`
+  alone would have sent the configured password under another login name -
+  and it may not select integrated authentication
   itself: an explicitly empty `user=` would have turned a configured SQL login
   into the agent's account on the configured server, running the caller's
   query (`check_mssql_query`) as the service.
 - **The request's own connection.** Naming `server=`, `driver=`, `encrypt=` or
   `trust-cert=` (SQL Server) or `host=`, `port=` or `tls=` (MySQL) requires the
-  request's own `user=` and `password=`, or it is refused before anything is
-  contacted. Nothing credential-bearing is carried over: not the configured
+  request to name the server (`server=` / `host=`) and its own `user=` and
+  `password=`, or it is refused before anything is contacted. Nothing
+  credential-bearing is carried over: not the configured
   login, not integrated authentication (a SQL Server request must name a
   non-empty user), not a configured SQL Server `connection string`, not the
-  MySQL `defaults file`.
+  MySQL `defaults file` or `socket`.
 - **A request's own SQL Server is reached over TCP only.** A named pipe is SMB,
   and SMB authenticates as the agent's account whatever SQL login the request
   brought, so `server=np:\\attacker\pipe\sql\query` with a throwaway
-  login would still have sent the machine account. A UNC or `\pipe\` server
-  and any protocol prefix other than `tcp:` are refused, and a plain server is
-  pinned to TCP (`tcp:` for the modern drivers, `Network=DBMSSOCN` for the
-  legacy `SQL Server` driver). Servers the operator configured, the default and
-  the targets, are used as written.
+  login would still have sent the machine account. The request's server must
+  be plain `host`, `host\INSTANCE`, `host,port` (a name, an IPv4 address or a
+  bracketed IPv6 address) - anything else, any protocol prefix or pipe path
+  included, is refused rather than parsed - and it is reached over TCP
+  (`tcp:` for the modern drivers, `Network=DBMSSOCN` for the legacy
+  `SQL Server` driver). Servers the operator configured, the default and the
+  targets, are used as written.
 - **`connection-string` is no longer a request option.** A connection string
   picks its own authentication, `Trusted_Connection=yes` included, so it is
   configured only as `connection string` in `/settings/mssql`.

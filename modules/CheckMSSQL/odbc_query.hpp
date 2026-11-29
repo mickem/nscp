@@ -49,6 +49,7 @@ struct connection_info {
   // (server, driver, encrypt, trust-cert); the *_from_request flags whether it
   // named user= / password=.
   std::string target;
+  bool target_named = false;
   std::vector<std::string> inline_options;
   bool user_from_request = false;
   bool password_from_request = false;
@@ -78,24 +79,21 @@ std::string connection_option_error(const connection_info &info);
 // message, or "" when the request may connect.
 //
 // Configured credentials never leave the configured connection, and a
-// connection the request describes never inherits them:
+// connection the request describes never inherits them. The rules are about
+// which options a request named, not their values:
 //
-//  - Target mode: the request names no destination option. It connects as
-//    configured in /settings/mssql - the configured login, a configured
-//    connection string, or Windows integrated authentication as the agent's
-//    account - optionally to another server listed in
-//    [/settings/mssql/targets] (target=<name>), and may only choose the
-//    database, the timeouts and a SQL login of its own. It may not select
-//    integrated authentication itself: an explicitly empty user= would turn
-//    a configured SQL login into the agent's account.
-//  - Inline mode: the request names server=, driver=, encrypt= or
-//    trust-cert=. It must bring its own SQL login (user= and password=, user
-//    not empty: integrated authentication is never available inline), and a
-//    configured connection string is dropped, since it carries configured
-//    credentials and would win over everything the request said. The server
-//    is reached over TCP only: a named pipe is SMB, which authenticates as
-//    the agent's account whatever SQL login the request brought, so an
-//    np: or UNC server is refused and a plain one is pinned to TCP.
+//  - user= and password= are named together or not at all, and a named user
+//    is not empty (an empty login is Windows authentication as the agent).
+//  - target=<name> (alone): the configured connection, on a server listed in
+//    [/settings/mssql/targets].
+//  - server=, driver=, encrypt= or trust-cert=: the request's own
+//    connection. It must name server= and its own user= and password=; a
+//    configured connection string is dropped. Its server must be plain
+//    host[\INSTANCE][,port] and is reached over TCP only - a named pipe is
+//    SMB, which authenticates as the agent's account whatever login the
+//    request brought.
+//  - None of those: the configured connection (database= and the timeouts
+//    may still be chosen).
 std::string resolve_request_mode(connection_info &info);
 
 struct cell {

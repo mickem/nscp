@@ -47,6 +47,7 @@ struct connection_info {
   // (host, port, tls); the *_from_request flags whether it named user= /
   // password=.
   std::string target;
+  bool target_named = false;
   std::vector<std::string> inline_options;
   bool user_from_request = false;
   bool password_from_request = false;
@@ -88,20 +89,18 @@ typedef std::function<query_runner(const connection_info &info)> session_factory
 // message, or "" when the request may connect.
 //
 // Configured credentials never leave the configured connection, and a
-// connection the request describes never inherits them:
+// connection the request describes never inherits them. The rules are about
+// which options a request named, not their values:
 //
-//  - Target mode: the request names no destination option. It connects as
-//    configured in /settings/mysql - host or socket, user and password or the
-//    defaults file - optionally to another server listed in
-//    [/settings/mysql/targets] (target=<name>), and may only choose the
-//    database, the timeouts and credentials of its own.
-//  - Inline mode: the request names host=, port= or tls=. It must bring its
-//    own user= and password=, and the configured defaults file is dropped:
-//    it carries configured credentials the connector falls back to. A
-//    configured socket is dropped only for a request that names host= (the
-//    socket would win over it); port= alone does not apply to a socket and
-//    is refused rather than silently moving the request to TCP, and tls=
-//    alone keeps it.
+//  - user= and password= are named together or not at all.
+//  - target=<name> (alone): the configured credentials, on a server listed in
+//    [/settings/mysql/targets] (host, host:port or [v6]:port).
+//  - host=, port= or tls=: the request's own connection. It must name host=
+//    and its own user= and password=, and gets neither the configured socket
+//    nor the defaults file (whose [client] credentials the connector would
+//    fall back to).
+//  - None of those: the configured connection (database= and the timeouts
+//    may still be chosen).
 std::string resolve_request_mode(connection_info &info);
 
 // Classify a server as mysql / mariadb / percona from its version string and

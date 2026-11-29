@@ -384,26 +384,27 @@ TEST(CheckMysqlQueryRequestMode, TheQueryCheckIsGuardedToo) {
   EXPECT_NE(join_lines(response).find("user= and password="), std::string::npos) << join_lines(response);
 }
 
-TEST(CheckMysqlRequestMode, PortAloneDoesNotMoveASocketToTcp) {
-  mysql_client::connection_info defaults = configured_with_password();
-  defaults.socket = "/var/run/mysqld/mysqld.sock";
-  connect_probe probe;
-  PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(defaults, probe.factory(), {"port=3307", "user=other", "password=its-own"}, response), PB::Common::ResultCode::UNKNOWN);
-  EXPECT_FALSE(probe.called);
-  EXPECT_NE(join_lines(response).find("port= does not apply"), std::string::npos) << join_lines(response);
+TEST(CheckMysqlRequestMode, TheRequestsOwnConnectionNamesItsHost) {
+  // port= or tls= alone would mean "the configured host, my credentials":
+  // half configured, half not. Name the host too.
+  for (const std::string &arg : {std::string("port=3307"), std::string("tls=true")}) {
+    mysql_client::connection_info defaults = configured_with_password();
+    defaults.socket = "/var/run/mysqld/mysqld.sock";
+    connect_probe probe;
+    PB::Commands::QueryResponseMessage::Response response;
+    EXPECT_EQ(run_health_with(defaults, probe.factory(), {arg, "user=other", "password=its-own"}, response), PB::Common::ResultCode::UNKNOWN) << arg;
+    EXPECT_FALSE(probe.called) << arg;
+    EXPECT_NE(join_lines(response).find("must name the host="), std::string::npos) << join_lines(response);
+  }
 }
 
-TEST(CheckMysqlRequestMode, TlsAloneKeepsTheSocket) {
-  mysql_client::connection_info defaults = configured_with_password();
-  defaults.socket = "/var/run/mysqld/mysqld.sock";
+TEST(CheckMysqlRequestMode, UserAndPasswordGoTogether) {
+  // user= alone would send the configured password with another user name.
   connect_probe probe;
   PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_health_with(defaults, probe.factory(), {"tls=true", "user=other", "password=its-own"}, response), PB::Common::ResultCode::OK)
-      << join_lines(response);
-  ASSERT_TRUE(probe.called);
-  EXPECT_EQ(probe.seen.socket, "/var/run/mysqld/mysqld.sock");
-  EXPECT_TRUE(probe.seen.tls);
+  EXPECT_EQ(run_health_with(configured_with_password(), probe.factory(), {"user=other"}, response), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_FALSE(probe.called);
+  EXPECT_NE(join_lines(response).find("go together"), std::string::npos) << join_lines(response);
 }
 
 // [/settings/mysql/targets]: a server the operator listed takes the
@@ -432,12 +433,28 @@ TEST(CheckMysqlTargets, ATargetConnectsWithTheConfiguredCredentials) {
 TEST(CheckMysqlTargets, UnknownTargetsAndMixingAreRefused) {
   mysql_client::connection_info defaults = configured_with_password();
   defaults.targets["replica"] = "db2.internal";
-  for (const std::vector<std::string> &args :
-       {std::vector<std::string>{"target=nope"}, std::vector<std::string>{"target=replica", "host=attacker.example", "user=x", "password=y"}}) {
+  for (const std::vector<std::string> &args : {std::vector<std::string>{"target=nope"}, std::vector<std::string>{"target="},
+                                               std::vector<std::string>{"target=replica", "host=attacker.example", "user=x", "password=y"}}) {
     connect_probe probe;
     PB::Commands::QueryResponseMessage::Response response;
     EXPECT_EQ(run_health_with(defaults, probe.factory(), args, response), PB::Common::ResultCode::UNKNOWN) << args[0];
     EXPECT_FALSE(probe.called) << args[0];
     EXPECT_NE(join_lines(response).find("[/settings/mysql/targets]"), std::string::npos) << join_lines(response);
   }
+}
+
+TEST(CheckMysqlTargets, AnIpv6TargetIsAllHostUnlessBracketed) {
+  mysql_client::connection_info defaults = configured_with_password();
+  defaults.targets["bare"] = "fe80::1";
+  defaults.targets["bracketed"] = "[fe80::1]:3307";
+  connect_probe bare;
+  PB::Commands::QueryResponseMessage::Response r1;
+  EXPECT_EQ(run_health_with(defaults, bare.factory(), {"target=bare"}, r1), PB::Common::ResultCode::OK) << join_lines(r1);
+  EXPECT_EQ(bare.seen.host, "fe80::1");
+  EXPECT_EQ(bare.seen.port, 3306);
+  connect_probe bracketed;
+  PB::Commands::QueryResponseMessage::Response r2;
+  EXPECT_EQ(run_health_with(defaults, bracketed.factory(), {"target=bracketed"}, r2), PB::Common::ResultCode::OK) << join_lines(r2);
+  EXPECT_EQ(bracketed.seen.host, "fe80::1");
+  EXPECT_EQ(bracketed.seen.port, 3307);
 }

@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <limits>
+#include <regex>
 #include <str/utf8.hpp>
 #include <vector>
 
@@ -277,25 +278,13 @@ std::string joined_options(const std::vector<std::string> &options) {
   return named;
 }
 
-// A server the request named, pinned to TCP. Returns the refusal, or "" with
-// `server` stripped of a "tcp:" prefix (force_tcp adds the right one back).
-std::string pin_to_tcp(std::string &server) {
-  const std::string lower = lowered(server);
-  if (lower.compare(0, 2, "\\\\") == 0 || lower.compare(0, 2, "//") == 0 || lower.find("\\pipe\\") != std::string::npos)
-    return "The server '" + server +
-           "' is a named pipe, which connects over SMB as the agent's account whatever login the request brings: name a host (host, "
-           "host\\INSTANCE or host,port), which is reached over TCP.";
-  const std::size_t colon = lower.find(':');
-  if (colon != std::string::npos && colon > 0) {
-    const std::string protocol = lower.substr(0, colon);
-    if (std::all_of(protocol.begin(), protocol.end(), [](const char c) { return c >= 'a' && c <= 'z'; })) {
-      if (protocol != "tcp")
-        return "The server '" + server + "' selects the " + protocol +
-               ": protocol: a server the request names is reached over TCP only (a named pipe connects over SMB as the agent's account).";
-      server = server.substr(colon + 1);
-    }
-  }
-  return "";
+// What a server the request names may look like: host, host\INSTANCE,
+// host,port or host\INSTANCE,port, where host is a DNS name, an IPv4 address
+// or a bracketed IPv6 address. Nothing else - no protocol prefix, no UNC or
+// pipe path - so it can be emitted behind "tcp:" without being parsed.
+bool is_plain_tcp_server(const std::string &server) {
+  static const std::regex shape(R"(^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(\\[A-Za-z0-9_$#-]+)?(,[0-9]{1,5})?$)");
+  return std::regex_match(server, shape);
 }
 
 }  // namespace
@@ -346,7 +335,15 @@ std::string connection_info::to_connection_string(const std::string &resolved_dr
 }
 
 std::string resolve_request_mode(connection_info &info) {
-  if (!info.target.empty()) {
+  // Every rule is about which options the request named; the only value
+  // looked at is the shape of a server the request brings itself.
+  if (info.user_from_request != info.password_from_request)
+    return "user= and password= go together: name both for a SQL login of the request's own, or neither to use the configured one.";
+  if (info.user_from_request && info.user.empty())
+    return "An empty user= selects Windows integrated authentication as the agent's account, which a request cannot choose: leave user= and "
+           "password= out to use the configured login, or pass a SQL login.";
+
+  if (info.target_named) {
     if (!info.inline_options.empty())
       return "target= selects a server configured in [/settings/mssql/targets], so it cannot be combined with " + joined_options(info.inline_options) +
              ", which describe a connection of the request's own.";
@@ -355,25 +352,22 @@ std::string resolve_request_mode(connection_info &info) {
     if (!info.raw_connection_string.empty())
       return "target= cannot be used while /settings/mssql has a connection string: the connection string would win over the target's server.";
     info.server = it->second;
+    return "";
   }
-
-  // Whichever mode: a request may not choose integrated authentication (an
-  // explicitly empty login) - in target mode it would run the caller's query
-  // as the agent's account where the configuration logs in as a SQL login.
-  if ((info.user_from_request || info.password_from_request) && info.user.empty())
-    return "An empty user= selects Windows integrated authentication as the agent's account, which a request cannot choose: leave user= and "
-           "password= out to use the configured login, or pass a SQL login.";
 
   if (info.inline_options.empty()) return "";
 
-  if (!info.user_from_request || !info.password_from_request) {
+  // The request's own connection: its own server, over TCP, with its own login.
+  const bool server_named = std::find(info.inline_options.begin(), info.inline_options.end(), "server") != info.inline_options.end();
+  if (!server_named || !info.user_from_request)
     return "The request names its own connection (" + joined_options(info.inline_options) +
-           "), so it must also supply its own SQL login with user= and password=: the credentials configured in /settings/mssql (or Windows "
-           "integrated authentication as the agent's account) are only used for the connection configured there, or for a server listed in "
-           "[/settings/mssql/targets] with target=.";
-  }
-  const std::string not_tcp = pin_to_tcp(info.server);
-  if (!not_tcp.empty()) return not_tcp;
+           "), so it must name the server= and supply its own SQL login with user= and password=: the credentials configured in /settings/mssql "
+           "(or Windows integrated authentication as the agent's account) are only used for the connection configured there, or for a server "
+           "listed in [/settings/mssql/targets] with target=.";
+  if (!is_plain_tcp_server(info.server))
+    return "The server '" + info.server +
+           "' is not host, host\\INSTANCE or host,port: a server the request names is reached over TCP only, so a protocol prefix or a named pipe "
+           "(which would connect over SMB as the agent's account) is refused.";
   info.force_tcp = true;
   info.raw_connection_string.clear();
   return "";

@@ -26,8 +26,9 @@ with neither, Windows integrated authentication as the NSClient++ service
 account - and may only pick the database, the timeouts, a SQL login of its own
 (not an empty one, which would mean the service account), or another server the
 operator listed under `[/settings/mssql/targets]` with `target=<name>`. Naming
-any of those four describes a connection of the request's own, which must bring
-its own `user=` and `password=` and is reached over TCP only (a named pipe would
+any of those four describes a connection of the request's own, which must name
+its `server=` (plain `host`, `host\INSTANCE` or `host,port`), bring its own
+`user=` and `password=`, and is reached over TCP only (a named pipe would
 authenticate over SMB as the service account): the configured credentials, and
 integrated authentication, are never used for a server the caller chose. A raw
 connection string is a setting only (`connection string` in `/settings/mssql`),

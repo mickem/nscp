@@ -6,17 +6,18 @@ action: conditional
 **SQL checks use either the configured connection or one the request describes - never the configured credentials elsewhere.**
 A `check_mssql*` request that names `server`, `driver`, `encrypt` or
 `trust-cert`, and a `check_mysql*` request that names `host`, `port` or `tls`,
-now describes a connection of its own and must supply its own `user=` and
-`password=`; without them it is refused, even when the value repeats the
+now describes a connection of its own: it must name the server (`server=` /
+`host=`) and supply its own `user=` and `password=`; without them it is
+refused, even when the value repeats the
 configured one or asks for more protection (`tls=true`, `trust-cert=false`).
 For CheckMSSQL this includes the default, credential-less setup, whose
 configured connection is Windows integrated authentication as the agent's
 account. Such a connection inherits nothing credential-bearing from the
 settings - no configured login, no SQL Server `connection string`, no MySQL
-`defaults file` - and a SQL Server it names is reached over TCP only: a
-named-pipe server (`np:`, `\\host\pipe\...`) is refused. A MySQL request
-that names `port=` but not `host=` while a `socket` is configured is refused
-rather than moved to TCP; one naming only `tls=` keeps the socket.
+`defaults file` or `socket` - and a SQL Server it names must be plain
+`host`, `host\INSTANCE` or `host,port`, reached over TCP: a protocol prefix
+or a named-pipe server (`np:`, `\\host\pipe\...`) is refused. `user=` and
+`password=` now go together in every request.
 
 To check **another server with the configured credentials** (a second named
 instance with Windows authentication, say), list it in the new targets section

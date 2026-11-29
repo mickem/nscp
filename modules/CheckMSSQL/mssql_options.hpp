@@ -31,7 +31,7 @@ inline void add_connection_options(boost::program_options::options_description &
   const auto named = [&info](const char *option) { return [&info, option](const auto &) { info.inline_options.push_back(option); }; };
   // clang-format off
   desc.add_options()
-    ("target", po::value<std::string>(&info.target),
+    ("target", po::value<std::string>(&info.target)->notifier([&info](const std::string &) { info.target_named = true; }),
       "A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.")
     ("server", po::value<std::string>(&info.server)->notifier(named("server")),
       "SQL Server to connect to: host, host\\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=.")

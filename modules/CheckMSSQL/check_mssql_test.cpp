@@ -228,6 +228,7 @@ TEST(RequestMode, ATargetUsesTheConfiguredLoginOnItsServer) {
   mssql_odbc::connection_info info;  // integrated authentication
   info.targets["second"] = "DBSRV01\\SQLEXPRESS";
   info.target = "second";
+  info.target_named = true;
   EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "");
   EXPECT_EQ(info.server, "DBSRV01\\SQLEXPRESS");
   EXPECT_FALSE(info.force_tcp);  // the operator chose it, as configured
@@ -237,11 +238,13 @@ TEST(RequestMode, ATargetUsesTheConfiguredLoginOnItsServer) {
 TEST(RequestMode, UnknownTargetsMixingAndAConfiguredConnectionStringAreRefused) {
   mssql_odbc::connection_info unknown;
   unknown.target = "nope";
+  unknown.target_named = true;
   EXPECT_NE(mssql_odbc::resolve_request_mode(unknown).find("[/settings/mssql/targets]"), std::string::npos);
 
   mssql_odbc::connection_info mixed = configured_login();
   mixed.targets["second"] = "db2";
   mixed.target = "second";
+  mixed.target_named = true;
   mixed.inline_options.push_back("server");
   EXPECT_NE(mssql_odbc::resolve_request_mode(mixed).find("cannot be combined"), std::string::npos);
 
@@ -249,6 +252,7 @@ TEST(RequestMode, UnknownTargetsMixingAndAConfiguredConnectionStringAreRefused) 
   cs.raw_connection_string = "Driver={SQL Server};Server=db1;Trusted_Connection=yes;";
   cs.targets["second"] = "db2";
   cs.target = "second";
+  cs.target_named = true;
   EXPECT_NE(mssql_odbc::resolve_request_mode(cs).find("connection string"), std::string::npos);
 }
 
@@ -285,23 +289,50 @@ mssql_odbc::connection_info inline_own_login(const std::string &server) {
 
 TEST(RequestMode, ARequestsServerIsReachedOverTcpOnly) {
   // A named pipe is SMB, which authenticates as the agent's account whatever
-  // SQL login came with the request.
-  for (const char *pipe :
-       {"np:\\\\attacker\\pipe\\sql\\query", "NP:attacker", "\\\\attacker\\pipe\\sql\\query", "attacker\\pipe\\sql", "lpc:.", "admin:db1", "via:db1"}) {
-    mssql_odbc::connection_info info = inline_own_login(pipe);
-    EXPECT_NE(mssql_odbc::resolve_request_mode(info), "") << pipe;
+  // SQL login came with the request. Anything but plain host[\INSTANCE][,port]
+  // is refused rather than parsed, so no prefix can hide another.
+  for (const char *bad : {"np:\\\\attacker\\pipe\\sql\\query", "NP:attacker", "\\\\attacker\\pipe\\sql\\query", "attacker\\pipe\\sql", "tcp:np:attacker",
+                          "tcp:db1", "lpc:.", "admin:db1", "fe80::1", "db1;Trusted_Connection=yes", ""}) {
+    mssql_odbc::connection_info info = inline_own_login(bad);
+    EXPECT_NE(mssql_odbc::resolve_request_mode(info), "") << bad;
+  }
+  for (const char *good : {"db1", "db1.example.com,1433", "DBSRV01\\SQLEXPRESS", "db1\\INST,1500", "10.0.0.5", "[fe80::1]", "[::1],1433"}) {
+    mssql_odbc::connection_info info = inline_own_login(good);
+    EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "") << good;
+    EXPECT_TRUE(info.force_tcp) << good;
   }
   mssql_odbc::connection_info info = inline_own_login("db1.example.com,1433");
   ASSERT_EQ(mssql_odbc::resolve_request_mode(info), "");
-  EXPECT_TRUE(info.force_tcp);
   EXPECT_NE(info.to_connection_string("ODBC Driver 18 for SQL Server").find("Server=tcp:db1.example.com,1433;"), std::string::npos);
   const std::string legacy = info.to_connection_string("SQL Server");
   EXPECT_NE(legacy.find("Server=db1.example.com,1433;Network=DBMSSOCN;"), std::string::npos) << legacy;
+}
 
-  // An explicit tcp: prefix is kept once, not doubled.
-  mssql_odbc::connection_info tcp = inline_own_login("tcp:db1\\INST");
-  ASSERT_EQ(mssql_odbc::resolve_request_mode(tcp), "");
-  EXPECT_NE(tcp.to_connection_string("ODBC Driver 17 for SQL Server").find("Server=tcp:db1\\INST;"), std::string::npos);
+TEST(RequestMode, TheRequestsOwnConnectionNamesItsServer) {
+  // trust-cert= alone with a login would mean "the configured server, my
+  // login" - and with a configured connection string dropped, a server the
+  // configuration never meant. Name the server too.
+  mssql_odbc::connection_info info = inline_request({"trust-cert"});
+  info.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db.internal;Trusted_Connection=yes;";
+  info.user = "x";
+  info.password = "y";
+  info.user_from_request = true;
+  info.password_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info).find("must name the server="), std::string::npos);
+}
+
+TEST(RequestMode, AnEmptyTargetIsRefused) {
+  mssql_odbc::connection_info info = configured_login();
+  info.target_named = true;  // target= with no value
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info).find("Unknown target"), std::string::npos);
+}
+
+TEST(RequestMode, UserAndPasswordGoTogether) {
+  // user= alone would send the configured password with another login name.
+  mssql_odbc::connection_info info = configured_login();
+  info.user = "other";
+  info.user_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info).find("go together"), std::string::npos);
 }
 
 TEST(ConnectionOptions, OnlyWhatIsEmittedIsValidated) {

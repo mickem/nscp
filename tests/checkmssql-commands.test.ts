@@ -147,9 +147,10 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
   it("accepts REST-style single-token key=value arguments (valued boolean)", async () => {
     // trust-cert=true as one token is how REST passes booleans; bool_switch
     // would reject it with "does not take any arguments". trust-cert names a
-    // connection of the request's own, so it brings a login too.
+    // connection of the request's own, so it brings a server and a login too.
     const out = await query("check_mssql", [
       "timeout=5",
+      "server=localhost",
       "trust-cert=true",
       "user=nobody",
       "password=nothing",

@@ -29,9 +29,8 @@ socket, user and password or defaults file) and may only pick the database, the
 timeouts, credentials of its own, or another server the operator listed under
 `[/settings/mysql/targets]` (`<name> = <host>[:<port>]`) with `target=<name>`.
 Naming any of those three describes a connection of the request's own, which
-must bring its own `user=` and `password=` and does not get the defaults file
-(a configured socket is replaced only by a `host=`; `port=` alone is refused
-there) -
+must name its `host=` and bring its own `user=` and `password=`, and gets
+neither the configured socket nor the defaults file -
 otherwise anyone able to run a check could have the configured password sent to
 a server of their choosing.
 
