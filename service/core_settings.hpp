@@ -66,13 +66,13 @@ inline bool parse_size(const std::string &text, std::size_t &out) {
   return true;
 }
 
-// [/settings/core] disabled commands: a comma-separated list of command names,
+// [/settings/core] disabled checks: a comma-separated list of command names,
 // which may use `*` and `?`. Blanks around a name and empty entries (a trailing
 // comma) are dropped. Names are not checked against what is registered: the
 // list is read before any module is loaded, and a script can register a
 // command at any time.
-constexpr const char *const disabled_commands_key = "disabled commands";
-inline std::vector<std::string> parse_disabled_commands(const std::string &text) {
+constexpr const char *const disabled_checks_key = "disabled checks";
+inline std::vector<std::string> parse_disabled_checks(const std::string &text) {
   std::vector<std::string> ret;
   std::string::size_type start = 0;
   while (start <= text.size()) {

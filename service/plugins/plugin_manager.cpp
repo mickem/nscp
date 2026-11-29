@@ -367,29 +367,29 @@ void nsclient::core::plugin_manager::load_permissions() {
   }
 }
 
-// [/settings/core] disabled commands, handed to the command registry. Read
+// [/settings/core] disabled checks, handed to the command registry. Read
 // before the modules are loaded, so a disabled command is never available, and
 // again on every settings reload. A list that cannot be read leaves the one in
 // force alone: dropping it would bring back every command the operator removed.
-void nsclient::core::plugin_manager::load_disabled_commands() {
+void nsclient::core::plugin_manager::load_disabled_checks() {
   try {
     const auto settings = settings_manager::get_settings();
     if (!settings) {
-      LOG_ERROR_CORE("disabled commands: settings not available, keeping the current list");
+      LOG_ERROR_CORE("disabled checks: settings not available, keeping the current list");
       return;
     }
     const std::vector<std::string> disabled =
-        core_settings::parse_disabled_commands(settings->get_string("/settings/core", core_settings::disabled_commands_key, ""));
+        core_settings::parse_disabled_checks(settings->get_string("/settings/core", core_settings::disabled_checks_key, ""));
     commands_.set_disabled(disabled);
     if (!disabled.empty()) {
       std::string names;
       for (const std::string &name : disabled) str::format::append_list(names, name);
-      LOG_DEBUG_CORE_STD("disabled commands: " + names);
+      LOG_DEBUG_CORE_STD("disabled checks: " + names);
     }
   } catch (const std::exception &e) {
-    LOG_ERROR_CORE_STD("disabled commands: failed to load, keeping the current list: " + utf8::utf8_from_native(e.what()));
+    LOG_ERROR_CORE_STD("disabled checks: failed to load, keeping the current list: " + utf8::utf8_from_native(e.what()));
   } catch (...) {
-    LOG_ERROR_CORE("disabled commands: failed to load, keeping the current list");
+    LOG_ERROR_CORE("disabled checks: failed to load, keeping the current list");
   }
 }
 
@@ -406,7 +406,7 @@ std::string nsclient::core::plugin_manager::report_missing_commands(const std::s
     return commands_.is_disabled(command) ? std::vector<std::string>() : command_hints::providers_of(command);
   });
   std::string log = message;
-  if (!disabled.empty()) log += " (disabled by [/settings/core] " + std::string(core_settings::disabled_commands_key) + ": " + disabled + ")";
+  if (!disabled.empty()) log += " (disabled by [/settings/core] " + std::string(core_settings::disabled_checks_key) + ": " + disabled + ")";
   LOG_ERROR_CORE(log + " available commands: " + commands_.to_string());
   return message;
 }

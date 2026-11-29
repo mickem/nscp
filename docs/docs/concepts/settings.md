@@ -404,7 +404,7 @@ itself, under `[/settings/core]`:
 | `metrics interval`              | `10s`   | How often metrics are fetched from the modules. |
 | `diagnostics interval`          | (empty) | How often diagnostics are collected, see [Diagnostics](../api/rest/diagnostics.md). Empty collects them at the end of every metrics round. Only used while `capture diagnostics` is on under `[/settings/core/failed checks]`. |
 | `settings maintenance threads`  | `1`     | How many background threads run the core's periodic tasks. |
-| `disabled commands`             | (empty) | Check commands to remove from this agent, see [Removing single checks](#removing-single-checks). |
+| `disabled checks`               | (empty) | Check commands to remove from this agent, see [Removing single checks](#removing-single-checks). |
 
 The first four are read when the service starts. An interval that cannot be
 read as one is reported in the log, and the default is used instead.
@@ -417,10 +417,10 @@ module and drop some of its checks, list them:
 
 ```ini
 [/settings/core]
-disabled commands = check_process, check_nscp*
+disabled checks = check_process, check_nscp*
 ```
 
-A disabled command is gone, as if no loaded module provided it. It is not
+A disabled check is gone, as if no loaded module provided it. It is not
 listed - by `nscp test`, the REST API or the web UI - and running it answers
 `Unknown command(s): check_process` to every caller: NRPE, REST, the
 scheduler, a script, an alias that wraps it, `nscp client`. The answer is the
@@ -439,12 +439,12 @@ command is disabled, and names the setting.
 A name that matches nothing is not an error - the list is read before any
 module is loaded, and a script can register a command at any time - so check
 the spelling against `nscp client --module <Module> --query <command>` or the
-query list if a command you disabled still answers.
+query list if a check you disabled still answers.
 
 This is not [permissions](permissions.md). A permission decides *who* may run
-a command, and somebody may: a denied caller is told so. A disabled command
+a command, and somebody may: a denied caller is told so. A disabled check
 does not exist on this agent for anybody, including a caller whose role grants
-`*`. The two combine - a rule granting a disabled command grants nothing.
+`*`. The two combine - a rule granting a disabled check grants nothing.
 
 ## Checking the configuration
 

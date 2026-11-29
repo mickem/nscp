@@ -59,7 +59,7 @@ class commands : boost::noncopyable {
   description_list_type descriptions_;
   command_list_type commands_;
   command_list_type aliases_;
-  // [/settings/core] disabled commands: lower-case names, `*` and `?` allowed.
+  // [/settings/core] disabled checks: lower-case names, `*` and `?` allowed.
   // A name matching one stays registered - so a reload that lifts the entry
   // brings the command back without its module registering it again - but
   // nothing that reads the registry sees it: it does not resolve, is not
@@ -254,7 +254,7 @@ class commands : boost::noncopyable {
   }
 
  public:
-  // Replace the list of disabled commands. Takes effect at once, in both
+  // Replace the list of disabled checks. Takes effect at once, in both
   // directions, for commands that are already registered and for ones
   // registered later.
   void set_disabled(const std::vector<std::string>& patterns) {

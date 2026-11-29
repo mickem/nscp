@@ -3,11 +3,11 @@ icon: "🔧 🔒"
 modules: [core]
 action: none
 ---
-**Single checks can be removed with `disabled commands`.** A module used to be
+**Single checks can be removed with `disabled checks`.** A module used to be
 all or nothing: enabling it for one check made every check it provides
-available. `[/settings/core]` gained `disabled commands`, a comma-separated
+available. `[/settings/core]` gained `disabled checks`, a comma-separated
 list of check commands to remove from the agent
-(`disabled commands = check_process, check_nscp*`). A disabled command is
+(`disabled checks = check_process, check_nscp*`). A disabled check is
 gone for every caller, whatever its permissions: it is not listed by
 `nscp test`, the REST API or the web UI, and running it over NRPE, REST, the
 scheduler, a script or `nscp client` answers `Unknown command(s): …`, exactly

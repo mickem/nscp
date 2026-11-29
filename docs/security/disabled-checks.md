@@ -10,8 +10,8 @@ allowed to run commands. The only way to narrow that was the
 [permission policy](../concepts/permissions.md), which is an allow-list per
 caller and leaves the command in place for whoever is granted it.
 
-`[/settings/core] disabled commands` removes named checks from the agent's
-command registry instead. A disabled command does not resolve for any caller
+`[/settings/core] disabled checks` removes named checks from the agent's
+command registry instead. A disabled check does not resolve for any caller
 or transport, is not listed, and is answered like a command that does not
 exist, so the reply does not reveal that it was removed. It applies to
 commands registered by modules, external scripts, aliases and scripts alike,

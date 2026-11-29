@@ -1,7 +1,7 @@
 /**
- * `[/settings/core] disabled commands` removes single checks from the agent.
+ * `[/settings/core] disabled checks` removes single checks from the agent.
  *
- * A disabled command is gone rather than denied: it is not listed, and running
+ * A disabled check is gone rather than denied: it is not listed, and running
  * it answers exactly as a command nothing provides - for a direct call and for
  * an alias that wraps it. Lifting the entry and reloading brings it back.
  *
@@ -24,7 +24,7 @@ import {
 
 jest.setTimeout(180_000);
 
-describe("core disabled commands", () => {
+describe("core disabled checks", () => {
   const nscp = new NscpInstance();
   let key: string;
 
@@ -32,7 +32,7 @@ describe("core disabled commands", () => {
     key = await setupQueryNscp(nscp, "CheckHelpers", {
       "/settings/core": {
         // An exact name in another case, and a wildcard.
-        "disabled commands": "Check_Critical , check_w*",
+        "disabled checks": "Check_Critical , check_w*",
       },
       "/settings/check helpers/alias": {
         tdc_wrapped: "check_critical message=wrapped",
@@ -72,7 +72,7 @@ describe("core disabled commands", () => {
     }
   }
 
-  it("answers a disabled command as an unknown one", async () => {
+  it("answers a disabled check as an unknown one", async () => {
     for (const command of ["check_critical", "check_warning"]) {
       const q = await executeQuery(key, command, { message: "x" });
       expect(q.result).toBe(UNKNOWN);
@@ -88,7 +88,7 @@ describe("core disabled commands", () => {
     expect(messageOf(q)).toContain("still here");
   });
 
-  it("does not list a disabled command", async () => {
+  it("does not list a disabled check", async () => {
     const names = await listQueries();
     expect(names).toContain("check_ok");
     expect(names).not.toContain("check_critical");
@@ -102,7 +102,7 @@ describe("core disabled commands", () => {
   });
 
   it("brings the command back when the entry is lifted and the settings reloaded", async () => {
-    await putSettings(key, "/settings/core", { "disabled commands": "check_w*" });
+    await putSettings(key, "/settings/core", { "disabled checks": "check_w*" });
     // Saved first: reload re-reads the settings from disk.
     for (const command of ["save", "reload"]) {
       await request(REST_URL)
@@ -135,12 +135,12 @@ describe("core disabled commands", () => {
   });
 });
 
-describe("core disabled commands (nscp client)", () => {
+describe("core disabled checks (nscp client)", () => {
   const nscp = new NscpInstance();
 
   beforeAll(async () => {
     await nscp.configure({
-      "/settings/core": { "disabled commands": "check_critical" },
+      "/settings/core": { "disabled checks": "check_critical" },
     });
   });
 

@@ -278,7 +278,7 @@ TEST_F(DispatchTest, a_query_for_a_disabled_command_is_unknown_and_never_reaches
   // Told apart from a command nothing provides in the log only.
   EXPECT_EQ(std::list<std::string>{"No handler for command: check_thing"}, resp);
   EXPECT_TRUE(nsca_->query_requests.empty());
-  EXPECT_TRUE(logger_->logged(logger_->errors, "disabled by [/settings/core] disabled commands: check_thing"));
+  EXPECT_TRUE(logger_->logged(logger_->errors, "disabled by [/settings/core] disabled checks: check_thing"));
 
   plugins_->get_commands()->set_disabled({});
   resp.clear();

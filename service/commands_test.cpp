@@ -251,7 +251,7 @@ TEST_F(CommandsTest, RemoveAllClearsEverything) {
   EXPECT_EQ(commands_->get("check_als"), nullptr);
 }
 
-// ===== [/settings/core] disabled commands ===================================
+// ===== [/settings/core] disabled checks =====================================
 
 TEST_F(CommandsTest, DisabledCommandIsGone) {
   commands_->register_command(1, "check_foo", "foo check");
