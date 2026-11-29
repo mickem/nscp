@@ -109,6 +109,79 @@ TEST(FunctionRegistry, ValueTypeIsNotMistakenForAnAccessor) {
   EXPECT_EQ(variable(registry, "dual")->s_function(obj, {}), "seven");
 }
 
+TEST(FunctionRegistry, OptionalAndContextAdders) {
+  accessor_registry registry;
+  const long long offset = 10;
+  registry
+      .add_optional_int_var(
+          "opt", [](auto o) { return o->number > 0 ? boost::optional<long long>(o->number) : boost::none; }, "unknown", "optional int")
+      .add_optional_int_var_w_context(
+          "opt_ctx", parsers::where::type_size,
+          [offset](auto o, parsers::where::evaluation_context) { return boost::optional<long long>(o->number + offset); }, "", "optional int, context")
+      .add_optional_float_var(
+          "optf", [](auto o) { return boost::optional<double>(o->number / 2.0); }, [](auto o) { return o->text; }, "unknown", "optional float")
+      .add_optional_float_var(
+          "optf_always", [](auto) { return boost::optional<double>(); }, [](auto o) { return o->text; }, "optional float, always rendered")
+      .add_int_var_w_context("ctx_int", [](auto o, parsers::where::evaluation_context) { return o->number * 3; }, "context int")
+      .add_numbers("both", parsers::where::type_float, [](auto o) { return o->number; }, [](auto o) { return o->number + 0.5; }, "int and float");
+
+  const auto obj = std::make_shared<accessor_object>();
+  const auto none = std::make_shared<accessor_object>();
+  none->number = 0;
+  EXPECT_EQ(variable(registry, "opt")->o_function(obj, {}).value(), 7);
+  EXPECT_FALSE(variable(registry, "opt")->o_function(none, {}));
+  EXPECT_EQ(variable(registry, "opt")->no_value, "unknown");
+  EXPECT_EQ(variable(registry, "opt_ctx")->type, parsers::where::type_size);
+  EXPECT_EQ(variable(registry, "opt_ctx")->o_function(obj, {}).value(), 17);
+  EXPECT_DOUBLE_EQ(variable(registry, "optf")->of_function(obj, {}).value(), 3.5);
+  EXPECT_EQ(variable(registry, "optf")->s_function(obj, {}), "seven");
+  EXPECT_FALSE(variable(registry, "optf")->render_no_value);
+  EXPECT_FALSE(variable(registry, "optf_always")->of_function(obj, {}));
+  EXPECT_EQ(variable(registry, "optf_always")->s_function(obj, {}), "seven");
+  EXPECT_TRUE(variable(registry, "optf_always")->render_no_value);
+  EXPECT_EQ(variable(registry, "ctx_int")->i_function(obj, {}), 21);
+  EXPECT_EQ(variable(registry, "both")->type, parsers::where::type_float);
+  EXPECT_EQ(variable(registry, "both")->i_function(obj, {}), 7);
+  EXPECT_DOUBLE_EQ(variable(registry, "both")->f_function(obj, {}), 7.5);
+}
+
+// add_optional_float_var's render is optional: an empty one leaves the value
+// to render as a number, as the `if (render)` on its std::function did.
+TEST(FunctionRegistry, EmptyRenderIsNotStored) {
+  accessor_registry registry;
+  const std::function<std::string(accessor_ptr)> empty;
+  registry.add_optional_float_var("null_render", [](auto) { return boost::optional<double>(1.0); }, nullptr, "", "")
+      .add_optional_float_var("empty_render", [](auto) { return boost::optional<double>(1.0); }, empty, "", "");
+  EXPECT_FALSE(variable(registry, "null_render")->s_function);
+  EXPECT_FALSE(variable(registry, "empty_render")->s_function);
+}
+
+// A null accessor throws when called, as it did behind std::function, rather
+// than being called through.
+TEST(FunctionRegistry, NullPointerAccessorThrows) {
+  accessor_registry registry;
+  long long (*null_fun)(accessor_ptr) = nullptr;
+  long long (accessor_object::*null_member)() const = nullptr;
+  registry.add_int_var("fun", null_fun, "").add_int_var("member", null_member, "");
+  const auto obj = std::make_shared<accessor_object>();
+  EXPECT_THROW(variable(registry, "fun")->i_function(obj, {}), std::bad_function_call);
+  EXPECT_THROW(variable(registry, "member")->i_function(obj, {}), std::bad_function_call);
+}
+
+// The legacy chained adder still takes boost::function accessors.
+TEST(FunctionRegistry, LegacyIntAdder) {
+  accessor_registry registry;
+  registry.add_int_legacy()
+      .add_int("plain", [](accessor_ptr o) { return o->number; }, "no context")
+      .add_int("typed", parsers::where::type_size, [](accessor_ptr o) { return o->number + 1; }, "no context, typed")(
+          "ctx", [](accessor_ptr o, parsers::where::evaluation_context) { return o->number + 2; }, "context");
+  const auto obj = std::make_shared<accessor_object>();
+  EXPECT_EQ(variable(registry, "plain")->i_function(obj, {}), 7);
+  EXPECT_EQ(variable(registry, "typed")->type, parsers::where::type_size);
+  EXPECT_EQ(variable(registry, "typed")->i_function(obj, {}), 8);
+  EXPECT_EQ(variable(registry, "ctx")->i_function(obj, {}), 9);
+}
+
 // The point of the adapters: an accessor that decays to a pointer is stored
 // as one shared type, so a check with dozens of keywords instantiates the
 // boost::function machinery once per accessor signature, not once per

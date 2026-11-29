@@ -102,6 +102,9 @@ template <class R, class T, class P, bool WithContext>
 struct ptr_adapter {
   P p;
   R operator()(T obj, evaluation_context context) const {
+    // A null pointer behaves as it did behind std::function, which was empty
+    // and threw, rather than being called through.
+    if (!p) throw std::bad_function_call();
     if constexpr (WithContext)
       return std::invoke(p, obj, context);
     else
@@ -153,6 +156,24 @@ auto no_context(F&& f) {
 template <class R, class T, class F>
 auto with_context(F&& f) {
   return adapt<R, T, true>(std::forward<F>(f));
+}
+// False for an accessor that holds nothing: nullptr, a null pointer or an
+// empty std::function/boost::function. Lets an adder treat such an accessor
+// as "not given", the way an `if (fun)` on a std::function parameter did.
+template <class F>
+bool engaged(const F& f) {
+  using D = std::decay_t<F>;
+  if constexpr (std::is_same<D, std::nullptr_t>::value)
+    return false;
+  else if constexpr (std::is_pointer<D>::value || std::is_member_pointer<D>::value)
+    return f != nullptr;
+  // An explicit operator bool (std::function, boost::function). Not a
+  // captureless lambda, which only converts to bool through its function
+  // pointer and is never empty.
+  else if constexpr (std::is_constructible<bool, const D&>::value && !std::is_convertible<const D&, bool>::value)
+    return static_cast<bool>(f);
+  else
+    return true;
 }
 // Disables an (accessor, accessor) overload when its first accessor is really
 // a value_type, so the (value_type, accessor) overload is chosen instead.
@@ -325,14 +346,16 @@ struct function_registry {
     return *this;
   }
   // An optional decimal: like add_optional_int_var, but compared as a float
-  // (so `x > 3` does not truncate 3.75 to 3) with float perfdata. `render` is
-  // the text a present value renders as (e.g. the source text,
-  // which a double would reformat).
+  // (so `x > 3` does not truncate 3.75 to 3) with float perfdata. `render`,
+  // unless empty (nullptr or an empty function), is the text a present value
+  // renders as (e.g. the source text, which a double would reformat).
   template <class F, class FR>
   function_registry<T>& add_optional_float_var(std::string key, F&& fun, FR&& render, std::string no_value, std::string description) {
     std::shared_ptr<filter_variable<T>> var(new filter_variable<T>(key, type_float, description));
     var->of_function = detail::no_context<boost::optional<double>, T>(std::forward<F>(fun));
-    var->s_function = detail::no_context<std::string, T>(std::forward<FR>(render));
+    if constexpr (!std::is_same<std::decay_t<FR>, std::nullptr_t>::value) {
+      if (detail::engaged(render)) var->s_function = detail::no_context<std::string, T>(std::forward<FR>(render));
+    }
     var->no_value = no_value;
     add(var, false);
     return *this;
