@@ -28,6 +28,7 @@ import { useState } from "react";
 import NscpAlert from "../../components/atoms/NscpAlert.tsx";
 import { placeholders } from "../kit/commandLine.ts";
 import { AdvancedSection } from "../kit/PanelShell.tsx";
+import ProbeField from "../kit/ProbeField.tsx";
 import SecretField from "../kit/SecretField.tsx";
 import ValueField from "../kit/ValueField.tsx";
 import { deleteEntry } from "../kit/entries.ts";
@@ -50,12 +51,10 @@ export default function ScriptsEditor() {
 
   const apply = async (writes: Write[]) => {
     for (const w of writes) {
-      if (w.kind === "put")
-        await write([{ kind: "set", path: w.path, key: w.key ?? "", value: w.value ?? "" }]);
-      else if (w.kind === "delete") await write([
-          w.key === undefined
-            ? { kind: "deletePath", path: w.path }
-            : { kind: "delete", path: w.path, key: w.key },
+      if (w.kind === "put") await write([{ kind: "set", path: w.path, key: w.key ?? "", value: w.value ?? "" }]);
+      else if (w.kind === "delete")
+        await write([
+          w.key === undefined ? { kind: "deletePath", path: w.path } : { kind: "delete", path: w.path, key: w.key },
         ]);
       else await write([{ kind: "deletePath", path: w.path }]);
     }
@@ -86,11 +85,8 @@ export default function ScriptsEditor() {
             ? "Give the command line it runs."
             : null;
   const v = (k: string) => editing?.values[k] ?? "";
-  const set = (k: string, x: string) =>
-    editing && setEditing({ ...editing, values: { ...editing.values, [k]: x } });
-  const optionsSet = ["user", "domain", "password", "session", "display", "encoding"].filter(
-    (k) => v(k) !== "",
-  ).length;
+  const set = (k: string, x: string) => editing && setEditing({ ...editing, values: { ...editing.values, [k]: x } });
+  const optionsSet = ["user", "domain", "password", "session", "display", "encoding"].filter((k) => v(k) !== "").length;
 
   return (
     <Card>
@@ -126,14 +122,9 @@ export default function ScriptsEditor() {
             <TableBody>
               {scripts.map((s) => (
                 <TableRow key={s.name} hover>
-                  <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
-                    {s.name}
-                  </TableCell>
+                  <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>{s.name}</TableCell>
                   <TableCell>
-                    <Typography
-                      variant="body2"
-                      sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
-                    >
+                    <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
                       {s.values.command ?? ""}
                     </Typography>
                     {s.values.user && (
@@ -168,15 +159,8 @@ export default function ScriptsEditor() {
         )}
       </CardContent>
 
-      <Dialog
-        open={editing !== null}
-        onClose={() => !busy && setEditing(null)}
-        maxWidth="md"
-        fullWidth
-      >
-        <DialogTitle>
-          {editing?.original ? `Script ${editing.original.name}` : "Add script"}
-        </DialogTitle>
+      <Dialog open={editing !== null} onClose={() => !busy && setEditing(null)} maxWidth="md" fullWidth>
+        <DialogTitle>{editing?.original ? `Script ${editing.original.name}` : "Add script"}</DialogTitle>
         <DialogContent>
           {editing && (
             <Stack spacing={2} sx={{ pt: 1 }}>
@@ -188,14 +172,15 @@ export default function ScriptsEditor() {
                 helperText="What the monitoring server calls."
                 autoFocus={!editing.original}
               />
-              <TextField
-                variant="standard"
+              <ProbeField
                 label="Command line"
                 value={v("command")}
-                onChange={(e) => set("command", e.target.value)}
-                multiline
-                helperText='Run as written, from the script root: scripts\check_foo.bat $ARG1$. $ARG1$, $ARGS$ and $ARGS"$ take what the caller sends, only while arguments are allowed above.'
-                slotProps={{ htmlInput: { style: { fontFamily: "monospace" } } }}
+                onChange={(next) => set("command", next)}
+                help='Run as written, from the script root: scripts\check_foo.bat $ARG1$. $ARG1$, $ARGS$ and $ARGS"$ take what the caller sends, only while arguments are allowed above. The files under the script root are offered; add the arguments after one.'
+                probe="scripts.external"
+                module="CheckExternalScripts"
+                pick={(r) => (typeof r.script === "string" ? r.script : r.id)}
+                monospace
               />
               {placeholders(v("command")).length > 0 && (
                 <Typography variant="caption" color="text.secondary">
@@ -208,18 +193,8 @@ export default function ScriptsEditor() {
                   On Linux a script with any of these set is refused.
                 </Typography>
                 <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <ValueField
-                    label="User"
-                    kind="text"
-                    value={v("user")}
-                    onChange={(x) => set("user", x)}
-                  />
-                  <ValueField
-                    label="Domain"
-                    kind="text"
-                    value={v("domain")}
-                    onChange={(x) => set("domain", x)}
-                  />
+                  <ValueField label="User" kind="text" value={v("user")} onChange={(x) => set("user", x)} />
+                  <ValueField label="Domain" kind="text" value={v("domain")} onChange={(x) => set("domain", x)} />
                 </Stack>
                 <SecretField
                   label="Password"
@@ -277,8 +252,7 @@ export default function ScriptsEditor() {
             disabled={busy || !!problem}
             loading={busy}
             onClick={() =>
-              editing &&
-              void run(scriptWrites(editing.original, name, editing.values), () => setEditing(null))
+              editing && void run(scriptWrites(editing.original, name, editing.values), () => setEditing(null))
             }
           >
             Save
@@ -290,8 +264,7 @@ export default function ScriptsEditor() {
         <DialogTitle>Delete script {deleting?.name}?</DialogTitle>
         <DialogContent>
           <Typography variant="body2">
-            A monitoring server that still calls it gets an unknown-command answer. The file itself
-            stays.
+            A monitoring server that still calls it gets an unknown-command answer. The file itself stays.
           </Typography>
           {error && <NscpAlert severity="error" text={error} />}
         </DialogContent>
@@ -303,9 +276,7 @@ export default function ScriptsEditor() {
             color="error"
             variant="contained"
             loading={busy}
-            onClick={() =>
-              deleting && void run([deleteEntry(EXT_SCRIPTS, deleting)], () => setDeleting(null))
-            }
+            onClick={() => deleting && void run([deleteEntry(EXT_SCRIPTS, deleting)], () => setDeleting(null))}
           >
             Delete
           </Button>

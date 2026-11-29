@@ -147,9 +147,22 @@ A `409` names the modules to choose from:
 
 ## Probes
 
-| Probe          | Kind   | Module                | Answers                                                         |
-|----------------|--------|-----------------------|-----------------------------------------------------------------|
-| `pdh.counters` | detail | CheckSystem (Windows) | Every counter of every PDH object, as `\object\counter`, without instances |
+| Probe              | Kind   | Module                        | Answers                                                                                     | Record fields |
+|--------------------|--------|-------------------------------|---------------------------------------------------------------------------------------------|---------------|
+| `pdh.counters`     | detail | CheckSystem (Windows)         | Every counter of every PDH object, as `\object\counter`, without instances                  | `object`, `counter` |
+| `mssql.instances`  | detail | CheckMSSQL (Windows)          | The SQL Server instances installed on this machine, read from the registry; no login used. The id is the server to connect to: `localhost` or `localhost\NAME` | `instance`, `instance_id`, `version`, `edition` |
+| `mssql.databases`  | detail | CheckMSSQL (Windows)          | The databases the configured login sees on the configured server                              | `recovery_model`, `collation`, `read_only`, `compatibility_level` |
+| `mysql.databases`  | detail | CheckMySQL                    | The databases (schemas) the configured login sees on the configured server                    | `character_set`, `collation` |
+| `scripts.external` | detail | CheckExternalScripts          | The files under the configured script root                                                    | `script`, `name` |
+| `scripts.python`   | detail | PythonScript                  | The scripts under `<script root>/python`                                                      | `script`, `name` |
+| `scripts.lua`      | detail | LUAScript                     | The scripts under `<script root>/lua`                                                         | `script`, `name` |
+
+The database probes use the connection saved under `[/settings/mssql]` or
+`[/settings/mysql]` and nothing else; a probe takes no server or login of the
+caller's, so it cannot be pointed elsewhere. The script probes list the
+configured script root and nothing above it: a record's id is the path below
+the root, `script` is the spelling a script or command setting takes, and
+`lib` helper folders are left out as `list` leaves them out.
 
 `pdh.counters` is slow the first time: the first listing after the agent
 starts can take 30 seconds or more, because Windows loads every performance

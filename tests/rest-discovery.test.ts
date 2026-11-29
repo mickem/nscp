@@ -100,6 +100,35 @@ describe("REST discovery controller", () => {
     });
   });
 
+  // LUAScript is enabled in the shared fixture, so its probe is there on
+  // every platform: the scripts under the configured root, by name.
+  describe("scripts.lua", () => {
+    it("is listed while LUAScript is loaded", async () => {
+      const response = await request(REST_URL)
+        .get("/api/v2/discovery")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(200);
+      const probe = response.body.find((p: { name: string }) => p.name === "scripts.lua");
+      expect(probe).toBeDefined();
+      expect(probe.module).toBe("LUAScript");
+    });
+
+    it("answers records named below the script root, never above it", async () => {
+      const response = await request(REST_URL)
+        .post("/api/v2/discovery/scripts.lua")
+        .set("Authorization", `Bearer ${admin}`)
+        .trustLocalhost(true)
+        .expect(200);
+      expect(Array.isArray(response.body.records)).toBe(true);
+      for (const record of response.body.records) {
+        expect(record.id).not.toMatch(/^(\/|[A-Za-z]:|\.\.)/);
+        expect(record.id.endsWith(record.name)).toBe(true);
+        expect(typeof record.script).toBe("string");
+      }
+    });
+  });
+
   describe("the hard-wired counter route is gone", () => {
     it("GET /api/v2/metadata/counters is not routed any more", async () => {
       await request(REST_URL)

@@ -110,3 +110,22 @@ export const PDH_CHECKS = ["check_pdh", "check_counter"];
 export function counterArgument(path: string): string {
   return `"counter=${path.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
+
+/**
+ * Why a field's suggestions are not there, in words for the line under it.
+ * The field stays free text either way, so this only explains the gap.
+ */
+export function probeFieldReason(error: unknown, module: string): string {
+  const failure = discoveryFailure(error);
+  if (!failure) return "";
+  switch (failure.status) {
+    case 403:
+      return "No suggestions: listing needs the discovery.run privilege.";
+    case 404:
+      return `No suggestions until ${module} is loaded: save the page, then open the list again.`;
+    case 409:
+      return `No suggestions: ${module} is loaded more than once; pick one on the Discovery page.`;
+    default:
+      return `No suggestions: ${failure.message}`;
+  }
+}
