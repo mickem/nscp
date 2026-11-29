@@ -13,9 +13,9 @@ function Show-State($label) {
     }
   }
   if (-not $found) { Write-Host "      (no runtime)" }
-  foreach ($key in 'HKLM:\Software\NSCP stub\Installer', 'HKLM:\Software\Other product\Installer') {
-    $v = (Get-ItemProperty $key -ErrorAction SilentlyContinue).vcruntime
-    if ($v) { Write-Host "      remembered in ${key}: $v" }
+  $shared = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs' -ErrorAction SilentlyContinue
+  if ($shared) {
+    $shared.PSObject.Properties | Where-Object { $_.Name -match '\\vcruntime140(_1)?\.dll$' } | ForEach-Object { "      SharedDLLs count {0} for {1}" -f $_.Value, (Split-Path $_.Name -Leaf) }
   }
   $nscp = 'C:\Program Files\NSClient++\nscp.exe'
   if (Test-Path $nscp) { & $nscp --version; Write-Host "      nscp --version exit code: $LASTEXITCODE" }
@@ -24,6 +24,13 @@ $n = 0
 foreach ($step in ($Steps -split ';')) {
   $n++
   $parts = $step.Trim() -split '\s+'
+  if ($parts[0] -eq 'exe') {
+    $exeArgs = @($parts | Select-Object -Skip 2)
+    $p = Start-Process "C:\work\$($parts[1]).exe" -ArgumentList $exeArgs -Wait -PassThru
+    Write-Host "   step ${n}: $($parts[1]).exe $($exeArgs -join ' ') -> exit $($p.ExitCode)"
+    Show-State "after step $n"
+    continue
+  }
   if ($parts[0] -eq 'remove') {
     $msiArgs = @('/x', "C:\work\$($parts[1]).msi")
   } else {
@@ -31,7 +38,7 @@ foreach ($step in ($Steps -split ';')) {
   }
   $log = "C:\work\log-$n.txt"
   $p = Start-Process msiexec.exe -ArgumentList ($msiArgs + @('/qn', '/l*v', $log)) -Wait -PassThru
-  Write-Host "   step $n: msiexec $($msiArgs -join ' ') -> exit $($p.ExitCode)"
+  Write-Host "   step ${n}: msiexec $($msiArgs -join ' ') -> exit $($p.ExitCode)"
   if ($p.ExitCode -ne 0 -and (Test-Path $log)) {
     Get-Content $log | Select-String -Pattern 'Return value 3|Error \d{4}|VCRUNTIME' | Select-Object -First 12 | ForEach-Object { "      " + $_.Line }
   }

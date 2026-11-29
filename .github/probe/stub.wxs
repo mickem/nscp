@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Temporary diagnostic for #1776, not for merging: the smallest MSI that
-     carries both Visual C++ runtime merge modules and installs one of them,
-     chosen by VCRUNTIME. Built with NSClient++'s UpgradeCode so it upgrades a
+     carries one Visual C++ runtime merge module, built once per module. Built with NSClient++'s UpgradeCode so it upgrades a
      real release, which is how the runtime-ownership question gets tested. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="$(var.Name)" Language="1033" Version="$(var.Version)" Manufacturer="probe" UpgradeCode="$(var.UpgradeCode)">
@@ -11,23 +10,12 @@
     </Upgrade>
     <Media Id="1" Cabinet="probe.cab" EmbedCab="yes" />
 
-    <Condition Message="VCRUNTIME must be default or agent-only">NOT VCRUNTIME OR VCRUNTIME ~= "default" OR VCRUNTIME ~= "agent-only"</Condition>
-
-    <Property Id="VCRUNTIME_REMEMBERED">
-      <RegistrySearch Id="VcRuntimeRemembered" Root="HKLM" Key="Software\$(var.Name)\Installer" Name="vcruntime" Type="raw" Win64="yes" />
-    </Property>
-    <SetProperty Id="VCRUNTIME" Value="[VCRUNTIME_REMEMBERED]" After="AppSearch" Sequence="both">NOT VCRUNTIME AND VCRUNTIME_REMEMBERED</SetProperty>
-
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Merge Id="CrtDefault" SourceFile="$(var.CrtDefault)" DiskId="1" Language="0" />
-      <Merge Id="CrtAgentOnly" SourceFile="$(var.CrtAgentOnly)" DiskId="1" Language="0" />
+      <Merge Id="Crt" SourceFile="$(var.Crt)" DiskId="1" Language="0" />
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLLOCATION" Name="$(var.Name)">
           <Component Id="Marker" Guid="*" Win64="yes">
             <File Id="MarkerFile" Source="stub.wxs" KeyPath="yes" />
-          </Component>
-          <Component Id="VCRuntimeChoice" Guid="*" Win64="yes">
-            <RegistryValue Root="HKLM" Key="Software\$(var.Name)\Installer" Name="vcruntime" Type="string" Value="agent-only" KeyPath="yes" />
           </Component>
         </Directory>
       </Directory>
@@ -35,15 +23,7 @@
 
     <Feature Id="Main" Level="1">
       <ComponentRef Id="Marker" />
-      <Feature Id="VCRuntime" Level="1">
-        <Condition Level="0">VCRUNTIME ~= "agent-only"</Condition>
-        <MergeRef Id="CrtDefault" />
-      </Feature>
-      <Feature Id="VCRuntimeAgentOnly" Level="0">
-        <Condition Level="1">VCRUNTIME ~= "agent-only"</Condition>
-        <MergeRef Id="CrtAgentOnly" />
-        <ComponentRef Id="VCRuntimeChoice" />
-      </Feature>
+      <MergeRef Id="Crt" />
     </Feature>
 
     <InstallExecuteSequence>

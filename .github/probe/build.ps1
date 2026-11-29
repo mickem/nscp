@@ -10,24 +10,20 @@ $nscp = '0B36E3B7-0042-452d-B376-57E0C07ADDBB'
 $other = '7D3C2A51-6E0B-4B0E-9B55-0C2F4E1D8A11'
 New-Item -ItemType Directory -Force work | Out-Null
 Push-Location .github\probe
-function Build($file, $name, $version, $upgradeCode, [string[]]$sice) {
-  Write-Host "== building $file ($name $version) suppressing: $($sice -join ' ')"
-  & "$wix\candle.exe" -nologo -arch x64 "-dName=$name" "-dVersion=$version" "-dUpgradeCode=$upgradeCode" "-dCrtDefault=$default" "-dCrtAgentOnly=$agentOnly" -out "$file.wixobj" stub.wxs | Out-Host
+function Build($file, $name, $version, $upgradeCode, $crt) {
+  Write-Host "== building $file ($name $version) with $(Split-Path $crt -Leaf)"
+  & "$wix\candle.exe" -nologo -arch x64 "-dName=$name" "-dVersion=$version" "-dUpgradeCode=$upgradeCode" "-dCrt=$crt" -out "$file.wixobj" stub.wxs | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "candle failed" }
-  $sflags = $sice | ForEach-Object { "-sice:$_" }
-  & "$wix\light.exe" -nologo @sflags -out "..\..\work\$file.msi" "$file.wixobj" | Out-Host
-  return $LASTEXITCODE
+  & "$wix\light.exe" -nologo -sice:ICE03 -out "..\..\work\$file.msi" "$file.wixobj" | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw "light failed for $file" }
 }
-# First with nothing suppressed, to see every validation complaint.
-$code = Build 'unsuppressed' 'NSCP stub' '0.90.0.0' $nscp @()
-Write-Host "   light exit code with no suppression: $code"
-$sice = @('ICE03', 'ICE08', 'ICE30', 'ICE61', 'ICE82', 'ICE25')
-foreach ($b in @(
-    @('stub-v1', 'NSCP stub', '0.90.0.0', $nscp),
-    @('stub-v2', 'NSCP stub', '0.99.0.0', $nscp),
-    @('other', 'Other product', '1.0.0.0', $other))) {
-  $code = Build $b[0] $b[1] $b[2] $b[3] $sice
-  if ($code -ne 0) { throw "light failed for $($b[0])" }
-}
+Build 'default-v1' 'NSCP stub' '0.90.0.0' $nscp $default
+Build 'default-v2' 'NSCP stub' '0.99.0.0' $nscp $default
+Build 'agent-v1' 'NSCP stub' '0.90.0.0' $nscp $agentOnly
+Build 'agent-v2' 'NSCP stub' '0.99.0.0' $nscp $agentOnly
+Build 'other-default' 'Other product' '1.0.0.0' $other $default
+Build 'other-agent' 'Other product' '1.0.0.0' $other $agentOnly
 Pop-Location
-Get-ChildItem work
+Copy-Item (Join-Path $redist 'v143\vc_redist.x64.exe') work\redist-1444.exe
+curl.exe -sSL --fail -o work\redist-1429.exe https://aka.ms/vs/16/release/vc_redist.x64.exe
+Get-ChildItem work | ForEach-Object { "{0,10} {1} {2}" -f $_.Length, $_.Name, $_.VersionInfo.FileVersion }

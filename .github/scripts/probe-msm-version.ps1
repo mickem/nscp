@@ -14,7 +14,7 @@ Get-ChildItem $root -Recurse -Filter 'Microsoft_VC*_CRT_x*.msm' | Where-Object {
     while ($true) {
       $rec = Invoke-Com $view 'Fetch' 'InvokeMethod' $null
       if (-not $rec) { break }
-      $f = 1..6 | ForEach-Object { Invoke-Com $rec 'StringData' 'GetProperty' @($_) }
+      $f = @(); for ($i = 1; $i -le 6; $i++) { $f += [string](Invoke-Com $rec 'StringData' 'GetProperty' @($i)) }
       "   {0} attr={1} dir={2} key={3} cond=[{4}] id={5}" -f $f[1], $f[3], ($f[2] -replace '\..*',''), ($f[5] -replace '\..*',''), $f[4], ($f[0] -replace '\..*','')
     }
   } catch {

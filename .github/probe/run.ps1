@@ -1,19 +1,18 @@
 # Temporary diagnostic for #1776: run every scenario in its own clean container.
 $scenarios = [ordered]@{
-  'clean, default'                                  = 'stub-v2'
-  'clean, agent-only'                               = 'stub-v2 VCRUNTIME=agent-only'
-  'clean, agent-only spelled in capitals'           = 'stub-v2 VCRUNTIME=AGENT-ONLY'
-  'clean, invalid value'                            = 'stub-v2 VCRUNTIME=bogus'
-  'agent-only, then uninstall'                      = 'stub-v2 VCRUNTIME=agent-only; remove stub-v2'
-  'agent-only, upgrade with no property'            = 'stub-v1 VCRUNTIME=agent-only; stub-v2'
-  'agent-only, upgrade back to default'             = 'stub-v1 VCRUNTIME=agent-only; stub-v2 VCRUNTIME=default'
-  'default, upgrade to agent-only'                  = 'stub-v1; stub-v2 VCRUNTIME=agent-only'
-  'default, upgrade with no property'               = 'stub-v1; stub-v2'
-  'real 0.27.0, upgrade to agent-only'              = 'NSCP; stub-v2 VCRUNTIME=agent-only'
-  'real 0.27.0, upgrade to default'                 = 'NSCP; stub-v2'
-  'other software has 14.44, ours agent-only, then ours removed' = 'other; stub-v2 VCRUNTIME=agent-only; remove stub-v2'
-  'other software has 14.16, ours default, then ours removed'    = 'other VCRUNTIME=agent-only; stub-v2; remove stub-v2'
-  'other software has 14.16, ours agent-only, other removed'     = 'other VCRUNTIME=agent-only; stub-v2 VCRUNTIME=agent-only; remove other'
+  'clean, default flavour'                                    = 'default-v2'
+  'clean, agent-only flavour, then uninstall'                 = 'agent-v2; remove agent-v2'
+  'default flavour, upgrade to agent-only flavour'            = 'default-v1; agent-v2'
+  'agent-only flavour, upgrade to default flavour'            = 'agent-v1; default-v2'
+  'agent-only flavour, upgrade to agent-only flavour'         = 'agent-v1; agent-v2'
+  'real 0.27.0, upgrade to agent-only flavour'                = 'NSCP; agent-v2'
+  'other product has 14.44, ours agent-only, ours removed'    = 'other-default; agent-v2; remove agent-v2'
+  'other product has 14.16, ours default, ours removed'       = 'other-agent; default-v2; remove default-v2'
+  'other product has 14.16, ours agent-only, other removed'   = 'other-agent; agent-v2; remove other-agent'
+  'redistributable 14.29, ours agent-only, ours removed'      = 'exe redist-1429 /install /quiet /norestart; agent-v2; remove agent-v2'
+  'redistributable 14.29, ours default, ours removed'         = 'exe redist-1429 /install /quiet /norestart; default-v2; remove default-v2'
+  'redistributable 14.44, real 0.27.0, 0.27.0 removed'        = 'exe redist-1444 /install /quiet /norestart; NSCP; remove NSCP'
+  'real 0.27.0, then redistributable 14.29'                   = 'NSCP; exe redist-1429 /install /quiet /norestart'
 }
 Copy-Item .github\probe\scenario.ps1 work\
 foreach ($name in $scenarios.Keys) {
