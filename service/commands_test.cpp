@@ -328,6 +328,20 @@ TEST_F(CommandsTest, DisablingAnAlternativeNameLeavesTheCommand) {
   EXPECT_EQ(commands_->get("check_drivesize"), plugin_a_);
 }
 
+TEST_F(CommandsTest, DisablingACommandLeavesACommandThatSharesItsAliasName) {
+  // B's alternative name for check_y is also a command of A's. The two share
+  // one description, which now names check_y as its target.
+  commands_->register_command(1, "check_x", "A's own command");
+  commands_->register_command(2, "check_y", "B's command");
+  commands_->register_alias(2, "check_x", "Alternative name for: check_y", false, "check_y");
+  commands_->set_disabled({"check_y"});
+
+  EXPECT_EQ(commands_->get("check_y"), nullptr);
+  EXPECT_EQ(commands_->get("check_x"), plugin_a_);
+  EXPECT_FALSE(commands_->is_disabled("check_x"));
+  EXPECT_EQ(commands_->list_commands(), std::list<std::string>{"check_x"});
+}
+
 TEST_F(CommandsTest, ACommandNobodyRegisteredCanStillBeToldFromADisabledOne) {
   commands_->set_disabled({"check_foo"});
   EXPECT_TRUE(commands_->is_disabled("check_foo"));

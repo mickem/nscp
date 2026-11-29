@@ -308,10 +308,14 @@ class commands : boost::noncopyable {
     }
     return false;
   }
-  // `lc` itself, or the command it is another name for.
+  // `lc` itself, or the command it is another name for. A name that is a
+  // command in its own right is never followed to a target: a command and an
+  // alias of the same name share one description, so the target written there
+  // by the alias would otherwise take a real command down with another one.
   bool unsafe_is_disabled(const std::string& lc) const {
     if (disabled_.empty()) return false;
     if (unsafe_matches_disabled(lc)) return true;
+    if (commands_.find(lc) != commands_.end()) return false;
     const description_list_type::const_iterator cit = descriptions_.find(lc);
     return cit != descriptions_.end() && !cit->second.alias_of.empty() && unsafe_matches_disabled(cit->second.alias_of);
   }

@@ -889,6 +889,10 @@ void NSClientT::reloadPlugins() {
       LOG_ERROR_CORE_STD("Failed to re-read included configuration " + child->get_context());
     }
   }
+  // Before any module is started again: a module that runs a check from its
+  // reload - a script, a schedule - has to see the list the reload brings, not
+  // the one it replaces.
+  plugins_->load_disabled_checks();
   plugins_->start_plugins(NSCAPI::reloadStart);
   // Loads whatever is enabled and not already loaded; modules that are
   // running are recognised as duplicates and left alone.
