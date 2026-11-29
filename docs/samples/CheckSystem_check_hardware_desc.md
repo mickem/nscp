@@ -77,10 +77,10 @@ configurations) gives a normal inventory line with `modules` `unknown`.
 The SMBIOS table is firmware-supplied data and is parsed defensively: every
 structure, string and field offset is bounds-checked, and strings are reduced
 to printable ASCII. The memory inventory is all or nothing. A table that
-lists sockets but no populated module, or one whose walk stopped early (a
-malformed or truncated structure, or an entry point that announces fewer
-structures than the table holds) before every socket the system memory arrays
-announce was read, gives the same result as an unreadable one: `modules`, `slots` and `memory_speed` are
+lists sockets but no populated module, or one whose walk stopped before the
+end of the table (a malformed or truncated structure, or an entry point that
+announces fewer structures than the table holds), gives the same result as an
+unreadable one: `modules`, `slots` and `memory_speed` are
 `unknown`, `module_list` is empty and `memory` falls back to the kernel's
 total, rather than a partial count that a threshold such as `modules < 8`
 would act on. Likewise `memory` is the sum of the modules only when every

@@ -558,11 +558,10 @@ hardware_info gather_hardware_from(const std::string &root) {
       // The memory inventory is all or nothing: a walk that stopped early
       // or found no populated module (a machine cannot run without one, so the
       // table does not describe it) leaves the counts unknown rather than
-      // publishing a partial figure a threshold would then act on. A walk
-      // that stopped early is still complete when every socket the system
-      // arrays announce was read before it stopped.
-      const bool stopped = inv.truncated || inv.capped;
-      const bool complete = !stopped || (inv.have_arrays && inv.slots > 0 && inv.device_records >= inv.slots);
+      // publishing a partial figure a threshold would then act on. Nothing
+      // read before an early stop can vouch for the rest: a second array, its
+      // devices, or the flash array a device belongs to may lie past it.
+      const bool complete = !inv.truncated && !inv.capped;
       if (complete && !inv.modules.empty()) {
         out.module_details = inv.modules;
         out.recompute();

@@ -46,8 +46,8 @@ struct hardware_info {
   // Memory inventory. Unset when it could not be read, so that `modules < 8`
   // never fires on an agent that simply may not read the SMBIOS table. It is
   // all or nothing: a table with no populated module, or a walk that stopped
-  // before every announced socket was read, leaves slots/modules/memory_speed
-  // unset, and memory is the SMBIOS sum only when every module reports its size.
+  // before the end of the table, leaves slots/modules/memory_speed unset, and
+  // memory is the SMBIOS sum only when every module reports its size.
   boost::optional<long long> slots;         // memory sockets (type 16 "Number of Memory Devices", summed)
   boost::optional<long long> modules;       // populated modules
   boost::optional<long long> memory;        // installed memory in bytes

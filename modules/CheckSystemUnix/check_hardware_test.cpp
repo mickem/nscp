@@ -577,8 +577,10 @@ TEST(CheckHardwareUnix, GatherOnlyNonSystemDevicesSaysSo) {
   EXPECT_NE(h.gather_errors.find("1 device(s) of video, flash or cache arrays ignored"), std::string::npos) << h.gather_errors;
 }
 
-TEST(CheckHardwareUnix, GatherDamageAfterAllSocketsKeepsInventory) {
-  // Every socket the system array announces was read before the damage.
+TEST(CheckHardwareUnix, GatherDamageAfterAllSocketsIsStillUnknown) {
+  // Every socket of the array that was read is accounted for, but a second
+  // array (one per CPU) or a flash array may lie past the damage: what was
+  // read cannot vouch for the rest.
   FakeRoot fs;
   fs.standard_dmi();
   std::string broken(8, '\0');
@@ -586,11 +588,13 @@ TEST(CheckHardwareUnix, GatherDamageAfterAllSocketsKeepsInventory) {
   broken[1] = 2;  // length below the header
   const std::string full = server_table();
   fs.write("sys/firmware/dmi/tables/DMI", full.substr(0, full.size() - end_of_table().size()) + broken);
+  fs.memory_blocks("8000000", 8, 0);
   const hardware_info h = hardware_check::gather_hardware_from(fs.root());
-  EXPECT_EQ(h.modules.value(), 2);
-  EXPECT_EQ(h.slots.value(), 4);
-  EXPECT_EQ(h.memory_source, "smbios");
+  EXPECT_FALSE(h.modules);
+  EXPECT_FALSE(h.slots);
+  EXPECT_EQ(h.memory_source, "sysfs");
   EXPECT_NE(h.gather_errors.find("malformed or truncated"), std::string::npos) << h.gather_errors;
+  EXPECT_NE(h.gather_errors.find("memory inventory incomplete"), std::string::npos) << h.gather_errors;
 }
 
 TEST(CheckHardwareUnix, GatherEntryPointCapLeavesMemoryInventoryUnknown) {
