@@ -137,3 +137,29 @@ jobs:
         if: inputs.architecture == 'x64'
         uses: ./.github/actions/installer-test
 
+
+  # What the installer does to the Visual C++ runtime (GitHub #1776). The job
+  # above cannot see it: its runner already has a newer runtime than any MSI
+  # carries, so there the installer never installs or replaces one. These
+  # scenarios each run in a fresh Windows Server Core container - a machine
+  # with no Visual C++ runtime - including a real upgrade from the previous
+  # release.
+  #
+  # Pinned to windows-2022: a container shares the host's kernel, and the
+  # servercore:ltsc2022 image (cached on that runner) needs a Server 2022 host.
+  installer-runtime:
+    if: inputs.architecture == 'x64'
+    runs-on: windows-2022
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: .
+
+      - name: Run installer runtime tests
+        shell: pwsh
+        run: ./tests/msi/test-runtime.ps1
