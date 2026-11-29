@@ -6,6 +6,9 @@ by default** — every existing install continues to work without changes until 
 When enabled, the policy is a **strict allow-list**: a call is permitted only if some rule grants it. Calls that don't
 match any rule are denied.
 
+To remove a check from an agent altogether - for every caller, whatever it is granted - use
+[`disabled commands`](settings.md#removing-single-checks) instead: that is not a permission, and needs no policy.
+
 This document covers what the system does, which modules participate in it, how `CheckHelpers` forwards identity, and a
 step-by-step recipe for turning it on safely.
 

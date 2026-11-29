@@ -406,6 +406,9 @@ bool NSClientT::boot_load_active_plugins() {
     // manager, so they need to be loaded BEFORE any plugin can run a
     // command. Load order is settings -> permissions -> plugins.
     plugins_->load_permissions();
+    // Likewise the commands removed by configuration: in place before a
+    // module registers one, so there is no window in which it answers.
+    plugins_->load_disabled_commands();
     plugins_->load_active_plugins();
   } catch (const std::exception &e) {
     LOG_ERROR_CORE_STD("Exception loading modules: " + utf8::utf8_from_native(e.what()));
@@ -513,6 +516,13 @@ void NSClientT::register_core_settings() {
                                                "", true, false);
     settings_manager::get_core()->register_key(0xffff, "/settings/core", "settings maintenance threads", "int", "Maintenance thread count",
                                                "How many threads will run in the background to maintain the various core helper tasks.", "1", true, false);
+    settings_manager::get_core()->register_key(
+        0xffff, "/settings/core", nsclient::core::core_settings::disabled_commands_key, "string", "Disabled commands",
+        "A comma-separated list of check commands to remove from this agent, for when a module is wanted but one of its checks is not: "
+        "`check_process, check_nscp*`. A disabled command is gone for every caller - NRPE, REST, the scheduler, a script, `nscp client` - "
+        "whatever its permissions: it is not listed and running it answers as an unknown command. Names are matched without regard to "
+        "case and may use `*` and `?`; disabling a command also disables its alternative names. Re-read on a settings reload.",
+        "", false, false);
     {
       const std::string path = "/settings/facts";
       settings_manager::get_core()->register_path(0xffff, path, "Host inventory (facts)",
@@ -906,6 +916,7 @@ bool NSClientT::do_reload(const std::string module) {
       // configs are reloaded via the per-plugin loadModuleEx path; this
       // catches the core-side state.
       plugins_->load_permissions();
+      plugins_->load_disabled_commands();
       // And [/settings/facts] max size, which a settings-only reload has to
       // apply as well as a full one: a lowered cap drops the sets that no
       // longer fit now, a raised one lets the next round keep them. Inside a

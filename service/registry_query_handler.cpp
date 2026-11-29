@@ -288,7 +288,7 @@ void registry_query_handler::parse_registration(const PB::Registry::RegistryRequ
                                                  registration.info().experimental());
       std::string description = "Alternative name for: " + registration.name();
       for (const std::string &alias : registration.alias())
-        plugins_->get_commands()->register_alias(registration.plugin_id(), alias, description, registration.info().experimental());
+        plugins_->get_commands()->register_alias(registration.plugin_id(), alias, description, registration.info().experimental(), registration.name());
     }
   } else if (registration.type() == PB::Registry::ItemType::QUERY_ALIAS) {
     // `unregister` used to be ignored here, so a request to withdraw an alias

@@ -404,9 +404,47 @@ itself, under `[/settings/core]`:
 | `metrics interval`              | `10s`   | How often metrics are fetched from the modules. |
 | `diagnostics interval`          | (empty) | How often diagnostics are collected, see [Diagnostics](../api/rest/diagnostics.md). Empty collects them at the end of every metrics round. Only used while `capture diagnostics` is on under `[/settings/core/failed checks]`. |
 | `settings maintenance threads`  | `1`     | How many background threads run the core's periodic tasks. |
+| `disabled commands`             | (empty) | Check commands to remove from this agent, see [Removing single checks](#removing-single-checks). |
 
-All four are read when the service starts. An interval that cannot be read as
-one is reported in the log, and the default is used instead.
+The first four are read when the service starts. An interval that cannot be
+read as one is reported in the log, and the default is used instead.
+
+### Removing single checks
+
+A module is all or nothing: enabling `CheckSystem` for `check_cpu` also brings
+`check_process`, `check_service` and everything else it provides. To keep the
+module and drop some of its checks, list them:
+
+```ini
+[/settings/core]
+disabled commands = check_process, check_nscp*
+```
+
+A disabled command is gone, as if no loaded module provided it. It is not
+listed - by `nscp test`, the REST API or the web UI - and running it answers
+`Unknown command(s): check_process` to every caller: NRPE, REST, the
+scheduler, a script, an alias that wraps it, `nscp client`. The answer is the
+same one a command that never existed gets; only the agent's log says the
+command is disabled, and names the setting.
+
+| Rule | |
+|------|-|
+| Separator | Names are separated by commas; blanks around a name are ignored. |
+| Case | Names are matched without regard to case, like commands themselves. |
+| Wildcards | `*` stands for any run of characters and `?` for exactly one: `check_nscp*` covers `check_nscp` and `check_nscp_version`. |
+| Other names | Disabling a command also disables the alternative names its module registered for it. Disabling only an alternative name leaves the command. |
+| What it covers | Any check command, whoever registered it: a module, an external script, an alias, a Lua or Python script. |
+| Reload | The list is re-read on a settings reload, in both directions: removing a name brings the command back without a restart. |
+
+A name that matches nothing is not an error - the list is read before any
+module is loaded, and a script can register a command at any time - so check
+the spelling against `nscp client --module <Module> --query <command>` or the
+query list if a command you disabled still answers.
+
+This is not [permissions](permissions.md). A permission decides *who* may run
+a command, and somebody may: a denied caller is told so. A disabled command
+does not exist on this agent for anybody, including a caller whose role grants
+`*`. The two combine - a rule granting a disabled command grants nothing.
 
 ## Checking the configuration
 

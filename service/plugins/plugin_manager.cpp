@@ -22,6 +22,7 @@
 #include <str/rfc3339.hpp>
 
 #include "../../libs/settings_manager/settings_manager_impl.h"
+#include "../core_settings.hpp"
 #include "command_hints.hpp"
 #include "dll_plugin.h"
 #include "zip_plugin.h"
@@ -364,6 +365,50 @@ void nsclient::core::plugin_manager::load_permissions() {
   } else if (!enabled_read) {
     LOG_ERROR_CORE("permissions: could not read whether the policy is enabled; it stays disabled until the policy loads");
   }
+}
+
+// [/settings/core] disabled commands, handed to the command registry. Read
+// before the modules are loaded, so a disabled command is never available, and
+// again on every settings reload. A list that cannot be read leaves the one in
+// force alone: dropping it would bring back every command the operator removed.
+void nsclient::core::plugin_manager::load_disabled_commands() {
+  try {
+    const auto settings = settings_manager::get_settings();
+    if (!settings) {
+      LOG_ERROR_CORE("disabled commands: settings not available, keeping the current list");
+      return;
+    }
+    const std::vector<std::string> disabled =
+        core_settings::parse_disabled_commands(settings->get_string("/settings/core", core_settings::disabled_commands_key, ""));
+    commands_.set_disabled(disabled);
+    if (!disabled.empty()) {
+      std::string names;
+      for (const std::string &name : disabled) str::format::append_list(names, name);
+      LOG_DEBUG_CORE_STD("disabled commands: " + names);
+    }
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE_STD("disabled commands: failed to load, keeping the current list: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("disabled commands: failed to load, keeping the current list");
+  }
+}
+
+// What a caller is told about commands that did not resolve, logged with what
+// would have. A command disabled in the configuration is reported to the
+// caller exactly like one nothing provides - without the "enable its module"
+// hint, which would be wrong - and only the log says why.
+std::string nsclient::core::plugin_manager::report_missing_commands(const std::string &prefix, const std::list<std::string> &commands) {
+  std::string disabled;
+  for (const std::string &command : commands) {
+    if (commands_.is_disabled(command)) str::format::append_list(disabled, command);
+  }
+  const std::string message = command_hints::unknown_commands_message(prefix, commands, [this](const std::string &command) {
+    return commands_.is_disabled(command) ? std::vector<std::string>() : command_hints::providers_of(command);
+  });
+  std::string log = message;
+  if (!disabled.empty()) log += " (disabled by [/settings/core] " + std::string(core_settings::disabled_commands_key) + ": " + disabled + ")";
+  LOG_ERROR_CORE(log + " available commands: " + commands_.to_string());
+  return message;
 }
 
 // Load all configured (nsclient.ini) plugins.
@@ -1302,8 +1347,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::execute_query(const std::st
       if (!missing_commands.empty()) {
         // Same prefix as ever, so scripts matching on it still work; each
         // command a built module provides says which one to enable.
-        const std::string message = command_hints::unknown_commands_message("Unknown command(s): ", missing_list);
-        LOG_ERROR_CORE(message + " available commands: " + commands_.to_string());
+        const std::string message = report_missing_commands("Unknown command(s): ", missing_list);
         PB::Commands::QueryResponseMessage::Response *payload = response_message.add_payload();
         payload->set_command(missing_commands);
         nscapi::protobuf::functions::set_response_bad(*payload, message);
@@ -1454,8 +1498,7 @@ int nsclient::core::plugin_manager::simple_query(std::string module, std::string
 
   commands::plugin_type plugin = commands_.get(command);
   if (!plugin) {
-    const std::string message = command_hints::unknown_commands_message("No handler for command: ", {command});
-    LOG_ERROR_CORE(message + " available commands: " + commands_.to_string());
+    const std::string message = report_missing_commands("No handler for command: ", {command});
     resp.push_back(message);
     return NSCAPI::query_return_codes::returnUNKNOWN;
   }

@@ -148,6 +148,13 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // policies without restarting the service. See
   // docs/design/core-permissions.md for the wire format.
   void load_permissions();
+  // (Re)load [/settings/core] disabled commands into the command registry.
+  void load_disabled_commands();
+
+ private:
+  std::string report_missing_commands(const std::string &prefix, const std::list<std::string> &commands);
+
+ public:
 
   void set_path(boost::filesystem::path path);
 
