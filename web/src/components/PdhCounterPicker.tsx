@@ -53,7 +53,12 @@ export default function PdhCounterPicker({ onPick }: Props) {
               where you need one.
               {elapsed !== undefined && answer && ` Listed in ${elapsed} ms.`}
             </Typography>
-            {isLoading && <Typography variant="body2">Asking the agent for its counters…</Typography>}
+            {isLoading && (
+              <Alert severity="info">
+                Asking the agent for its counters. The first listing after the agent starts can take 30 seconds or more
+                while Windows loads its counter providers; later ones are quicker.
+              </Alert>
+            )}
             {failure && <Alert severity={failure.status === 403 ? "warning" : "error"}>{failure.message}</Alert>}
             {answer && (
               <DiscoveryRecords

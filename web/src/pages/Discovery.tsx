@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Box, Button, Card, CardContent, Chip, Stack, Tooltip, Typography } from "@mui/material";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import { useNavigate } from "react-router";
@@ -79,6 +79,19 @@ function ProbeCard({ probe }: { probe: DiscoveryProbe }) {
   const navigate = useNavigate();
   const [runProbe, { isLoading }] = useRunDiscoveryProbeMutation();
   const [ran, setRan] = useState<Ran | undefined>(undefined);
+  // Seconds since Run was pressed, while the probe runs: some take long the
+  // first time (pdh.counters can take half a minute), and a ticking count is
+  // what tells a slow probe from a stuck page.
+  const [runningFor, setRunningFor] = useState(0);
+  useEffect(() => {
+    if (!isLoading) return;
+    const started = Date.now();
+    const timer = setInterval(() => setRunningFor(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => {
+      clearInterval(timer);
+      setRunningFor(0);
+    };
+  }, [isLoading]);
 
   const run = async () => {
     const started = performance.now();
@@ -111,7 +124,12 @@ function ProbeCard({ probe }: { probe: DiscoveryProbe }) {
           </Tooltip>
           <Chip size="small" label={probe.module} onClick={() => navigate("/modules/" + probe.module)} />
           <Spacing />
-          {ran && (
+          {isLoading && (
+            <Typography variant="caption" color="text.secondary">
+              running… {runningFor} s
+            </Typography>
+          )}
+          {ran && !isLoading && (
             <Typography variant="caption" color="text.secondary">
               {ran.answer ? `${ran.answer.records.length} records` : "failed"} in {ran.elapsed} ms ·{" "}
               {ran.at.toLocaleTimeString()}

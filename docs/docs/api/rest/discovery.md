@@ -125,5 +125,11 @@ curl -s -k -u admin -X POST https://localhost:8443/api/v2/discovery/pdh.counters
 |----------------|--------|-----------------------|-----------------------------------------------------------------|
 | `pdh.counters` | detail | CheckSystem (Windows) | Every counter of every PDH object, as `\object\counter`, without instances |
 
+`pdh.counters` is slow the first time: the first listing after the agent
+starts can take 30 seconds or more, because Windows loads every performance
+counter provider on the first enumeration in a process. Later listings are
+quicker. A client calling it should allow for that in its HTTP timeout, and a
+second call made while the first is still running gets `429`.
+
 The same probes are reachable from the `nscp test` console: `discover` lists
 them and `discover <probe>` runs one.

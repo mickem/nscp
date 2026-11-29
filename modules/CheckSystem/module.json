@@ -15,7 +15,7 @@
 	"diagnostics"	: "produce",
 
 	"discovery"	: {
-		"pdh.counters"	: { "kind": "detail", "description": "The performance (PDH) counters on this host, for the counter picker" }
+		"pdh.counters"	: { "kind": "detail", "description": "The performance (PDH) counters on this host, for the counter picker. The first listing after the agent starts can take 30 seconds or more while Windows loads its counter providers." }
 	},
 
 	"commands" : {
