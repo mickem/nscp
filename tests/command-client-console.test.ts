@@ -439,7 +439,9 @@ describe("nscp test console", () => {
     expect(out).toMatch(/no facts collected/);
   });
 
-  it("lists the fact sets the loaded modules can produce, all off by default", async () => {
+  // Both read CheckDisk's `storage.volumes` switch, and CheckDisk has no data
+  // source on macOS yet, so it is not built there.
+  itWithModules("CheckDisk")("lists the fact sets the loaded modules can produce, all off by default", async () => {
     await nscp.configure({ "/modules": { CheckHelpers: "enabled", CheckDisk: "enabled" } });
     const out = await runConsole("facts list\nexit\n");
     expect(out).toMatch(/SET\s+STATE\s+PRODUCER\s+SECTION/);
@@ -452,7 +454,7 @@ describe("nscp test console", () => {
     expect(out).not.toMatch(/^interval\s/m);
   });
 
-  it("reads a switch turned on in the configuration", async () => {
+  itWithModules("CheckDisk")("reads a switch turned on in the configuration", async () => {
     await nscp.configure({
       "/modules": { CheckHelpers: "enabled", CheckDisk: "enabled" },
       "/settings/disk/facts": { "storage.volumes": "true" },
