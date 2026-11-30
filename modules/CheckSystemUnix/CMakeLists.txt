@@ -63,6 +63,7 @@ if(APPLE)
         process_source_darwin.cpp
         service_source_darwin.cpp
         service_facts_darwin.cpp
+        presence_services_darwin.cpp
         software_source_darwin.cpp
         plist_darwin.cpp
         hardware_source_darwin.cpp
@@ -91,6 +92,7 @@ else()
         service_source_linux.cpp
         systemd_units_linux.cpp
         service_facts_linux.cpp
+        presence_services_linux.cpp
         software_source_linux.cpp
         hardware_source_linux.cpp
         network_facts_linux.cpp

@@ -9,6 +9,7 @@
 #include <facts/host_facts.hpp>
 #include <facts/network_facts.hpp>
 #include <facts/service_facts.hpp>
+#include <discovery/presence.hpp>
 #include <facts/software_facts.hpp>
 #include <fstream>
 #include <locale>
@@ -330,6 +331,17 @@ void CheckSystem::check_process_history(const PB::Commands::QueryRequestMessage:
 }
 void CheckSystem::check_process_history_new(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   process_history_check::check_process_history_new(get_collector(), request, response);
+}
+
+void CheckSystem::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "host.software") {
+    // The package-manager reader behind check_installed_software and
+    // software.installed.
+    presence::describe_software(software_facts::gather(), response);
+  } else if (request.probe() == "host.services") {
+    // The systemd units check_service reads (launchd on macOS), with state.
+    presence::describe_services(presence::services(), response);
+  }
 }
 
 void CheckSystem::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {
