@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { Box, Card, CardContent, FormControl, InputLabel, MenuItem, Select, SelectChangeEvent } from "@mui/material";
 import Typography from "@mui/material/Typography";
 import { LineChart } from "@mui/x-charts/LineChart";
 import { Metric } from "../metric_parser.ts";
 import type { ComponentProps } from "react";
 import { useAppDispatch, useAppSelector } from "../store/store.ts";
-import { pushNetwork, setSelectedNic } from "../common/dashboardSlice.ts";
+import { DashboardSample, setSelectedNic } from "../common/dashboardSlice.ts";
 
-function scaleUnit(bytesPerSec: number[]): { label: string; divisor: number } {
-  const max = Math.max(...bytesPerSec);
+function scaleUnit(bytesPerSec: (number | null)[]): { label: string; divisor: number } {
+  const max = bytesPerSec.reduce<number>((acc, v) => (v !== null && v > acc ? v : acc), 0);
   if (max >= 1024 * 1024) return { label: "MB/s", divisor: 1024 * 1024 };
   if (max >= 1024) return { label: "KB/s", divisor: 1024 };
   return { label: "B/s", divisor: 1 };
@@ -16,16 +16,14 @@ function scaleUnit(bytesPerSec: number[]): { label: string; divisor: number } {
 
 interface NetworkWidgetProps {
   metrics: Metric[];
-  fulfilledTimeStamp: number | undefined;
+  /** The recorded history to draw, oldest first; lines up with `xAxis`. */
+  samples: DashboardSample[];
   xAxis: NonNullable<ComponentProps<typeof LineChart>["xAxis"]>;
-  historySize: number;
 }
 
-export default function NetworkWidget({ metrics, fulfilledTimeStamp, xAxis }: NetworkWidgetProps) {
+export default function NetworkWidget({ metrics, samples, xAxis }: NetworkWidgetProps) {
   const dispatch = useAppDispatch();
   const userSelectedNic = useAppSelector((state) => state.dashboard.selectedNic);
-  const history = useAppSelector((state) => state.dashboard.networkHistory);
-  const prevTimestampRef = useRef(fulfilledTimeStamp);
 
   const networkCards = useMemo(() => {
     const cards = new Map<string, string>();
@@ -42,38 +40,19 @@ export default function NetworkWidget({ metrics, fulfilledTimeStamp, xAxis }: Ne
         ? Array.from(networkCards.keys())[0]
         : "";
 
-  useEffect(() => {
-    if (metrics.length > 0 && fulfilledTimeStamp !== prevTimestampRef.current) {
-      prevTimestampRef.current = fulfilledTimeStamp;
-
-      if (selectedNic) {
-        const networkFiltered = metrics.filter((m) => m.type === "network");
-        const receivedMetric = networkFiltered.find(
-          (m) => m.instance === selectedNic && m.metric === "BytesReceivedPersec",
-        );
-        const sentMetric = networkFiltered.find(
-          (m) => m.instance === selectedNic && m.metric === "BytesSentPersec",
-        );
-        if (receivedMetric || sentMetric) {
-          dispatch(pushNetwork({
-            received: receivedMetric ? (receivedMetric.value as number) : undefined,
-            sent: sentMetric ? (sentMetric.value as number) : undefined,
-          }));
-        }
-      }
-    }
-  }, [fulfilledTimeStamp, metrics, selectedNic, dispatch]);
-
   const handleNicChange = (event: SelectChangeEvent) => {
     dispatch(setSelectedNic(event.target.value));
-    prevTimestampRef.current = undefined;
   };
+
+  // Every adapter is recorded, so switching just reads another series.
+  const bytesReceived = useMemo(() => samples.map((s) => s.nics[selectedNic]?.received ?? null), [samples, selectedNic]);
+  const bytesSent = useMemo(() => samples.map((s) => s.nics[selectedNic]?.sent ?? null), [samples, selectedNic]);
 
   if (networkCards.size === 0) return null;
 
-  const { label: unit, divisor } = scaleUnit([...history.bytesReceived, ...history.bytesSent]);
-  const scaledReceived = history.bytesReceived.map((v) => v / divisor);
-  const scaledSent = history.bytesSent.map((v) => v / divisor);
+  const { label: unit, divisor } = scaleUnit([...bytesReceived, ...bytesSent]);
+  const scaledReceived = bytesReceived.map((v) => (v === null ? null : v / divisor));
+  const scaledSent = bytesSent.map((v) => (v === null ? null : v / divisor));
 
   return (
     <Card variant="outlined" sx={{ height: "100%" }}>

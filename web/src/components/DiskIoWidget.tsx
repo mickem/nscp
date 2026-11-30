@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { Box, Card, CardContent, FormControl, InputLabel, MenuItem, Select, SelectChangeEvent } from "@mui/material";
 import Typography from "@mui/material/Typography";
 import { LineChart } from "@mui/x-charts/LineChart";
 import { Metric } from "../metric_parser.ts";
 import type { ComponentProps } from "react";
 import { useAppDispatch, useAppSelector } from "../store/store.ts";
-import { pushDiskIo, setSelectedDisk } from "../common/dashboardSlice.ts";
+import { DashboardSample, setSelectedDisk } from "../common/dashboardSlice.ts";
 
-function scaleUnit(bytesPerSec: number[]): { label: string; divisor: number } {
-  const max = Math.max(...bytesPerSec);
+function scaleUnit(bytesPerSec: (number | null)[]): { label: string; divisor: number } {
+  const max = bytesPerSec.reduce<number>((acc, v) => (v !== null && v > acc ? v : acc), 0);
   if (max >= 1024 * 1024) return { label: "MB/s", divisor: 1024 * 1024 };
   if (max >= 1024) return { label: "KB/s", divisor: 1024 };
   return { label: "B/s", divisor: 1 };
@@ -16,16 +16,14 @@ function scaleUnit(bytesPerSec: number[]): { label: string; divisor: number } {
 
 interface DiskIoWidgetProps {
   metrics: Metric[];
-  fulfilledTimeStamp: number | undefined;
+  /** The recorded history to draw, oldest first; lines up with `xAxis`. */
+  samples: DashboardSample[];
   xAxis: NonNullable<ComponentProps<typeof LineChart>["xAxis"]>;
-  historySize: number;
 }
 
-export default function DiskIoWidget({ metrics, fulfilledTimeStamp, xAxis }: DiskIoWidgetProps) {
+export default function DiskIoWidget({ metrics, samples, xAxis }: DiskIoWidgetProps) {
   const dispatch = useAppDispatch();
   const userSelectedDisk = useAppSelector((state) => state.dashboard.selectedDisk);
-  const history = useAppSelector((state) => state.dashboard.diskIoHistory);
-  const prevTimestampRef = useRef(fulfilledTimeStamp);
 
   const diskDrives = useMemo(() => {
     return [
@@ -44,36 +42,19 @@ export default function DiskIoWidget({ metrics, fulfilledTimeStamp, xAxis }: Dis
         ? diskDrives[0]
         : "";
 
-  useEffect(() => {
-    if (metrics.length > 0 && fulfilledTimeStamp !== prevTimestampRef.current) {
-      prevTimestampRef.current = fulfilledTimeStamp;
-
-      if (selectedDisk) {
-        const ioFiltered = metrics.filter(
-          (m) => m.module === "disk" && m.type === "io" && m.instance === selectedDisk,
-        );
-        const readMetric = ioFiltered.find((m) => m.metric === "read_bytes_per_sec");
-        const writeMetric = ioFiltered.find((m) => m.metric === "write_bytes_per_sec");
-        if (readMetric || writeMetric) {
-          dispatch(pushDiskIo({
-            read: readMetric ? (readMetric.value as number) : undefined,
-            write: writeMetric ? (writeMetric.value as number) : undefined,
-          }));
-        }
-      }
-    }
-  }, [fulfilledTimeStamp, metrics, selectedDisk, dispatch]);
-
   const handleDiskChange = (event: SelectChangeEvent) => {
     dispatch(setSelectedDisk(event.target.value));
-    prevTimestampRef.current = undefined;
   };
+
+  // Every disk is recorded, so switching just reads another series.
+  const readBytes = useMemo(() => samples.map((s) => s.disks[selectedDisk]?.read ?? null), [samples, selectedDisk]);
+  const writeBytes = useMemo(() => samples.map((s) => s.disks[selectedDisk]?.write ?? null), [samples, selectedDisk]);
 
   if (diskDrives.length === 0) return null;
 
-  const { label: unit, divisor } = scaleUnit([...history.readBytes, ...history.writeBytes]);
-  const scaledRead = history.readBytes.map((v) => v / divisor);
-  const scaledWrite = history.writeBytes.map((v) => v / divisor);
+  const { label: unit, divisor } = scaleUnit([...readBytes, ...writeBytes]);
+  const scaledRead = readBytes.map((v) => (v === null ? null : v / divisor));
+  const scaledWrite = writeBytes.map((v) => (v === null ? null : v / divisor));
 
   return (
     <Card variant="outlined" sx={{ height: "100%" }}>
