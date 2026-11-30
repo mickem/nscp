@@ -100,4 +100,34 @@ describe("Discovery", () => {
     await userEvent.click(runs[1]);
     await waitFor(() => expect(asked).toEqual(["reporting"]));
   });
+
+  it("warns that discovery finds next to nothing while CheckSystem is not loaded, and loads it", async () => {
+    const fetchMock = installFetchMock({
+      "/api/v2/discovery": jsonResponse([]),
+      "/api/v2/modules": jsonResponse([{ id: "CheckSystem", name: "CheckSystem", loaded: false, enabled: false }]),
+      "/api/v2/modules/CheckSystem/commands/load": jsonResponse("ok"),
+      "/api/v2/modules/CheckSystem/commands/enable": jsonResponse("ok"),
+    });
+    renderWithProviders(<Discovery />);
+
+    expect(await screen.findByText(/CheckSystem is not loaded/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Load and enable" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) =>
+          String(input instanceof Request ? input.url : input).endsWith("/modules/CheckSystem/commands/enable"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("does not warn while CheckSystem is loaded", async () => {
+    installFetchMock({
+      "/api/v2/discovery": jsonResponse(probes),
+      "/api/v2/modules": jsonResponse([{ id: "CheckSystem", name: "CheckSystem", loaded: true, enabled: true }]),
+    });
+    renderWithProviders(<Discovery />);
+    expect(await screen.findByText("pdh.counters")).toBeInTheDocument();
+    expect(screen.queryByText(/CheckSystem is not loaded/)).not.toBeInTheDocument();
+  });
 });

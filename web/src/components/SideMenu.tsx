@@ -28,8 +28,8 @@ interface Item {
 const GROUPS: Item[][] = [
   [{ path: "/", label: "Dashboard", icon: HomeIcon }],
   [
-    { path: "/modules", label: "Modules", icon: AppsIcon },
     { path: "/suggestions", label: "Suggestions", icon: TipsAndUpdatesOutlinedIcon },
+    { path: "/modules", label: "Modules", icon: AppsIcon },
     // The checks are "queries" to the agent and its REST API, and so in the
     // address; "checks" is what everyone calls them.
     { path: "/queries", label: "Checks", icon: TaskAltIcon },

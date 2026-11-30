@@ -15,6 +15,7 @@ import { RefreshButton } from "../components/atoms/RefreshButton.tsx";
 import Trail from "../components/atoms/Trail.tsx";
 import { useAppDispatch } from "../store/store.ts";
 import { discoveryFailure } from "../common/discovery.ts";
+import SystemModuleWarning from "../components/SystemModuleWarning.tsx";
 
 /**
  * Suggestions: the modules worth enabling on this host. The agent looks at
@@ -44,6 +45,8 @@ export default function Suggestions() {
       <Typography variant="body2" color="text.secondary" sx={{ mx: 2, mb: 2 }}>
         Modules worth enabling on this host, from what is installed and running on it.
       </Typography>
+
+      {!failure && <SystemModuleWarning />}
 
       {failure && (
         <Alert severity={failure.status === 403 ? "warning" : "error"} sx={{ mx: 2, mb: 2 }}>

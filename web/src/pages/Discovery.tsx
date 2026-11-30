@@ -16,6 +16,7 @@ import Trail from "../components/atoms/Trail.tsx";
 import DiscoveryRecords from "../components/DiscoveryRecords.tsx";
 import { useAppDispatch } from "../store/store.ts";
 import { discoveryFailure } from "../common/discovery.ts";
+import SystemModuleWarning from "../components/SystemModuleWarning.tsx";
 
 /**
  * Discovery: what the loaded modules can say about this host, asked on
@@ -44,6 +45,8 @@ export default function Discovery() {
       <Typography variant="body2" color="text.secondary" sx={{ mx: 2, mb: 2 }}>
         Ask the agent what is on this host. A probe runs when you press Run, answers, and nothing is kept.
       </Typography>
+
+      {!failure && <SystemModuleWarning />}
 
       {failure && (
         <Alert severity={failure.status === 403 ? "warning" : "error"} sx={{ mx: 2, mb: 2 }}>
