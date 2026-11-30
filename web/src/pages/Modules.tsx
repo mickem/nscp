@@ -1,6 +1,6 @@
 ﻿import Stack from "@mui/material/Stack";
 import { ModuleListItem, nsclientApi, useGetModulesQuery } from "../api/api.ts";
-import { List, ListItem, ListItemButton, ListItemIcon, ListItemText, Typography } from "@mui/material";
+import { List, ListItem, ListItemButton, ListItemIcon, ListItemText, Tooltip, Typography } from "@mui/material";
 import { useNavigate } from "react-router";
 import { Toolbar } from "../components/atoms/Toolbar.tsx";
 import { Spacing } from "../components/atoms/Spacing.tsx";
@@ -14,6 +14,7 @@ import ExperimentalChip from "../components/atoms/ExperimentalChip.tsx";
 import FilterField from "../components/atoms/FilterField.tsx";
 import { useMemo, useState } from "react";
 import { groupsOf } from "../modules/groups.ts";
+import { moduleIcon } from "../modules/catalog.ts";
 import GroupChips from "../components/GroupChips.tsx";
 import { countGroups, usePickedGroups } from "../modules/pickedGroups.ts";
 
@@ -27,15 +28,21 @@ export default function Modules() {
   const onRefresh = () => {
     dispatch(nsclientApi.util.invalidateTags(["Modules"]));
   };
-  const getIcon = (module: ModuleListItem) => {
-    return module?.loaded && module?.enabled ? (
-      <DoneAllIcon color="success" />
+  // Whether the module is running, shown at the end of its row.
+  const getState = (module: ModuleListItem) =>
+    module?.loaded && module?.enabled ? (
+      <Tooltip title="Loaded and enabled">
+        <DoneAllIcon color="success" />
+      </Tooltip>
     ) : module?.loaded ? (
-      <CheckIcon color="warning" />
+      <Tooltip title="Loaded, but not enabled">
+        <CheckIcon color="warning" />
+      </Tooltip>
     ) : (
-      <CheckBoxOutlineBlankIcon />
+      <Tooltip title="Not loaded">
+        <CheckBoxOutlineBlankIcon color="disabled" />
+      </Tooltip>
     );
-  };
 
   const needle = filter.trim().toLowerCase();
   const groups = useMemo(() => countGroups((modules ?? []).map((m) => groupsOf(m.metadata?.category))), [modules]);
@@ -73,22 +80,28 @@ export default function Modules() {
             {needle ? `No modules match “${filter}”.` : "No modules in the groups picked."}
           </Typography>
         )}
-        {filtered.map((module) => (
-          <ListItem key={module.id} alignItems="flex-start">
-            <ListItemButton onClick={() => navigate(`/modules/${module.id}`)} dense>
-              <ListItemIcon>{getIcon(module)}</ListItemIcon>
-              <ListItemText
-                primary={
-                  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                    <span>{module.name}</span>
-                    {module.experimental && <ExperimentalChip dense />}
-                  </Stack>
-                }
-                secondary={module.description}
-              />
-            </ListItemButton>
-          </ListItem>
-        ))}
+        {filtered.map((module) => {
+          const Icon = moduleIcon(module.id, module.metadata?.category);
+          return (
+            <ListItem key={module.id} alignItems="flex-start">
+              <ListItemButton onClick={() => navigate(`/modules/${module.id}`)} dense>
+                <ListItemIcon>
+                  <Icon color={module.loaded ? "primary" : "disabled"} />
+                </ListItemIcon>
+                <ListItemText
+                  primary={
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <span>{module.name}</span>
+                      {module.experimental && <ExperimentalChip dense />}
+                    </Stack>
+                  }
+                  secondary={module.description}
+                />
+                {getState(module)}
+              </ListItemButton>
+            </ListItem>
+          );
+        })}
       </List>
     </Stack>
   );

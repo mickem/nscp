@@ -1,6 +1,5 @@
 import Stack from "@mui/material/Stack";
 import {
-  AliasListItem,
   nsclientApi,
   useGetAliasesQuery,
   useGetModulesQuery,
@@ -8,6 +7,7 @@ import {
 } from "../api/api.ts";
 import {
   Box,
+  Chip,
   Table,
   TableBody,
   TableCell,
@@ -25,10 +25,12 @@ import { useAppDispatch } from "../store/store.ts";
 import Trail from "../components/atoms/Trail.tsx";
 import FilterField from "../components/atoms/FilterField.tsx";
 import ExperimentalChip from "../components/atoms/ExperimentalChip.tsx";
+import type { SvgIconComponent } from "@mui/icons-material";
 import { useCallback, useMemo, useState } from "react";
 import { groupsOf } from "../modules/groups.ts";
 import GroupChips from "../components/GroupChips.tsx";
-import { countGroups, usePickedGroups } from "../modules/pickedGroups.ts";
+import { CountedGroup, countGroups, usePicked, usePickedGroups } from "../modules/pickedGroups.ts";
+import { aliasTarget, CHECK_TAGS, checkIcon, checkTags, CheckTagId, moduleIcon } from "../modules/catalog.ts";
 
 type SortKey = "name" | "plugin" | "description";
 type SortDir = "asc" | "desc";
@@ -39,6 +41,12 @@ interface Row {
   plugin: string;
   description: string;
   experimental: boolean;
+  // What the row is about and where that lives: itself and its own module
+  // for a query; for an alias the command it stands for and that command's
+  // module, when its description says and the command is listed. Tags, icon
+  // and group are read off these.
+  subject: string;
+  home: string;
 }
 
 export default function Queries() {
@@ -51,6 +59,8 @@ export default function Queries() {
   const { data: modules } = useGetModulesQuery({ all: true });
   const [filter, setFilter] = useState<string>("");
   const { picked, toggle: toggleGroup, clear: clearGroups } = usePickedGroups();
+  // Tags are the web UI's own (modules/catalog.ts): what a check is about.
+  const { picked: pickedTags, toggle: toggleTag, clear: clearTags } = usePicked("tag");
 
   const [querySort, setQuerySort] = useState<{ key: SortKey; dir: SortDir }>({
     key: "name",
@@ -76,30 +86,71 @@ export default function Queries() {
   // The groups of the module a query or alias comes from. `plugin` is the
   // alias the module is loaded under, which is its name unless it was given
   // another, so a module answers to all three.
-  const groupsOfPlugin = useMemo(() => {
-    const byPlugin = new Map<string, string[]>();
+  const moduleOfPlugin = useMemo(() => {
+    const byPlugin = new Map<string, { groups: string[]; icon: SvgIconComponent }>();
     for (const m of modules ?? []) {
-      const groups = groupsOf(m.metadata?.category);
-      for (const key of [m.id, m.name, m.metadata?.alias]) if (key) byPlugin.set(key, groups);
+      const module = { groups: groupsOf(m.metadata?.category), icon: moduleIcon(m.id, m.metadata?.category) };
+      for (const key of [m.id, m.name, m.metadata?.alias]) if (key) byPlugin.set(key, module);
     }
-    return (plugin: string) => byPlugin.get(plugin) ?? groupsOf(undefined);
+    return (plugin: string) => byPlugin.get(plugin);
   }, [modules]);
+  const groupsOfPlugin = useCallback(
+    (plugin: string) => moduleOfPlugin(plugin)?.groups ?? groupsOf(undefined),
+    [moduleOfPlugin],
+  );
   const inPicked = useCallback(
-    (plugin: string) => picked.size === 0 || groupsOfPlugin(plugin).some((g) => picked.has(g)),
-    [picked, groupsOfPlugin],
+    (row: Row) =>
+      (picked.size === 0 || groupsOfPlugin(row.home).some((g) => picked.has(g))) &&
+      (pickedTags.size === 0 || checkTags(row.subject).some((t) => pickedTags.has(t))),
+    [picked, pickedTags, groupsOfPlugin],
+  );
+  // What the text filter reads of a row: its tags count as words in it, as
+  // "experimental" does, so typing "disk" finds the disk checks too.
+  const matches = useCallback(
+    (row: Row) =>
+      [
+        row.name,
+        row.plugin,
+        row.description,
+        row.experimental ? "experimental" : "",
+        ...checkTags(row.subject).flatMap((t) => [t, CHECK_TAGS[t].label]),
+      ].some((f) => (f ?? "").toLowerCase().includes(needle)),
+    [needle],
   );
 
-  const visibleQueries = useMemo(() => (queries ?? []).filter((q) => !isLegacyCheckAlias(q.name)), [queries]);
-  const visibleAliases = useMemo<AliasListItem[]>(
-    () => (aliases ?? []).filter((a) => !isLegacyCheckAlias(a.name)),
-    [aliases],
+  const visibleQueries = useMemo<Row[]>(
+    () =>
+      (queries ?? [])
+        .filter((q) => !isLegacyCheckAlias(q.name))
+        .map((q) => ({ ...q, subject: q.name, home: q.plugin })),
+    [queries],
   );
+  const visibleAliases = useMemo<Row[]>(() => {
+    // Looked up among all the queries, the legacy names included: an alias
+    // may well stand for one.
+    const pluginOf = new Map((queries ?? []).map((q) => [q.name, q.plugin]));
+    return (aliases ?? [])
+      .filter((a) => !isLegacyCheckAlias(a.name))
+      .map((a) => {
+        const subject = aliasTarget(a.description) ?? a.name;
+        return { ...a, subject, home: pluginOf.get(subject) ?? a.plugin };
+      });
+  }, [aliases, queries]);
   // Without the module list (not loaded yet, or not this user's to read)
   // nothing can be grouped, so no chips are offered.
   const groups = useMemo(
-    () => (modules ? countGroups([...visibleQueries, ...visibleAliases].map((r) => groupsOfPlugin(r.plugin))) : []),
+    () => (modules ? countGroups([...visibleQueries, ...visibleAliases].map((r) => groupsOfPlugin(r.home))) : []),
     [modules, visibleQueries, visibleAliases, groupsOfPlugin],
   );
+
+  // The tags to offer: those a check listed here carries, with how many.
+  const tags = useMemo<CountedGroup[]>(() => {
+    const rows = [...visibleQueries, ...visibleAliases].map((r) => checkTags(r.subject));
+    return (Object.keys(CHECK_TAGS) as CheckTagId[])
+      .map((id) => ({ id, ...CHECK_TAGS[id], count: rows.filter((t) => t.includes(id)).length }))
+      .filter((t) => t.count > 0);
+  }, [visibleQueries, visibleAliases]);
+  const narrowed = needle !== "" || picked.size > 0 || pickedTags.size > 0;
 
   const sortRows = (rows: Row[], sort: { key: SortKey; dir: SortDir }) => {
     const dir = sort.dir === "asc" ? 1 : -1;
@@ -113,30 +164,14 @@ export default function Queries() {
   };
 
   const filteredQueries = useMemo<Row[]>(() => {
-    const visible = visibleQueries.filter((q) => inPicked(q.plugin));
-    const matched = needle
-      ? visible.filter((q) =>
-          // "experimental" matches as if it were a word in the row, so the
-          // filter field doubles as a way to list what is still moving.
-          [q.name, q.plugin, q.description, q.experimental ? "experimental" : ""].some((f) =>
-            (f ?? "").toLowerCase().includes(needle),
-          ),
-        )
-      : visible;
-    return sortRows(matched, querySort);
-  }, [visibleQueries, needle, querySort, inPicked]);
+    const visible = visibleQueries.filter(inPicked);
+    return sortRows(needle ? visible.filter(matches) : visible, querySort);
+  }, [visibleQueries, needle, querySort, inPicked, matches]);
 
   const filteredAliases = useMemo<Row[]>(() => {
-    const visible = visibleAliases.filter((a) => inPicked(a.plugin));
-    const matched = needle
-      ? visible.filter((a) =>
-          [a.name, a.plugin, a.description, a.experimental ? "experimental" : ""].some((f) =>
-            (f ?? "").toLowerCase().includes(needle),
-          ),
-        )
-      : visible;
-    return sortRows(matched, aliasSort);
-  }, [visibleAliases, needle, aliasSort, inPicked]);
+    const visible = visibleAliases.filter(inPicked);
+    return sortRows(needle ? visible.filter(matches) : visible, aliasSort);
+  }, [visibleAliases, needle, aliasSort, inPicked, matches]);
 
   const toggleSort = (
     current: { key: SortKey; dir: SortDir },
@@ -159,7 +194,7 @@ export default function Queries() {
     <Table size="small" sx={{ tableLayout: "fixed" }}>
       <TableHead>
         <TableRow>
-          <TableCell sx={{ width: 280 }}>
+          <TableCell sx={{ width: 320 }}>
             <TableSortLabel
               active={sort.key === "name"}
               direction={sort.key === "name" ? sort.dir : "asc"}
@@ -177,6 +212,7 @@ export default function Queries() {
               Module
             </TableSortLabel>
           </TableCell>
+          <TableCell sx={{ width: 200 }}>Tags</TableCell>
           <TableCell>
             <TableSortLabel
               active={sort.key === "description"}
@@ -191,14 +227,18 @@ export default function Queries() {
       <TableBody>
         {rows.length === 0 && (
           <TableRow>
-            <TableCell colSpan={3}>
+            <TableCell colSpan={4}>
               <Typography variant="body2" color="text.secondary">
                 {emptyMessage}
               </Typography>
             </TableCell>
           </TableRow>
         )}
-        {rows.map((row) => (
+        {rows.map((row) => {
+          // A check the catalog does not know gets its module's icon, and
+          // the default one when the module is not known either.
+          const Icon = checkIcon(row.subject, moduleOfPlugin(row.home)?.icon);
+          return (
           <TableRow
             key={row.name}
             hover
@@ -207,6 +247,7 @@ export default function Queries() {
           >
             <TableCell sx={{ fontFamily: "monospace" }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                <Icon fontSize="small" color="action" />
                 <span>{row.name}</span>
                 {row.experimental && <ExperimentalChip dense />}
               </Stack>
@@ -215,6 +256,24 @@ export default function Queries() {
               <Typography variant="body2" color="text.secondary">
                 {row.plugin}
               </Typography>
+            </TableCell>
+            <TableCell>
+              <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
+                {checkTags(row.subject).map((t) => (
+                  <Chip
+                    key={t}
+                    label={CHECK_TAGS[t].label}
+                    size="small"
+                    color={pickedTags.has(t) ? "primary" : "default"}
+                    variant={pickedTags.has(t) ? "filled" : "outlined"}
+                    onClick={(e) => {
+                      // The row opens the check; the tag only filters.
+                      e.stopPropagation();
+                      toggleTag(t);
+                    }}
+                  />
+                ))}
+              </Stack>
             </TableCell>
             <TableCell>
               <Tooltip title={row.description || ""} placement="top-start" arrow>
@@ -232,7 +291,8 @@ export default function Queries() {
               </Tooltip>
             </TableCell>
           </TableRow>
-        ))}
+          );
+        })}
       </TableBody>
     </Table>
   );
@@ -243,7 +303,7 @@ export default function Queries() {
         <Trail title="Queries" />
         <Spacing />
         <FilterField value={filter} onChange={setFilter} placeholder="Filter checks..." />
-        {(needle || picked.size > 0) && (
+        {narrowed && (
           <Typography variant="body2" color="text.secondary">
             {filteredQueries.length + filteredAliases.length}/{visibleQueries.length + visibleAliases.length}
           </Typography>
@@ -252,6 +312,9 @@ export default function Queries() {
       </Toolbar>
       {groups.length > 0 && (
         <GroupChips groups={groups} picked={picked} onToggle={toggleGroup} onClear={clearGroups} label="Query groups" />
+      )}
+      {tags.length > 0 && (
+        <GroupChips groups={tags} picked={pickedTags} onToggle={toggleTag} onClear={clearTags} label="Query tags" />
       )}
 
       <Box>
@@ -264,8 +327,8 @@ export default function Queries() {
           setQuerySort,
           needle
             ? `No queries match "${filter}".`
-            : picked.size > 0
-              ? "No queries in the groups picked."
+            : narrowed
+              ? "No queries in the groups and tags picked."
               : "No queries available.",
         )}
       </Box>
@@ -280,8 +343,8 @@ export default function Queries() {
           setAliasSort,
           needle
             ? `No aliases match "${filter}".`
-            : picked.size > 0
-              ? "No aliases in the groups picked."
+            : narrowed
+              ? "No aliases in the groups and tags picked."
               : aliases
               ? "No aliases configured."
               : "Loading aliases...",
