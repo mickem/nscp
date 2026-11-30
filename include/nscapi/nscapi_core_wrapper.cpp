@@ -403,10 +403,6 @@ std::string nscapi::core_wrapper::run_discovery(const std::string &probe, const 
   return call_discovery(*this, fNSAPIDiscoveryQuery, discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::RUN, probe, module));
 }
 
-std::string nscapi::core_wrapper::recommend_discovery() const {
-  return call_discovery(*this, fNSAPIDiscoveryQuery, discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::RECOMMEND, "", ""));
-}
-
 std::string nscapi::core_wrapper::clear_failures() const {
   if (!fNSAPIFailuresQuery) return "";
   const std::string request = nscapi::failures::make_request(PB::Failures::FailuresRequestMessage::Request::CLEAR);

@@ -15,9 +15,12 @@
 // run) and `host.software` (the installed packages by name); these rules turn
 // the two into modules worth enabling, each with the checks in it that apply
 // and a sentence saying why. It is code rather than a declaration in every
-// module because the rules keep changing as more software is recognised, and
-// it lives in the core, behind GET /api/v2/discovery/recommendations and
-// `nscp test`'s `discover recommendations`, so every caller gets one answer.
+// module because the rules keep changing as more software is recognised.
+//
+// It lives here, behind GET /api/v2/discovery/recommendations, not in the
+// core: it is used once per host, by the web UI, and needs nothing the
+// WEBServer cannot already ask the core for - the two probe answers and the
+// module list.
 //
 // A running service is the strong signal. A service in another or an unknown
 // state (paused, starting; macOS reports none) is next, then installed

@@ -92,26 +92,3 @@ TEST(DiscoveryRenderer, SeveralAnsweringListsThemAndSaysHowToPick) {
   EXPECT_EQ(client::render_discovery_run(message.SerializeAsString(), "mssql.databases"),
             "Several modules answer mssql.databases:\n  CheckMSSQL\n  reporting (CheckMSSQL)\nName one: discover mssql.databases <module>");
 }
-
-TEST(DiscoveryRenderer, RecommendationsListModuleEvidenceChecksAndNotes) {
-  PB::Discovery::DiscoveryResponseMessage message;
-  PB::Discovery::DiscoveryResponseMessage::Response *payload = message.add_payload();
-  PB::Discovery::Recommendation *r = payload->add_recommendations();
-  r->set_module("CheckDocker");
-  r->set_loaded(true);
-  r->add_commands("check_docker");
-  r->add_commands("check_docker_info");
-  r->set_evidence("The Docker service is running (service docker).");
-  PB::Discovery::Recommendation *b = payload->add_recommendations();
-  b->set_module("CheckDisk");
-  b->add_commands("check_drivesize");
-  b->set_evidence("Free space on the drives: worth watching on every host.");
-  b->set_baseline(true);
-  payload->add_notes("host.software: no package manager");
-  EXPECT_EQ(client::render_discovery_recommendations(message.SerializeAsString()),
-            "Found on this host:\n  CheckDocker (loaded): The Docker service is running (service docker).\n"
-            "    checks: check_docker, check_docker_info\n"
-            "For every host:\n  CheckDisk: Free space on the drives: worth watching on every host.\n"
-            "    checks: check_drivesize\nNote: host.software: no package manager");
-  EXPECT_EQ(client::render_discovery_recommendations(""), "Recommendations are not available in this agent.");
-}

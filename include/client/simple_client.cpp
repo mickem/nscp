@@ -337,9 +337,8 @@ const std::vector<command_info> &builtin_commands() {
       {"keywords", "<query>", "list the filter keywords of a query with their descriptions"},
       {"metrics", "[prefix]", "show the metrics collected so far"},
       {"facts", "[path|refresh]", "show the host inventory (facts), a subtree of it, or collect it now"},
-      {"discover", "[probe [module] | recommendations]",
-       "list the discovery probes the loaded modules answer, or run one now (nothing is kept); name the module when several answer it; "
-       "`recommendations` suggests modules from what is installed and running"},
+      {"discover", "[probe [module]]",
+       "list the discovery probes the loaded modules answer, or run one now (nothing is kept); name the module when several answer it"},
       {"diagnostics", "[section]", "list the latest diagnostics tables (what a failed check is recorded with), or show one"},
       {"settings", "", "show the configured settings (keys set in the configuration, not every registered default)"},
       {"exec", "<module> [command] [args]", "run a module's command line, as nscp <module> ... does (exec CheckSystem --list --all)"},
@@ -679,10 +678,6 @@ void cli_client::handle_command(const std::string &command) {
     const std::string module = words.size() > 1 ? *std::next(words.begin()) : std::string();
     if (probe.empty()) {
       handler->output_message(client::render_discovery_list(handler->get_core()->list_discovery()));
-    } else if (probe == "recommendations" && words.size() == 1) {
-      // Not a probe (probe names are dotted): the core runs host.services and
-      // host.software and turns them into suggestions.
-      handler->output_message(client::render_discovery_recommendations(handler->get_core()->recommend_discovery()));
     } else if (words.size() > 2) {
       handler->output_message("Usage: discover [probe [module]]");
     } else {

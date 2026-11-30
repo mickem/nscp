@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <boost/date_time/posix_time/posix_time.hpp>
-#include <boost/thread/thread.hpp>
 #include <boost/unordered_map.hpp>
 #include <chrono>
 #include <ctime>
@@ -24,7 +23,6 @@
 
 #include "../../libs/settings_manager/settings_manager_impl.h"
 #include "../core_settings.hpp"
-#include "../discovery_recommender.hpp"
 #include "command_hints.hpp"
 #include "dll_plugin.h"
 #include "zip_plugin.h"
@@ -752,7 +750,7 @@ void nsclient::core::plugin_manager::stop_plugins() {
   retired_plugins_.clear();
 }
 
-boost::optional<boost::filesystem::path> nsclient::core::plugin_manager::find_file(const std::string &file_name, const bool report_missing) {
+boost::optional<boost::filesystem::path> nsclient::core::plugin_manager::find_file(const std::string &file_name) {
   // A module name is a single filename inside the module path, never a path.
   //
   // The right-hand side of a [/modules] entry, and the name in a settings
@@ -810,7 +808,7 @@ boost::optional<boost::filesystem::path> nsclient::core::plugin_manager::find_fi
       }
     }
   }
-  if (report_missing) LOG_ERROR_CORE("Failed to find plugin: " + file_name + " in " + plugin_path_.string());
+  LOG_ERROR_CORE("Failed to find plugin: " + file_name + " in " + plugin_path_.string());
   return {};
 }
 
@@ -1944,79 +1942,6 @@ void nsclient::core::plugin_manager::warn_about_probe_clashes(const std::vector<
   }
 }
 
-namespace {
-// A string field of one probe record; empty when it is missing.
-std::string record_field(const PB::Facts::Value &record, const std::string &key) {
-  if (!record.has_object_value()) return "";
-  for (const PB::Facts::Field &f : record.object_value().fields()) {
-    if (f.key() == key && f.value().has_string_value()) return f.value().string_value();
-  }
-  return "";
-}
-}  // namespace
-
-std::string nsclient::core::plugin_manager::recommend_discovery() {
-  PB::Discovery::DiscoveryResponseMessage out;
-  PB::Discovery::DiscoveryResponseMessage::Response *payload = out.add_payload();
-  payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
-
-  // Both presence probes are asked through the normal route, so they are
-  // subject to the same busy guard and module routing as any caller's run.
-  // One that cannot be asked (no system module loaded, no systemd) is a note,
-  // not a failure: what the other says is still worth suggesting from.
-  discovery_recommender::observed host;
-  for (const std::string probe : {"host.services", "host.software"}) {
-    PB::Discovery::DiscoveryRequestMessage request;
-    PB::Discovery::DiscoveryRequestMessage::Request *r = request.add_payload();
-    r->set_command(PB::Discovery::DiscoveryRequestMessage::Request::RUN);
-    r->set_probe(probe);
-    // The probe may be running for another caller (the Discovery page, a
-    // second recommendations request). Wait for it rather than answer with a
-    // note and no suggestions, which a client would then keep: both probes
-    // are quick reads, so a few seconds is plenty.
-    PB::Discovery::DiscoveryResponseMessage answer;
-    bool parsed = false;
-    for (int attempt = 0; attempt < 50; ++attempt) {
-      parsed = answer.ParseFromString(query_discovery(request.SerializeAsString())) && answer.payload_size() > 0;
-      if (!parsed || !answer.payload(0).busy()) break;
-      boost::this_thread::sleep(boost::posix_time::milliseconds(200));
-    }
-    if (!parsed) {
-      payload->add_notes(probe + ": no answer");
-      continue;
-    }
-    const PB::Discovery::DiscoveryResponseMessage::Response &a = answer.payload(0);
-    if (a.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
-      payload->add_notes(probe + ": " + a.result().message());
-      continue;
-    }
-    for (const PB::Facts::Value &record : a.records().values()) {
-      const std::string id = record_field(record, "id");
-      if (id.empty()) continue;
-      if (probe == "host.services") {
-        host.services[id] = record_field(record, "state");
-      } else {
-        host.software.insert(id);
-      }
-    }
-  }
-
-  std::set<std::string> loaded;
-  for (const plugin_type &plugin : plugin_list_.get_plugins()) loaded.insert(plugin->getModule());
-  const std::vector<discovery_recommender::recommendation> found = discovery_recommender::recommend(
-      host, [&](const std::string &module) { return loaded.count(module) > 0 || static_cast<bool>(find_file(module, false)); },
-      [&](const std::string &module) { return loaded.count(module) > 0; });
-  for (const discovery_recommender::recommendation &rec : found) {
-    PB::Discovery::Recommendation *r = payload->add_recommendations();
-    r->set_module(rec.module);
-    r->set_loaded(rec.loaded);
-    for (const std::string &c : rec.commands) r->add_commands(c);
-    r->set_evidence(rec.evidence);
-    r->set_baseline(rec.baseline);
-  }
-  return out.SerializeAsString();
-}
-
 std::string nsclient::core::plugin_manager::query_discovery(const std::string &request) {
   bool run = false;
   std::string probe;
@@ -2024,7 +1949,6 @@ std::string nsclient::core::plugin_manager::query_discovery(const std::string &r
   if (!request.empty()) {
     PB::Discovery::DiscoveryRequestMessage message;
     if (message.ParseFromString(request) && message.payload_size() > 0) {
-      if (message.payload(0).command() == PB::Discovery::DiscoveryRequestMessage::Request::RECOMMEND) return recommend_discovery();
       run = message.payload(0).command() == PB::Discovery::DiscoveryRequestMessage::Request::RUN;
       probe = message.payload(0).probe();
       wanted = message.payload(0).module();

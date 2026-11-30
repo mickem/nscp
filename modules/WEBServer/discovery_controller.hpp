@@ -8,7 +8,9 @@
 
 #include <nscapi/nscapi_core_wrapper.hpp>
 #include <string>
+#include <vector>
 
+#include "discovery_recommender.hpp"
 #include "session_manager_interface.hpp"
 
 // Discovery: named probes an administrator asks about this host, answered at
@@ -54,9 +56,12 @@ class discovery_controller : public Mongoose::RegexpController {
     std::string body;
   };
   static run_result render_run(const std::string &envelope, const std::string &probe);
+  // What one presence probe's answer says about the host, or - when it could
+  // not be asked - a note saying why.
+  static void observe(const std::string &probe, const std::string &envelope, discovery_recommender::observed &host, std::vector<std::string> &notes);
   // {"recommendations": [{module, loaded, commands, evidence, baseline}],
   //  "notes": [..]}:
   // a presence probe that could not be asked is a note, not an error, so a
   // host without systemd still gets the suggestions its packages support.
-  static std::string render_recommendations(const std::string &envelope);
+  static std::string render_recommendations(const std::vector<discovery_recommender::recommendation> &found, const std::vector<std::string> &notes);
 };

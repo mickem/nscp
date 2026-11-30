@@ -22,7 +22,6 @@ set(service_SRCS
     fatal_handler.cpp
     path_manager.cpp
     plugins/plugin_manager.cpp
-    discovery_recommender.cpp
     plugins/command_hints.cpp
     plugins/master_plugin_list.cpp
     plugins/dll_plugin.cpp
@@ -412,8 +411,6 @@ NSCP_CREATE_TEST(
         plugins/zip_bundle_test.cpp
         plugins/plugin_manager_dispatch_test.cpp
         plugins/plugin_manager_discovery_test.cpp
-        discovery_recommender.cpp
-        discovery_recommender_test.cpp
         plugins/zip_test_writer.hpp
         commands_test.cpp
         commands.hpp

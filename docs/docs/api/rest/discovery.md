@@ -225,7 +225,9 @@ mostly one `dpkg-query` or `rpm -qa`.
 curl -s -k -u admin https://localhost:8443/api/v2/discovery/recommendations | python -m json.tool
 ```
 
-The `nscp test` console asks the same with `discover recommendations`.
+The suggestions are worked out by WEBServer, from the two probe answers and
+the module list; the console does not offer them, but `discover host.services`
+and `discover host.software` show what they are built from.
 
 ## Probes
 

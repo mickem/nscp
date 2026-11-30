@@ -469,7 +469,7 @@ describe("nscp test console", () => {
 
   it("offers discover in the built-in help", async () => {
     const out = await runConsole("help\nexit\n");
-    expect(out).toMatch(/discover \[probe \[module\] \| recommendations\]/);
+    expect(out).toMatch(/discover \[probe \[module\]\]/);
   });
 
   // Diagnostics are off unless `capture diagnostics` is on, which this

@@ -270,11 +270,6 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // already running on that module answers `busy` rather than queueing.
   // Nothing the probe returns is kept.
   std::string query_discovery(const std::string &request);
-  // RECOMMEND: run the presence probes (host.services, host.software) and
-  // turn what they say into modules worth enabling
-  // (service/discovery_recommender.hpp). A probe that cannot be asked is a
-  // note in the answer, not a failure.
-  std::string recommend_discovery();
   // One probe a loaded module declares, stamped with the module and the
   // instance (alias) that declares it.
   struct discovery_declaration {
@@ -333,9 +328,7 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
  private:
   typedef std::multimap<std::string, std::string> plugin_alias_list_type;
 
-  // `report_missing` false: a lookup that only asks whether the module ships
-  // here (the recommender) and must not log an error when it does not.
-  boost::optional<boost::filesystem::path> find_file(const std::string &file_name, bool report_missing = true);
+  boost::optional<boost::filesystem::path> find_file(const std::string &file_name);
   bool contains_plugin(plugin_alias_list_type &ret, std::string alias, std::string plugin);
   std::string get_plugin_module_name(unsigned int plugin_id);
 
