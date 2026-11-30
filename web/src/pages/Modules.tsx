@@ -37,7 +37,11 @@ export default function Modules() {
   const { data: recommended } = useGetDiscoveryRecommendationsQuery();
   const found = useMemo(() => {
     const byModule = new Map<string, DiscoveryRecommendation>();
-    for (const r of recommended?.recommendations ?? []) byModule.set(r.module.toLowerCase(), r);
+    // Only what was found here: the baseline modules every host is offered
+    // would mark CheckSystem and CheckDisk on every agent.
+    for (const r of recommended?.recommendations ?? []) {
+      if (!r.baseline) byModule.set(r.module.toLowerCase(), r);
+    }
     return byModule;
   }, [recommended]);
   const foundFor = useCallback(

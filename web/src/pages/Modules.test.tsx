@@ -132,6 +132,15 @@ describe("Modules page groups", () => {
             loaded: false,
             commands: ["check_web"],
             evidence: "The web server service is running (service httpd).",
+            baseline: false,
+          },
+          // Suggested for every host: not "found", so not marked.
+          {
+            module: "CheckDisk",
+            loaded: true,
+            commands: ["check_drivesize"],
+            evidence: "Free space on the drives: worth watching on every host.",
+            baseline: true,
           },
         ],
         notes: [],

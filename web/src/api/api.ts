@@ -390,6 +390,8 @@ export interface DiscoveryRecommendation {
   commands: string[];
   /** Why, in a sentence for the user. */
   evidence: string;
+  /** Suggested for every host (the basic health checks), not for anything found on this one. */
+  baseline: boolean;
 }
 
 export interface DiscoveryRecommendations {

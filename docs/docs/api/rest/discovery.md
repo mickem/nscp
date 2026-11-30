@@ -151,8 +151,10 @@ A `409` names the modules to choose from:
 Which modules are worth enabling on this host, from what is installed and
 running. The agent runs the two presence probes, `host.services` and
 `host.software`, and matches them against a short list of things it
-recognises. The web UI shows the answer as a *Found on this host* mark in the
-module list.
+recognises, then adds the basic health modules every host wants. The web UI
+shows the answer on the *Suggestions* page, where a suggested module can be
+loaded and enabled with one click, and marks what was found *Found on this
+host* in the module list.
 
 | Key       | Value                              |
 |-----------|------------------------------------|
@@ -169,7 +171,15 @@ module list.
       "module": "CheckMSSQL",
       "loaded": false,
       "commands": ["check_mssql", "check_mssql_databases", "check_mssql_backup", "check_mssql_jobs"],
-      "evidence": "The SQL Server service is running (service MSSQLSERVER)."
+      "evidence": "The SQL Server service is running (service MSSQLSERVER).",
+      "baseline": false
+    },
+    {
+      "module": "CheckDisk",
+      "loaded": true,
+      "commands": ["check_drivesize"],
+      "evidence": "Free space on the drives: worth watching on every host.",
+      "baseline": true
     }
   ],
   "notes": [
@@ -184,6 +194,7 @@ module list.
 | `loaded`   | The module is loaded already: accepting the suggestion means adding checks, not loading it. |
 | `commands` | The checks in that module that apply.                                                       |
 | `evidence` | Why, as a sentence to show the user.                                                        |
+| `baseline` | Suggested for every host rather than for something found on this one. What was found comes first. |
 | `notes`    | One line per presence probe that could not be asked, and why. The other probe's answer is still used, so a container without systemd still gets the suggestions its packages support. |
 
 A running service is the strongest reason, installed software the next, and a
@@ -194,10 +205,15 @@ recognise:
 | Module            | Recognised by                                                                         |
 |-------------------|---------------------------------------------------------------------------------------|
 | CheckMSSQL        | Services `MSSQLSERVER`, `MSSQL$<instance>`, `mssql-server`; package `mssql-server`    |
-| CheckMySQL        | Services `MySQL*`, `MariaDB`, `mysql`, `mysqld`, `mariadb`; packages `mysql-server*`, `mariadb-server*`, `MySQL Server*`, `MariaDB *` |
+| CheckMySQL        | Services `MySQL`, `MySQL5*`, `MySQL8*`, `MariaDB`, `mysql`, `mysqld`, `mariadb`; packages `mysql-server*`, `mariadb-server*`, `MySQL Server*`, `MariaDB 1*`, `MariaDB 2*` (the version after the name keeps the MariaDB client libraries out) |
 | CheckDocker       | Services `docker`, `com.docker.service`; packages `docker-ce`, `docker.io`, `docker-engine`, `moby-engine`, `Docker Desktop*` |
-| CheckWindowsApps  | Services `W3SVC`, `WAS` (IIS)                                                         |
+| CheckWindowsApps  | Service `W3SVC` (IIS). `WAS` alone is not enough: it is also installed for WCF activation without a web server |
 | CheckHyperV       | Service `vmms`                                                                        |
+
+Every host is also offered, as `baseline`, the modules this installation has
+of CheckSystem (`check_cpu`, `check_memory`, `check_uptime`,
+`check_service`), CheckDisk (`check_drivesize`) and CheckEventLog
+(`check_eventlog`, Windows).
 
 Names are compared without case; a trailing `*` matches any ending. Asking
 runs both presence probes, so it costs what they cost - on a Linux host
