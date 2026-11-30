@@ -15,9 +15,10 @@ and nothing else.
 
 * [List the probes](#list-the-probes)
 * [Run a probe](#run-a-probe)
+* [Suggested modules](#suggested-modules)
 * [Probes](#probes)
 
-Both endpoints need the `discovery.run` privilege, which only the built-in
+Every endpoint needs the `discovery.run` privilege, which only the built-in
 `full` role (`*`) holds. `facts.get` does not imply it, and no wildcard short
 of `*` covers it, so a role made for inventory readers or monitoring servers
 gains nothing. Discovery is reachable over REST and the `nscp test` console
@@ -145,10 +146,75 @@ A `409` names the modules to choose from:
 }
 ```
 
+## Suggested modules
+
+Which modules are worth enabling on this host, from what is installed and
+running. The agent runs the two presence probes, `host.services` and
+`host.software`, and matches them against a short list of things it
+recognises. The web UI shows the answer as a *Found on this host* mark in the
+module list.
+
+| Key       | Value                              |
+|-----------|------------------------------------|
+| Verb      | GET                                |
+| Address   | /api/v2/discovery/recommendations  |
+| Privilege | discovery.run                      |
+
+### Response
+
+```json
+{
+  "recommendations": [
+    {
+      "module": "CheckMSSQL",
+      "loaded": false,
+      "commands": ["check_mssql", "check_mssql_databases", "check_mssql_backup", "check_mssql_jobs"],
+      "evidence": "The SQL Server service is running (service MSSQLSERVER)."
+    }
+  ],
+  "notes": [
+    "host.software: Probe failed: no supported package manager found"
+  ]
+}
+```
+
+| Field      | Meaning                                                                                     |
+|------------|---------------------------------------------------------------------------------------------|
+| `module`   | The module to enable. Only modules this installation can load are suggested.                |
+| `loaded`   | The module is loaded already: accepting the suggestion means adding checks, not loading it. |
+| `commands` | The checks in that module that apply.                                                       |
+| `evidence` | Why, as a sentence to show the user.                                                        |
+| `notes`    | One line per presence probe that could not be asked, and why. The other probe's answer is still used, so a container without systemd still gets the suggestions its packages support. |
+
+A running service is the strongest reason, installed software the next, and a
+service that is installed but stopped the weakest - still worth saying, since
+a stopped SQL Server is one an operator probably wants watched. The rules
+recognise:
+
+| Module            | Recognised by                                                                         |
+|-------------------|---------------------------------------------------------------------------------------|
+| CheckMSSQL        | Services `MSSQLSERVER`, `MSSQL$<instance>`, `mssql-server`; package `mssql-server`    |
+| CheckMySQL        | Services `MySQL*`, `MariaDB`, `mysql`, `mysqld`, `mariadb`; packages `mysql-server*`, `mariadb-server*`, `MySQL Server*`, `MariaDB *` |
+| CheckDocker       | Services `docker`, `com.docker.service`; packages `docker-ce`, `docker.io`, `docker-engine`, `moby-engine`, `Docker Desktop*` |
+| CheckWindowsApps  | Services `W3SVC`, `WAS` (IIS)                                                         |
+| CheckHyperV       | Service `vmms`                                                                        |
+
+Names are compared without case; a trailing `*` matches any ending. Asking
+runs both presence probes, so it costs what they cost - on a Linux host
+mostly one `dpkg-query` or `rpm -qa`.
+
+```
+curl -s -k -u admin https://localhost:8443/api/v2/discovery/recommendations | python -m json.tool
+```
+
+The `nscp test` console asks the same with `discover recommendations`.
+
 ## Probes
 
 | Probe              | Kind   | Module                        | Answers                                                                                     | Record fields |
 |--------------------|--------|-------------------------------|---------------------------------------------------------------------------------------------|---------------|
+| `host.services`    | presence | CheckSystem                 | The services on this host and whether they run: the service manager on Windows, systemd on Linux, launchd on macOS | `display_name`, `start_type`, `state` |
+| `host.software`    | presence | CheckSystem                 | The installed software by name: the uninstall registry on Windows, dpkg, rpm or pacman on Linux | `version`, `publisher`, `source` |
 | `pdh.counters`     | detail | CheckSystem (Windows)         | Every counter of every PDH object, as `\object\counter`, without instances                  | `object`, `counter` |
 | `mssql.instances`  | detail | CheckMSSQL (Windows)          | The SQL Server instances installed on this machine, read from the registry; no login used. The id is the server to connect to: `localhost` or `localhost\NAME` | `instance`, `instance_id`, `version`, `edition` |
 | `mssql.databases`  | detail | CheckMSSQL (Windows)          | The databases the configured login sees on the configured server                              | `recovery_model`, `collation`, `read_only`, `compatibility_level` |

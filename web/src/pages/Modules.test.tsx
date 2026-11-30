@@ -32,9 +32,10 @@ const MODULES = [
   moduleFixture("CheckSecurity", true, true, "Checks host security posture", true, "check"),
 ];
 
-function setup() {
+function setup(extra: Parameters<typeof installFetchMock>[0] = {}) {
   installFetchMock({
     "/api/v2/modules": jsonResponse(MODULES),
+    ...extra,
   });
   return renderWithProviders(<Modules />);
 }
@@ -120,5 +121,35 @@ describe("Modules page groups", () => {
     expect(screen.getByText("CheckMSSQL")).toBeInTheDocument();
     await userEvent.click(groups.getByRole("button", { name: "All" }));
     expect(screen.getByText("CheckDisk")).toBeInTheDocument();
+  });
+
+  it("marks the modules the agent recognised on this host, with the reason", async () => {
+    setup({
+      "/api/v2/discovery/recommendations": jsonResponse({
+        recommendations: [
+          {
+            module: "WEBServer",
+            loaded: false,
+            commands: ["check_web"],
+            evidence: "The web server service is running (service httpd).",
+          },
+        ],
+        notes: [],
+      }),
+    });
+    const chip = await screen.findByLabelText("Found on this host: The web server service is running (service httpd).");
+    expect(chip).toBeInTheDocument();
+    // Only that one.
+    expect(screen.getAllByText("Found on this host")).toHaveLength(1);
+
+    await userEvent.type(screen.getByPlaceholderText("Filter modules"), "found");
+    expect(screen.getByText("WEBServer")).toBeInTheDocument();
+    expect(screen.queryByText("CheckDisk")).not.toBeInTheDocument();
+  });
+
+  it("shows no marks when the agent will not say (no discovery.run grant)", async () => {
+    setup({ "/api/v2/discovery/recommendations": new Response("Forbidden", { status: 403 }) });
+    expect(await screen.findByText("CheckDisk")).toBeInTheDocument();
+    expect(screen.queryByText("Found on this host")).not.toBeInTheDocument();
   });
 });
