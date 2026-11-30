@@ -101,7 +101,7 @@ else()
         process_top_source_linux.cpp
         diagnostics_source_linux.cpp
     )
-    set(PLATFORM_TEST_SRCS service_facts_linux_test.cpp systemd_units_linux_test.cpp)
+    set(PLATFORM_TEST_SRCS service_facts_linux_test.cpp systemd_units_linux_test.cpp presence_services_linux_test.cpp)
     set(PLATFORM_LIBS)
 endif()
 set(SRCS ${SRCS} ${PLATFORM_SRCS})

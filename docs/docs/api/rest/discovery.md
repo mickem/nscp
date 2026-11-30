@@ -197,9 +197,11 @@ host* in the module list.
 | `baseline` | Suggested for every host rather than for something found on this one. What was found comes first. |
 | `notes`    | One line per presence probe that could not be asked, and why. The other probe's answer is still used, so a container without systemd still gets the suggestions its packages support. |
 
-A running service is the strongest reason, installed software the next, and a
-service that is installed but stopped the weakest - still worth saying, since
-a stopped SQL Server is one an operator probably wants watched. The rules
+A running service is the strongest reason; a service in another or an
+unknown state (paused, starting - macOS reports none) is next, then installed
+software, and a service reported stopped is the weakest - still worth saying,
+since a stopped SQL Server is one an operator probably wants watched. On Linux
+the services include those installed but disabled and never started. The rules
 recognise:
 
 | Module            | Recognised by                                                                         |

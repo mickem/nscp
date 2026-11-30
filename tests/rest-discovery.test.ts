@@ -270,6 +270,17 @@ describe("REST discovery controller", () => {
         }
       });
 
+      // Overlapping requests run the same presence probes; the core waits for
+      // the one already running instead of answering with a "busy" note and
+      // no suggestions, which the web UI would then keep for minutes.
+      it("answers overlapping requests in full rather than with a busy note", async () => {
+        const answers = await Promise.all([recommendations(), recommendations(), recommendations()]);
+        for (const body of answers) {
+          for (const note of body.notes) expect(note).not.toMatch(/already running/);
+          expect(body.recommendations.some((r) => r.module === "CheckSystem")).toBe(true);
+        }
+      });
+
       it("answers suggestions in the documented shape, with a note only for a probe that failed", async () => {
         const body = await recommendations();
         expect(Array.isArray(body.recommendations)).toBe(true);
@@ -281,6 +292,7 @@ describe("REST discovery controller", () => {
           expect(typeof r.baseline).toBe("boolean");
         }
         // Each note names the presence probe it is about.
+        for (const note of body.notes) expect(note).not.toMatch(/already running/);
         for (const note of body.notes) expect(note).toMatch(/^host\.(services|software): /);
         expect(body.notes.length).toBeLessThanOrEqual(2);
       });

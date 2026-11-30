@@ -74,14 +74,22 @@ std::vector<recommendation> recommend(const observed &host, const std::function<
   std::vector<recommendation> out;
   for (const rule &r : rules()) {
     if (!available(r.module)) continue;
-    std::string running, stopped, installed;
+    // Three kinds of service: running; present in another or an unknown
+    // state (macOS reports none, Windows says starting or paused); and
+    // stopped, which only an explicit "stopped" is. Reading an unknown state
+    // as stopped would tell the user something nobody observed.
+    std::string running, present, present_state, stopped, installed;
     for (const std::pair<const std::string, std::string> &service : host.services) {
       for (const std::string &pattern : r.services) {
         if (!matches(pattern, service.first)) continue;
-        if (lower(service.second) == "running") {
+        const std::string state = lower(service.second);
+        if (state == "running") {
           if (running.empty()) running = service.first;
-        } else if (stopped.empty()) {
-          stopped = service.first;
+        } else if (state == "stopped") {
+          if (stopped.empty()) stopped = service.first;
+        } else if (present.empty()) {
+          present = service.first;
+          present_state = state;
         }
       }
     }
@@ -93,6 +101,8 @@ std::vector<recommendation> recommend(const observed &host, const std::function<
     std::string evidence;
     if (!running.empty()) {
       evidence = "The " + r.what + " service is running (service " + running + ").";
+    } else if (!present.empty()) {
+      evidence = "The " + r.what + " service is installed (service " + present + (present_state.empty() ? "" : ", " + present_state) + ").";
     } else if (!installed.empty()) {
       evidence = r.what + " is installed (" + installed + ").";
     } else if (!stopped.empty()) {

@@ -86,4 +86,32 @@ describe("Suggestions", () => {
     renderWithProviders(<Suggestions />);
     expect(await screen.findByText(/discovery\.run privilege/)).toBeInTheDocument();
   });
+
+  it("keeps the button and says which step failed when loading fails after enabling", async () => {
+    const fetchMock = installFetchMock({
+      "/api/v2/discovery/recommendations": jsonResponse(recommendations),
+      "/api/v2/modules/CheckDocker/commands/enable": jsonResponse("ok"),
+      "/api/v2/modules/CheckDocker/commands/load": new Response("Failed to load", { status: 500 }),
+    });
+    renderWithProviders(<Suggestions />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Load and enable" }));
+    expect(await screen.findByText("CheckDocker is enabled, but loading it failed; see the log.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load and enable" })).toBeInTheDocument();
+    const urls = fetchMock.mock.calls.map(([input]) => urlOf(input));
+    // Enabled first, so a failed load leaves nothing half-done.
+    expect(urls.findIndex((u) => u.endsWith("/enable"))).toBeLessThan(urls.findIndex((u) => u.endsWith("/load")));
+  });
+
+  it("does not load a module it could not enable", async () => {
+    const fetchMock = installFetchMock({
+      "/api/v2/discovery/recommendations": jsonResponse(recommendations),
+      "/api/v2/modules/CheckDocker/commands/enable": new Response("Denied", { status: 500 }),
+    });
+    renderWithProviders(<Suggestions />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Load and enable" }));
+    expect(await screen.findByText("Could not enable CheckDocker; see the log.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => urlOf(input).endsWith("/commands/load"))).toBe(false);
+  });
 });

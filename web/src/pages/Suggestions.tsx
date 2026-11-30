@@ -113,17 +113,26 @@ function SuggestionCard({ suggestion }: { suggestion: DiscoveryRecommendation })
   const [failed, setFailed] = useState<string | undefined>(undefined);
   const dispatch = useAppDispatch();
 
-  // Load it now and enable it so it is loaded again after a restart, as the
-  // module page's "Load and enable" does.
+  // Enable it (so it is loaded after a restart) and load it now. Enabling
+  // first is what keeps a failure recoverable: until the load succeeds the
+  // card still says "not loaded" and keeps its button, and enabling again is
+  // harmless. Loading first could leave it loaded but not enabled, with the
+  // button gone.
   const accept = async () => {
     setBusy(true);
     setFailed(undefined);
     try {
-      await loadModule(suggestion.module).unwrap();
       await enableModule(suggestion.module).unwrap();
-      dispatch(nsclientApi.util.invalidateTags(["SettingsStatus"]));
     } catch {
-      setFailed(`Could not load ${suggestion.module}; see the log.`);
+      setFailed(`Could not enable ${suggestion.module}; see the log.`);
+      setBusy(false);
+      return;
+    }
+    dispatch(nsclientApi.util.invalidateTags(["SettingsStatus"]));
+    try {
+      await loadModule(suggestion.module).unwrap();
+    } catch {
+      setFailed(`${suggestion.module} is enabled, but loading it failed; see the log.`);
     } finally {
       setBusy(false);
     }

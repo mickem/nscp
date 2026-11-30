@@ -19,10 +19,11 @@
 // it lives in the core, behind GET /api/v2/discovery/recommendations and
 // `nscp test`'s `discover recommendations`, so every caller gets one answer.
 //
-// A running service is the strong signal. Installed software is the weaker
-// one, used where the service may be stopped or runs under another name. A
-// service that is installed but not running is the weakest, and still worth
-// saying: a stopped SQL Server is one the operator probably wants watched.
+// A running service is the strong signal. A service in another or an unknown
+// state (paused, starting; macOS reports none) is next, then installed
+// software, used where the service may be stopped or runs under another name.
+// A service reported stopped is the weakest, and still worth saying: a
+// stopped SQL Server is one the operator probably wants watched.
 //
 // Pure: what the host has, and what the agent can load, come in as
 // arguments, so the rules are unit tested without a host.

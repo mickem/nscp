@@ -16,21 +16,29 @@ export default function SystemModuleWarning() {
   const [loadModule] = useLoadModuleMutation();
   const [enableModule] = useEnableModuleMutation();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | undefined>(undefined);
 
   const system = modules?.find((m) => m.id === "CheckSystem");
   if (!system || system.loaded) return null;
 
-  // Load it now and enable it so it is there after a restart too.
+  // Enable it (so it is there after a restart) and then load it: this
+  // warning goes away once it is loaded, so the step that can leave it
+  // half-done has to come first, while the warning can still say so.
   const loadAndEnable = async () => {
     setBusy(true);
-    setFailed(false);
+    setFailed(undefined);
+    try {
+      await enableModule(system.id).unwrap();
+    } catch {
+      setFailed("Enabling it failed; see the log.");
+      setBusy(false);
+      return;
+    }
+    dispatch(nsclientApi.util.invalidateTags(["SettingsStatus"]));
     try {
       await loadModule(system.id).unwrap();
-      await enableModule(system.id).unwrap();
-      dispatch(nsclientApi.util.invalidateTags(["SettingsStatus"]));
     } catch {
-      setFailed(true);
+      setFailed("It is enabled, but loading it failed; see the log.");
     } finally {
       setBusy(false);
     }
@@ -48,7 +56,7 @@ export default function SystemModuleWarning() {
     >
       CheckSystem is not loaded. It is what tells discovery which services run and which software is installed, so
       without it discovery finds next to nothing and has nothing to suggest modules from.
-      {failed && " Loading it failed; see the log."}
+      {failed && ` ${failed}`}
     </Alert>
   );
 }

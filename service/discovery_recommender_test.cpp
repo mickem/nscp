@@ -143,3 +143,18 @@ TEST(DiscoveryRecommender, RancherDesktopIsADockerHost) {
     EXPECT_EQ(r->evidence, "Docker is installed (" + package + ").");
   }
 }
+
+TEST(DiscoveryRecommender, AnUnknownOrOtherStateIsNotCalledStopped) {
+  observed host;
+  host.services = {{"com.docker.service", ""}};
+  std::vector<recommendation> list = recommend(host, all_available, none_loaded);
+  const recommendation *r = find(list, "CheckDocker");
+  ASSERT_NE(r, nullptr);
+  EXPECT_EQ(r->evidence, "The Docker service is installed (service com.docker.service).");
+
+  host.services = {{"MSSQLSERVER", "paused"}};
+  list = recommend(host, all_available, none_loaded);
+  r = find(list, "CheckMSSQL");
+  ASSERT_NE(r, nullptr);
+  EXPECT_EQ(r->evidence, "The SQL Server service is installed (service MSSQLSERVER, paused).");
+}

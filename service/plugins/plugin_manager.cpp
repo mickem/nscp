@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <boost/date_time/posix_time/posix_time.hpp>
+#include <boost/thread/thread.hpp>
 #include <boost/unordered_map.hpp>
 #include <chrono>
 #include <ctime>
@@ -751,7 +752,7 @@ void nsclient::core::plugin_manager::stop_plugins() {
   retired_plugins_.clear();
 }
 
-boost::optional<boost::filesystem::path> nsclient::core::plugin_manager::find_file(const std::string &file_name) {
+boost::optional<boost::filesystem::path> nsclient::core::plugin_manager::find_file(const std::string &file_name, const bool report_missing) {
   // A module name is a single filename inside the module path, never a path.
   //
   // The right-hand side of a [/modules] entry, and the name in a settings
@@ -809,7 +810,7 @@ boost::optional<boost::filesystem::path> nsclient::core::plugin_manager::find_fi
       }
     }
   }
-  LOG_ERROR_CORE("Failed to find plugin: " + file_name + " in " + plugin_path_.string());
+  if (report_missing) LOG_ERROR_CORE("Failed to find plugin: " + file_name + " in " + plugin_path_.string());
   return {};
 }
 
@@ -1969,8 +1970,18 @@ std::string nsclient::core::plugin_manager::recommend_discovery() {
     PB::Discovery::DiscoveryRequestMessage::Request *r = request.add_payload();
     r->set_command(PB::Discovery::DiscoveryRequestMessage::Request::RUN);
     r->set_probe(probe);
+    // The probe may be running for another caller (the Discovery page, a
+    // second recommendations request). Wait for it rather than answer with a
+    // note and no suggestions, which a client would then keep: both probes
+    // are quick reads, so a few seconds is plenty.
     PB::Discovery::DiscoveryResponseMessage answer;
-    if (!answer.ParseFromString(query_discovery(request.SerializeAsString())) || answer.payload_size() == 0) {
+    bool parsed = false;
+    for (int attempt = 0; attempt < 50; ++attempt) {
+      parsed = answer.ParseFromString(query_discovery(request.SerializeAsString())) && answer.payload_size() > 0;
+      if (!parsed || !answer.payload(0).busy()) break;
+      boost::this_thread::sleep(boost::posix_time::milliseconds(200));
+    }
+    if (!parsed) {
       payload->add_notes(probe + ": no answer");
       continue;
     }
@@ -1993,7 +2004,7 @@ std::string nsclient::core::plugin_manager::recommend_discovery() {
   std::set<std::string> loaded;
   for (const plugin_type &plugin : plugin_list_.get_plugins()) loaded.insert(plugin->getModule());
   const std::vector<discovery_recommender::recommendation> found = discovery_recommender::recommend(
-      host, [&](const std::string &module) { return loaded.count(module) > 0 || static_cast<bool>(find_file(module)); },
+      host, [&](const std::string &module) { return loaded.count(module) > 0 || static_cast<bool>(find_file(module, false)); },
       [&](const std::string &module) { return loaded.count(module) > 0; });
   for (const discovery_recommender::recommendation &rec : found) {
     PB::Discovery::Recommendation *r = payload->add_recommendations();
