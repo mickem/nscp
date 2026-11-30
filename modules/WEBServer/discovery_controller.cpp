@@ -101,7 +101,9 @@ void discovery_controller::observe(const std::string &probe, const std::string &
     if (!record.has_object_value()) continue;
     std::string id, state;
     for (const PB::Facts::Field &f : record.object_value().fields()) {
-      if (!f.value().has_string_value()) continue;
+      // kind_case, not has_string_value(): older protobuf (Rocky 9) does not
+      // generate has_ for a scalar inside a oneof.
+      if (f.value().kind_case() != PB::Facts::Value::kStringValue) continue;
       if (f.key() == "id") id = f.value().string_value();
       if (f.key() == "state") state = f.value().string_value();
     }
