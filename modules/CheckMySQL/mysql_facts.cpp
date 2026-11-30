@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <facts/host_facts.hpp>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 
 namespace mysql_facts {
@@ -100,6 +101,10 @@ void publish(const selection &what, const snapshot &snap, const std::time_t take
     }
   }
   out.gathered(set_mysql, taken_at);
+}
+
+void describe_databases(const std::vector<database> &databases, nscapi::discovery::response &out) {
+  for (const database &d : databases) out.record(d.id).value("character_set", d.character_set).value("collation", d.collation);
 }
 
 }  // namespace mysql_facts

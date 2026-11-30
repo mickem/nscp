@@ -2,14 +2,21 @@
 title: "Discovery: a new admin-only API that tells its caller what is on the host"
 fixed_in: next
 severity: "Informational"
-modules: [WEBServer, CheckSystem]
+modules: [WEBServer, CheckSystem, CheckMSSQL, CheckMySQL, CheckExternalScripts, PythonScript, LUAScript]
 action: conditional
 ---
 The new [discovery API](../api/rest/discovery.md) answers named *probes* about
-the host the agent runs on - in this release the performance counters
-(`pdh.counters`), later what is installed and running and what a saved
-database login can see. That is more than an inventory reader should learn,
-and a probe makes the agent do work (a PDH enumeration, later a connection or
+the host the agent runs on. In this release:
+
+| Probe | What it tells its caller |
+|---|---|
+| `pdh.counters` | the performance counters on the host |
+| `mssql.instances` | the SQL Server instances installed, with version and edition |
+| `mssql.databases`, `mysql.databases` | the databases the configured login can see |
+| `scripts.external`, `scripts.python`, `scripts.lua` | the file names under the configured script root |
+
+That is more than an inventory reader should learn, and a probe makes the
+agent do work (a PDH enumeration, a database connection or
 a directory walk), so the design keeps it to what an administrator could
 already find out:
 
@@ -22,6 +29,13 @@ already find out:
   a caller may add is `module`, which only picks *which loaded module's*
   saved settings answer when a module is loaded twice under two aliases; it
   names a module the operator configured, never a target.
+- **The configured connection, the configured folder.** The database probes
+  connect with the connection saved under `[/settings/mssql]` or
+  `[/settings/mysql]`, never one a request describes, so they reach no server
+  the checks could not. `mssql.instances` reads the registry and logs in to
+  nothing. The script probes list the configured script root by file name,
+  leave `lib` helpers out, and name nothing above the root; they never read a
+  file's contents.
 - **No guessing.** When several loaded modules answer a probe and the caller
   names none, the agent answers `409` with the choices rather than run it on
   one of them - including when one of them could not say which probes it

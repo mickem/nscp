@@ -15,6 +15,9 @@
 	"commands" : {
 		"fallback" : "true"
 	},
-	"command line exec" : true
+	"command line exec" : true,
 
+	"discovery" : {
+		"scripts.external" : { "kind": "detail", "description": "The files under the configured script root, by name, for the script picker; nothing above the root is listed" }
+	}
 }

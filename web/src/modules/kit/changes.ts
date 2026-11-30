@@ -205,3 +205,10 @@ export function toIni(sections: Array<[string, Array<[string, string]>]>): strin
     .map(([path, keys]) => [`[${path}]`, ...keys.map(([k, v]) => `${k} = ${v}`)].join("\n"))
     .join("\n\n");
 }
+
+// What a Default / Local switch means, for the line under the field.
+export function scopeNote(scope: Scope): string {
+  return scope === "default"
+    ? `Shared: kept in [${DEFAULT_SECTION}] and used by every module that does not set its own.`
+    : "Local: kept for this module only.";
+}

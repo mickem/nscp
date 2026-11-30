@@ -22,7 +22,8 @@ const PythonScripts = () => (
     subheader="Each loaded once the interpreter starts."
     noun="script"
     fileLabel="Script file"
-    fileHelp="Looked up as given, then under <script root>/python, then the script root; .py may be left off."
+    fileHelp="Looked up as given, then under <script root>/python, then the script root; .py may be left off. The scripts under <script root>/python are offered."
+    probe={{ probe: "scripts.python", module: "PythonScript" }}
   />
 );
 

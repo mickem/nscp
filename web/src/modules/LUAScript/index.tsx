@@ -17,7 +17,8 @@ const LuaScripts = () => (
     subheader="Each loaded at start; a script that fails is reported and the others still load."
     noun="script"
     fileLabel="Script file"
-    fileHelp="Looked up as given, then under <script root>/lua, then the script root; .lua may be left off."
+    fileHelp="Looked up as given, then under <script root>/lua, then the script root; .lua may be left off. The scripts under <script root>/lua are offered."
+    probe={{ probe: "scripts.lua", module: "LUAScript" }}
   />
 );
 

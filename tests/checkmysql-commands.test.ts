@@ -346,4 +346,20 @@ dockerOrSkip()("CheckMySQL facts", () => {
     expect(created!.character_set).toBeTruthy();
     expect(created!.collation).toBeTruthy();
   });
+
+  // The same databases, asked for on demand: the discovery probe reads them
+  // over the configured connection and keeps nothing.
+  it("answers the mysql.databases discovery probe from the configured connection", async () => {
+    if (!moduleBuilt()) return;
+    const response = await request(REST_URL)
+      .post("/api/v2/discovery/mysql.databases")
+      .set("Authorization", `Bearer ${key}`)
+      .trustLocalhost(true)
+      .expect(200);
+    expect(response.body.module).toBe("CheckMySQL");
+    const ids = response.body.records.map((r: { id: string }) => r.id);
+    expect(ids).toEqual(expect.arrayContaining(["information_schema", "mysql", "nscp_inventory"]));
+    const created = response.body.records.find((r: { id: string }) => r.id === "nscp_inventory");
+    expect(created.collation).toBeTruthy();
+  });
 });

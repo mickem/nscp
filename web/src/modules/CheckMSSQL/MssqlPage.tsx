@@ -4,6 +4,7 @@ import { useState } from "react";
 import { readStored } from "../kit/changes.ts";
 import { tableIni } from "../kit/keys.ts";
 import PanelShell, { AdvancedSection, KeyField, PanelSection } from "../kit/PanelShell.tsx";
+import { ProbeKeyField } from "../kit/ProbeField.tsx";
 import RiskBanner from "../kit/RiskBanner.tsx";
 import type { FieldSpec } from "../kit/socketServer.ts";
 import { usePanel } from "../kit/usePanel.ts";
@@ -83,18 +84,26 @@ export default function MssqlPage() {
         {shownConnection === "fields" ? (
           <>
             <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-              {f({
-                key: "hostname",
-                label: "Server",
-                kind: "text",
-                help: "host, host\\INSTANCE or host,port.",
-              })}
-              {f({
-                key: "database",
-                label: "Database",
-                kind: "text",
-                help: "The login's default database when empty.",
-              })}
+              <ProbeKeyField
+                panel={panel}
+                path={MSSQL_PATH}
+                k="hostname"
+                label="Server"
+                help="host, host\INSTANCE or host,port; the instances installed here are offered."
+                probe="mssql.instances"
+                module={MSSQL_MODULE}
+                detail={(r) => [r.instance, r.version, r.edition].filter(Boolean).join(" · ")}
+              />
+              <ProbeKeyField
+                panel={panel}
+                path={MSSQL_PATH}
+                k="database"
+                label="Database"
+                help="The login's default database when empty; the databases the saved connection sees are offered."
+                probe="mssql.databases"
+                module={MSSQL_MODULE}
+                detail={(r) => [r.recovery_model, r.read_only === true ? "read-only" : ""].filter(Boolean).join(" · ")}
+              />
             </Stack>
             {f({
               key: "driver",

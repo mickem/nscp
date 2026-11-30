@@ -136,6 +136,20 @@ void CheckMySQL::fetchFacts(const nscapi::facts::request &request, nscapi::facts
       [&](const mysql_client::query_runner &run) { mysql_facts::publish(what, mysql_facts::gather(what, run), std::time(nullptr), response); });
 }
 
+void CheckMySQL::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "mysql.databases") {
+    // The configured connection only: a probe takes no host= or user=, so it
+    // reads what the checks reach without overriding anything, and a failure
+    // is the checks' own wording.
+    const std::shared_ptr<const mysql_client::connection_info> info = defaults_.get();
+    mysql_facts::selection what;
+    what.databases = true;
+    mysql_options::run_with_runner(
+        mysql_session::make_session_factory(), *info, [&response](const std::string &message) { response.failed(message); },
+        [&](const mysql_client::query_runner &run) { mysql_facts::describe_databases(mysql_facts::gather(what, run).databases, response); });
+  }
+}
+
 void CheckMySQL::check_mysql(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   check_mysql_command::check_with(*defaults_.get(), request, response, mysql_session::make_session_factory());
 }

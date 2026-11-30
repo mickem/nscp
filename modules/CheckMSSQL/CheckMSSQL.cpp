@@ -23,6 +23,7 @@
 #include "check_mssql_transactions.hpp"
 #include "check_mssql_waits.hpp"
 #include "mssql_facts.hpp"
+#include "mssql_instances.hpp"
 #include "mssql_options.hpp"
 
 namespace sh = nscapi::settings_helper;
@@ -153,6 +154,27 @@ void CheckMSSQL::fetchFacts(const nscapi::facts::request &request, nscapi::facts
         const mssql_facts::snapshot snap = mssql_facts::gather(what, [&session](const std::string &sql) { return session.execute(sql); });
         mssql_facts::publish(what, snap, std::time(nullptr), response);
       });
+}
+
+void CheckMSSQL::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "mssql.instances") {
+    // What is installed here, from the registry: no connection and no login,
+    // so it answers before the module is configured at all.
+    mssql_instances::describe(mssql_instances::installed(), response);
+  } else if (request.probe() == "mssql.databases") {
+    // The configured connection only: a probe takes no server= or user=, so
+    // it reads what the checks reach without overriding anything, and a
+    // failure is the checks' own wording.
+    const std::shared_ptr<const mssql_odbc::connection_info> info = defaults_.get();
+    mssql_facts::selection what;
+    what.databases = true;
+    mssql_options::run_with_session(
+        *info, [&response](const std::string &message) { response.failed(message); },
+        [&](mssql_odbc::session &session) {
+          mssql_facts::describe_databases(mssql_facts::gather(what, [&session](const std::string &sql) { return session.execute(sql); }).databases,
+                                          response);
+        });
+  }
 }
 
 void CheckMSSQL::check_mssql(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {

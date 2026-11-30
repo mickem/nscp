@@ -5,6 +5,7 @@ import { useState } from "react";
 import { readStored } from "../kit/changes.ts";
 import { tableIni } from "../kit/keys.ts";
 import PanelShell, { AdvancedSection, KeyField, PanelSection } from "../kit/PanelShell.tsx";
+import { ProbeKeyField } from "../kit/ProbeField.tsx";
 import RiskBanner from "../kit/RiskBanner.tsx";
 import type { FieldSpec } from "../kit/socketServer.ts";
 import { usePanel } from "../kit/usePanel.ts";
@@ -86,12 +87,16 @@ export default function MysqlPage() {
             help: "/var/run/mysqld/mysqld.sock, or a named pipe on Windows. Server and port are not used.",
           })
         )}
-        {f({
-          key: "database",
-          label: "Database",
-          kind: "text",
-          help: "The one to connect to; none when empty.",
-        })}
+        <ProbeKeyField
+          panel={panel}
+          path={MYSQL_PATH}
+          k="database"
+          label="Database"
+          help="The one to connect to; none when empty. The databases the saved connection sees are offered."
+          probe="mysql.databases"
+          module={MYSQL_MODULE}
+          detail={(r) => (typeof r.collation === "string" ? r.collation : "")}
+        />
         {tRisk && <RiskBanner risk={tRisk} />}
         {shownVia === "tcp" &&
           f({

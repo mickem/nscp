@@ -4,6 +4,7 @@
 #include <atomic>
 #include <memory>
 #include <nscapi/command_alias.hpp>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <string>
@@ -32,6 +33,11 @@ class CheckExternalScripts : public nscapi::impl::simple_plugin {
   bool allowNasty_;
 
  public:
+  // Discovery probe (module.json "discovery"): the scripts under the
+  // configured script root, by name, for the web UI's script picker. Lists
+  // the root and nothing above it; runs only when asked.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
+
   CheckExternalScripts();
   virtual ~CheckExternalScripts();
   // Module calls
