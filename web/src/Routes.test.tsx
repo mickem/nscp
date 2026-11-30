@@ -39,7 +39,7 @@ describe("Router authentication gating", () => {
     // The refresh-rate selector is unique to the dashboard page; the nav
     // entries prove the sidebar rendered too.
     expect(await screen.findByLabelText("Refresh rate")).toBeInTheDocument();
-    for (const item of ["Modules", "Settings", "Queries", "Metrics", "Events", "Logs", "About"]) {
+    for (const item of ["Modules", "Checks", "Metrics", "Events", "Logs", "Settings", "About"]) {
       expect(screen.getAllByText(item).length).toBeGreaterThan(0);
     }
     expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
