@@ -17,6 +17,9 @@
 //   GET  /api/v2/discovery           the probes the loaded modules answer
 //   POST /api/v2/discovery/<probe>   run one, answer its records
 //        ?module=<alias or name>     which module answers, when several do
+//   GET  /api/v2/discovery/recommendations
+//                                    modules worth enabling, from what the
+//                                    presence probes say is on the host
 //
 // Both sit behind `discovery.run`, which only the `full` role (`*`) holds:
 // what runs on a host and what a stored login can see is more than an
@@ -38,6 +41,7 @@ class discovery_controller : public Mongoose::RegexpController {
 
   void list_probes(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
   void run_probe(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
+  void recommendations(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
 
   // The two answers rendered for the browser, from the serialised
   // PB::Discovery::DiscoveryResponseMessage the core returns. Static and
@@ -50,4 +54,8 @@ class discovery_controller : public Mongoose::RegexpController {
     std::string body;
   };
   static run_result render_run(const std::string &envelope, const std::string &probe);
+  // {"recommendations": [{module, loaded, commands, evidence}], "notes": [..]}:
+  // a presence probe that could not be asked is a note, not an error, so a
+  // host without systemd still gets the suggestions its packages support.
+  static std::string render_recommendations(const std::string &envelope);
 };

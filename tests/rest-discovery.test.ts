@@ -184,4 +184,99 @@ describe("REST discovery controller", () => {
       }
     });
   });
+
+  describe("GET /api/v2/discovery/recommendations", () => {
+    type Recommendations = {
+      recommendations: { module: string; loaded: boolean; commands: string[]; evidence: string }[];
+      notes: string[];
+    };
+    const recommendations = async (): Promise<Recommendations> =>
+      (
+        await request(REST_URL)
+          .get("/api/v2/discovery/recommendations")
+          .set("Authorization", `Bearer ${admin}`)
+          .trustLocalhost(true)
+          .expect(200)
+      ).body;
+
+    it("refuses a role without discovery.run", async () => {
+      await request(REST_URL)
+        .get("/api/v2/discovery/recommendations")
+        .set("Authorization", `Bearer ${client}`)
+        .trustLocalhost(true)
+        .expect(403);
+    });
+
+    it("says why it has nothing to go on while no system module is loaded", async () => {
+      const body = await recommendations();
+      expect(body.recommendations).toEqual([]);
+      expect(body.notes.some((n) => n.startsWith("host.services:"))).toBe(true);
+      expect(body.notes.some((n) => n.startsWith("host.software:"))).toBe(true);
+    });
+
+    describe("with CheckSystem loaded", () => {
+      beforeAll(async () => {
+        await request(REST_URL)
+          .get("/api/v2/modules/CheckSystem/commands/load")
+          .set("Authorization", `Bearer ${admin}`)
+          .trustLocalhost(true)
+          .expect(200);
+      });
+
+      afterAll(async () => {
+        await request(REST_URL)
+          .get("/api/v2/modules/CheckSystem/commands/unload")
+          .set("Authorization", `Bearer ${admin}`)
+          .trustLocalhost(true);
+      });
+
+      it("lists the presence probes", async () => {
+        const response = await request(REST_URL)
+          .get("/api/v2/discovery")
+          .set("Authorization", `Bearer ${admin}`)
+          .trustLocalhost(true)
+          .expect(200);
+        for (const name of ["host.services", "host.software"]) {
+          const probe = response.body.find((p: { name: string }) => p.name === name);
+          expect(probe).toBeDefined();
+          expect(probe.kind).toBe("presence");
+          expect(probe.module).toBe("CheckSystem");
+        }
+      });
+
+      // A host may lack the source (no systemd in a container, no package
+      // manager): the contract then is a 500 that says why, never a crash.
+      it.each(["host.services", "host.software"])("answers %s with named records or a reason", async (probe) => {
+        const response = await request(REST_URL)
+          .post(`/api/v2/discovery/${probe}`)
+          .set("Authorization", `Bearer ${admin}`)
+          .trustLocalhost(true);
+        expect([200, 500]).toContain(response.status);
+        if (response.status === 500) {
+          expect(response.text.length).toBeGreaterThan(0);
+          return;
+        }
+        expect(response.body.module).toBe("CheckSystem");
+        for (const record of response.body.records.slice(0, 50)) {
+          expect(typeof record.id).toBe("string");
+          expect(record.id.length).toBeGreaterThan(0);
+        }
+      });
+
+      it("answers suggestions in the documented shape, with a note only for a probe that failed", async () => {
+        const body = await recommendations();
+        expect(Array.isArray(body.recommendations)).toBe(true);
+        for (const r of body.recommendations) {
+          expect(r.module).toMatch(/^Check/);
+          expect(typeof r.loaded).toBe("boolean");
+          expect(r.commands.length).toBeGreaterThan(0);
+          expect(r.evidence).toMatch(/\.$/);
+        }
+        // Each note names the presence probe it is about.
+        for (const note of body.notes) expect(note).toMatch(/^host\.(services|software): /);
+        expect(body.notes.length).toBeLessThanOrEqual(2);
+      });
+    });
+  });
 });
+

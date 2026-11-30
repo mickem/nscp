@@ -143,3 +143,28 @@ TEST(DiscoveryController, AnAnswerNamesTheInstanceThatGaveIt) {
   ASSERT_EQ(result.code, 200);
   EXPECT_EQ(json::parse(result.body).as_object().at("instance").as_string(), "reporting");
 }
+
+TEST(DiscoveryController, RendersRecommendationsWithTheirNotes) {
+  PB::Discovery::DiscoveryResponseMessage message;
+  PB::Discovery::DiscoveryResponseMessage::Response *payload = message.add_payload();
+  PB::Discovery::Recommendation *r = payload->add_recommendations();
+  r->set_module("CheckMySQL");
+  r->set_loaded(false);
+  r->add_commands("check_mysql");
+  r->set_evidence("MySQL is installed (mysql-server-8.0).");
+  payload->add_notes("host.services: systemd is not running");
+  const json::object root = json::parse(discovery_controller::render_recommendations(message.SerializeAsString())).as_object();
+  const json::array &list = root.at("recommendations").as_array();
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_EQ(list[0].as_object().at("module").as_string(), "CheckMySQL");
+  EXPECT_FALSE(list[0].as_object().at("loaded").as_bool());
+  EXPECT_EQ(list[0].as_object().at("commands").as_array()[0].as_string(), "check_mysql");
+  EXPECT_EQ(list[0].as_object().at("evidence").as_string(), "MySQL is installed (mysql-server-8.0).");
+  EXPECT_EQ(root.at("notes").as_array()[0].as_string(), "host.services: systemd is not running");
+}
+
+TEST(DiscoveryController, NoRecommendationCallIsAnEmptyListWithANote) {
+  const json::object root = json::parse(discovery_controller::render_recommendations("")).as_object();
+  EXPECT_TRUE(root.at("recommendations").as_array().empty());
+  EXPECT_EQ(root.at("notes").as_array().size(), 1u);
+}

@@ -54,6 +54,11 @@ message DiscoveryRequestMessage {
 			// Run one probe by name. A probe takes no arguments: what it reads
 			// is decided by the module's saved settings, never by the caller.
 			RUN = 1;
+			// Which modules to suggest: the core runs the presence probes
+			// (host.services, host.software) and applies its rules
+			// (service/discovery_recommender.hpp). Core only; never sent to a
+			// module.
+			RECOMMEND = 2;
 		}
 		Command command = 2;
 		string probe = 3;
@@ -65,6 +70,17 @@ message DiscoveryRequestMessage {
 
 	PB.Common.Header header = 1;
 	repeated Request payload = 2;
+}
+
+// One module the recommender suggests.
+message Recommendation {
+	string module = 1;
+	// Loaded now: accepting means adding checks rather than loading a module.
+	bool loaded = 2;
+	// The check commands in it that apply.
+	repeated string commands = 3;
+	// Why, in plain words, for showing to the user.
+	string evidence = 4;
 }
 
 message DiscoveryResponseMessage {
@@ -94,6 +110,10 @@ message DiscoveryResponseMessage {
 		bool ambiguous = 9;
 		// The instance (alias) of the module that answered.
 		string instance = 10;
+		// RECOMMEND: the suggestions, and a note per presence probe that could
+		// not be asked (so a suggestion missing for that reason is explained).
+		repeated Recommendation recommendations = 11;
+		repeated string notes = 12;
 	};
 
 	PB.Common.Header header = 1;

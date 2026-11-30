@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#include "discovery_recommender.hpp"
+
+#include <algorithm>
+#include <cctype>
+
+namespace discovery_recommender {
+
+namespace {
+std::string lower(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+}  // namespace
+
+bool matches(const std::string &pattern, const std::string &name) {
+  const std::string p = lower(pattern);
+  const std::string n = lower(name);
+  if (!p.empty() && p.back() == '*') return n.compare(0, p.size() - 1, p, 0, p.size() - 1) == 0;
+  return p == n;
+}
+
+const std::vector<rule> &rules() {
+  static const std::vector<rule> all = {
+      {"CheckHyperV",
+       {"check_hyperv_host", "check_hyperv_cpu", "check_hyperv_vms", "check_hyperv_switches"},
+       "Hyper-V",
+       {"vmms"},
+       {}},
+      {"CheckMSSQL",
+       {"check_mssql", "check_mssql_databases", "check_mssql_backup", "check_mssql_jobs"},
+       "SQL Server",
+       {"MSSQLSERVER", "MSSQL$*", "mssql-server"},
+       {"mssql-server"}},
+      {"CheckMySQL",
+       {"check_mysql"},
+       "MySQL or MariaDB",
+       {"MySQL", "MySQL8*", "MariaDB", "mysql", "mysqld", "mariadb"},
+       {"mysql-server*", "mariadb-server*", "MySQL Server*", "MariaDB *"}},
+      {"CheckDocker",
+       {"check_docker", "check_docker_info", "check_docker_stats"},
+       "Docker",
+       {"docker", "com.docker.service"},
+       {"docker-ce", "docker.io", "docker-engine", "moby-engine", "Docker Desktop*"}},
+      {"CheckWindowsApps",
+       {"check_iis_app_pools", "check_iis_sites", "check_iis_worker_processes", "check_iis_request_queues"},
+       "IIS web server",
+       {"W3SVC", "WAS"},
+       {}},
+  };
+  return all;
+}
+
+std::vector<recommendation> recommend(const observed &host, const std::function<bool(const std::string &module)> &available,
+                                      const std::function<bool(const std::string &module)> &loaded) {
+  std::vector<recommendation> out;
+  for (const rule &r : rules()) {
+    if (!available(r.module)) continue;
+    std::string running, stopped, installed;
+    for (const std::pair<const std::string, std::string> &service : host.services) {
+      for (const std::string &pattern : r.services) {
+        if (!matches(pattern, service.first)) continue;
+        if (lower(service.second) == "running") {
+          if (running.empty()) running = service.first;
+        } else if (stopped.empty()) {
+          stopped = service.first;
+        }
+      }
+    }
+    for (const std::string &package : host.software) {
+      for (const std::string &pattern : r.software) {
+        if (installed.empty() && matches(pattern, package)) installed = package;
+      }
+    }
+    std::string evidence;
+    if (!running.empty()) {
+      evidence = "The " + r.what + " service is running (service " + running + ").";
+    } else if (!installed.empty()) {
+      evidence = r.what + " is installed (" + installed + ").";
+    } else if (!stopped.empty()) {
+      evidence = "The " + r.what + " service is installed but not running (service " + stopped + ").";
+    } else {
+      continue;
+    }
+    out.push_back(recommendation{r.module, loaded(r.module), r.commands, evidence});
+  }
+  return out;
+}
+
+}  // namespace discovery_recommender

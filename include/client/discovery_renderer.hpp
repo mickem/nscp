@@ -62,4 +62,28 @@ inline std::string render_discovery_run(const std::string &envelope, const std::
   return out;
 }
 
+// `discover recommendations`: the modules worth enabling, each with its
+// checks and why, then a note per presence probe that could not be asked.
+inline std::string render_discovery_recommendations(const std::string &envelope) {
+  PB::Discovery::DiscoveryResponseMessage message;
+  if (envelope.empty() || !message.ParseFromString(envelope) || message.payload_size() == 0) {
+    return "Recommendations are not available in this agent.";
+  }
+  const PB::Discovery::DiscoveryResponseMessage::Response &payload = message.payload(0);
+  std::string out;
+  if (payload.recommendations_size() == 0) {
+    out = "Nothing on this host that a module is suggested for.";
+  } else {
+    out = "Suggested modules:";
+    for (const PB::Discovery::Recommendation &r : payload.recommendations()) {
+      out += "\n  " + r.module() + (r.loaded() ? " (loaded)" : "") + ": " + r.evidence();
+      std::string commands;
+      for (const std::string &c : r.commands()) commands += (commands.empty() ? "" : ", ") + c;
+      if (!commands.empty()) out += "\n    checks: " + commands;
+    }
+  }
+  for (const std::string &n : payload.notes()) out += "\nNote: " + n;
+  return out;
+}
+
 }  // namespace client

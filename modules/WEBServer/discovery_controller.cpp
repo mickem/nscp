@@ -14,6 +14,7 @@ discovery_controller::discovery_controller(const int version, std::shared_ptr<se
                                            const unsigned int plugin_id)
     : RegexpController(version == 1 ? "/api/v1/discovery" : "/api/v2/discovery"), session(std::move(session)), core(core), plugin_id(plugin_id) {
   addRoute("GET", "/?$", this, &discovery_controller::list_probes);
+  addRoute("GET", "/recommendations/?$", this, &discovery_controller::recommendations);
   addRoute("POST", "/([a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+)/?$", this, &discovery_controller::run_probe);
 }
 
@@ -78,6 +79,38 @@ discovery_controller::run_result discovery_controller::render_run(const std::str
   json::value parsed = json::parse(nscapi::facts::tree::to_json(records), ec);
   out["records"] = ec ? json::value(json::array()) : parsed;
   return {200, json::serialize(out)};
+}
+
+std::string discovery_controller::render_recommendations(const std::string &envelope) {
+  json::object out;
+  json::array list;
+  json::array notes;
+  PB::Discovery::DiscoveryResponseMessage message;
+  if (envelope.empty() || !message.ParseFromString(envelope) || message.payload_size() == 0) {
+    // A core without the call: nothing to suggest, and say why.
+    notes.push_back(json::string("Recommendations are not available in this agent"));
+  } else {
+    for (const PB::Discovery::Recommendation &r : message.payload(0).recommendations()) {
+      json::object node;
+      node["module"] = r.module();
+      node["loaded"] = r.loaded();
+      json::array commands;
+      for (const std::string &c : r.commands()) commands.push_back(json::string(c));
+      node["commands"] = commands;
+      node["evidence"] = r.evidence();
+      list.push_back(node);
+    }
+    for (const std::string &n : message.payload(0).notes()) notes.push_back(json::string(n));
+  }
+  out["recommendations"] = list;
+  out["notes"] = notes;
+  return json::serialize(out);
+}
+
+void discovery_controller::recommendations(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
+  if (!session->is_logged_in("discovery.run", request, response)) return;
+  response.get_headers()["Content-Type"] = "application/json";
+  response.append(render_recommendations(core->recommend_discovery()));
 }
 
 void discovery_controller::list_probes(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {

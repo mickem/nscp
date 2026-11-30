@@ -141,6 +141,10 @@ class NSCAPI_EXPORT core_wrapper {
   // `module` picks which module answers when several do: the instance
   // (alias) it was loaded under, or its module name. Empty asks the only one.
   std::string run_discovery(const std::string &probe, const std::string &module = "") const;
+  // The modules worth enabling on this host, from what the presence probes
+  // (host.services, host.software) say: Response.recommendations, with a note
+  // per probe that could not be asked. Empty on a core without the call.
+  std::string recommend_discovery() const;
 
   // Change one logging option at runtime; takes the same strings as the --log
   // switch (a severity, or a driver option such as "no-console"). Returns

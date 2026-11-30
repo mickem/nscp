@@ -270,6 +270,11 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // already running on that module answers `busy` rather than queueing.
   // Nothing the probe returns is kept.
   std::string query_discovery(const std::string &request);
+  // RECOMMEND: run the presence probes (host.services, host.software) and
+  // turn what they say into modules worth enabling
+  // (service/discovery_recommender.hpp). A probe that cannot be asked is a
+  // note in the answer, not a failure.
+  std::string recommend_discovery();
   // One probe a loaded module declares, stamped with the module and the
   // instance (alias) that declares it.
   struct discovery_declaration {
