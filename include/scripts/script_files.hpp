@@ -168,16 +168,16 @@ inline std::list<std::string> list_files(const fs::path &dir, const fs::path &sc
   std::list<std::string> ret;
   boost::system::error_code ec;
   if (!fs::is_directory(dir, ec)) return ret;
-  const std::string rel = scripts.string();
   for (fs::recursive_directory_iterator iter(dir, ec), eod; !ec && iter != eod; iter.increment(ec)) {
     const fs::path &i = iter->path();
     if (!fs::is_regular_file(i, ec)) continue;
     if (!include_lib && in_lib_folder(dir, i)) continue;
-    std::string s = i.string();
-    if (boost::algorithm::starts_with(s, rel)) {
-      s = s.substr(rel.size());
-      if (!s.empty() && (s[0] == '\\' || s[0] == '/')) s = s.substr(1);
-    }
+    // Relative only when the file is below `scripts` by path components: a
+    // string prefix is not enough, since `/x/scr` is a prefix of
+    // `/x/scripts/a` without being its parent, and cutting it there left a
+    // mangled `ipts/a` that named no file.
+    const fs::path rel = i.lexically_relative(scripts);
+    const std::string s = !rel.empty() && *rel.begin() != ".." ? rel.string() : i.string();
     if (!s.empty()) ret.push_back(s);
   }
   return ret;

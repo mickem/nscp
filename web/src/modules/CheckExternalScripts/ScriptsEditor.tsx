@@ -32,7 +32,7 @@ import ProbeField from "../kit/ProbeField.tsx";
 import SecretField from "../kit/SecretField.tsx";
 import ValueField from "../kit/ValueField.tsx";
 import { deleteEntry } from "../kit/entries.ts";
-import { EXT_SCRIPTS, readScripts, Script, scriptWrites, Write } from "./ext.ts";
+import { commandFor, EXT_SCRIPTS, readScripts, Script, scriptWrites, Write } from "./ext.ts";
 import { useStagedSettings } from "../kit/staging.ts";
 
 interface Editing {
@@ -179,8 +179,9 @@ export default function ScriptsEditor() {
                 help='Run as written, from the script root: scripts\check_foo.bat $ARG1$. $ARG1$, $ARGS$ and $ARGS"$ take what the caller sends, only while arguments are allowed above. The files under the script root are offered; add the arguments after one.'
                 probe="scripts.external"
                 module="CheckExternalScripts"
-                pick={(r) => (typeof r.script === "string" ? r.script : r.id)}
+                pick={(r) => commandFor(typeof r.script === "string" ? r.script : r.id)}
                 monospace
+                multiline
               />
               {placeholders(v("command")).length > 0 && (
                 <Typography variant="caption" color="text.secondary">

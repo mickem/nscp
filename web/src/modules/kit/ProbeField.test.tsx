@@ -5,8 +5,8 @@ import userEvent from "@testing-library/user-event";
 import ProbeField from "./ProbeField";
 import { installFetchMock, jsonResponse, renderWithProviders } from "../../test/test-utils";
 
-function Harness({ onValue }: { onValue?: (v: string) => void }) {
-  const [value, setValue] = useState("");
+function Harness({ onValue, initial = "", cacheKey }: { onValue?: (v: string) => void; initial?: string; cacheKey?: string }) {
+  const [value, setValue] = useState(initial);
   return (
     <ProbeField
       label="Database"
@@ -18,6 +18,7 @@ function Harness({ onValue }: { onValue?: (v: string) => void }) {
       probe="mysql.databases"
       module="CheckMySQL"
       detail={(r) => String(r.collation ?? "")}
+      cacheKey={cacheKey}
     />
   );
 }
@@ -88,5 +89,58 @@ describe("ProbeField", () => {
     renderWithProviders(<Harness />);
     await userEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(await screen.findByText(/No suggestions: Failed to connect to MySQL server 'db:3306'/)).toBeInTheDocument();
+  });
+
+  it("asks again on the next open after a failure, rather than keeping it", async () => {
+    let calls = 0;
+    installFetchMock({
+      "/api/v2/discovery/mysql.databases": () => {
+        calls += 1;
+        return calls === 1
+          ? new Response("No loaded module CheckMySQL answers the probe mysql.databases", { status: 404 })
+          : jsonResponse(answer);
+      },
+    });
+    renderWithProviders(<Harness />);
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(await screen.findByText(/No suggestions until CheckMySQL is loaded/)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(await screen.findByText("orders")).toBeInTheDocument();
+    expect(calls).toBe(2);
+    expect(screen.queryByText(/No suggestions/)).not.toBeInTheDocument();
+  });
+
+  it("shows every suggestion when opened over a value, and narrows once typed in", async () => {
+    installFetchMock({ "/api/v2/discovery/mysql.databases": jsonResponse(answer) });
+    renderWithProviders(<Harness initial="legacy_db" />);
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(await screen.findByText("orders")).toBeInTheDocument();
+    expect(screen.getByText("inventory")).toBeInTheDocument();
+    const input = screen.getByRole("combobox", { name: "Database" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "inv");
+    expect(screen.queryByText("orders")).not.toBeInTheDocument();
+    expect(screen.getByText("inventory")).toBeInTheDocument();
+  });
+
+  it("asks again once what it reads from has changed", async () => {
+    let calls = 0;
+    installFetchMock({
+      "/api/v2/discovery/mysql.databases": () => {
+        calls += 1;
+        return jsonResponse(answer);
+      },
+    });
+    const { rerender } = renderWithProviders(<Harness cacheKey="saved-1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(await screen.findByText("orders")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(calls).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    rerender(<Harness cacheKey="saved-2" />);
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(calls).toBe(2));
   });
 });

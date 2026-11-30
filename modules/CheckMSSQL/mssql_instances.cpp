@@ -52,7 +52,12 @@ void read_view(const REGSAM view, std::map<std::string, instance> &found) {
     DWORD type = 0;
     const LONG status = RegEnumValueW(names, index, name, &name_length, nullptr, &type, reinterpret_cast<LPBYTE>(id), &id_size);
     if (status == ERROR_NO_MORE_ITEMS) break;
-    if (status != ERROR_SUCCESS || type != REG_SZ) continue;
+    // A name or value longer than the buffers is skipped: it is not an
+    // instance Setup registered. Any other error will not go away with the
+    // next index, so stop rather than walk the whole index range.
+    if (status == ERROR_MORE_DATA) continue;
+    if (status != ERROR_SUCCESS) break;
+    if (type != REG_SZ) continue;
     instance i;
     i.name = utf8::cvt<std::string>(std::wstring(name, name_length));
     i.id = utf8::cvt<std::string>(std::wstring(id, wcsnlen(id, id_size / sizeof(wchar_t))));

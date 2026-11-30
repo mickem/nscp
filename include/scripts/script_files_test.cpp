@@ -254,3 +254,16 @@ TEST_F(ScriptFiles, DiscoveryOfAFolderOutsideTheBaseSpellsItAbsolute) {
 TEST_F(ScriptFiles, DiscoveryOfAMissingFolderIsEmpty) {
   EXPECT_TRUE(sf::list_for_discovery(base / "nope", scripts).empty());
 }
+
+// A base that is a string prefix of the folder without being its parent
+// (`<base>/scr` against `<base>/scripts/lua`): the files are still listed, by
+// their full path, rather than cut at the prefix into names that do not exist.
+TEST_F(ScriptFiles, ABaseThatIsOnlyAStringPrefixIsNotTheParent) {
+  const fs::path prefix = base / "scr";
+  const std::list<std::string> files = sf::list_files(root, prefix, false);
+  ASSERT_EQ(files.size(), 2u);
+  for (const std::string &f : files) EXPECT_TRUE(fs::path(f).is_absolute()) << f;
+  const std::list<sf::listed_script> listed = sf::list_for_discovery(root, prefix);
+  ASSERT_EQ(listed.size(), 2u);
+  EXPECT_EQ(listed.front().id, "foo.lua");
+}

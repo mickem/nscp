@@ -5,15 +5,20 @@
 // so a name the probe does not know (a server that is down right now, a
 // script not written yet) can still be typed. The probe runs the first time
 // the list is opened, not when the page loads - listing can cost a connection
-// or a directory walk, and some (PDH counters) take long the first time - and
-// its answer is kept for the page. A probe that fails or finds nothing leaves
-// the field as it is, with the reason under it.
-import { Autocomplete, Stack, TextField, Typography } from "@mui/material";
-import { ReactNode, useState } from "react";
+// or a directory walk, and some (PDH counters) take long the first time. A
+// successful answer is kept until `cacheKey` changes (a page passes its saved
+// settings, so saving a new connection asks again); a failure is not kept, so
+// opening the list again - after saving the module, say - asks again. A probe
+// that fails or finds nothing leaves the field as it is, with the reason under
+// it.
+import { Autocomplete, createFilterOptions, Stack, TextField, Typography } from "@mui/material";
+import { ReactNode, useMemo, useState } from "react";
 import { useRunDiscoveryProbeMutation } from "../../api/api.ts";
 import { DiscoveryRecord, probeFieldReason } from "../../common/discovery.ts";
 import { NO_AUTOFILL } from "./noAutofill.ts";
 import type { Panel } from "./usePanel.ts";
+import { scopeNote } from "./changes.ts";
+import { ScopeToggle } from "./ValueField.tsx";
 
 interface Suggestion {
   value: string;
@@ -37,9 +42,14 @@ interface Props extends ProbeSource {
   value: string;
   onChange: (value: string) => void;
   monospace?: boolean;
+  multiline?: boolean;
   disabled?: boolean;
   autoFocus?: boolean;
+  /** Drops a kept answer when it changes: what the probe reads from. */
+  cacheKey?: string;
 }
+
+const typedFilter = createFilterOptions<Suggestion>({ stringify: (o) => `${o.value} ${o.detail}` });
 
 export default function ProbeField({
   label,
@@ -51,12 +61,19 @@ export default function ProbeField({
   pick = (r) => r.id,
   detail,
   monospace,
+  multiline,
   disabled,
   autoFocus,
+  cacheKey = "",
 }: Props) {
   const [runProbe, { isLoading }] = useRunDiscoveryProbeMutation();
-  const [suggestions, setSuggestions] = useState<Suggestion[] | undefined>(undefined);
+  // Only a successful answer is kept, with the key it was asked under.
+  const [answer, setAnswer] = useState<{ key: string; suggestions: Suggestion[] } | undefined>(undefined);
   const [reason, setReason] = useState<string>("");
+  // Opening the list shows every suggestion; it narrows once the user types,
+  // rather than filtering on whatever the field already holds.
+  const [typed, setTyped] = useState(false);
+  const suggestions = answer && answer.key === cacheKey ? answer.suggestions : undefined;
 
   const load = async () => {
     if (suggestions !== undefined || isLoading) return;
@@ -70,10 +87,10 @@ export default function ProbeField({
         seen.add(v);
         list.push({ value: v, detail: detail ? detail(r) : "" });
       }
-      setSuggestions(list);
+      setAnswer({ key: cacheKey, suggestions: list });
       setReason(list.length === 0 ? "No suggestions: the agent found none; type it." : "");
     } else {
-      setSuggestions([]);
+      setAnswer(undefined);
       setReason(probeFieldReason("error" in result ? result.error : undefined, module));
     }
   };
@@ -97,8 +114,15 @@ export default function ProbeField({
       loading={isLoading}
       disabled={disabled}
       inputValue={value}
-      onInputChange={(_, next) => onChange(next)}
-      onOpen={() => void load()}
+      onInputChange={(_, next, why) => {
+        if (why === "input") setTyped(true);
+        onChange(next);
+      }}
+      onOpen={() => {
+        setTyped(false);
+        void load();
+      }}
+      filterOptions={(options, state) => (typed ? typedFilter(options, state) : options)}
       getOptionLabel={(o) => (typeof o === "string" ? o : o.value)}
       renderOption={(props, o) => {
         const { key, ...rest } = props as typeof props & { key: string };
@@ -124,6 +148,7 @@ export default function ProbeField({
           variant="standard"
           helperText={helper}
           autoFocus={autoFocus}
+          multiline={multiline}
           slotProps={{
             ...params.slotProps,
             htmlInput: {
@@ -139,14 +164,54 @@ export default function ProbeField({
   );
 }
 
-/** A ProbeField bound to one key of a module page's table. */
+/**
+ * A ProbeField bound to one key of a module page's table, with the
+ * Default / Local switch KeyField gives a key the agent can inherit. The
+ * suggestions are asked for again once the page's settings are saved, since
+ * a probe reads the saved ones.
+ */
 export function ProbeKeyField({
   panel,
   path,
   k,
+  help,
   ...rest
-}: Omit<Props, "value" | "onChange" | "disabled"> & { panel: Panel; path: string; k: string }) {
+}: Omit<Props, "value" | "onChange" | "disabled" | "cacheKey"> & { panel: Panel; path: string; k: string }) {
+  const state = panel.get(path, k);
+  const saved = useMemo(() => JSON.stringify(panel.stored ?? []), [panel.stored]);
+  const field = (
+    <ProbeField
+      {...rest}
+      help={
+        state.scope ? (
+          <>
+            {help}
+            {help ? " " : null}
+            {scopeNote(state.scope)}
+          </>
+        ) : (
+          help
+        )
+      }
+      value={state.value}
+      onChange={(v) => panel.set(path, k, v)}
+      disabled={panel.busy}
+      cacheKey={saved}
+    />
+  );
+  if (!state.scope) return field;
+  const scope = state.scope;
   return (
-    <ProbeField {...rest} value={panel.value(path, k)} onChange={(v) => panel.set(path, k, v)} disabled={panel.busy} />
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start", width: "100%" }}>
+      <Stack sx={{ flexGrow: 1, minWidth: 0 }}>{field}</Stack>
+      <Stack sx={{ pt: 2 }}>
+        <ScopeToggle
+          label={rest.label}
+          scope={scope}
+          onChange={(s) => panel.setScope(path, k, s)}
+          disabled={panel.busy}
+        />
+      </Stack>
+    </Stack>
   );
 }
