@@ -3,6 +3,7 @@
 
 #include "check_smart.hpp"
 
+#include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
 #include <str/format.hpp>
 
@@ -23,10 +24,13 @@ std::string human_bytes(const long long bytes, const evaluation_context &context
 
 // The default thresholds. A counter the drive does not keep reads 0 and a
 // measurement it does not report reads -1, so none of these fires on a drive
-// that simply lacks the attribute.
+// that simply lacks the attribute. A drive whose SMART could not be read never
+// reaches them: the check is UNKNOWN instead (see check_smart_from).
 const char *default_warning =
-    "smart_state = 'denied' or smart_state = 'error' or failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or "
+    "failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or "
     "reported_uncorrectable > 0 or media_errors > 0 or wear > 80";
+
+bool unreadable(const smart_drive &drive) { return drive.state == smart_state::denied || drive.state == smart_state::error; }
 const char *default_critical = "predict_failure = 1";
 }  // namespace
 
@@ -149,10 +153,22 @@ void check_smart_from(const PB::Commands::QueryRequestMessage::Request &request,
   if (!filter_helper.parse_options()) return;
   if (!filter_helper.build_filter(filter)) return;
 
+  // A drive the filter keeps but whose SMART could not be read (the agent is
+  // not elevated, the read failed) has not been checked: its counters are
+  // placeholders, so neither a status nor performance data can be given for
+  // it. The whole check is UNKNOWN, naming each such drive and why. match()
+  // only renders, nothing reaches the response before post_process(), so
+  // returning before it sends no performance data at all.
+  std::string not_read;
   for (const smart_drive &drive : reader()) {
     const std::shared_ptr<smart_drive> record(new smart_drive(drive));
-    filter.match(record);
+    const modern_filter::match_result r = filter.match(record);
+    if (r.matched_filter && unreadable(drive)) {
+      if (!not_read.empty()) not_read += ", ";
+      not_read += drive.get_name() + ": " + drive.error;
+    }
   }
+  if (!not_read.empty()) return nscapi::protobuf::functions::set_response_bad(*response, "SMART data could not be read: " + not_read);
 
   filter_helper.post_process(filter);
 }

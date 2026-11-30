@@ -32,7 +32,7 @@ conditions:
 
 ```
 check_smart -w 50 -c 60 show-query
-"filter=smart_state != 'unsupported'" "warning=temperature > 50 or smart_state = 'denied' or smart_state = 'error' or failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80" "critical=temperature > 60 or predict_failure = 1" ...
+"filter=smart_state != 'unsupported'" "warning=temperature > 50 or failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80" "critical=temperature > 60 or predict_failure = 1" ...
 ```
 
 **Virtual machines:**
@@ -51,12 +51,14 @@ OK: /dev/vda: SMART not supported (virtual disk), /dev/vdb: SMART not supported 
 
 **An agent without the privileges to read SMART:**
 
-On Linux the agent must run as root. Otherwise each drive is reported as
-`denied` and the check warns rather than passing unread drives as healthy:
+The agent must run elevated (root on Linux, the LocalSystem service on Windows).
+Otherwise it has checked nothing, so the result is UNKNOWN, names the drives and
+why, and carries no performance data. A drive whose read fails reports the same
+way:
 
 ```
 check_smart
-WARNING: /dev/sda (WDC WD40EFRX-68N32N0): SMART not readable: permission denied on /dev/sda (run the agent as root or grant it CAP_SYS_RAWIO)
+UNKNOWN: SMART data could not be read: /dev/sda (WDC WD40EFRX-68N32N0): permission denied on /dev/sda (run the agent as root or grant it CAP_SYS_RAWIO)
 ```
 
 **NVMe endurance and spare capacity:**

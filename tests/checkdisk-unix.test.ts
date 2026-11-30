@@ -689,11 +689,22 @@ describeOnLinux("CheckDisk (Unix)", () => {
 
   // --- check_smart -----------------------------------------------------------
   // CI hosts have virtual disks and may run the agent unprivileged, so these
-  // pin the thresholds and assert the documented states rather than a verdict.
+  // pin the thresholds and assert the documented contract rather than a verdict.
 
-  it("check_smart runs and reports each block device's SMART state", async () => {
+  /**
+   * A drive the agent could not read (denied, or a read error) makes the whole
+   * check UNKNOWN, naming the drives, with no performance data - it is not
+   * known to be healthy. Asserts that contract when a host produces it.
+   */
+  function expectUnreadableContract(out: string) {
+    expect(out).toMatch(/SMART data could not be read: \/dev\/\S+/);
+    expect(out).not.toMatch(/\|/);
+  }
+
+  it("check_smart lists each readable or unsupported block device's SMART state", async () => {
+    // Leaving denied/error drives out keeps the result deterministic.
     const { out, code } = await queryWithCode("check_smart", [
-      "filter=none",
+      "filter=smart_state = 'available' or smart_state = 'unsupported'",
       "warning=none",
       "critical=none",
       "empty-state=ok",
@@ -701,17 +712,18 @@ describeOnLinux("CheckDisk (Unix)", () => {
       "detail-syntax=${drive}=${smart_state}",
     ]);
     expect(code).toBe(0);
-    // Every listed device carries one of the four states (a host with no block
-    // device at all prints the empty-state message instead).
+    // A host with no block device at all prints the empty-state message instead.
     const rows = out.match(/\/dev\/\S+=\w+/g) ?? [];
-    for (const row of rows) expect(row).toMatch(/=(available|unsupported|denied|error)$/);
+    for (const row of rows) expect(row).toMatch(/=(available|unsupported)$/);
     if (rows.length === 0) expect(out).toMatch(/No drives with SMART data found/);
   });
 
-  it("check_smart keeps virtual disks out of the default filter", async () => {
-    // Only virtual (vd*) disks would make the default result the empty state;
-    // either way it is never an evaluation error.
+  it("check_smart is OK on virtual disks, or UNKNOWN without perfdata on a drive it cannot read", async () => {
+    // Virtual (vd*) disks are dropped by the default filter, so a VM is the
+    // empty state; a host with a SATA/NVMe drive and an unprivileged agent is
+    // UNKNOWN. Never an evaluation error, never a WARNING for an unread drive.
     const { out, code } = await queryWithCode("check_smart", ["warning=none", "critical=none", "empty-state=ok"]);
+    if (code === 3) return expectUnreadableContract(out);
     expect(code).toBe(0);
     expect(out).toMatch(/No drives with SMART data found|\/dev\/\S+/);
   });

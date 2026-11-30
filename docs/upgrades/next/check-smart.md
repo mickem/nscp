@@ -14,9 +14,10 @@ attributes: `reallocated_sectors`, `pending_sectors`, `uncorrectable`,
 `reported_uncorrectable`, `media_errors`, `available_spare`, `wear` (percent of
 rated SSD endurance used), `temperature`, `power_on_hours` and more. The
 defaults warn on any reallocated, pending or uncorrectable sector, an attribute
-at its vendor threshold, `wear > 80` or a drive whose SMART could not be read,
-and go critical when the drive predicts its own failure; `-w` / `-c` bound the
-temperature. Reading SMART needs an elevated agent — on Linux root, otherwise
-drives report `smart_state=denied` and the check warns. Virtual disks have no
+at its vendor threshold or `wear > 80`, and go critical when the drive predicts
+its own failure; `-w` / `-c` bound the temperature. Reading SMART needs an
+elevated agent — on Linux root. A drive that cannot be read (not elevated, or
+the read failed) has not been checked, so the check returns `UNKNOWN: SMART data
+could not be read: ...` naming the drives, with no performance data. Virtual disks have no
 SMART and are filtered out, so a VM returns `UNKNOWN: No drives with SMART data
 found` unless `empty-state=ok` is given. The check is marked experimental.

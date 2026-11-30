@@ -17,10 +17,17 @@ The data is read natively, with no `smartctl` or vendor tool installed:
 
 Reading SMART needs an elevated agent: the Windows service (LocalSystem) has
 that by default. On Linux the ATA path needs `CAP_SYS_RAWIO` and the NVMe path
-`CAP_SYS_ADMIN`, which in practice means running the agent as root. A drive that
-cannot be read is **not** skipped: it is reported with `smart_state=denied` (or
-`error`) and the default warning fires, so an unprivileged agent says so instead
-of quietly reporting healthy drives.
+`CAP_SYS_ADMIN`, which in practice means running the agent as root.
+
+#### Drives that cannot be read
+
+A drive the filter keeps but whose SMART could not be read - `smart_state=denied`
+(the agent is not elevated) or `error` (the read failed) - has not been checked,
+so the check gives no verdict on it: the whole result is **UNKNOWN**, naming each
+such drive and why, and carries **no performance data** (its counters would only
+be placeholders). This holds next to drives that were read, too: the unread one
+may be the failing one. A `filter` that excludes the drive takes it out of the
+result like any other.
 
 #### Drives without SMART
 
@@ -32,7 +39,8 @@ a Hyper-V Gen1 or VMware disk sits on an emulated ATA or SCSI bus. On Windows a
 disk on any bus other than ATA/SATA or NVMe (USB, SD, SAS, iSCSI, RAID) is still
 asked, since some drivers pass SMART through, but a failure there - including
 failing to open the disk - is `unsupported` rather than `error` or `denied`;
-only an ATA/SATA or NVMe drive that cannot be opened or read warns. The
+only an ATA/SATA or NVMe drive that cannot be opened or read makes the check
+UNKNOWN. The
 default filter (`smart_state != 'unsupported'`) drops them, so a virtual machine
 lands in the empty state — `UNKNOWN: No drives with SMART data found`. Add
 `empty-state=ok` when the check is deployed to physical and virtual hosts alike.
@@ -68,7 +76,7 @@ value, which is where every vendor keeps the count.
 | Option     | Default |
 |------------|---------|
 | `filter`   | `smart_state != 'unsupported'` |
-| `warning`  | `smart_state = 'denied' or smart_state = 'error' or failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80` |
+| `warning`  | `failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80` |
 | `critical` | `predict_failure = 1` |
 
 `predict_failure` is the drive's own verdict: an ATA *SMART RETURN STATUS* that

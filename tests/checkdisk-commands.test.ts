@@ -549,10 +549,10 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
 
   it("check_smart runs and reports a valid SMART state per drive (Windows)", async () => {
     if (!onWindows) return;
-    // CI runners have virtual disks; with the thresholds pinned the result is
-    // OK whatever the drives are, and every drive lands in a documented state.
+    // CI runners have virtual disks; with the thresholds pinned and the
+    // unreadable states filtered out the result is OK whatever the drives are.
     const q = await executeQuery(key, "check_smart", {
-      filter: "none",
+      filter: "smart_state = 'available' or smart_state = 'unsupported'",
       warning: "none",
       critical: "none",
       "empty-state": "ok",
@@ -561,7 +561,20 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     });
     expect(q.result).toBe(OK);
     const rows = messageOf(q).match(/PhysicalDrive\d+=\w+/g) ?? [];
-    for (const row of rows) expect(row).toMatch(/=(available|unsupported|denied|error)$/);
+    for (const row of rows) expect(row).toMatch(/=(available|unsupported)$/);
+  });
+
+  it("check_smart is UNKNOWN, not a warning, for a drive it cannot read (Windows)", async () => {
+    if (!onWindows) return;
+    // A drive the agent cannot open or read has not been checked. Virtual
+    // runner disks are dropped by the default filter, so CI normally lands in
+    // the empty state; a physical drive the agent cannot read must not WARN.
+    const q = await executeQuery(key, "check_smart", { warning: "none", critical: "none", "empty-state": "ok" });
+    if (q.result === UNKNOWN) {
+      expect(messageOf(q)).toMatch(/SMART data could not be read: \\\\\.\\PhysicalDrive\d+/);
+      return;
+    }
+    expect(q.result).toBe(OK);
   });
 
   it("check_shadowcopy accepts the copies keyword and its deprecated count alias (Windows)", async () => {

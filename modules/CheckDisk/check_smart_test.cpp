@@ -403,15 +403,61 @@ TEST(SmartCheck, UnsupportedDrivesAreFilteredOut) {
   EXPECT_EQ(join_lines(listed), "/dev/vda: SMART not supported (virtual disk)");
 }
 
-TEST(SmartCheck, UnreadableDriveWarns) {
+namespace {
+smart_drive unreadable_drive(const smart_state state, const std::string &device, const std::string &error) {
   smart_drive d;
-  d.drive = "/dev/sdb";
+  d.drive = device;
   d.model = "ST4000";
-  d.state = smart_state::denied;
-  d.error = "permission denied on /dev/sdb";
+  d.state = state;
+  d.error = error;
+  return d;
+}
+
+int perf_count(const PB::Commands::QueryResponseMessage::Response &r) {
+  int n = 0;
+  for (int i = 0; i < r.lines_size(); ++i) n += r.lines(i).perf_size();
+  return n;
+}
+}  // namespace
+
+TEST(SmartCheck, AccessDeniedIsUnknownWithoutPerformanceData) {
+  // An unelevated agent has checked nothing: no status, no placeholder perfdata.
+  const smart_drive a =
+      unreadable_drive(smart_state::denied, "\\\\.\\PhysicalDrive0", "access denied opening \\\\.\\PhysicalDrive0 (the agent must run elevated)");
+  const smart_drive b =
+      unreadable_drive(smart_state::denied, "\\\\.\\PhysicalDrive1", "access denied opening \\\\.\\PhysicalDrive1 (the agent must run elevated)");
   PB::Commands::QueryResponseMessage::Response response;
-  EXPECT_EQ(run_check({d}, {}, response), PB::Common::ResultCode::WARNING);
-  EXPECT_NE(join_lines(response).find("SMART not readable: permission denied on /dev/sdb"), std::string::npos) << join_lines(response);
+  EXPECT_EQ(run_check({a, b}, {}, response), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(response),
+            "SMART data could not be read: \\\\.\\PhysicalDrive0 (ST4000): access denied opening \\\\.\\PhysicalDrive0 (the agent must run "
+            "elevated), \\\\.\\PhysicalDrive1 (ST4000): access denied opening \\\\.\\PhysicalDrive1 (the agent must run elevated)");
+  EXPECT_EQ(perf_count(response), 0);
+}
+
+TEST(SmartCheck, ReadErrorIsUnknownWithoutPerformanceData) {
+  PB::Commands::QueryResponseMessage::Response response;
+  EXPECT_EQ(run_check({unreadable_drive(smart_state::error, "/dev/sdb", "SMART READ DATA failed: SG_IO failed: Input/output error")}, {}, response),
+            PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(response), "SMART data could not be read: /dev/sdb (ST4000): SMART READ DATA failed: SG_IO failed: Input/output error");
+  EXPECT_EQ(perf_count(response), 0);
+}
+
+TEST(SmartCheck, OneUnreadableDriveMakesTheCheckUnknown) {
+  // Next to a healthy drive too: the unread one may be the failing one, and
+  // an OK would vouch for it.
+  PB::Commands::QueryResponseMessage::Response response;
+  EXPECT_EQ(run_check({healthy_hdd(), unreadable_drive(smart_state::error, "/dev/sdb", "SMART is disabled on the drive")}, {}, response),
+            PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(perf_count(response), 0);
+}
+
+TEST(SmartCheck, UnreadableDriveTheFilterDropsDoesNotCount) {
+  PB::Commands::QueryResponseMessage::Response response;
+  EXPECT_EQ(
+      run_check({healthy_hdd(), unreadable_drive(smart_state::denied, "/dev/sdb", "permission denied on /dev/sdb")}, {"filter=drive = '/dev/sda'"}, response),
+      PB::Common::ResultCode::OK)
+      << join_lines(response);
+  EXPECT_GT(perf_count(response), 0);
 }
 
 TEST(SmartCheck, ShortThresholdBoundsTemperature) {
