@@ -132,7 +132,7 @@ describe("Module page expert mode", () => {
   it("shows no settings for a module that is not loaded", async () => {
     serve("NRPEServer", "/settings/NRPE/server", false);
     renderModule("NRPEServer");
-    expect(await screen.findByText(/Cannot show queries and settings/)).toBeInTheDocument();
+    expect(await screen.findByText(/Cannot show checks and settings/)).toBeInTheDocument();
     expect(screen.queryByText("PLAIN KEY")).not.toBeInTheDocument();
     expect(screen.queryByText("NRPE server")).not.toBeInTheDocument();
   });

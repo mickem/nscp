@@ -99,7 +99,7 @@ export default function Query() {
   return (
     <Stack direction="column" spacing={3}>
       <Toolbar>
-        <Trail trail={[ { link: '/queries', title: 'Queries'}]} title={query?.name}/>
+        <Trail trail={[ { link: '/queries', title: 'Checks'}]} title={query?.name}/>
         <Spacing />
         <RefreshButton onRefresh={onRefresh} />
       </Toolbar>

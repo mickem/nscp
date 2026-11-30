@@ -285,7 +285,7 @@ export default function Queries() {
   return (
     <Stack direction="column" spacing={3}>
       <Toolbar>
-        <Trail title="Queries" />
+        <Trail title="Checks" />
         <Spacing />
         <FilterField value={filter} onChange={setFilter} placeholder="Filter checks..." />
         {narrowed && (
@@ -296,22 +296,22 @@ export default function Queries() {
         <RefreshButton onRefresh={onRefresh} />
       </Toolbar>
       {tags.length > 0 && (
-        <GroupChips groups={tags} picked={pickedTags} onToggle={toggleTag} onClear={clearTags} label="Query tags" />
+        <GroupChips groups={tags} picked={pickedTags} onToggle={toggleTag} onClear={clearTags} label="Check tags" />
       )}
 
       <Box>
         <Typography variant="overline" color="text.secondary" sx={{ pl: 1 }}>
-          Queries{queries ? ` (${filteredQueries.length})` : ""}
+          Checks{queries ? ` (${filteredQueries.length})` : ""}
         </Typography>
         {renderTable(
           filteredQueries,
           querySort,
           setQuerySort,
           needle
-            ? `No queries match "${filter}".`
+            ? `No checks match "${filter}".`
             : narrowed
-              ? "No queries with the tags picked."
-              : "No queries available.",
+              ? "No checks with the tags picked."
+              : "No checks available.",
         )}
       </Box>
 

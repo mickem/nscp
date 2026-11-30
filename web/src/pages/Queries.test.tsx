@@ -45,7 +45,7 @@ describe("Queries page", () => {
     expect(await screen.findByText("check_cpu")).toBeInTheDocument();
     expect(screen.getByText("check_drivesize")).toBeInTheDocument();
     expect(screen.getByText("alias_cpu")).toBeInTheDocument();
-    expect(screen.getByText("Queries (3)")).toBeInTheDocument();
+    expect(screen.getByText("Checks (3)")).toBeInTheDocument();
     expect(screen.getByText("Aliases (1)")).toBeInTheDocument();
   });
 
@@ -122,7 +122,7 @@ const moduleFixture = (name: string, category?: string, alias = "") => ({
 describe("Queries page tags", () => {
   it("offers the tags of the checks listed and filters by the ones picked", async () => {
     setup();
-    const tags = within(await screen.findByRole("group", { name: "Query tags" }));
+    const tags = within(await screen.findByRole("group", { name: "Check tags" }));
     expect(tags.getByRole("button", { name: "CPU (1)" })).toBeInTheDocument();
     expect(tags.getByRole("button", { name: "Disk (1)" })).toBeInTheDocument();
     expect(tags.getByRole("button", { name: "Hardware (1)" })).toBeInTheDocument();
@@ -147,7 +147,7 @@ describe("Queries page tags", () => {
 
     expect(screen.getByText("check_temperature")).toBeInTheDocument();
     expect(screen.queryByText("check_cpu")).not.toBeInTheDocument();
-    const tags = within(screen.getByRole("group", { name: "Query tags" }));
+    const tags = within(screen.getByRole("group", { name: "Check tags" }));
     expect(tags.getByRole("button", { name: "Hardware (1)" })).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -170,7 +170,7 @@ describe("Queries page tags", () => {
     renderWithProviders(<Queries />);
     const row = (await screen.findByText("check_my_own")).closest("tr")!;
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Query tags" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Check tags" })).not.toBeInTheDocument();
   });
 });
 
@@ -209,7 +209,7 @@ describe("Queries page aliases", () => {
     expect(row("alias_top_memory_users").getByRole("button", { name: "Processes" })).toBeInTheDocument();
     expect(row("alias_mine").queryByRole("button")).not.toBeInTheDocument();
 
-    const tags = within(screen.getByRole("group", { name: "Query tags" }));
+    const tags = within(screen.getByRole("group", { name: "Check tags" }));
     await userEvent.click(tags.getByRole("button", { name: "Disk (2)" }));
     expect(screen.getByText("alias_disk")).toBeInTheDocument();
     expect(screen.getByText("check_drivesize")).toBeInTheDocument();
