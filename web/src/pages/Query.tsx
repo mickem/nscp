@@ -141,6 +141,93 @@ export default function Query() {
           </Button>
         </CardActions>
       </Card>
+      {result && (
+        <Card>
+          <CardContent>
+            <Typography sx={{ color: "text.secondary", fontSize: 14, paddingBottom: 1.5 }}>Result</Typography>
+            <Stack spacing={1}>
+              {result.lines.map((line, id) => {
+                const perfKeys = Object.keys(line.perf ?? {});
+                return (
+                  <Accordion
+                    key={id}
+                    variant="outlined"
+                    disableGutters
+                    sx={{ borderRadius: 1, "&:before": { display: "none" } }}
+                  >
+                    <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                      <QueryResultChip result={result.result} />
+                      <Typography sx={{ paddingLeft: 1 }}>{truncate(line.message)}</Typography>
+                    </AccordionSummary>
+                    <AccordionDetails sx={{ borderTop: 1, borderColor: "divider", padding: 2 }}>
+                      <Box
+                        sx={{
+                          overflow: "auto",
+                          backgroundColor: "grey.900",
+                          color: "grey.100",
+                          border: 1,
+                          borderColor: "divider",
+                          borderRadius: 1,
+                          paddingX: 2,
+                          paddingY: 1.5,
+                        }}
+                      >
+                        <Typography component="pre" sx={{ fontFamily: "monospace", fontSize: 13, margin: 0 }}>
+                          {line.message}
+                        </Typography>
+                      </Box>
+                      <Typography variant="subtitle2" sx={{ paddingTop: 2, paddingBottom: 1 }}>
+                        Performance data
+                      </Typography>
+                      {perfKeys.length === 0 ? (
+                        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                          This result has no performance data.
+                        </Typography>
+                      ) : (
+                        <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+                          <Table size="small">
+                            <TableHead>
+                              <TableRow>
+                                <TableCell></TableCell>
+                                <TableCell align="right">Value</TableCell>
+                                <TableCell align="right">Warning</TableCell>
+                                <TableCell align="right">Critical</TableCell>
+                                <TableCell align="right">Min</TableCell>
+                                <TableCell align="right">Max</TableCell>
+                              </TableRow>
+                            </TableHead>
+                            <TableBody>
+                              {perfKeys.map((k) => (
+                                <TableRow
+                                  key={k}
+                                  sx={{
+                                    "&:last-child td, &:last-child th": { border: 0 },
+                                  }}
+                                >
+                                  <TableCell component="th" scope="row">
+                                    {k}
+                                  </TableCell>
+                                  <TableCell align="right">
+                                    {val(line.perf[k].value)} {line.perf[k].unit}
+                                  </TableCell>
+                                  <TableCell align="right">{val(line.perf[k].warning)}</TableCell>
+                                  <TableCell align="right">{val(line.perf[k].critical)}</TableCell>
+                                  <TableCell align="right">{val(line.perf[k].minimum)}</TableCell>
+                                  <TableCell align="right">{val(line.perf[k].maximum)}</TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </TableContainer>
+                      )}
+                    </AccordionDetails>
+                  </Accordion>
+                );
+              })}
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
       <Card>
         <CardContent>
           <QueryHelpPanel
@@ -152,58 +239,6 @@ export default function Query() {
           />
         </CardContent>
       </Card>
-      {result && (
-        <Stack>
-          {result.lines.map((line, id) => (
-            <Accordion key={id}>
-              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                <QueryResultChip result={result.result} />
-                <Typography sx={{ paddingLeft: 1 }}>{truncate(line.message)}</Typography>
-              </AccordionSummary>
-              <AccordionDetails>
-                <Box sx={{ overflow: "auto", backgroundColor: "black", color: "white" }}>
-                  <Typography component="pre">{line.message}</Typography>
-                </Box>
-                <TableContainer>
-                  <Table>
-                    <TableHead>
-                      <TableRow>
-                        <TableCell></TableCell>
-                        <TableCell align="right">Value</TableCell>
-                        <TableCell align="right">Warning</TableCell>
-                        <TableCell align="right">Critical</TableCell>
-                        <TableCell align="right">Min</TableCell>
-                        <TableCell align="right">Max</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {Object.keys(line.perf).map((k) => (
-                        <TableRow
-                          key={k}
-                          sx={{
-                            "&:last-child td, &:last-child th": { border: 0 },
-                          }}
-                        >
-                          <TableCell component="th" scope="row">
-                            {k}
-                          </TableCell>
-                          <TableCell align="right">
-                            {val(line.perf[k].value)} {line.perf[k].unit}
-                          </TableCell>
-                          <TableCell align="right">{val(line.perf[k].warning)}</TableCell>
-                          <TableCell align="right">{val(line.perf[k].critical)}</TableCell>
-                          <TableCell align="right">{val(line.perf[k].minimum)}</TableCell>
-                          <TableCell align="right">{val(line.perf[k].maximum)}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              </AccordionDetails>
-            </Accordion>
-          ))}
-        </Stack>
-      )}
     </Stack>
   );
 }
