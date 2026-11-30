@@ -3,6 +3,7 @@ import {
   AliasListItem,
   nsclientApi,
   useGetAliasesQuery,
+  useGetModulesQuery,
   useGetQueriesQuery,
 } from "../api/api.ts";
 import {
@@ -24,7 +25,10 @@ import { useAppDispatch } from "../store/store.ts";
 import Trail from "../components/atoms/Trail.tsx";
 import FilterField from "../components/atoms/FilterField.tsx";
 import ExperimentalChip from "../components/atoms/ExperimentalChip.tsx";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { groupsOf } from "../modules/groups.ts";
+import GroupChips from "../components/GroupChips.tsx";
+import { countGroups, usePickedGroups } from "../modules/pickedGroups.ts";
 
 type SortKey = "name" | "plugin" | "description";
 type SortDir = "asc" | "desc";
@@ -42,7 +46,11 @@ export default function Queries() {
   const navigate = useNavigate();
   const { data: queries } = useGetQueriesQuery();
   const { data: aliases } = useGetAliasesQuery();
+  // A query's group is its module's: the list of queries names the module
+  // but not its category, so that is read off the module list.
+  const { data: modules } = useGetModulesQuery({ all: true });
   const [filter, setFilter] = useState<string>("");
+  const { picked, toggle: toggleGroup, clear: clearGroups } = usePickedGroups();
 
   const [querySort, setQuerySort] = useState<{ key: SortKey; dir: SortDir }>({
     key: "name",
@@ -65,6 +73,34 @@ export default function Queries() {
 
   const needle = filter.trim().toLowerCase();
 
+  // The groups of the module a query or alias comes from. `plugin` is the
+  // alias the module is loaded under, which is its name unless it was given
+  // another, so a module answers to all three.
+  const groupsOfPlugin = useMemo(() => {
+    const byPlugin = new Map<string, string[]>();
+    for (const m of modules ?? []) {
+      const groups = groupsOf(m.metadata?.category);
+      for (const key of [m.id, m.name, m.metadata?.alias]) if (key) byPlugin.set(key, groups);
+    }
+    return (plugin: string) => byPlugin.get(plugin) ?? groupsOf(undefined);
+  }, [modules]);
+  const inPicked = useCallback(
+    (plugin: string) => picked.size === 0 || groupsOfPlugin(plugin).some((g) => picked.has(g)),
+    [picked, groupsOfPlugin],
+  );
+
+  const visibleQueries = useMemo(() => (queries ?? []).filter((q) => !isLegacyCheckAlias(q.name)), [queries]);
+  const visibleAliases = useMemo<AliasListItem[]>(
+    () => (aliases ?? []).filter((a) => !isLegacyCheckAlias(a.name)),
+    [aliases],
+  );
+  // Without the module list (not loaded yet, or not this user's to read)
+  // nothing can be grouped, so no chips are offered.
+  const groups = useMemo(
+    () => (modules ? countGroups([...visibleQueries, ...visibleAliases].map((r) => groupsOfPlugin(r.plugin))) : []),
+    [modules, visibleQueries, visibleAliases, groupsOfPlugin],
+  );
+
   const sortRows = (rows: Row[], sort: { key: SortKey; dir: SortDir }) => {
     const dir = sort.dir === "asc" ? 1 : -1;
     return [...rows].sort((a, b) => {
@@ -77,8 +113,7 @@ export default function Queries() {
   };
 
   const filteredQueries = useMemo<Row[]>(() => {
-    if (!queries) return [];
-    const visible = queries.filter((q) => !isLegacyCheckAlias(q.name));
+    const visible = visibleQueries.filter((q) => inPicked(q.plugin));
     const matched = needle
       ? visible.filter((q) =>
           // "experimental" matches as if it were a word in the row, so the
@@ -89,11 +124,10 @@ export default function Queries() {
         )
       : visible;
     return sortRows(matched, querySort);
-  }, [queries, needle, querySort]);
+  }, [visibleQueries, needle, querySort, inPicked]);
 
   const filteredAliases = useMemo<Row[]>(() => {
-    if (!aliases) return [];
-    const visible: AliasListItem[] = aliases.filter((a) => !isLegacyCheckAlias(a.name));
+    const visible = visibleAliases.filter((a) => inPicked(a.plugin));
     const matched = needle
       ? visible.filter((a) =>
           [a.name, a.plugin, a.description, a.experimental ? "experimental" : ""].some((f) =>
@@ -102,7 +136,7 @@ export default function Queries() {
         )
       : visible;
     return sortRows(matched, aliasSort);
-  }, [aliases, needle, aliasSort]);
+  }, [visibleAliases, needle, aliasSort, inPicked]);
 
   const toggleSort = (
     current: { key: SortKey; dir: SortDir },
@@ -209,14 +243,16 @@ export default function Queries() {
         <Trail title="Queries" />
         <Spacing />
         <FilterField value={filter} onChange={setFilter} placeholder="Filter checks..." />
-        {needle && (
+        {(needle || picked.size > 0) && (
           <Typography variant="body2" color="text.secondary">
-            {filteredQueries.length + filteredAliases.length}/
-            {(queries?.length ?? 0) + (aliases?.length ?? 0)}
+            {filteredQueries.length + filteredAliases.length}/{visibleQueries.length + visibleAliases.length}
           </Typography>
         )}
         <RefreshButton onRefresh={onRefresh} />
       </Toolbar>
+      {groups.length > 0 && (
+        <GroupChips groups={groups} picked={picked} onToggle={toggleGroup} onClear={clearGroups} label="Query groups" />
+      )}
 
       <Box>
         <Typography variant="overline" color="text.secondary" sx={{ pl: 1 }}>
@@ -226,7 +262,11 @@ export default function Queries() {
           filteredQueries,
           querySort,
           setQuerySort,
-          needle ? `No queries match "${filter}".` : "No queries available.",
+          needle
+            ? `No queries match "${filter}".`
+            : picked.size > 0
+              ? "No queries in the groups picked."
+              : "No queries available.",
         )}
       </Box>
 
@@ -240,7 +280,9 @@ export default function Queries() {
           setAliasSort,
           needle
             ? `No aliases match "${filter}".`
-            : aliases
+            : picked.size > 0
+              ? "No aliases in the groups picked."
+              : aliases
               ? "No aliases configured."
               : "Loading aliases...",
         )}

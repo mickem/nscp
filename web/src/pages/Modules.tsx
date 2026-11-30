@@ -1,7 +1,7 @@
 ﻿import Stack from "@mui/material/Stack";
 import { ModuleListItem, nsclientApi, useGetModulesQuery } from "../api/api.ts";
-import { Chip, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Typography } from "@mui/material";
-import { useNavigate, useSearchParams } from "react-router";
+import { List, ListItem, ListItemButton, ListItemIcon, ListItemText, Typography } from "@mui/material";
+import { useNavigate } from "react-router";
 import { Toolbar } from "../components/atoms/Toolbar.tsx";
 import { Spacing } from "../components/atoms/Spacing.tsx";
 import { RefreshButton } from "../components/atoms/RefreshButton.tsx";
@@ -13,25 +13,16 @@ import Trail from "../components/atoms/Trail.tsx";
 import ExperimentalChip from "../components/atoms/ExperimentalChip.tsx";
 import FilterField from "../components/atoms/FilterField.tsx";
 import { useMemo, useState } from "react";
-import { groupsOf, MODULE_GROUPS, OTHER_GROUP } from "../modules/groups.ts";
+import { groupsOf } from "../modules/groups.ts";
+import GroupChips from "../components/GroupChips.tsx";
+import { countGroups, usePickedGroups } from "../modules/pickedGroups.ts";
 
 export default function Modules() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const { data: modules } = useGetModulesQuery({ all: true });
   const [filter, setFilter] = useState<string>("");
-  // The groups picked, kept in the URL so coming back from a module keeps them.
-  const [params, setParams] = useSearchParams();
-  const picked = useMemo(
-    () => new Set((params.get("group") ?? "").split(",").filter(Boolean)),
-    [params],
-  );
-  const toggleGroup = (id: string) => {
-    const next = new Set(picked);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setParams(next.size > 0 ? { group: [...next].join(",") } : {}, { replace: true });
-  };
+  const { picked, toggle: toggleGroup, clear: clearGroups } = usePickedGroups();
 
   const onRefresh = () => {
     dispatch(nsclientApi.util.invalidateTags(["Modules"]));
@@ -47,16 +38,7 @@ export default function Modules() {
   };
 
   const needle = filter.trim().toLowerCase();
-  // Groups shown: those with a module present, and Other only when needed.
-  const groups = useMemo(() => {
-    const present = new Set((modules ?? []).flatMap((m) => groupsOf(m.metadata?.category)));
-    return [...MODULE_GROUPS, OTHER_GROUP]
-      .filter((g) => present.has(g.id))
-      .map((g) => ({
-        ...g,
-        count: (modules ?? []).filter((m) => groupsOf(m.metadata?.category).includes(g.id)).length,
-      }));
-  }, [modules]);
+  const groups = useMemo(() => countGroups((modules ?? []).map((m) => groupsOf(m.metadata?.category))), [modules]);
   const filtered = useMemo(() => {
     if (!modules) return [];
     const inGroup =
@@ -84,28 +66,7 @@ export default function Modules() {
         )}
         <RefreshButton onRefresh={onRefresh} />
       </Toolbar>
-      <Stack
-        direction="row"
-        spacing={1}
-        useFlexGap
-        sx={{ flexWrap: "wrap", px: 2, pt: 1 }}
-        role="group"
-        aria-label="Module groups"
-      >
-        {groups.map((g) => (
-          <Chip
-            key={g.id}
-            label={`${g.label} (${g.count})`}
-            color={picked.has(g.id) ? "primary" : "default"}
-            variant={picked.has(g.id) ? "filled" : "outlined"}
-            onClick={() => toggleGroup(g.id)}
-            aria-pressed={picked.has(g.id)}
-          />
-        ))}
-        {picked.size > 0 && (
-          <Chip label="All" variant="outlined" onClick={() => setParams({}, { replace: true })} />
-        )}
-      </Stack>
+      <GroupChips groups={groups} picked={picked} onToggle={toggleGroup} onClear={clearGroups} label="Module groups" />
       <List sx={{ width: "100%" }}>
         {filtered.length === 0 && (needle || picked.size > 0) && (
           <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>

@@ -104,3 +104,86 @@ describe("Queries page", () => {
     expect(names).toEqual(["check_temperature", "check_drivesize", "check_cpu"]);
   });
 });
+
+const moduleFixture = (name: string, category?: string, alias = "") => ({
+  id: name,
+  name,
+  title: name,
+  description: "",
+  enabled: true,
+  loaded: true,
+  experimental: false,
+  metadata: { alias, plugin_id: "0", ...(category ? { category } : {}) },
+  load_url: "",
+  unload_url: "",
+  module_url: "",
+});
+
+describe("Queries page groups", () => {
+  const routes = {
+    "/api/v2/queries": jsonResponse([
+      query("check_cpu", "CheckSystem", "Check the CPU load"),
+      query("check_drivesize", "CheckDisk", "Check disk space"),
+      query("check_mssql", "CheckMSSQL", "Check SQL Server"),
+      // A module loaded under an alias reports the alias as its plugin.
+      query("nrpe_query", "nrpe2", "Query a remote NRPE server"),
+      // A zip bundle that declares no category.
+      query("my_check", "my_bundle", "A bundled check"),
+    ]),
+    "/api/v2/aliases": jsonResponse([alias("alias_cpu", "CheckExternalScripts", "Alias for check_cpu")]),
+  };
+
+  it("offers the groups of the modules behind the checks and filters by the ones picked", async () => {
+    installFetchMock({
+      ...routes,
+      "/api/v2/modules": jsonResponse([
+        moduleFixture("CheckSystem", "check"),
+        moduleFixture("CheckDisk", "check"),
+        moduleFixture("CheckMSSQL", "database"),
+        moduleFixture("NRPEClient", "client", "nrpe2"),
+        moduleFixture("CheckExternalScripts", "script"),
+        moduleFixture("my_bundle"),
+        // Has no queries, so it brings no Servers chip.
+        moduleFixture("WEBServer", "server"),
+      ]),
+    });
+    renderWithProviders(<Queries />);
+    const groups = within(await screen.findByRole("group", { name: "Query groups" }));
+    expect(groups.getByRole("button", { name: "Checks (3)" })).toBeInTheDocument();
+    expect(groups.getByRole("button", { name: "Databases (1)" })).toBeInTheDocument();
+    expect(groups.getByRole("button", { name: "Clients (1)" })).toBeInTheDocument();
+    expect(groups.getByRole("button", { name: "Scripts (1)" })).toBeInTheDocument();
+    expect(groups.getByRole("button", { name: "Other (1)" })).toBeInTheDocument();
+    expect(groups.queryByRole("button", { name: /^Servers/ })).not.toBeInTheDocument();
+
+    await userEvent.click(groups.getByRole("button", { name: "Databases (1)" }));
+    expect(screen.getByText("check_mssql")).toBeInTheDocument();
+    expect(screen.queryByText("check_cpu")).not.toBeInTheDocument();
+    expect(screen.queryByText("alias_cpu")).not.toBeInTheDocument();
+    expect(screen.getByText("No aliases in the groups picked.")).toBeInTheDocument();
+    expect(screen.getByText("1/6")).toBeInTheDocument();
+
+    await userEvent.click(groups.getByRole("button", { name: "Clients (1)" }));
+    expect(screen.getByText("nrpe_query")).toBeInTheDocument();
+    expect(screen.getByText("check_mssql")).toBeInTheDocument();
+
+    // The text filter narrows within the groups picked.
+    await userEvent.type(screen.getByPlaceholderText("Filter checks..."), "check");
+    expect(screen.getByText("check_mssql")).toBeInTheDocument();
+    expect(screen.queryByText("check_drivesize")).not.toBeInTheDocument();
+
+    await userEvent.clear(screen.getByPlaceholderText("Filter checks..."));
+    await userEvent.click(groups.getByRole("button", { name: "Scripts (1)" }));
+    expect(screen.getByText("alias_cpu")).toBeInTheDocument();
+
+    await userEvent.click(groups.getByRole("button", { name: "All" }));
+    expect(screen.getByText("check_cpu")).toBeInTheDocument();
+  });
+
+  it("offers no groups when the module list cannot be read", async () => {
+    installFetchMock(routes);
+    renderWithProviders(<Queries />);
+    expect(await screen.findByText("check_cpu")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Query groups" })).not.toBeInTheDocument();
+  });
+});
