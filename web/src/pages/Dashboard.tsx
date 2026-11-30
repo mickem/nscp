@@ -9,13 +9,11 @@ import MemoryWidget from "../components/MemoryWidget.tsx";
 import NetworkWidget from "../components/NetworkWidget.tsx";
 import SystemInfoWidget from "../components/SystemInfoWidget.tsx";
 import { useAppDispatch, useAppSelector } from "../store/store.ts";
-import { setRefreshRate } from "../common/dashboardSlice.ts";
+import { HISTORY_SIZE, samplesInWindow, setRefreshRate } from "../common/dashboardSlice.ts";
 import DiskIoWidget from "../components/DiskIoWidget.tsx";
 import DiskFreeWidget from "../components/DiskFreeWidget.tsx";
 import TagsWidget from "../components/TagsWidget.tsx";
 import FailedChecksWidget from "../components/FailedChecksWidget.tsx";
-
-const HISTORY_SIZE = 30;
 
 const REFRESH_RATES = [
   { label: "Off", value: 0 },
@@ -25,11 +23,6 @@ const REFRESH_RATES = [
   { label: "30 seconds", value: 30000 },
   { label: "1 minute", value: 60000 },
 ];
-
-function buildXAxis(intervalMs: number, size: number = HISTORY_SIZE) {
-  const stepSec = intervalMs / 1000;
-  return Array.from({ length: size }, (_, i) => (i - size + 1) * stepSec);
-}
 
 function formatXValue(value: number) {
   if (value === 0) return "now";
@@ -41,7 +34,10 @@ function formatXValue(value: number) {
 export default function Dashboard() {
   const dispatch = useAppDispatch();
   const refreshRate = useAppSelector((state) => state.dashboard.refreshRate);
-  const { data: metrics, fulfilledTimeStamp, isLoading } = useGetMetricsQuery(undefined, {
+  const allSamples = useAppSelector((state) => state.dashboard.samples);
+  // MainPage polls the same query on every page (useMetricsCollector); this
+  // subscription shares its cache entry and its samples.
+  const { data: metrics, isLoading } = useGetMetricsQuery(undefined, {
     pollingInterval: refreshRate || undefined,
   });
 
@@ -67,13 +63,22 @@ export default function Dashboard() {
     [serverIntervals],
   );
 
-  // --- X-axis for system widgets (CPU / Memory) ---
-  const xAxisData = useMemo(() => buildXAxis(refreshRate || 5000), [refreshRate]);
-  const xAxisMin = xAxisData[0];
-  const xAxis = useMemo(
-    () => [{ data: xAxisData, valueFormatter: formatXValue, min: xAxisMin, max: 0 }],
-    [xAxisData, xAxisMin],
-  );
+  // --- History, recorded by the store on every page (see dashboardSlice) ---
+  // The graphs span HISTORY_SIZE refresh intervals and plot samples at the
+  // time they were taken, so the scale survives a change of refresh rate.
+  const windowMs = HISTORY_SIZE * (refreshRate || 5000);
+  const samples = useMemo(() => samplesInWindow(allSamples, windowMs), [allSamples, windowMs]);
+  const xAxis = useMemo(() => {
+    const latest = samples.length > 0 ? samples[samples.length - 1].t : 0;
+    return [
+      {
+        data: samples.map((s) => (s.t - latest) / 1000),
+        valueFormatter: formatXValue,
+        min: -windowMs / 1000,
+        max: 0,
+      },
+    ];
+  }, [samples, windowMs]);
 
   // --- Data availability guards ---
   const hasCpuData = result.metrics.some(
@@ -139,44 +144,34 @@ export default function Dashboard() {
         {hasCpuData && (
           <Grid size={{ xs: 12, md: 6 }}>
             <CpuWidget
-              key={refreshRate}
-              metrics={result.metrics}
-              fulfilledTimeStamp={fulfilledTimeStamp}
+              samples={samples}
               xAxis={xAxis}
-              historySize={HISTORY_SIZE}
             />
           </Grid>
         )}
         {hasMemData && (
           <Grid size={{ xs: 12, md: 6 }}>
             <MemoryWidget
-              key={refreshRate}
-              metrics={result.metrics}
-              fulfilledTimeStamp={fulfilledTimeStamp}
+              samples={samples}
               xAxis={xAxis}
-              historySize={HISTORY_SIZE}
             />
           </Grid>
         )}
         {hasNetworkData && (
           <Grid size={{ xs: 12, md: 6 }}>
             <NetworkWidget
-              key={refreshRate}
               metrics={result.metrics}
-              fulfilledTimeStamp={fulfilledTimeStamp}
+              samples={samples}
               xAxis={xAxis}
-              historySize={HISTORY_SIZE}
             />
           </Grid>
         )}
         {hasDiskIoData && (
           <Grid size={{ xs: 12, md: 6 }}>
             <DiskIoWidget
-              key={refreshRate}
               metrics={result.metrics}
-              fulfilledTimeStamp={fulfilledTimeStamp}
+              samples={samples}
               xAxis={xAxis}
-              historySize={HISTORY_SIZE}
             />
           </Grid>
         )}
