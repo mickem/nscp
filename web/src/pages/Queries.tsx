@@ -27,9 +27,8 @@ import FilterField from "../components/atoms/FilterField.tsx";
 import ExperimentalChip from "../components/atoms/ExperimentalChip.tsx";
 import type { SvgIconComponent } from "@mui/icons-material";
 import { useCallback, useMemo, useState } from "react";
-import { groupsOf } from "../modules/groups.ts";
 import GroupChips from "../components/GroupChips.tsx";
-import { CountedGroup, countGroups, usePicked, usePickedGroups } from "../modules/pickedGroups.ts";
+import { CountedGroup, usePicked } from "../modules/pickedGroups.ts";
 import { aliasTarget, CHECK_TAGS, checkIcon, checkTags, CheckTagId, moduleIcon } from "../modules/catalog.ts";
 
 type SortKey = "name" | "plugin" | "description";
@@ -43,8 +42,8 @@ interface Row {
   experimental: boolean;
   // What the row is about and where that lives: itself and its own module
   // for a query; for an alias the command it stands for and that command's
-  // module, when its description says and the command is listed. Tags, icon
-  // and group are read off these.
+  // module, when its description says and the command is listed. Tags and
+  // icon are read off these.
   subject: string;
   home: string;
 }
@@ -54,11 +53,10 @@ export default function Queries() {
   const navigate = useNavigate();
   const { data: queries } = useGetQueriesQuery();
   const { data: aliases } = useGetAliasesQuery();
-  // A query's group is its module's: the list of queries names the module
-  // but not its category, so that is read off the module list.
+  // Read for the module's icon, which a check the catalog does not know
+  // falls back to; the list of queries names the module but nothing more.
   const { data: modules } = useGetModulesQuery({ all: true });
   const [filter, setFilter] = useState<string>("");
-  const { picked, toggle: toggleGroup, clear: clearGroups } = usePickedGroups();
   // Tags are the web UI's own (modules/catalog.ts): what a check is about.
   const { picked: pickedTags, toggle: toggleTag, clear: clearTags } = usePicked("tag");
 
@@ -83,26 +81,20 @@ export default function Queries() {
 
   const needle = filter.trim().toLowerCase();
 
-  // The groups of the module a query or alias comes from. `plugin` is the
+  // The icon of the module a query or alias comes from. `plugin` is the
   // alias the module is loaded under, which is its name unless it was given
   // another, so a module answers to all three.
-  const moduleOfPlugin = useMemo(() => {
-    const byPlugin = new Map<string, { groups: string[]; icon: SvgIconComponent }>();
+  const moduleIconOf = useMemo(() => {
+    const byPlugin = new Map<string, SvgIconComponent>();
     for (const m of modules ?? []) {
-      const module = { groups: groupsOf(m.metadata?.category), icon: moduleIcon(m.id, m.metadata?.category) };
-      for (const key of [m.id, m.name, m.metadata?.alias]) if (key) byPlugin.set(key, module);
+      const icon = moduleIcon(m.id, m.metadata?.category);
+      for (const key of [m.id, m.name, m.metadata?.alias]) if (key) byPlugin.set(key, icon);
     }
     return (plugin: string) => byPlugin.get(plugin);
   }, [modules]);
-  const groupsOfPlugin = useCallback(
-    (plugin: string) => moduleOfPlugin(plugin)?.groups ?? groupsOf(undefined),
-    [moduleOfPlugin],
-  );
   const inPicked = useCallback(
-    (row: Row) =>
-      (picked.size === 0 || groupsOfPlugin(row.home).some((g) => picked.has(g))) &&
-      (pickedTags.size === 0 || checkTags(row.subject).some((t) => pickedTags.has(t))),
-    [picked, pickedTags, groupsOfPlugin],
+    (row: Row) => pickedTags.size === 0 || checkTags(row.subject).some((t) => pickedTags.has(t)),
+    [pickedTags],
   );
   // What the text filter reads of a row: its tags count as words in it, as
   // "experimental" does, so typing "disk" finds the disk checks too.
@@ -136,13 +128,6 @@ export default function Queries() {
         return { ...a, subject, home: pluginOf.get(subject) ?? a.plugin };
       });
   }, [aliases, queries]);
-  // Without the module list (not loaded yet, or not this user's to read)
-  // nothing can be grouped, so no chips are offered.
-  const groups = useMemo(
-    () => (modules ? countGroups([...visibleQueries, ...visibleAliases].map((r) => groupsOfPlugin(r.home))) : []),
-    [modules, visibleQueries, visibleAliases, groupsOfPlugin],
-  );
-
   // The tags to offer: those a check listed here carries, with how many.
   const tags = useMemo<CountedGroup[]>(() => {
     const rows = [...visibleQueries, ...visibleAliases].map((r) => checkTags(r.subject));
@@ -150,7 +135,7 @@ export default function Queries() {
       .map((id) => ({ id, ...CHECK_TAGS[id], count: rows.filter((t) => t.includes(id)).length }))
       .filter((t) => t.count > 0);
   }, [visibleQueries, visibleAliases]);
-  const narrowed = needle !== "" || picked.size > 0 || pickedTags.size > 0;
+  const narrowed = needle !== "" || pickedTags.size > 0;
 
   const sortRows = (rows: Row[], sort: { key: SortKey; dir: SortDir }) => {
     const dir = sort.dir === "asc" ? 1 : -1;
@@ -237,7 +222,7 @@ export default function Queries() {
         {rows.map((row) => {
           // A check the catalog does not know gets its module's icon, and
           // the default one when the module is not known either.
-          const Icon = checkIcon(row.subject, moduleOfPlugin(row.home)?.icon);
+          const Icon = checkIcon(row.subject, moduleIconOf(row.home));
           return (
           <TableRow
             key={row.name}
@@ -310,9 +295,6 @@ export default function Queries() {
         )}
         <RefreshButton onRefresh={onRefresh} />
       </Toolbar>
-      {groups.length > 0 && (
-        <GroupChips groups={groups} picked={picked} onToggle={toggleGroup} onClear={clearGroups} label="Query groups" />
-      )}
       {tags.length > 0 && (
         <GroupChips groups={tags} picked={pickedTags} onToggle={toggleTag} onClear={clearTags} label="Query tags" />
       )}
@@ -328,7 +310,7 @@ export default function Queries() {
           needle
             ? `No queries match "${filter}".`
             : narrowed
-              ? "No queries in the groups and tags picked."
+              ? "No queries with the tags picked."
               : "No queries available.",
         )}
       </Box>
@@ -344,7 +326,7 @@ export default function Queries() {
           needle
             ? `No aliases match "${filter}".`
             : narrowed
-              ? "No aliases in the groups and tags picked."
+              ? "No aliases with the tags picked."
               : aliases
               ? "No aliases configured."
               : "Loading aliases...",
