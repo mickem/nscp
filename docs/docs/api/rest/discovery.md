@@ -206,7 +206,7 @@ recognise:
 |-------------------|---------------------------------------------------------------------------------------|
 | CheckMSSQL        | Services `MSSQLSERVER`, `MSSQL$<instance>`, `mssql-server`; package `mssql-server`    |
 | CheckMySQL        | Services `MySQL`, `MySQL5*`, `MySQL8*`, `MariaDB`, `mysql`, `mysqld`, `mariadb`; packages `mysql-server*`, `mariadb-server*`, `MySQL Server*`, `MariaDB 1*`, `MariaDB 2*` (the version after the name keeps the MariaDB client libraries out) |
-| CheckDocker       | Services `docker`, `com.docker.service`; packages `docker-ce`, `docker.io`, `docker-engine`, `moby-engine`, `Docker Desktop*` |
+| CheckDocker       | Services `docker`, `com.docker.service`; packages `docker-ce`, `docker.io`, `docker-engine`, `moby-engine`, `Docker Desktop*`, `Rancher Desktop*`, `rancher-desktop` |
 | CheckWindowsApps  | Service `W3SVC` (IIS). `WAS` alone is not enough: it is also installed for WCF activation without a web server |
 | CheckHyperV       | Service `vmms`                                                                        |
 

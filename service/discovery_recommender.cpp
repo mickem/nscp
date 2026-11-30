@@ -46,7 +46,9 @@ const std::vector<rule> &rules() {
        {"check_docker", "check_docker_info", "check_docker_stats"},
        "Docker",
        {"docker", "com.docker.service"},
-       {"docker-ce", "docker.io", "docker-engine", "moby-engine", "Docker Desktop*"}},
+       // Rancher Desktop serves the Docker API too (with its default moby
+       // engine): "Rancher Desktop" on Windows, rancher-desktop on Linux.
+       {"docker-ce", "docker.io", "docker-engine", "moby-engine", "Docker Desktop*", "Rancher Desktop*", "rancher-desktop"}},
       {"CheckWindowsApps",
        {"check_iis_app_pools", "check_iis_sites", "check_iis_worker_processes", "check_iis_request_queues"},
        "IIS web server",

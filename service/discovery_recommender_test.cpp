@@ -132,3 +132,14 @@ TEST(DiscoveryRecommender, TheBasicHealthModulesAreSuggestedForEveryHostAfterWha
   // CheckEventLog cannot be loaded here (a Linux host), so it is not offered.
   EXPECT_EQ(find(list, "CheckEventLog"), nullptr);
 }
+
+TEST(DiscoveryRecommender, RancherDesktopIsADockerHost) {
+  for (const std::string package : {"Rancher Desktop", "rancher-desktop"}) {
+    observed host;
+    host.software = {package};
+    const std::vector<recommendation> list = recommend(host, all_available, none_loaded);
+    const recommendation *r = find(list, "CheckDocker");
+    ASSERT_NE(r, nullptr) << package;
+    EXPECT_EQ(r->evidence, "Docker is installed (" + package + ").");
+  }
+}
