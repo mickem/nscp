@@ -380,6 +380,26 @@ export interface DiscoveryAnswer {
   records: ({ id: string } & Record<string, unknown>)[];
 }
 
+// One module the agent suggests from what is installed and running
+// (GET /api/v2/discovery/recommendations).
+export interface DiscoveryRecommendation {
+  module: string;
+  /** Loaded now: accepting means adding checks rather than loading it. */
+  loaded: boolean;
+  /** The check commands in it that apply. */
+  commands: string[];
+  /** Why, in a sentence for the user. */
+  evidence: string;
+  /** Suggested for every host (the basic health checks), not for anything found on this one. */
+  baseline: boolean;
+}
+
+export interface DiscoveryRecommendations {
+  recommendations: DiscoveryRecommendation[];
+  /** A presence probe that could not be asked, and why. */
+  notes: string[];
+}
+
 export interface EventEntry {
   index: number;
   event: string;
@@ -1065,6 +1085,18 @@ export const nsclientApi = createApi({
       }),
       extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
     }),
+    // The modules worth enabling on this host. Runs the two presence probes
+    // on the agent, so the answer is kept for a few minutes rather than asked
+    // again on every visit to the module list.
+    getDiscoveryRecommendations: builder.query<DiscoveryRecommendations, void>({
+      query: () => ({
+        url: "/v2/discovery/recommendations",
+        responseHandler,
+      }),
+      providesTags: ["Discovery"],
+      keepUnusedDataFor: 300,
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
     // The performance counters on this host: the pdh.counters discovery
     // probe (CheckSystem, Windows). A POST because a probe runs when asked;
     // it takes no arguments and the agent keeps nothing it returns.
@@ -1140,6 +1172,7 @@ export const {
   useGetCounterMetadataQuery,
   useGetDiscoveryProbesQuery,
   useRunDiscoveryProbeMutation,
+  useGetDiscoveryRecommendationsQuery,
   useGetChannelMetadataQuery,
   useGetEventsQuery,
   useClearEventsMutation,

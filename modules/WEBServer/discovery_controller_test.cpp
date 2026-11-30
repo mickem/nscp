@@ -143,3 +143,49 @@ TEST(DiscoveryController, AnAnswerNamesTheInstanceThatGaveIt) {
   ASSERT_EQ(result.code, 200);
   EXPECT_EQ(json::parse(result.body).as_object().at("instance").as_string(), "reporting");
 }
+
+TEST(DiscoveryController, RendersRecommendationsWithTheirNotes) {
+  discovery_recommender::recommendation r;
+  r.module = "CheckMySQL";
+  r.commands = {"check_mysql"};
+  r.evidence = "MySQL is installed (mysql-server-8.0).";
+  const json::object root =
+      json::parse(discovery_controller::render_recommendations({r}, {"host.services: systemd is not running"})).as_object();
+  const json::array &list = root.at("recommendations").as_array();
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_EQ(list[0].as_object().at("module").as_string(), "CheckMySQL");
+  EXPECT_FALSE(list[0].as_object().at("loaded").as_bool());
+  EXPECT_EQ(list[0].as_object().at("commands").as_array()[0].as_string(), "check_mysql");
+  EXPECT_EQ(list[0].as_object().at("evidence").as_string(), "MySQL is installed (mysql-server-8.0).");
+  EXPECT_FALSE(list[0].as_object().at("baseline").as_bool());
+  EXPECT_EQ(root.at("notes").as_array()[0].as_string(), "host.services: systemd is not running");
+}
+
+TEST(DiscoveryController, ReadsServiceStatesAndPackageNamesFromThePresenceProbes) {
+  nscapi::discovery::response services;
+  services.record("docker").value("state", "running");
+  services.record("mysql").value("state", "stopped");
+  nscapi::discovery::response software;
+  software.record("mariadb-server-10.11").value("version", "10.11");
+  discovery_recommender::observed host;
+  std::vector<std::string> notes;
+  discovery_controller::observe("host.services", services.serialize("host.services"), host, notes);
+  discovery_controller::observe("host.software", software.serialize("host.software"), host, notes);
+  EXPECT_TRUE(notes.empty());
+  EXPECT_EQ(host.services.at("docker"), "running");
+  EXPECT_EQ(host.services.at("mysql"), "stopped");
+  EXPECT_EQ(host.software.count("mariadb-server-10.11"), 1u);
+}
+
+TEST(DiscoveryController, AProbeThatCannotBeAskedIsANote) {
+  nscapi::discovery::response failed;
+  failed.failed("systemd is not running");
+  discovery_recommender::observed host;
+  std::vector<std::string> notes;
+  discovery_controller::observe("host.services", failed.serialize("host.services"), host, notes);
+  discovery_controller::observe("host.software", "", host, notes);
+  ASSERT_EQ(notes.size(), 2u);
+  EXPECT_EQ(notes[0], "host.services: systemd is not running");
+  EXPECT_EQ(notes[1], "host.software: discovery is not available in this agent");
+  EXPECT_TRUE(host.services.empty());
+}

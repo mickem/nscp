@@ -14,13 +14,18 @@ the host the agent runs on. In this release:
 | `mssql.instances` | the SQL Server instances installed, with version and edition |
 | `mssql.databases`, `mysql.databases` | the databases the configured login can see |
 | `scripts.external`, `scripts.python`, `scripts.lua` | the file names under the configured script root |
+| `host.services`, `host.software` | every service on the host and whether it runs, and every installed package with its version |
+
+`GET /api/v2/discovery/recommendations` runs the last two and answers which
+modules fit the host, so it tells its caller the same and sits behind the
+same grant.
 
 That is more than an inventory reader should learn, and a probe makes the
-agent do work (a PDH enumeration, a database connection or
-a directory walk), so the design keeps it to what an administrator could
+agent do work (a PDH enumeration, a database connection, a
+package-manager query or a directory walk), so the design keeps it to what an administrator could
 already find out:
 
-- **Its own grant.** Both endpoints need `discovery.run`. Only the built-in
+- **Its own grant.** Every endpoint needs `discovery.run`. Only the built-in
   `full` role (`*`) holds it; `facts.get` does not imply it, and grants are
   matched segment by segment, so no existing wildcard short of `*` covers it.
 - **No arguments.** A probe takes no host, path or credential: it reads what

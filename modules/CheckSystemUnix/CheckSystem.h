@@ -6,6 +6,7 @@
 #include <atomic>
 #include <facts/host_facts.hpp>
 #include <nscapi/nscapi_diagnostics_helper.hpp>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
@@ -58,6 +59,10 @@ class CheckSystem : public nscapi::impl::simple_plugin {
 
   // Host facts
   void fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response);
+  // Discovery probes (module.json "discovery"): host.software and
+  // host.services, what is installed and running here, which the
+  // recommender reads. Run only when asked.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
   // Diagnostics ([/settings/system/unix/diagnostics]): copies the collector's
   // last ranked process sample and what the diagnostics thread last read
   // from systemctl and the journal; never walks /proc or runs a tool itself.

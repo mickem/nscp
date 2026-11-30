@@ -13,6 +13,7 @@ import FactCheckIcon from "@mui/icons-material/FactCheck";
 import TableChartOutlinedIcon from "@mui/icons-material/TableChartOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import TravelExploreIcon from "@mui/icons-material/TravelExplore";
+import TipsAndUpdatesOutlinedIcon from "@mui/icons-material/TipsAndUpdatesOutlined";
 import { Fragment } from "react";
 import { useNavigate, useLocation } from "react-router";
 
@@ -27,6 +28,7 @@ interface Item {
 const GROUPS: Item[][] = [
   [{ path: "/", label: "Dashboard", icon: HomeIcon }],
   [
+    { path: "/suggestions", label: "Suggestions", icon: TipsAndUpdatesOutlinedIcon },
     { path: "/modules", label: "Modules", icon: AppsIcon },
     // The checks are "queries" to the agent and its REST API, and so in the
     // address; "checks" is what everyone calls them.

@@ -49,6 +49,7 @@ set(SRCS
     tags_controller.cpp
     facts_controller.cpp
     discovery_controller.cpp
+    discovery_recommender.cpp
     failures_controller.cpp
     diagnostics_controller.cpp
     settings_controller.cpp
@@ -98,6 +99,7 @@ if(WIN32)
         tags_controller.hpp
         facts_controller.hpp
         discovery_controller.hpp
+        discovery_recommender.hpp
         failures_controller.hpp
         diagnostics_controller.hpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/perf_json.hpp
@@ -171,6 +173,8 @@ NSCP_CREATE_TEST(
         static_controller_test.cpp
         discovery_controller.cpp
         discovery_controller_test.cpp
+        discovery_recommender.cpp
+        discovery_recommender_test.cpp
         # The discovery record builder reuses the facts key rules.
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_facts_helper.cpp
         upload_staging.cpp
