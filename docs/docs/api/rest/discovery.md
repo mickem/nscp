@@ -218,8 +218,11 @@ of CheckSystem (`check_cpu`, `check_memory`, `check_uptime`,
 (`check_eventlog`, Windows).
 
 Names are compared without case; a trailing `*` matches any ending. Asking
-runs both presence probes, so it costs what they cost - on a Linux host
-mostly one `dpkg-query` or `rpm -qa`.
+runs both presence probes and reads the module list, so it costs what they
+cost. On a Linux host that is the package query (`dpkg-query`, `rpm` or
+`pacman`) plus three `systemctl` calls - the unit files, the loaded units, and
+a `show` for every service in batches of 128 - which is well under a second
+on a typical host. The web UI keeps the answer for five minutes.
 
 ```
 curl -s -k -u admin https://localhost:8443/api/v2/discovery/recommendations | python -m json.tool

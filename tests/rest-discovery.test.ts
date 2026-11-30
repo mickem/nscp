@@ -270,7 +270,7 @@ describe("REST discovery controller", () => {
         }
       });
 
-      // Overlapping requests run the same presence probes; the core waits for
+      // Overlapping requests run the same presence probes; WEBServer waits for
       // the one already running instead of answering with a "busy" note and
       // no suggestions, which the web UI would then keep for minutes.
       it("answers overlapping requests in full rather than with a busy note", async () => {

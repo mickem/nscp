@@ -23,7 +23,7 @@
 //                                    modules worth enabling, from what the
 //                                    presence probes say is on the host
 //
-// Both sit behind `discovery.run`, which only the `full` role (`*`) holds:
+// Every route sits behind `discovery.run`, which only the `full` role (`*`) holds:
 // what runs on a host and what a stored login can see is more than an
 // inventory reader should learn, so `facts.get` does not imply it. A probe
 // takes no arguments - the module's saved settings decide what it reads. The
