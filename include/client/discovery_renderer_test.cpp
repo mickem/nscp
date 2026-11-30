@@ -102,9 +102,16 @@ TEST(DiscoveryRenderer, RecommendationsListModuleEvidenceChecksAndNotes) {
   r->add_commands("check_docker");
   r->add_commands("check_docker_info");
   r->set_evidence("The Docker service is running (service docker).");
+  PB::Discovery::Recommendation *b = payload->add_recommendations();
+  b->set_module("CheckDisk");
+  b->add_commands("check_drivesize");
+  b->set_evidence("Free space on the drives: worth watching on every host.");
+  b->set_baseline(true);
   payload->add_notes("host.software: no package manager");
   EXPECT_EQ(client::render_discovery_recommendations(message.SerializeAsString()),
-            "Suggested modules:\n  CheckDocker (loaded): The Docker service is running (service docker).\n"
-            "    checks: check_docker, check_docker_info\nNote: host.software: no package manager");
+            "Found on this host:\n  CheckDocker (loaded): The Docker service is running (service docker).\n"
+            "    checks: check_docker, check_docker_info\n"
+            "For every host:\n  CheckDisk: Free space on the drives: worth watching on every host.\n"
+            "    checks: check_drivesize\nNote: host.software: no package manager");
   EXPECT_EQ(client::render_discovery_recommendations(""), "Recommendations are not available in this agent.");
 }

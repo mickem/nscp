@@ -54,7 +54,8 @@ class discovery_controller : public Mongoose::RegexpController {
     std::string body;
   };
   static run_result render_run(const std::string &envelope, const std::string &probe);
-  // {"recommendations": [{module, loaded, commands, evidence}], "notes": [..]}:
+  // {"recommendations": [{module, loaded, commands, evidence, baseline}],
+  //  "notes": [..]}:
   // a presence probe that could not be asked is a note, not an error, so a
   // host without systemd still gets the suggestions its packages support.
   static std::string render_recommendations(const std::string &envelope);

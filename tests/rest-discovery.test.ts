@@ -187,7 +187,7 @@ describe("REST discovery controller", () => {
 
   describe("GET /api/v2/discovery/recommendations", () => {
     type Recommendations = {
-      recommendations: { module: string; loaded: boolean; commands: string[]; evidence: string }[];
+      recommendations: { module: string; loaded: boolean; commands: string[]; evidence: string; baseline: boolean }[];
       notes: string[];
     };
     const recommendations = async (): Promise<Recommendations> =>
@@ -209,7 +209,12 @@ describe("REST discovery controller", () => {
 
     it("says why it has nothing to go on while no system module is loaded", async () => {
       const body = await recommendations();
-      expect(body.recommendations).toEqual([]);
+      // Nothing found, but the basic health modules are offered to every
+      // host; CheckDisk is built on every platform.
+      expect(body.recommendations.filter((r) => !r.baseline)).toEqual([]);
+      const disk = body.recommendations.find((r) => r.module === "CheckDisk");
+      expect(disk?.baseline).toBe(true);
+      expect(disk?.commands).toContain("check_drivesize");
       expect(body.notes.some((n) => n.startsWith("host.services:"))).toBe(true);
       expect(body.notes.some((n) => n.startsWith("host.software:"))).toBe(true);
     });
@@ -271,6 +276,7 @@ describe("REST discovery controller", () => {
           expect(typeof r.loaded).toBe("boolean");
           expect(r.commands.length).toBeGreaterThan(0);
           expect(r.evidence).toMatch(/\.$/);
+          expect(typeof r.baseline).toBe("boolean");
         }
         // Each note names the presence probe it is about.
         for (const note of body.notes) expect(note).toMatch(/^host\.(services|software): /);

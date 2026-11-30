@@ -2001,6 +2001,7 @@ std::string nsclient::core::plugin_manager::recommend_discovery() {
     r->set_loaded(rec.loaded);
     for (const std::string &c : rec.commands) r->add_commands(c);
     r->set_evidence(rec.evidence);
+    r->set_baseline(rec.baseline);
   }
   return out.SerializeAsString();
 }

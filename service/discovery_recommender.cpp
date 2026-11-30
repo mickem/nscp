@@ -37,8 +37,11 @@ const std::vector<rule> &rules() {
       {"CheckMySQL",
        {"check_mysql"},
        "MySQL or MariaDB",
-       {"MySQL", "MySQL8*", "MariaDB", "mysql", "mysqld", "mariadb"},
-       {"mysql-server*", "mariadb-server*", "MySQL Server*", "MariaDB *"}},
+       {"MySQL", "MySQL5*", "MySQL8*", "MariaDB", "mysql", "mysqld", "mariadb"},
+       // Windows lists the server as "MariaDB 11.4 (x64)": the version after
+       // the name is what tells it from "MariaDB Connector C 64-bit" and
+       // "MariaDB ODBC Driver", client libraries with nothing to monitor.
+       {"mysql-server*", "mariadb-server*", "MySQL Server*", "MariaDB 1*", "MariaDB 2*"}},
       {"CheckDocker",
        {"check_docker", "check_docker_info", "check_docker_stats"},
        "Docker",
@@ -47,8 +50,19 @@ const std::vector<rule> &rules() {
       {"CheckWindowsApps",
        {"check_iis_app_pools", "check_iis_sites", "check_iis_worker_processes", "check_iis_request_queues"},
        "IIS web server",
-       {"W3SVC", "WAS"},
+       // W3SVC only: WAS (process activation) is also installed for WCF
+       // non-HTTP activation on a host with no web server.
+       {"W3SVC"},
        {}},
+  };
+  return all;
+}
+
+const std::vector<baseline_rule> &baseline() {
+  static const std::vector<baseline_rule> all = {
+      {"CheckSystem", {"check_cpu", "check_memory", "check_uptime", "check_service"}, "CPU, memory, uptime and services: worth watching on every host."},
+      {"CheckDisk", {"check_drivesize"}, "Free space on the drives: worth watching on every host."},
+      {"CheckEventLog", {"check_eventlog"}, "Errors in the Windows event log: worth watching on every Windows host."},
   };
   return all;
 }
@@ -84,7 +98,13 @@ std::vector<recommendation> recommend(const observed &host, const std::function<
     } else {
       continue;
     }
-    out.push_back(recommendation{r.module, loaded(r.module), r.commands, evidence});
+    out.push_back(recommendation{r.module, loaded(r.module), r.commands, evidence, false});
+  }
+  // After what was found: the modules every host wants, whatever runs on it.
+  // `available` is what keeps CheckEventLog off a Linux host.
+  for (const baseline_rule &b : baseline()) {
+    if (!available(b.module)) continue;
+    out.push_back(recommendation{b.module, loaded(b.module), b.commands, b.why, true});
   }
   return out;
 }

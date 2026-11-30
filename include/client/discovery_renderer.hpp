@@ -62,8 +62,9 @@ inline std::string render_discovery_run(const std::string &envelope, const std::
   return out;
 }
 
-// `discover recommendations`: the modules worth enabling, each with its
-// checks and why, then a note per presence probe that could not be asked.
+// `discover recommendations`: the modules suggested by what was found on the
+// host, then the ones every host wants, each with its checks and why, then a
+// note per presence probe that could not be asked.
 inline std::string render_discovery_recommendations(const std::string &envelope) {
   PB::Discovery::DiscoveryResponseMessage message;
   if (envelope.empty() || !message.ParseFromString(envelope) || message.payload_size() == 0) {
@@ -71,16 +72,18 @@ inline std::string render_discovery_recommendations(const std::string &envelope)
   }
   const PB::Discovery::DiscoveryResponseMessage::Response &payload = message.payload(0);
   std::string out;
-  if (payload.recommendations_size() == 0) {
-    out = "Nothing on this host that a module is suggested for.";
-  } else {
-    out = "Suggested modules:";
+  for (const bool baseline : {false, true}) {
+    std::string section;
     for (const PB::Discovery::Recommendation &r : payload.recommendations()) {
-      out += "\n  " + r.module() + (r.loaded() ? " (loaded)" : "") + ": " + r.evidence();
+      if (r.baseline() != baseline) continue;
+      section += "\n  " + r.module() + (r.loaded() ? " (loaded)" : "") + ": " + r.evidence();
       std::string commands;
       for (const std::string &c : r.commands()) commands += (commands.empty() ? "" : ", ") + c;
-      if (!commands.empty()) out += "\n    checks: " + commands;
+      if (!commands.empty()) section += "\n    checks: " + commands;
     }
+    if (!baseline && section.empty()) section = " nothing a module is suggested for.";
+    if (section.empty()) continue;
+    out += std::string(out.empty() ? "" : "\n") + (baseline ? "For every host:" : "Found on this host:") + section;
   }
   for (const std::string &n : payload.notes()) out += "\nNote: " + n;
   return out;

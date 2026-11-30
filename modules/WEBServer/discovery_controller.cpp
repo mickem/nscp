@@ -98,6 +98,7 @@ std::string discovery_controller::render_recommendations(const std::string &enve
       for (const std::string &c : r.commands()) commands.push_back(json::string(c));
       node["commands"] = commands;
       node["evidence"] = r.evidence();
+      node["baseline"] = r.baseline();
       list.push_back(node);
     }
     for (const std::string &n : message.payload(0).notes()) notes.push_back(json::string(n));

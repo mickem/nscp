@@ -18,6 +18,14 @@ const recommendation *find(const std::vector<recommendation> &list, const std::s
   }
   return nullptr;
 }
+// What was found, without the baseline modules every host gets.
+std::vector<recommendation> found(const std::vector<recommendation> &list) {
+  std::vector<recommendation> out;
+  for (const recommendation &r : list) {
+    if (!r.baseline) out.push_back(r);
+  }
+  return out;
+}
 }  // namespace
 
 TEST(DiscoveryRecommender, MatchesNamesWithoutCaseAndPrefixesWithAStar) {
@@ -31,7 +39,7 @@ TEST(DiscoveryRecommender, MatchesNamesWithoutCaseAndPrefixesWithAStar) {
 TEST(DiscoveryRecommender, ARunningServiceIsTheStrongSignal) {
   observed host;
   host.services = {{"W3SVC", "running"}, {"Spooler", "running"}};
-  const std::vector<recommendation> list = recommend(host, all_available, none_loaded);
+  const std::vector<recommendation> list = found(recommend(host, all_available, none_loaded));
   ASSERT_EQ(list.size(), 1u);
   EXPECT_EQ(list[0].module, "CheckWindowsApps");
   EXPECT_FALSE(list[0].loaded);
@@ -79,7 +87,7 @@ TEST(DiscoveryRecommender, AModuleThisInstallationCannotLoadIsNotSuggested) {
 TEST(DiscoveryRecommender, SaysWhetherAcceptingMeansLoadingAModule) {
   observed host;
   host.services = {{"mysqld", "running"}};
-  const std::vector<recommendation> list = recommend(host, all_available, [](const std::string &m) { return m == "CheckMySQL"; });
+  const std::vector<recommendation> list = found(recommend(host, all_available, [](const std::string &m) { return m == "CheckMySQL"; }));
   ASSERT_EQ(list.size(), 1u);
   EXPECT_TRUE(list[0].loaded);
 }
@@ -88,5 +96,39 @@ TEST(DiscoveryRecommender, NothingRecognisedIsNothingSuggested) {
   observed host;
   host.services = {{"sshd", "running"}};
   host.software = {"openssh-server"};
-  EXPECT_TRUE(recommend(host, all_available, none_loaded).empty());
+  EXPECT_TRUE(found(recommend(host, all_available, none_loaded)).empty());
+}
+
+TEST(DiscoveryRecommender, MariaDbClientLibrariesAreNotAServer) {
+  observed host;
+  host.software = {"MariaDB Connector C 64-bit", "MariaDB ODBC Driver 64-bit"};
+  EXPECT_EQ(find(recommend(host, all_available, none_loaded), "CheckMySQL"), nullptr);
+  host.software.insert("MariaDB 11.4 (x64)");
+  const std::vector<recommendation> list = recommend(host, all_available, none_loaded);
+  const recommendation *r = find(list, "CheckMySQL");
+  ASSERT_NE(r, nullptr);
+  EXPECT_EQ(r->evidence, "MySQL or MariaDB is installed (MariaDB 11.4 (x64)).");
+}
+
+TEST(DiscoveryRecommender, ProcessActivationAloneIsNotIis) {
+  observed host;
+  host.services = {{"WAS", "running"}};
+  const std::vector<recommendation> list = recommend(host, all_available, none_loaded);
+  EXPECT_EQ(find(list, "CheckWindowsApps"), nullptr);
+}
+
+TEST(DiscoveryRecommender, TheBasicHealthModulesAreSuggestedForEveryHostAfterWhatWasFound) {
+  observed host;
+  host.services = {{"docker", "running"}};
+  const std::vector<recommendation> list =
+      recommend(host, [](const std::string &m) { return m != "CheckEventLog"; }, [](const std::string &m) { return m == "CheckSystem"; });
+  ASSERT_EQ(list.size(), 3u);
+  EXPECT_EQ(list[0].module, "CheckDocker");
+  EXPECT_FALSE(list[0].baseline);
+  EXPECT_EQ(list[1].module, "CheckSystem");
+  EXPECT_TRUE(list[1].baseline);
+  EXPECT_TRUE(list[1].loaded);
+  EXPECT_EQ(list[2].module, "CheckDisk");
+  // CheckEventLog cannot be loaded here (a Linux host), so it is not offered.
+  EXPECT_EQ(find(list, "CheckEventLog"), nullptr);
 }

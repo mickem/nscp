@@ -160,6 +160,7 @@ TEST(DiscoveryController, RendersRecommendationsWithTheirNotes) {
   EXPECT_FALSE(list[0].as_object().at("loaded").as_bool());
   EXPECT_EQ(list[0].as_object().at("commands").as_array()[0].as_string(), "check_mysql");
   EXPECT_EQ(list[0].as_object().at("evidence").as_string(), "MySQL is installed (mysql-server-8.0).");
+  EXPECT_FALSE(list[0].as_object().at("baseline").as_bool());
   EXPECT_EQ(root.at("notes").as_array()[0].as_string(), "host.services: systemd is not running");
 }
 

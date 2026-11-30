@@ -47,6 +47,17 @@ struct rule {
 // be checked on a real host as it is relied on.
 const std::vector<rule> &rules();
 
+// A module every host wants, suggested whatever the probes say: the basic
+// health checks. Listed apart from what was found so a client can tell
+// "found on this host" from "always worth having".
+struct baseline_rule {
+  std::string module;
+  std::vector<std::string> commands;
+  // The whole sentence shown as the reason.
+  std::string why;
+};
+const std::vector<baseline_rule> &baseline();
+
 // What the presence probes said.
 struct observed {
   // Service name -> state (running, stopped, ...; empty when not known).
@@ -59,11 +70,14 @@ struct recommendation {
   bool loaded = false;
   std::vector<std::string> commands;
   std::string evidence;
+  // From baseline() rather than from anything found on the host.
+  bool baseline = false;
 };
 
-// One recommendation per rule that matched, in rule order, for modules this
-// installation can load (`available`); `loaded` says which are loaded now,
-// so accepting one means loading a module or only adding checks.
+// One recommendation per rule that matched, in rule order, then the baseline
+// modules, all for modules this installation can load (`available`);
+// `loaded` says which are loaded now, so accepting one means loading a
+// module or only adding checks.
 std::vector<recommendation> recommend(const observed &host, const std::function<bool(const std::string &module)> &available,
                                       const std::function<bool(const std::string &module)> &loaded);
 

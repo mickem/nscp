@@ -81,6 +81,9 @@ message Recommendation {
 	repeated string commands = 3;
 	// Why, in plain words, for showing to the user.
 	string evidence = 4;
+	// Suggested for every host (the basic health checks), not because of
+	// anything found on this one.
+	bool baseline = 5;
 }
 
 message DiscoveryResponseMessage {
