@@ -210,11 +210,13 @@ describe("REST discovery controller", () => {
     it("says why it has nothing to go on while no system module is loaded", async () => {
       const body = await recommendations();
       // Nothing found, but the basic health modules are offered to every
-      // host; CheckDisk is built on every platform.
+      // host. CheckSystem is built on every platform (CheckDisk is not built
+      // on macOS); the fixture disables it, so it is offered as not loaded.
       expect(body.recommendations.filter((r) => !r.baseline)).toEqual([]);
-      const disk = body.recommendations.find((r) => r.module === "CheckDisk");
-      expect(disk?.baseline).toBe(true);
-      expect(disk?.commands).toContain("check_drivesize");
+      const system = body.recommendations.find((r) => r.module === "CheckSystem");
+      expect(system?.baseline).toBe(true);
+      expect(system?.loaded).toBe(false);
+      expect(system?.commands).toContain("check_cpu");
       expect(body.notes.some((n) => n.startsWith("host.services:"))).toBe(true);
       expect(body.notes.some((n) => n.startsWith("host.software:"))).toBe(true);
     });
