@@ -259,7 +259,8 @@ inline std::string render_fact_sets(std::vector<fact_set_switch> sets, const std
   // Aligned columns, two spaces apart; the last column is not padded.
   std::vector<std::size_t> widths(4, 0);
   for (const std::vector<std::string> &row : rows) {
-    for (std::size_t i = 0; i < row.size(); ++i) widths[i] = std::max(widths[i], row[i].size());
+    // (std::max): <windows.h> defines a max macro, and this header is compiled after it in the service.
+    for (std::size_t i = 0; i < row.size(); ++i) widths[i] = (std::max)(widths[i], row[i].size());
   }
   std::string out;
   for (const std::vector<std::string> &row : rows) {
