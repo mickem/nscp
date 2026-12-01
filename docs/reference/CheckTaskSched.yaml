@@ -43,6 +43,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: exit_code < 0
         debug: 'false'
@@ -63,8 +64,10 @@ windows:
         perf-syntax: ${title}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: exit_code != 0
       fields:
@@ -102,8 +105,8 @@ windows:
         name: hidden
         short_description: ''
       - generic: false
-        long_description: Seconds since the task last ran (-1 if it has never run). Use e.g. last_run_age
-          > 86400 to alert on stale tasks.
+        long_description: Seconds since the task last ran (-1 if it has never run); takes durations, e.g.
+          last_run_age > 1d to alert on stale tasks.
         name: last_run_age
         short_description: ''
       - generic: false

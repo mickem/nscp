@@ -178,8 +178,9 @@ OK: mysql 8.4.11, uptime 1011s, connections 1/151 (0%)
 <a id="check_mysql_database"></a>
 <a id="check_mysql_user"></a>
 <a id="check_mysql_password"></a>
-<a id="check_mysql_tls"></a>
 
+        
+        
         
         
         
@@ -197,11 +198,19 @@ OK: mysql 8.4.11, uptime 1011s, connections 1/151 (0%)
 | database                                    |               | Default database (schema) to connect to.                                                                                                                                                    |
 | user                                        |               | User to authenticate with. Without host, port or tls it logs in to the configured server; with any of them it is required.                                                                  |
 | password                                    |               | Password to authenticate with.                                                                                                                                                              |
-| tls                                         | N/A           | Require TLS on the connection (default: the configured tls). Naming it requires user and password.                                                                                          |
+| [tls](#check_mysql_tls)                     | true          | Require TLS on the connection (default: the configured tls). Naming it requires user and password.                                                                                          |
 | [timeout](#check_mysql_timeout)             | 10            | Connection timeout in seconds.                                                                                                                                                              |
 | [query-timeout](#check_mysql_query-timeout) | 30            | Query (read/write) timeout in seconds.                                                                                                                                                      |
+| [w](#check_mysql_w)                         |               | Short form of warning: -w N is the same as warning="connections_pct > N" and replaces the default warning.                                                                                  |
+| [c](#check_mysql_c)                         |               | Short form of critical: -c N is the same as critical="connections_pct > N" and replaces the default critical.                                                                               |
 
 
+
+<h5 id="check_mysql_tls">tls:</h5>
+
+Require TLS on the connection (default: the configured tls). Naming it requires user and password.
+
+*Default Value:* `true`
 
 <h5 id="check_mysql_timeout">timeout:</h5>
 
@@ -214,6 +223,18 @@ Connection timeout in seconds.
 Query (read/write) timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mysql_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="connections_pct > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mysql_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="connections_pct > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -240,6 +261,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mysql_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No server information returned                                                                          |
 | <a id="check_mysql_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${flavor} ${version}, uptime ${uptime}s, connections ${threads_connected}/${max_connections} (${connections_pct}%) |
 | <a id="check_mysql_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${flavor}                                                                                                          |
+| <a id="check_mysql_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                              |
 | <a id="check_mysql_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                    |
 | <a id="check_mysql_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                    |
 | <a id="check_mysql_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                 |
@@ -363,7 +385,6 @@ No query specified (use query=<SQL>)
 <a id="check_mysql_query_database"></a>
 <a id="check_mysql_query_user"></a>
 <a id="check_mysql_query_password"></a>
-<a id="check_mysql_query_tls"></a>
 
         
         
@@ -384,11 +405,17 @@ No query specified (use query=<SQL>)
 | database                                          |               | Default database (schema) to connect to.                                                                                                                                                    |
 | user                                              |               | User to authenticate with. Without host, port or tls it logs in to the configured server; with any of them it is required.                                                                  |
 | password                                          |               | Password to authenticate with.                                                                                                                                                              |
-| tls                                               | N/A           | Require TLS on the connection (default: the configured tls). Naming it requires user and password.                                                                                          |
+| [tls](#check_mysql_query_tls)                     | true          | Require TLS on the connection (default: the configured tls). Naming it requires user and password.                                                                                          |
 | [timeout](#check_mysql_query_timeout)             | 10            | Connection timeout in seconds.                                                                                                                                                              |
 | [query-timeout](#check_mysql_query_query-timeout) | 30            | Query (read/write) timeout in seconds.                                                                                                                                                      |
 
 
+
+<h5 id="check_mysql_query_tls">tls:</h5>
+
+Require TLS on the connection (default: the configured tls). Naming it requires user and password.
+
+*Default Value:* `true`
 
 <h5 id="check_mysql_query_timeout">timeout:</h5>
 
@@ -427,10 +454,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mysql_query_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |               |
 | <a id="check_mysql_query_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | %(line)       |
 | <a id="check_mysql_query_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         |               |
+| <a id="check_mysql_query_show-query"></a>[show-query](../common-options.md#show-query)                            | false         |
 | <a id="check_mysql_query_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |               |
+| <a id="check_mysql_query_c"></a>[c](../common-options.md#c)                                                       |               |
 | <a id="check_mysql_query_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |               |
 | <a id="check_mysql_query_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1            |
 | <a id="check_mysql_query_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |               |
+| <a id="check_mysql_query_w"></a>[w](../common-options.md#w)                                                       |               |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -766,8 +796,9 @@ mysql.databases=false
 Other MySQL/MariaDB servers the checks may connect to with the credentials configured above, as <name> = <host> or <host>:<port>. A request selects one with target=<name>; the user, password or defaults file and the TLS setting are the ones configured above. A request that names a host= of its own instead has to bring its own user and password.
 
 
+This is a section of objects. This means that you will create objects below this point by adding sections which all look the same.
 
-```ini
-# Other MySQL/MariaDB servers the checks may connect to with the credentials configured above, as <name> = <host> or <host>:<port>. A request selects one with target=<name>; the user, password or defaults file and the TLS setting are the ones configured above. A request that names a host= of its own instead has to bring its own user and password.
-[/settings/mysql/targets]
-```
+
+
+
+

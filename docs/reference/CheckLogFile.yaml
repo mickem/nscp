@@ -16,8 +16,8 @@ common:
         allowed files:
           advanced: false
           default_value: ''
-          description: 'Comma separated list of files check_logfile may read when ''file access'' is set
-            to allowed.
+          description: 'Comma separated list of files check_logfile and check_csv may read when ''file
+            access'' is set to allowed.
 
             An entry naming a directory (or a path which does not exist yet) allows every file beneath
             it at any depth; an entry naming an existing file is that single file; an entry containing
@@ -30,20 +30,32 @@ common:
         file access:
           advanced: false
           default_value: any
-          description: 'Which files a caller may ask check_logfile to read: any (the default - any path
-            the caller names, which is how every earlier release behaved), allowed (only paths matching
-            ''allowed files'') or predefined (only names defined in the [/settings/logfile/files] section).
+          description: 'Which files a caller may ask check_logfile and check_csv to read: any (the default
+            - any path the caller names, which is how every earlier release behaved), allowed (only paths
+            matching ''allowed files'') or predefined (only names defined in the [/settings/logfile/files]
+            section).
 
-            check_logfile reads the file it is given with the privileges of the agent, so on a host where
-            callers may pass arguments (NRPE with ''allow arguments'', or the REST API) this decides how
-            much of the machine a check can read. See the ''Restricting what a check may read'' section
-            of the documentation.'
+            Both read the file they are given with the privileges of the agent and return its contents,
+            so on a host where callers may pass arguments (NRPE with ''allow arguments'', or the REST
+            API) this decides how much of the machine a check can read. See the ''Restricting what a check
+            may read'' section of the documentation.'
           sample: false
           title: FILE ACCESS MODE
+        max csv size:
+          advanced: false
+          default_value: 64m
+          description: 'The largest file check_csv reads, as a byte count with an optional k, m or g unit
+            (`512k`, `64m`). check_csv holds the whole file in memory, and the max-size option that bounds
+            it is the caller''s to pass, so this is the ceiling a caller cannot raise: a max-size above
+            it, or max-size=0, means this value. 0 removes the ceiling. A value which cannot be read is
+            logged and the default used.'
+          sample: false
+          title: LARGEST CSV FILE
     /settings/logfile/files:
       info:
         advanced: false
-        description: 'Log files which check_logfile may read by name, as <name> = <path>.
+        description: 'Log files (and CSV files) which check_logfile and check_csv may read by name, as
+          <name> = <path>.
 
           A name defined here can be used as file=<name> in any access mode, and is the only thing accepted
           when ''file access'' is set to predefined.'
@@ -278,6 +290,157 @@ common:
             sample: true
             title: WARNING FILTER
   queries:
+    check_csv:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '%(values)'
+        empty-state: ok
+        empty-syntax: '%(status): No rows matched the filter'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(count) rows matched'
+        perf-config: ''
+        perf-syntax: row_%(row)
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '%(status): %(problem_list)'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Number of fields on this row; a row with fewer fields than declared columns
+          has the missing ones empty
+        name: field_count
+        short_description: ''
+      - generic: false
+        long_description: Number of the data row (1 is the first row after the header)
+        name: row
+        short_description: ''
+      - generic: false
+        long_description: All declared columns of the row as name=value, separated by spaces (the default
+          detail-syntax)
+        name: values
+        short_description: ''
+      info:
+        description: 'Read a CSV file and check its rows: the number of rows matching a filter, or the
+          value of a single cell.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'The CSV file to read: a local path, or a UNC path (\\server\share\file.csv)
+          on Windows. Held against ''file access'' in [/settings/logfile], like check_logfile.'
+        name: file
+        repeatable: false
+        required: false
+        short_description: 'The CSV file to read: a local path, or a UNC path (\\server\share\file.csv)
+          on Windows. Held against ''file access'' in [/settings/logfile], like check_logfile.'
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'The columns, in file order, as an SQL column list: ''Hostname TEXT, WaitingUpdates
+          INTEGER, Load REAL''. Each becomes a keyword of that name and type (TEXT when the type is left
+          out). Fields beyond the declared columns are ignored. When omitted the header row names the
+          columns, all TEXT (requires header=true).'
+        name: columns
+        repeatable: false
+        required: false
+        short_description: 'The columns, in file order, as an SQL column list: ''Hostname TEXT, WaitingUpdates
+          INTEGER, Load REAL''. Each becomes a keyword of that name and type (TEXT when the type is left
+          out). Fields beyond the declared columns are ignored. When omitted the header row names the
+          columns, all TEXT (requires header=true).'
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: The first row (after skip-lines) is a header, not data. Used for the column
+          names when columns= is not given.
+        name: header
+        repeatable: false
+        required: false
+        short_description: The first row (after skip-lines) is a header, not data. Used for the column
+          names when columns= is not given.
+      - content_type: 2
+        default_value: ','
+        is_simple: false
+        long_description: 'The field separator: a single character, or tab, semicolon, comma or pipe.'
+        name: delimiter
+        repeatable: false
+        required: false
+        short_description: 'The field separator: a single character, or tab, semicolon, comma or pipe.'
+      - content_type: 2
+        default_value: '"'
+        is_simple: false
+        long_description: The quote character; a doubled quote inside a quoted field is a literal quote.
+          none disables quoting.
+        name: quote
+        repeatable: false
+        required: false
+        short_description: The quote character; a doubled quote inside a quoted field is a literal quote.
+          none disables quoting.
+      - content_type: 2
+        default_value: auto
+        is_simple: false
+        long_description: 'The text encoding: auto (UTF-8, or UTF-16LE/BE when the file starts with a
+          byte-order mark, as Windows exports often do), utf-8, utf-16le, utf-16be or latin1.'
+        name: encoding
+        repeatable: false
+        required: false
+        short_description: 'The text encoding: auto (UTF-8, or UTF-16LE/BE when the file starts with a
+          byte-order mark, as Windows exports often do), utf-8, utf-16le, utf-16be or latin1.'
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Lines to drop from the top of the file before it is parsed, such as the ''#TYPE''
+          line Export-Csv writes on Windows PowerShell 5 or a report title. Every line counts, blank ones
+          included, and nothing in a skipped line is interpreted: a quote there does not open a field.'
+        name: skip-lines
+        repeatable: false
+        required: false
+        short_description: 'Lines to drop from the top of the file before it is parsed, such as the ''#TYPE''
+          line Export-Csv writes on Windows PowerShell 5 or a report title. Every line counts, blank ones
+          included, and nothing in a skipped line is interpreted: a quote there does not open a field.'
+      - content_type: 2
+        default_value: 16m
+        is_simple: false
+        long_description: Refuse a file larger than this, in bytes optionally suffixed k/m/g. The whole
+          file is read into memory. A value above 'max csv size' in [/settings/logfile] (64m unless configured),
+          or 0, means that setting's value.
+        name: max-size
+        repeatable: false
+        required: false
+        short_description: Refuse a file larger than this, in bytes optionally suffixed k/m/g. The whole
+          file is read into memory. A value above 'max csv size' in [/settings/logfile] (64m unless configured),
+          or 0, means that setting's value.
     check_logfile:
       common_fields:
       - count
@@ -296,6 +459,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -316,8 +480,10 @@ common:
         perf-syntax: ${column1}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: ${count}/${total} (${problem_list})
+        w: ''
         warn: ''
         warning: ''
       fields:

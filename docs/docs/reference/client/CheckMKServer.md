@@ -14,13 +14,13 @@ CheckMKServer = enabled
 
 ## Configuration
 
-| Path / Section                                                  | Description               |
-|-----------------------------------------------------------------|---------------------------|
-| [/settings/check_mk/server](#check-mk-server-section)           | CHECK MK SERVER SECTION   |
-| [/settings/check_mk/server/local](#local-check-entries)         | LOCAL CHECK ENTRIES       |
-| [/settings/check_mk/server/mrpe](#mrpe-entries)                 | MRPE ENTRIES              |
-| [/settings/check_mk/server/scripts](#remote-target-definitions) | REMOTE TARGET DEFINITIONS |
-| [/settings/default](#default-values)                            | Default values            |
+| Path / Section                                               | Description              |
+|--------------------------------------------------------------|--------------------------|
+| [/settings/check_mk/server](#check-mk-server-section)        | CHECK MK SERVER SECTION  |
+| [/settings/check_mk/server/local](#local-check-entries)      | LOCAL CHECK ENTRIES      |
+| [/settings/check_mk/server/mrpe](#mrpe-entries)              | MRPE ENTRIES             |
+| [/settings/check_mk/server/scripts](#lua-scripts-deprecated) | LUA SCRIPTS (DEPRECATED) |
+| [/settings/default](#default-values)                         | Default values           |
 
 
 ### CHECK MK SERVER SECTION <a id="/settings/check_mk/server"></a>
@@ -42,6 +42,7 @@ Section for check_mk (CheckMKServer.dll) protocol options.
 | [local channel](#local-submission-channel)           | check_mk-local                      | LOCAL SUBMISSION CHANNEL            |
 | [mrpe channel](#mrpe-submission-channel)             | check_mk-mrpe                       | MRPE SUBMISSION CHANNEL             |
 | [port](#port-number)                                 | 6556                                | PORT NUMBER                         |
+| [script](#lua-script)                                | default_check_mk.lua                | LUA SCRIPT                          |
 | [script root](#script-root)                          |                                     | Script root                         |
 | [socket queue size](#listen-queue)                   | 0                                   | LISTEN QUEUE                        |
 | [ssl options](#verify-mode)                          |                                     | VERIFY MODE                         |
@@ -66,6 +67,7 @@ debug verify=false
 local channel=check_mk-local
 mrpe channel=check_mk-mrpe
 port=6556
+script=default_check_mk.lua
 socket queue size=0
 submission ttl=60
 thread pool=10
@@ -343,6 +345,26 @@ Port to use for check_mk.
 port=6556
 ```
 
+#### LUA SCRIPT <a id="/settings/check_mk/server/script"></a>
+
+Lua script that renders the check_mk agent output, resolved under the script root (e.g. \`scripts/lua/\`). It must register the agent callback with \`check_mk.server(<function>)\`.
+
+
+| Key            | Description                                             |
+|----------------|---------------------------------------------------------|
+| Path:          | [/settings/check_mk/server](#/settings/check_mk/server) |
+| Key:           | script                                                  |
+| Default value: | `default_check_mk.lua`                                  |
+
+
+**Sample:**
+
+```
+[/settings/check_mk/server]
+# LUA SCRIPT
+script=default_check_mk.lua
+```
+
 #### Script root <a id="/settings/check_mk/server/script root"></a>
 
 The folder this module's scripts live in: ${scripts} by default (empty, or \`default\`). \`fleet\` is ${fleet-folder}/scripts, where the fleet sync stages a bundle's \`scripts/\` entries - a bundle that ships scripts sets this to \`fleet\` and refers to them as \`scripts\\<name>\`. \`shared\` is ${shared-path}/scripts; any other value is a folder (${...} tokens expanded). Python and Lua scripts live in its \`python\` and \`lua\` sub-folders. An external script is started in the folder *above* it, with a relative command such as \`scripts\\check.bat\` resolved against that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default] to apply to every script module at once. SECURITY: whoever can write to this folder can change what the service runs.
@@ -579,9 +601,9 @@ This is a section of objects. This means that you will create objects below this
 
 
 
-### REMOTE TARGET DEFINITIONS <a id="/settings/check_mk/server/scripts"></a>
+### LUA SCRIPTS (DEPRECATED) <a id="/settings/check_mk/server/scripts"></a>
 
-
+Deprecated: use the `script` key in /settings/check_mk/server instead. Lua scripts to load, as `<alias> = <file>`. Still read for existing configurations: while this section has entries they are loaded instead of `script`, and a warning is logged.
 
 
 This is a section of objects. This means that you will create objects below this point by adding sections which all look the same.

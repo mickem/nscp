@@ -38,6 +38,7 @@ common:
         perf-syntax: uptime
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -64,6 +65,38 @@ common:
         required: false
         short_description: 'Largest time unit used to render ${uptime}: s|m|h|d|w (default: w). For a
           6-week uptime, w=>''6w 0d 00:00'', d=>''42d 00:00'', h=>''1008:00''.'
+      - content_type: 2
+        default_value: 2d
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="uptime < N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="uptime < N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: 1d
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="uptime < N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="uptime < N" and replaces
+          the default critical.'
 module: CheckSystem
 namespace: check
 platforms:
@@ -931,6 +964,7 @@ unix:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -990,6 +1024,35 @@ unix:
         short_description: ''
       info:
         description: Check battery charge level, power source and health.
+      params:
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="charge < N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="charge < N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="charge < N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="charge < N" and replaces
+          the default critical.'
     check_cpu:
       common_fields:
       - count
@@ -1028,6 +1091,7 @@ unix:
         perf-syntax: ${core} ${time}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -1104,6 +1168,34 @@ unix:
         required: false
         short_description: This will remove the filter to include the cores, if you use filter don't use
           this as well.
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="load > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="load > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="load > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="load > N" and replaces
+          the default critical.'
     check_cpu_frequency:
       info:
         description: Check the CPU clock frequency (current vs max) per core.
@@ -1145,6 +1237,7 @@ unix:
         perf-syntax: cpu
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1197,6 +1290,41 @@ unix:
         short_description: ''
       info:
         description: Check CPU utilization broken down by user/system/iowait/steal/guest.
+      params:
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="usage > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="usage > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '95'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="usage > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="usage > N" and replaces
+          the default critical.'
+    check_hardware:
+      info:
+        description: 'Check hardware inventory (vendor, model, serial, chassis type, memory modules) from
+          DMI/SMBIOS with pinned-expectation alerting: serial changed, DIMM dropped, laptop in a server
+          fleet.'
+        experimental: true
     check_hostname:
       common_fields:
       - count
@@ -1215,6 +1343,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -1235,8 +1364,10 @@ unix:
         perf-syntax: hostname
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1278,6 +1409,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -1298,8 +1430,10 @@ unix:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1364,6 +1498,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -1385,8 +1520,10 @@ unix:
         perf-syntax: kernel
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1452,6 +1589,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: name = 'threads' and current > 10000
         debug: 'false'
@@ -1472,8 +1610,10 @@ unix:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: ${status} - ${list}
+        w: ''
         warn: ''
         warning: name = 'threads' and current > 8000
       fields:
@@ -1548,6 +1688,7 @@ unix:
         perf-syntax: ${type}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1595,6 +1736,38 @@ unix:
         required: false
         short_description: Divide the load averages by the number of CPUs (reports the 'scaled' per-core
           load)
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w LOAD1,LOAD5,LOAD15 is the same as warning="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w LOAD1,LOAD5,LOAD15 is the same as warning="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c LOAD1,LOAD5,LOAD15 is the same as critical="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c LOAD1,LOAD5,LOAD15 is the same as critical="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default critical.'
     check_memory:
       common_fields:
       - count
@@ -1633,6 +1806,7 @@ unix:
         perf-syntax: ${type}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1681,6 +1855,38 @@ unix:
         required: false
         short_description: The type of memory to check (physical = Physical memory (RAM), committed =
           total memory (RAM+PAGE)
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
     check_network:
       common_fields:
       - count
@@ -1719,6 +1925,7 @@ unix:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1846,6 +2053,34 @@ unix:
         required: false
         short_description: 'Return status to use while the background collector has not produced its first
           sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.'
+      - content_type: 2
+        default_value: '10000'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="throughput > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="throughput > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '100000'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="throughput > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="throughput > N" and
+          replaces the default critical.'
     check_os_updates:
       common_fields:
       - count
@@ -1884,6 +2119,7 @@ unix:
         perf-syntax: updates
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1929,6 +2165,34 @@ unix:
         short_description: 'macOS: ask Apple''s update server with `softwareupdate --list` (10 to 60 seconds,
           needs network access) instead of reading the list macOS cached at its last background check.
           Ignored on Linux, where the package manager is always queried.'
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="updates > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="updates > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="updates > N or security
+          > 0": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="updates > N or security
+          > 0": the default critical with its bound moved, the other conditions stay.'
     check_os_version:
       common_fields:
       - count
@@ -1947,6 +2211,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -1967,8 +2232,10 @@ unix:
         perf-syntax: kernel_release
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2057,6 +2324,7 @@ unix:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -2095,6 +2363,190 @@ unix:
         required: false
         short_description: 'Return status to use while the background collector has not produced its first
           sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.'
+      - content_type: 2
+        default_value: '40'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
+    check_pending_reboot:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${message}
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): No reboot pending'
+        perf-config: ''
+        perf-syntax: reboot
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: pending = 1
+      fields:
+      - generic: false
+        long_description: Seconds the reboot has been pending; threshold with durations, e.g. pending
+          = 1 and age > 7d
+        name: age
+        short_description: ''
+      - generic: false
+        long_description: '1 if the next boot changes kernel: a newer kernel of the running kernel''s
+          product line is installed, or the running kernel has been removed (Arch). Never set in a container,
+          which does not own the running kernel. ''unknown'' when the kernel inventory could not be read
+          (see allow-unreadable)'
+        name: kernel
+        short_description: ''
+      - generic: false
+        long_description: '1 if the distribution''s reboot marker is present: /run/reboot-required (Debian/Ubuntu
+          package hooks) or /run/reboot-needed (SUSE zypper). ''unknown'' when it could not be looked
+          up (see allow-unreadable)'
+        name: marker
+        short_description: ''
+      - generic: false
+        long_description: 'Full status sentence, e.g. ''Reboot required: newer kernel installed (6.1.0-20-amd64,
+          running 6.1.0-18-amd64) (pending since 2026-08-16 09:00:00)'''
+        name: message
+        short_description: ''
+      - generic: false
+        long_description: The newest installed kernel of the running kernel's product line; empty when
+          none was found (containers)
+        name: newest_kernel
+        short_description: ''
+      - generic: false
+        long_description: Comma-separated packages that asked for the reboot (/run/reboot-required.pkgs,
+          Debian/Ubuntu); empty when none are listed
+        name: packages
+        short_description: ''
+      - generic: false
+        long_description: 1 if any pending-reboot signal is set (the aggregate flag most checks threshold
+          on)
+        name: pending
+        short_description: ''
+      - generic: false
+        long_description: Comma-separated human-readable list of pending-reboot causes ('none' if clear)
+        name: reasons
+        short_description: ''
+      - generic: false
+        long_description: The running kernel release (uname -r)
+        name: running_kernel
+        short_description: ''
+      - generic: false
+        long_description: Number of distinct pending-reboot signals currently set
+        name: signals
+        short_description: ''
+      - generic: false
+        long_description: 'When the reboot started pending, as epoch seconds: the oldest of the marker''s
+          modification time and the install time of the first kernel newer than the running one. Threshold
+          staleness with `age` or a relative date (written < -7d); a quoted date string is compared as
+          text, not as a date. ''unknown'' when no timestamped signal is set'
+        name: written
+        short_description: ''
+      - generic: false
+        long_description: Signal-appearance time as a human-readable string ('unknown' when not known)
+        name: written_s
+        short_description: ''
+      info:
+        description: 'Check whether the system is waiting for a reboot: the distribution''s reboot marker
+          (/run/reboot-required, /run/reboot-needed) and a newer installed kernel than the running one.'
+        experimental: true
+      params:
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: 'Linux: report the signals that could be read when another could not (a modules
+          directory or /boot the agent may not read, a marker it may not stat). The unreadable signal
+          (`kernel`, `marker`) is then ''unknown'' and never matches a threshold. Without it, an unreadable
+          signal makes the check UNKNOWN unless another signal already says a reboot is pending.'
+        name: allow-unreadable
+        repeatable: false
+        required: false
+        short_description: 'Linux: report the signals that could be read when another could not (a modules
+          directory or /boot the agent may not read, a marker it may not stat). The unreadable signal
+          (`kernel`, `marker`) is then ''unknown'' and never matches a threshold. Without it, an unreadable
+          signal makes the check UNKNOWN unless another signal already says a reboot is pending.'
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="pending > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="pending > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="pending > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="pending > N" and replaces
+          the default critical.'
     check_process:
       common_fields:
       - count
@@ -2133,6 +2585,7 @@ unix:
         perf-syntax: ${exe}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -2283,6 +2736,36 @@ unix:
         short_description: 'Populate the username keyword with the process owner''s user name. Off by
           default: the lookup goes through NSS and can block for seconds when it is backed by a remote
           directory (LDAP/SSSD). The numeric uid keyword is always populated and needs no flag.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="state not in (''started'')"
+          and "count > N": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="state not in (''started'')"
+          and "count > N": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="state = ''stopped''"
+          and "count = 0" and "count > N": the default critical with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="state = ''stopped''"
+          and "count = 0" and "count > N": the default critical with its bound moved, the other conditions
+          stay.'
     check_process_history:
       common_fields:
       - count
@@ -2301,6 +2784,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -2321,8 +2805,10 @@ unix:
         perf-syntax: ${exe}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2382,6 +2868,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -2402,8 +2889,10 @@ unix:
         perf-syntax: ${exe}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2463,6 +2952,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ( state not in ('running', 'oneshot', 'static') or active = 'failed' ) and preset !=
           'disabled'
@@ -2484,8 +2974,10 @@ unix:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${crit_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2495,7 +2987,7 @@ unix:
         name: active
         short_description: ''
       - generic: false
-        long_description: Seconds since the main process started
+        long_description: Seconds since the main process started; takes durations, e.g. age < 5m
         name: age
         short_description: ''
       - generic: false
@@ -2529,7 +3021,7 @@ unix:
         name: preset
         short_description: ''
       - generic: false
-        long_description: Resident memory of the main process in bytes
+        long_description: Resident memory of the main process in bytes (takes units, e.g. rss > 1G)
         name: rss
         short_description: ''
       - generic: false
@@ -2574,7 +3066,7 @@ unix:
         name: tasks
         short_description: ''
       - generic: false
-        long_description: Virtual memory of the main process in bytes
+        long_description: Virtual memory of the main process in bytes (takes units, e.g. vms > 4G)
         name: vms
         short_description: ''
       info:
@@ -2622,6 +3114,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -2642,8 +3135,10 @@ unix:
         perf-syntax: io
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2712,6 +3207,7 @@ unix:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -2731,6 +3227,35 @@ unix:
         short_description: ''
       info:
         description: Check temperature sensors (thermal zones / hwmon; none on macOS).
+      params:
+      - content_type: 2
+        default_value: '70'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="temperature > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="temperature > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="temperature > N" and
+          replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="temperature > N" and
+          replaces the default critical.'
 windows:
   aliases:
     check_counter:
@@ -3957,6 +4482,7 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -4013,6 +4539,35 @@ windows:
         short_description: ''
       info:
         description: Check battery status including charge level, power source, and battery health.
+      params:
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="charge < N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="charge < N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="charge < N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="charge < N" and replaces
+          the default critical.'
     check_cpu:
       common_fields:
       - count
@@ -4051,6 +4606,7 @@ windows:
         perf-syntax: ${core} ${time}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -4137,6 +4693,34 @@ windows:
         required: false
         short_description: This will remove the filter to  include the cores, if you use filter dont use
           this as well.
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="load > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="load > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="load > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="load > N" and replaces
+          the default critical.'
     check_cpu_frequency:
       common_fields:
       - count
@@ -4155,6 +4739,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -4175,8 +4760,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -4232,6 +4819,150 @@ windows:
         short_description: ''
       info:
         description: Check CPU clock frequency (current vs max) per processor.
+    check_gpu:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: dedicated_pct > 95
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${utilization}% busy, ${dedicated_used} dedicated memory used (${dedicated_pct}%)'
+        empty-state: unknown
+        empty-syntax: No GPU adapters found
+        escape-html: 'false'
+        filter: adapter_type != 'software'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: dedicated_pct > 85
+      fields:
+      - generic: false
+        long_description: hardware, software (the Microsoft Basic Render Driver) or unknown (the adapter
+          could not be identified)
+        name: adapter_type
+        short_description: ''
+      - generic: false
+        long_description: Type of the engine behind the utilization keyword (3D, Copy, VideoDecode, Compute_0,
+          ...); empty when the adapter is idle
+        name: busiest_engine
+        short_description: ''
+      - generic: false
+        long_description: GPU memory committed on the adapter, in bytes (counter 'Total Committed')
+        name: committed
+        short_description: ''
+      - generic: false
+        long_description: Dedicated GPU memory in use, in percent of dedicated_total; 0 when the total
+          is unknown
+        name: dedicated_pct
+        short_description: ''
+      - generic: false
+        long_description: Dedicated GPU memory the adapter has, in bytes; 0 when unknown (the adapter
+          could not be identified, or the 32-bit agent cannot tell the size of a card with 4 GB or more)
+        name: dedicated_total
+        short_description: ''
+      - generic: false
+        long_description: Dedicated (on-board) GPU memory in use, in bytes (supports size units, e.g.
+          'dedicated_used > 6G'); renders human-readable
+        name: dedicated_used
+        short_description: ''
+      - generic: false
+        long_description: Memory in use in the adapter's local segments, in bytes (counter set 'GPU Local
+          Adapter Memory', all partitions)
+        name: local_used
+        short_description: ''
+      - generic: false
+        long_description: Locally unique id of the adapter, as it appears in the counter instance names
+          (0xHHHHHHHH_0xLLLLLLLL). Changes on reboot
+        name: luid
+        short_description: ''
+      - generic: false
+        long_description: 'Adapter name as the driver reports it (e.g. ''NVIDIA RTX A4000''); the luid
+          when the adapter could not be identified. Adapters that would share a name get '' #0'', '' #1'',
+          ... in DXGI enumeration order'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Physical adapter index; above 0 only for linked adapters that share one luid
+        name: phys
+        short_description: ''
+      - generic: false
+        long_description: Number of processes holding dedicated or shared memory on the adapter
+        name: processes
+        short_description: ''
+      - generic: false
+        long_description: Shared GPU memory in use, in percent of shared_total; 0 when the total is unknown
+        name: shared_pct
+        short_description: ''
+      - generic: false
+        long_description: System RAM the adapter may borrow as shared GPU memory, in bytes; 0 when unknown
+          (as for dedicated_total)
+        name: shared_total
+        short_description: ''
+      - generic: false
+        long_description: Shared GPU memory (system RAM the adapter borrows) in use, in bytes
+        name: shared_used
+        short_description: ''
+      - generic: false
+        long_description: Load of the busiest engine of the adapter in percent, sampled over one second
+          (what Task Manager shows for the GPU)
+        name: utilization
+        short_description: ''
+      - generic: false
+        long_description: Load of the busiest 3D engine (3D, High Priority 3D, ...) in percent
+        name: utilization_3d
+        short_description: ''
+      - generic: false
+        long_description: Load of the busiest compute engine (Compute_n, High Priority Compute, Cuda)
+          in percent
+        name: utilization_compute
+        short_description: ''
+      - generic: false
+        long_description: Load of the busiest copy engine in percent
+        name: utilization_copy
+        short_description: ''
+      - generic: false
+        long_description: Load of the busiest video decode engine (VideoDecode, or a combined Video Codec
+          engine) in percent
+        name: utilization_video_decode
+        short_description: ''
+      - generic: false
+        long_description: Load of the busiest video encode engine (VideoEncode, or a combined Video Codec
+          engine) in percent
+        name: utilization_video_encode
+        short_description: ''
+      info:
+        description: Check GPU load and GPU memory per adapter (busiest engine, dedicated and shared memory,
+          processes) from the vendor-neutral Windows GPU performance counters.
+        experimental: true
     check_hardware:
       common_fields:
       - count
@@ -4250,6 +4981,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -4271,8 +5003,10 @@ windows:
         perf-syntax: hardware
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -4291,6 +5025,12 @@ windows:
       - generic: false
         long_description: Raw SMBIOS chassis type number (0 when unknown)
         name: chassis_type
+        short_description: ''
+      - generic: false
+        long_description: 'Why a source could not be read, ''; ''-separated (on Windows: the WMI classes
+          that failed and the error); empty when everything was readable. Explains keywords left empty
+          by a partially available WMI'
+        name: gather_errors
         short_description: ''
       - generic: false
         long_description: Total installed memory (supports size units, e.g. 'memory < 64G'); renders human-readable
@@ -4349,6 +5089,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -4369,8 +5110,10 @@ windows:
         perf-syntax: hostname
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -4429,6 +5172,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -4449,8 +5193,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -4533,6 +5279,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -4554,8 +5301,10 @@ windows:
         perf-syntax: kernel
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -4611,6 +5360,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: name = 'threads' and current > 10000
         debug: 'false'
@@ -4631,8 +5381,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: ${status} - ${list}
+        w: ''
         warn: ''
         warning: name = 'threads' and current > 8000
       fields:
@@ -4709,6 +5461,7 @@ windows:
         perf-syntax: ${type}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -4786,6 +5539,38 @@ windows:
         required: false
         short_description: Divide the load averages by the number of CPUs (reports the 'scaled' per-core
           load)
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w LOAD1,LOAD5,LOAD15 is the same as warning="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w LOAD1,LOAD5,LOAD15 is the same as warning="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c LOAD1,LOAD5,LOAD15 is the same as critical="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c LOAD1,LOAD5,LOAD15 is the same as critical="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default critical.'
     check_memory:
       common_fields:
       - count
@@ -4824,6 +5609,7 @@ windows:
         perf-syntax: ${type}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -4899,6 +5685,38 @@ windows:
         required: false
         short_description: The type of memory to check (physical = Physical memory (RAM), committed =
           total memory (RAM+PAGE)
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
     check_network:
       common_fields:
       - count
@@ -4937,6 +5755,7 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -5096,6 +5915,34 @@ windows:
         short_description: 'Which WMI source to report from: ''interface'' (default; Win32_PerfRawData_Tcpip_NetworkInterface,
           physical adapters only), ''adapter'' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team
           aggregates), or ''both'' (every interface reported under both sources)'
+      - content_type: 2
+        default_value: '10000'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="throughput > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="throughput > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '100000'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="throughput > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="throughput > N" and
+          replaces the default critical.'
     check_os_updates:
       common_fields:
       - count
@@ -5134,6 +5981,7 @@ windows:
         perf-syntax: updates
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -5197,6 +6045,34 @@ windows:
         required: false
         short_description: Only count updates whose title contains this (case-insensitive) substring.
           The counters and titles are recomputed over the matching subset.
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="updates > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="updates > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="updates > N or security
+          > 0 or critical > 0": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="updates > N or security
+          > 0 or critical > 0": the default critical with its bound moved, the other conditions stay.'
     check_os_version:
       common_fields:
       - count
@@ -5215,6 +6091,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: version <= 50
         debug: 'false'
@@ -5235,8 +6112,10 @@ windows:
         perf-syntax: version
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: version <= 50
       fields:
@@ -5333,6 +6212,7 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -5372,6 +6252,39 @@ windows:
         short_description: ''
       info:
         description: Check the size of the system pagefile(s).
+      params:
+      - content_type: 2
+        default_value: '40'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
     check_patch_age:
       common_fields:
       - count
@@ -5410,6 +6323,7 @@ windows:
         perf-syntax: patch
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -5473,6 +6387,38 @@ windows:
         required: false
         short_description: A required HotFixID (repeatable). The check is CRITICAL when a requested hotfix
           is not installed. A bare number is matched with an implicit 'KB' prefix (hotfix=5034441 == hotfix=KB5034441).
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="age > N" and replaces the
+          default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="age > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="age > N or missing >
+          0": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="age > N or missing >
+          0": the default critical with its bound moved, the other conditions stay.'
     check_pdh:
       common_fields:
       - count
@@ -5511,6 +6457,7 @@ windows:
         perf-syntax: ${alias}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -5691,6 +6638,34 @@ windows:
         required: false
         short_description: If we should ignore errors when checking counters, for instance missing counters
           or invalid counters will return 0 instead of errors
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="value > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="value > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="value > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="value > N" and replaces
+          the default critical.'
     check_pending_reboot:
       common_fields:
       - count
@@ -5729,6 +6704,7 @@ windows:
         perf-syntax: reboot
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -5796,6 +6772,35 @@ windows:
       info:
         description: Check whether the system is waiting for a reboot, aggregating the servicing, Windows
           Update, file-rename, computer-rename and domain-join signals.
+      params:
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="pending > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="pending > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="pending > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="pending > N" and replaces
+          the default critical.'
     check_printjobs:
       common_fields:
       - count
@@ -5834,6 +6839,7 @@ windows:
         perf-syntax: ${printer}_${id}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -5924,6 +6930,41 @@ windows:
       info:
         description: 'Check individual Windows print jobs: document, owner, size, pages, age and spooler
           status of every queued job.'
+      params:
+      - content_type: 2
+        default_value: '600'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="age > N" and replaces the
+          default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="age > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="age > N or error = 1
+          or blocked = 1 or user_intervention = 1": the default critical with its bound moved, the other
+          conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="age > N or error = 1
+          or blocked = 1 or user_intervention = 1": the default critical with its bound moved, the other
+          conditions stay.'
     check_printqueue:
       common_fields:
       - count
@@ -5962,6 +7003,7 @@ windows:
         perf-syntax: ${printer}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -6035,6 +7077,35 @@ windows:
       info:
         description: 'Check Windows print queues: queue depth, oldest-job age, offline and error states
           plus the driver, port and sharing of each printer.'
+      params:
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="jobs > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="jobs > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="jobs > N or error = 1":
+          the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="jobs > N or error =
+          1": the default critical with its bound moved, the other conditions stay.'
     check_process:
       common_fields:
       - count
@@ -6073,6 +7144,7 @@ windows:
         perf-syntax: ${exe}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -6270,6 +7342,36 @@ windows:
         required: false
         short_description: 'Populate the username/uid keywords with the process owner. Off by default:
           resolving the owner name can block for seconds on domain / Azure-AD accounts.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="state not in (''started'')"
+          and "count > N": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="state not in (''started'')"
+          and "count > N": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="state = ''stopped''"
+          and "count = 0" and "count > N": the default critical with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="state = ''stopped''"
+          and "count = 0" and "count > N": the default critical with its bound moved, the other conditions
+          stay.'
     check_process_history:
       common_fields:
       - count
@@ -6288,6 +7390,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -6308,8 +7411,10 @@ windows:
         perf-syntax: ${exe}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -6369,6 +7474,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -6389,8 +7495,10 @@ windows:
         perf-syntax: ${exe}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -6450,6 +7558,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: not exists
         debug: 'false'
@@ -6470,13 +7579,15 @@ windows:
         perf-syntax: ${path}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
       - generic: false
-        long_description: Seconds since the key was last written
+        long_description: Seconds since the key was last written; takes durations, e.g. age > 7d
         name: age
         short_description: ''
       - generic: false
@@ -6597,6 +7708,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: not exists
         debug: 'false'
@@ -6617,13 +7729,15 @@ windows:
         perf-syntax: ${path}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
       - generic: false
-        long_description: Seconds since parent key was last written
+        long_description: Seconds since parent key was last written; takes durations, e.g. age > 7d
         name: age
         short_description: ''
       - generic: false
@@ -6754,6 +7868,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: not state_is_ok()
         debug: 'false'
@@ -6774,8 +7889,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${crit_list}, delayed (${warn_list})'
+        w: ''
         warn: ''
         warning: not state_is_perfect()
       fields:
@@ -6955,6 +8072,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -6975,8 +8093,10 @@ windows:
         perf-syntax: io
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -7045,6 +8165,7 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -7068,6 +8189,35 @@ windows:
         short_description: ''
       info:
         description: Check ACPI thermal zone temperatures.
+      params:
+      - content_type: 2
+        default_value: '70'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="temperature > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="temperature > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="temperature > N" and
+          replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="temperature > N" and
+          replaces the default critical.'
     check_w32time:
       common_fields:
       - count
@@ -7106,6 +8256,7 @@ windows:
         perf-syntax: w32time
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -7195,3 +8346,38 @@ windows:
       info:
         description: 'Check the Windows Time service: whether the machine is following a time source at
           all, which one, the computed clock offset and the configured peers.'
+      params:
+      - content_type: 2
+        default_value: '1'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="offset > N*1000" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="offset > N*1000" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '30'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="synchronized = 0 or offset
+          > N*1000": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="synchronized = 0 or
+          offset > N*1000": the default critical with its bound moved, the other conditions stay.'

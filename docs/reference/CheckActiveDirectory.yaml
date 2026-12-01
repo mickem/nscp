@@ -47,6 +47,7 @@ windows:
         perf-syntax: ${source} ${naming_context}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -113,6 +114,36 @@ windows:
         repeatable: false
         required: false
         short_description: Timeout in milliseconds for the whole read, the directory service bind included.
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="consecutive_failures >
+          N" and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="consecutive_failures >
+          N" and replaces the default warning.'
+      - content_type: 2
+        default_value: '4'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="consecutive_failures
+          > N or last_success < -24h": the default critical with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="consecutive_failures
+          > N or last_success < -24h": the default critical with its bound moved, the other conditions
+          stay.'
     check_kdc:
       common_fields:
       - count
@@ -151,6 +182,7 @@ windows:
         perf-syntax: ${kdc}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -186,7 +218,8 @@ windows:
         name: response
         short_description: ''
       - generic: false
-        long_description: Probe round-trip time in milliseconds (none when the host never resolved)
+        long_description: Probe round-trip time in milliseconds (none when the host never resolved); takes
+          durations, e.g. time > 1s
         name: time
         short_description: ''
       info:
@@ -244,6 +277,40 @@ windows:
         required: false
         short_description: Timeout in milliseconds for the probes, name lookups included. All KDCs are
           probed concurrently, so this also bounds the whole check.
+      - content_type: 2
+        default_value: '1'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or responding
+          = 0": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or responding
+          = 0": the default critical with its bound moved, the other conditions stay.'
     check_secure_channel:
       common_fields:
       - count
@@ -262,6 +329,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: healthy = 0
         debug: 'false'
@@ -282,8 +350,10 @@ windows:
         perf-syntax: ${domain}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
