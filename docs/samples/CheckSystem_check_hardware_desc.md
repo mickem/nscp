@@ -21,8 +21,9 @@ moving value:
   `slots` count.
 
 There are no default thresholds (a bare call is an inventory line); `memory`
-and `modules` are always emitted as perf data (`hardware_memory`,
-`hardware_modules`). Per-item keywords such as `module_list` belong in
+and `modules` are emitted as perf data (`hardware_memory`,
+`hardware_modules`) — on Linux only when the memory inventory is complete, see
+below. Per-item keywords such as `module_list` belong in
 `detail-syntax` (the default `top-syntax` embeds them via `${list}`).
 
 **Caveats:** VMs and OEM boards frequently report blank or placeholder values —
@@ -64,6 +65,7 @@ Without root:
   empty. An `unknown` value compares false against every number, so
   `warn=modules < 8` never fires on an agent that simply may not read the
   table; test for the case with `modules = 'unknown'`;
+- no perf data is emitted;
 - `memory` falls back to the memory the kernel manages, counted in hotplug
   memory blocks (`/sys/devices/system/memory`). It is close to, but not exactly,
   the installed total; `memory_source` says which one you got (`smbios`,
@@ -103,6 +105,12 @@ would act on. Likewise `memory` is the sum of the modules only when every
 module reports its size; otherwise it is the kernel's total (`memory_source`
 `sysfs`), and the module that did not report one shows as `unknown` in
 `module_list`. The identity fields read before the damage are kept.
+
+**Perf data follows the same rule (Linux).** `hardware_memory` and
+`hardware_modules` are emitted only when the memory inventory is the complete
+SMBIOS read (`memory_source` `smbios`). An UNKNOWN result, an unprivileged
+agent and every fallback above emit no perf data at all, so a graph never
+steps between the installed total and the kernel's approximation of it.
 
 `help` and argument errors are answered before any of this, so they work on a
 host with no inventory (and on macOS) too.
