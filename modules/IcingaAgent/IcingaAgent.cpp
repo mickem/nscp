@@ -512,8 +512,11 @@ bool IcingaAgent::unloadModule() {
   return true;
 }
 
-bool IcingaAgent::commandLineExec(const int, const PB::Commands::ExecuteRequestMessage::Request &request,
+bool IcingaAgent::commandLineExec(const int target_mode, const PB::Commands::ExecuteRequestMessage::Request &request,
                                   PB::Commands::ExecuteResponseMessage::Response *response, const PB::Commands::ExecuteRequestMessage &) {
+  // Only what was sent to this module (`nscp icinga-agent ...`). An exec
+  // offered to every module is somebody else's to answer.
+  if (target_mode != NSCAPI::target_module) return false;
   if (request.arguments_size() > 0 && request.arguments(0) == "import") {
     return icinga_agent::run_import_command(get_core(), get_id(), certificate_directory_, request, response);
   }
