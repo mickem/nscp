@@ -1,6 +1,6 @@
 ---
 title: "SQL checks could send the configured login, or the machine account, to a caller-chosen server"
-fixed_in: next
+fixed_in: 0.28.0
 severity: "Medium (needs a caller allowed to run checks with arguments, and the module enabled)"
 modules: [CheckMSSQL, CheckMySQL]
 action: conditional

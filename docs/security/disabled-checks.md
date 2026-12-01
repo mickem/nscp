@@ -1,6 +1,6 @@
 ---
 title: "Single checks can be removed from an agent"
-fixed_in: next
+fixed_in: 0.28.0
 severity: "Hardening (opt-in)"
 modules: [core]
 action: none

@@ -1,6 +1,6 @@
 ---
 title: "Linux inventory checks expose patch level and hardware identifiers"
-fixed_in: next
+fixed_in: 0.28.0
 severity: "Informational"
 modules: [CheckSystem]
 action: conditional
