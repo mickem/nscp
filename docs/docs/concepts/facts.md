@@ -664,7 +664,10 @@ Gathered:
 
 `facts <path>` shows one subtree (`facts storage.volumes`), `facts refresh`
 collects now, and `facts list` shows every set the loaded modules can produce,
-whether it is on and which section turns it on. Over REST the same document is `GET /api/v2/facts` (see
+whether it is on and which section turns it on. A set that is on but that the
+last round did not collect reads `enabled, not collected`: it either waits on a
+`reload` or its module's round failed, and the log says which. Before the first
+round has completed it reads `enabled (not collected yet)`. Over REST the same document is `GET /api/v2/facts` (see
 [Facts](../api/rest/facts.md)), and the web UI shows it on the Facts page.
 
 ---

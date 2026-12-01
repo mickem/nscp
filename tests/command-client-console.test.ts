@@ -459,16 +459,30 @@ describe("nscp test console", () => {
       "/modules": { CheckHelpers: "enabled", CheckDisk: "enabled" },
       "/settings/disk/facts": { "storage.volumes": "true" },
     });
-    // A typed command can run before the startup round has claimed the set,
-    // which is what "reload to start" says; a manual round settles it.
+    // A typed command can run before the startup round has completed. That
+    // is "not collected yet", never a switch waiting on a reload: nothing
+    // here needs one.
+    const early = await runConsole("facts list\nexit\n");
+    expect(early).toMatch(/storage\.volumes\s+enabled( \(not collected yet\))?\s+CheckDisk/);
+    expect(early).not.toMatch(/reload/);
+    // A manual round settles it either way.
     const out = await runConsole("facts refresh\nfacts list\nexit\n");
     expect(out).toMatch(/storage\.volumes\s+enabled\s+CheckDisk/);
     expect(out).toMatch(/agent\s+disabled\s+core/);
   });
 
+  it("reads a path named like a facts verb through `facts get`", async () => {
+    // `facts list` is the table, so a fact set called `list` needs another
+    // way in. Nothing produces one here, which the path form says outright
+    // instead of printing the table.
+    const out = await runConsole("facts get list\nexit\n");
+    expect(out).toMatch(/No facts at: list/);
+    expect(out).not.toMatch(/SET\s+STATE\s+PRODUCER/);
+  });
+
   it("offers facts in the built-in help", async () => {
     const out = await runConsole("help\nexit\n");
-    expect(out).toMatch(/facts \[path\|refresh\|list\]/);
+    expect(out).toMatch(/facts \[path\|refresh\|list\|get <path>\]/);
   });
 
   // Discovery: the probes the loaded modules answer, or one run now. Which

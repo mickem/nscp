@@ -556,6 +556,18 @@ describe("REST facts with no set enabled", () => {
     // A weak comparison: a client (or a proxy) may hand the tag back as W/.
     await get(`W/${etag}`).expect(304);
     await get('"0000000000000000"').expect(200);
+
+    // HEAD revalidates the same way. Its status line is written by the server
+    // itself on one backend, which once had no phrase for 304.
+    const head = await request(REST_URL)
+      .head("/api/v2/facts")
+      .set("Authorization", `Bearer ${key}`)
+      .set("If-None-Match", etag)
+      .trustLocalhost(true)
+      .expect(304);
+    // The raw Node response: superagent's typings do not declare it.
+    const raw = (head as unknown as { res: { statusMessage: string } }).res;
+    expect(raw.statusMessage).toEqual("Not Modified");
   });
 });
 

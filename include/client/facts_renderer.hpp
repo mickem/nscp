@@ -172,19 +172,29 @@ struct fact_set_switch {
 // is still in the document until then. `facts_body` is what
 // core_wrapper::get_facts() returned; empty or unreadable, the column falls
 // back to the configuration alone.
+//
+// What the table cannot tell apart is said below it rather than guessed in a
+// cell: a set that is on but that the last round did not get may wait on a
+// reload or belong to a module whose round failed, and an error the core holds
+// for a set several switches share does not say which part it is about.
 inline std::string render_fact_sets(std::vector<fact_set_switch> sets, const std::string &facts_body) {
-  if (sets.empty()) {
-    return "No module that produces facts is loaded. Fact sets come from CheckSystem, CheckDisk, CheckDocker, CheckTaskSched and others; load one "
-           "and run `facts list` again.";
-  }
+  const std::string no_producer =
+      "No module that produces facts is loaded. Fact sets come from CheckSystem, CheckDisk, CheckDocker, CheckTaskSched and others; load one "
+      "and run `facts list` again.";
+  if (sets.empty()) return no_producer;
 
   std::set<std::string> claimed;
   std::map<std::string, std::string> errors;
+  // `answered` is a core that serves facts; `have_round` is one that has also
+  // completed a round. Until it has, what it holds says nothing about any
+  // switch: the startup round may simply not be done.
+  bool answered = false;
   bool have_round = false;
   PB::Facts::FactsResponseMessage message;
   if (!facts_body.empty() && message.ParseFromString(facts_body) && message.payload_size() > 0 &&
       message.payload(0).result().code() == PB::Common::Result_StatusCodeType_STATUS_OK) {
-    have_round = true;
+    answered = true;
+    have_round = !message.payload(0).collected().empty();
     for (const std::string &id : message.payload(0).enabled()) claimed.insert(id);
     for (const PB::Common::KeyValue &error : message.payload(0).errors()) errors[error.key()] = error.value();
   }
@@ -201,24 +211,43 @@ inline std::string render_fact_sets(std::vector<fact_set_switch> sets, const std
   // so a switch is matched through the set it belongs to. Sibling switches
   // share that set, which is why "reload to stop" needs every sibling off.
   const auto top_level = [](const std::string &id) { return id.substr(0, id.find('.')); };
-  std::set<std::string> configured_sets;
+  std::map<std::string, int> configured_sets;
+  bool module_loaded = false;
   for (const fact_set_switch &set : sets) {
-    if (set.configured) configured_sets.insert(top_level(set.id));
+    if (set.configured) ++configured_sets[top_level(set.id)];
+    if (!set.producer.empty()) module_loaded = true;
   }
 
+  bool waiting_for_round = false;
+  bool not_collected = false;
+  std::set<std::string> shared_errors;
   std::vector<std::vector<std::string>> rows;
   rows.push_back({"SET", "STATE", "PRODUCER", "SECTION"});
   for (const fact_set_switch &set : sets) {
     const std::string owner = top_level(set.id);
     const bool collecting = claimed.count(owner) > 0;
     std::string state;
-    if (!have_round) {
+    if (!answered) {
       state = set.configured ? "enabled" : "disabled";
+    } else if (!have_round) {
+      state = set.configured ? "enabled (not collected yet)" : "disabled";
+      if (set.configured) waiting_for_round = true;
     } else if (set.configured && collecting) {
-      const std::map<std::string, std::string>::const_iterator error = errors.find(errors.count(set.id) > 0 ? set.id : owner);
-      state = error != errors.end() ? "enabled, failing: " + error->second : "enabled";
+      state = "enabled";
+      if (errors.count(set.id) > 0) {
+        state += ", failing: " + errors[set.id];
+      } else if (errors.count(owner) > 0) {
+        // An error on the shared set belongs to this switch only when it is
+        // the one switch that is on; with several it is reported once, below.
+        if (configured_sets[owner] == 1) {
+          state += ", failing: " + errors[owner];
+        } else {
+          shared_errors.insert(owner);
+        }
+      }
     } else if (set.configured) {
-      state = "enabled (reload to start)";
+      state = "enabled, not collected";
+      not_collected = true;
     } else if (collecting && configured_sets.count(owner) == 0) {
       state = "disabled (reload to stop)";
     } else {
@@ -240,6 +269,19 @@ inline std::string render_fact_sets(std::vector<fact_set_switch> sets, const std
       if (i + 1 < row.size()) out += std::string(widths[i] - row[i].size() + 2, ' ');
     }
   }
+
+  for (const std::string &owner : shared_errors) {
+    out += "\n\n" + owner + " is failing: " + errors[owner] + "\n  (reported for the set as a whole: it does not say which of its enabled parts failed)";
+  }
+  if (waiting_for_round) out += "\n\nNo facts round has completed yet, so nothing has been collected; `facts refresh` runs one now.";
+  if (not_collected) {
+    out += "\n\nnot collected: the last round did not get the set from its module. A set switched on since the module read its\n"
+           "configuration starts at the next `reload`; if it is still not collected after one, the module's facts round failed -\n"
+           "see the log.";
+  }
+  // The core's own `agent` switch is always listed, so an empty table is not
+  // how a missing producer shows: a table with nothing but the core's rows is.
+  if (!module_loaded) out += "\n\n" + no_producer;
   return out;
 }
 
