@@ -14,7 +14,14 @@ import {
 import SocketTlsControls from "../kit/SocketTlsControls.tsx";
 import { usePanel } from "../kit/usePanel.ts";
 import type { ModulePanelProps } from "../types.ts";
-import { CHECKMK_MODULE, CHECKMK_PATH, CHECKMK_TABLE, CHECKMK_TLS, checkmkIni, transportRisk } from "./checkmk.ts";
+import {
+  CHECKMK_MODULE,
+  CHECKMK_PATH,
+  CHECKMK_TABLE,
+  CHECKMK_TLS,
+  checkmkIni,
+  transportRisk,
+} from "./checkmk.ts";
 
 const ADVANCED: FieldSpec[] = [
   // The agent ships the check_mk script (default_check_mk.lua); replacing it,
@@ -41,10 +48,20 @@ export default function CheckmkPage({ onExpertMode }: ModulePanelProps) {
   const tls = socketTlsView(tlsDraft.draft, panel.stored, CHECKMK_PATH, CHECKMK_TLS);
   const changes = panel.pending(tls.changes);
   const f = (s: FieldSpec) => (
-    <KeyField key={s.key} panel={panel} path={CHECKMK_PATH} k={s.key} label={s.label} kind={s.kind} help={s.help} />
+    <KeyField
+      key={s.key}
+      panel={panel}
+      path={CHECKMK_PATH}
+      k={s.key}
+      label={s.label}
+      kind={s.kind}
+      help={s.help}
+    />
   );
   const hosts = panel.get(CHECKMK_PATH, "allowed hosts");
-  const advancedSet = ADVANCED.filter((a) => readStored(panel.stored, CHECKMK_PATH, a.key) !== undefined).length;
+  const advancedSet = ADVANCED.filter(
+    (a) => readStored(panel.stored, CHECKMK_PATH, a.key) !== undefined,
+  ).length;
 
   return (
     <PanelShell
