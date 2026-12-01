@@ -202,7 +202,8 @@ being able to drive collection in a loop.
 The same document is available without HTTP:
 
 * `nscp test` has a `facts` command (`facts`, `facts os.family`,
-  `facts refresh`, and `facts list` for the sets that can be turned on) —
+  `facts refresh`, `facts list` for the sets that can be turned on, and
+  `facts get <path>` for a path spelled like one of those verbs) —
   see [Test mode](../../concepts/test-mode.md).
 * The bundled web UI has a **Facts** page, one card per set, with a refresh
   button that drives the endpoint above.

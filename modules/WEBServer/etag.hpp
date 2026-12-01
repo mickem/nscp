@@ -71,7 +71,7 @@ inline void send(const Mongoose::Request &request, Mongoose::StreamResponse &res
   // body is here, so the 304 does not relabel a cached JSON answer.
   if (!response.hasHeader("Content-Type")) response.setHeader("Content-Type", "application/json");
   if (matches(request.readHeader("If-None-Match"), etag)) {
-    response.setCode(304, "Not Modified");
+    response.setCode(HTTP_NOT_MODIFIED, REASON_NOT_MODIFIED);
     return;
   }
   response.append(body);

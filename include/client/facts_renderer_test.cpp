@@ -237,6 +237,17 @@ TEST(FactSetList, NoProducerLoadedSaysWhatToLoad) {
   EXPECT_NE(out.find("No module that produces facts is loaded"), std::string::npos) << out;
 }
 
+TEST(FactSetList, OnlyTheCoresOwnSwitchStillSaysWhatToLoad) {
+  // The core always registers `agent`, so this - not an empty list - is what
+  // an agent with no producing module loaded looks like.
+  const std::string out = client::render_fact_sets({switch_for("agent", "", false)}, "");
+  EXPECT_EQ(state_of(out, "agent"), "disabled") << out;
+  EXPECT_NE(out.find("No module that produces facts is loaded"), std::string::npos) << out;
+
+  const std::string with_module = client::render_fact_sets({switch_for("agent", "", false), switch_for("os", "CheckSystem", false)}, "");
+  EXPECT_EQ(with_module.find("No module that produces facts is loaded"), std::string::npos) << with_module;
+}
+
 TEST(FactSetList, ADefaultConfigListsEverySetAsDisabled) {
   PB::Facts::FactsResponseMessage message;
   document_of(start(message));
@@ -253,6 +264,7 @@ TEST(FactSetList, SaysWhenTheConfigurationAndTheLastRoundDisagree) {
   // switch: `storage.volumes` lands in `storage`.
   PB::Facts::FactsResponseMessage message;
   PB::Facts::FactsResponseMessage::Response *payload = start(message);
+  payload->set_collected("2026-09-26T08:00:00Z");
   payload->add_enabled("os");
   payload->add_enabled("hardware");
   payload->add_enabled("storage");
@@ -271,7 +283,11 @@ TEST(FactSetList, SaysWhenTheConfigurationAndTheLastRoundDisagree) {
       message.SerializeAsString());
   EXPECT_EQ(state_of(out, "os"), "enabled") << out;
   EXPECT_EQ(state_of(out, "hardware"), "disabled (reload to stop)") << out;
-  EXPECT_EQ(state_of(out, "network.interfaces"), "enabled (reload to start)") << out;
+  // On, and the round did not get it: a reload may be all it waits on, or its
+  // module's round failed. The cell does not pick one; the note names both.
+  EXPECT_EQ(state_of(out, "network.interfaces"), "enabled, not collected") << out;
+  EXPECT_NE(out.find("starts at the next `reload`"), std::string::npos) << out;
+  EXPECT_NE(out.find("the module's facts round failed"), std::string::npos) << out;
   EXPECT_EQ(state_of(out, "storage.volumes"), "enabled, failing: access denied") << out;
   // Grouped by producer: CheckDisk's row comes before CheckSystem's.
   EXPECT_LT(out.find("storage.volumes"), out.find("\nhardware")) << out;
@@ -283,6 +299,7 @@ TEST(FactSetList, ASiblingSwitchKeepsTheSharedSetWithoutAReload) {
   // that the summary switch waits on a reload.
   PB::Facts::FactsResponseMessage message;
   PB::Facts::FactsResponseMessage::Response *payload = start(message);
+  payload->set_collected("2026-09-26T08:00:00Z");
   payload->add_enabled("docker");
   document_of(payload);
 
@@ -295,4 +312,39 @@ TEST(FactSetList, ASiblingSwitchKeepsTheSharedSetWithoutAReload) {
 TEST(FactSetList, WithoutARoundTheConfigurationIsAllThereIsToSay) {
   const std::string out = client::render_fact_sets({switch_for("os", "CheckSystem", true)}, "");
   EXPECT_EQ(state_of(out, "os"), "enabled") << out;
+}
+
+TEST(FactSetList, BeforeTheFirstRoundNothingIsSaidToNeedAReload) {
+  // The core answers before its startup round has completed: `collected` is
+  // empty and nothing is claimed yet. That is not a switch waiting on a reload.
+  PB::Facts::FactsResponseMessage message;
+  document_of(start(message));
+
+  const std::string out =
+      client::render_fact_sets({switch_for("os", "CheckSystem", true), switch_for("hardware", "CheckSystem", false)}, message.SerializeAsString());
+  EXPECT_EQ(state_of(out, "os"), "enabled (not collected yet)") << out;
+  EXPECT_EQ(state_of(out, "hardware"), "disabled") << out;
+  EXPECT_NE(out.find("No facts round has completed yet"), std::string::npos) << out;
+  EXPECT_EQ(out.find("reload"), std::string::npos) << out;
+}
+
+TEST(FactSetList, AnErrorOnASharedSetIsNotPinnedOnEverySibling) {
+  // The core keys an error by the set (`docker`), not by the switch. With two
+  // parts on, it cannot say which one failed, so neither row claims it.
+  PB::Facts::FactsResponseMessage message;
+  PB::Facts::FactsResponseMessage::Response *payload = start(message);
+  payload->set_collected("2026-09-26T08:00:00Z");
+  payload->add_enabled("docker");
+  PB::Common::KeyValue *error = payload->add_errors();
+  error->set_key("docker");
+  error->set_value("socket refused");
+  document_of(payload);
+
+  const std::string out = client::render_fact_sets(
+      {switch_for("docker.containers", "CheckDocker", true), switch_for("docker.images", "CheckDocker", true)}, message.SerializeAsString());
+  EXPECT_EQ(state_of(out, "docker.containers"), "enabled") << out;
+  EXPECT_EQ(state_of(out, "docker.images"), "enabled") << out;
+  const std::string::size_type note = out.find("docker is failing: socket refused");
+  ASSERT_NE(note, std::string::npos) << out;
+  EXPECT_EQ(out.find("socket refused", note + 1 + std::string("docker is failing: ").size()), std::string::npos) << out;
 }

@@ -1,5 +1,5 @@
 ---
-icon: "⚡"
+icon: "⚡ 🔒"
 modules: [WEBServer, CommandClient]
 action: none
 ---
@@ -11,4 +11,8 @@ tag back in `If-None-Match` gets a bodyless `304` while nothing changed. The
 web UI's polling benefits on its own, through the browser's cache. In
 `nscp test`, `facts list` shows every fact set the loaded modules can produce,
 whether it is enabled, which module produces it and the settings section that
-turns it on, and flags a switch that waits on a reload.
+turns it on, and flags a set that is on but was not collected (it waits on a
+reload, or its module's round failed). `facts get <path>` reads a path spelled
+like one of the verbs. Because the answers are now validated instead of
+re-sent, a browser keeps a copy of them:
+[security notice](../security/notices.md#web-facts-and-metrics-answers-are-kept-in-the-browsers-cache).

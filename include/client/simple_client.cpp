@@ -381,7 +381,8 @@ const std::vector<command_info> &builtin_commands() {
       {"desc", "<query>", "describe a query and its parameters"},
       {"keywords", "<query>", "list the filter keywords of a query with their descriptions"},
       {"metrics", "[prefix]", "show the metrics collected so far"},
-      {"facts", "[path|refresh|list]", "show the host inventory (facts), a subtree of it, collect it now, or list the fact sets"},
+      {"facts", "[path|refresh|list|get <path>]",
+       "show the host inventory (facts), a subtree of it, collect it now, or list the fact sets; get reads a path named like a verb"},
       {"discover", "[probe [module]]",
        "list the discovery probes the loaded modules answer, or run one now (nothing is kept); name the module when several answer it"},
       {"diagnostics", "[section]", "list the latest diagnostics tables (what a failed check is recorded with), or show one"},
@@ -699,8 +700,18 @@ void cli_client::handle_command(const std::string &command) {
     create_registry_query(handler->get_core(), "", PB::Registry::ItemType::QUERY_ALIAS, aliases);
     handler->output_message(render_inventory({queries, aliases}));
   } else if (is_verb(command, "facts")) {
-    const std::string argument = boost::algorithm::trim_copy(command.substr(5));
-    if (argument == "list") {
+    std::string argument = boost::algorithm::trim_copy(command.substr(5));
+    // `list` and `refresh` are verbs here, which would hide a fact set of the
+    // same name: `facts get <path>` always reads a path. Bare `facts get` is
+    // still the path `get`.
+    bool is_path = false;
+    if (argument.compare(0, 4, "get ") == 0) {
+      argument = boost::algorithm::trim_copy(argument.substr(4));
+      is_path = true;
+    }
+    if (is_path) {
+      handler->output_message(client::render_facts(handler->get_core()->get_facts(argument), argument));
+    } else if (argument == "list") {
       handler->output_message(client::render_fact_sets(collect_fact_switches(handler), handler->get_core()->get_facts()));
     } else if (argument == "refresh") {
       // A manual round: every producer collects now, which is the point of
