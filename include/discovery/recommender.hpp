@@ -17,10 +17,12 @@
 // and a sentence saying why. It is code rather than a declaration in every
 // module because the rules keep changing as more software is recognised.
 //
-// It lives here, behind GET /api/v2/discovery/recommendations, not in the
-// core: it is used once per host, by the web UI, and needs nothing the
-// WEBServer cannot already ask the core for - the two probe answers and the
-// module list.
+// It is a library (libs/discovery) rather than part of one caller: the web
+// server answers it at GET /api/v2/discovery/recommendations and `nscp
+// discovery` prints it and acts on it, and both have to suggest the same
+// modules for the same host. It needs nothing either cannot already ask the
+// core for - the two probe answers and the module list
+// (discovery/discovery_api.hpp gathers them).
 //
 // A running service is the strong signal. A service in another or an unknown
 // state (paused, starting; macOS reports none) is next, then installed
@@ -76,6 +78,11 @@ struct recommendation {
   std::string evidence;
   // From baseline() rather than from anything found on the host.
   bool baseline = false;
+  // Enabled in the configuration, so it is loaded when the agent starts.
+  // Not the same as `loaded`: a module loaded by hand is gone at the next
+  // restart, and one enabled a moment ago is not loaded until then.
+  // recommend() leaves it false; discovery_api::suggest() fills it in.
+  bool enabled = false;
 };
 
 // One recommendation per rule that matched, in rule order, then the baseline

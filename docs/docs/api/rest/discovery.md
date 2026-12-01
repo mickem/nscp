@@ -17,13 +17,14 @@ and nothing else.
 * [Run a probe](#run-a-probe)
 * [Suggested modules](#suggested-modules)
 * [Probes](#probes)
+* [From the command line](#from-the-command-line)
 
 Every endpoint needs the `discovery.run` privilege, which only the built-in
 `full` role (`*`) holds. `facts.get` does not imply it, and no wildcard short
 of `*` covers it, so a role made for inventory readers or monitoring servers
-gains nothing. Discovery is reachable over REST and the `nscp test` console
-only: NRPE, NSCA and the other check transports cannot run a probe, because a
-probe is not a query.
+gains nothing. Discovery is reachable over REST, the `nscp test` console and
+the [`nscp discovery` command](#from-the-command-line) only: NRPE, NSCA and
+the other check transports cannot run a probe, because a probe is not a query.
 
 ## List the probes
 
@@ -170,6 +171,7 @@ host* in the module list.
     {
       "module": "CheckMSSQL",
       "loaded": false,
+      "enabled": false,
       "commands": ["check_mssql", "check_mssql_databases", "check_mssql_backup", "check_mssql_jobs"],
       "evidence": "The SQL Server service is running (service MSSQLSERVER).",
       "baseline": false
@@ -177,6 +179,7 @@ host* in the module list.
     {
       "module": "CheckDisk",
       "loaded": true,
+      "enabled": true,
       "commands": ["check_drivesize"],
       "evidence": "Free space on the drives: worth watching on every host.",
       "baseline": true
@@ -192,6 +195,7 @@ host* in the module list.
 |------------|---------------------------------------------------------------------------------------------|
 | `module`   | The module to enable. Only modules this installation can load are suggested.                |
 | `loaded`   | The module is loaded already: accepting the suggestion means adding checks, not loading it. |
+| `enabled`  | The module is enabled in the configuration, so it is loaded when the agent starts. A module loaded by hand is `loaded` but not `enabled`, and is gone at the next restart. |
 | `commands` | The checks in that module that apply.                                                       |
 | `evidence` | Why, as a sentence to show the user.                                                        |
 | `baseline` | Suggested for every host rather than for something found on this one. What was found comes first. |
@@ -228,9 +232,9 @@ on a typical host. The web UI keeps the answer for five minutes.
 curl -s -k -u admin https://localhost:8443/api/v2/discovery/recommendations | python -m json.tool
 ```
 
-The suggestions are worked out by WEBServer, from the two probe answers and
-the module list; the console does not offer them, but `discover host.services`
-and `discover host.software` show what they are built from.
+The same suggestions are available without the web server, from
+[the command line](#from-the-command-line): `nscp discovery --suggest` prints
+them and `nscp discovery --enable-suggested` enables them.
 
 ## Probes
 
@@ -266,3 +270,77 @@ as the module is loaded.
 The same probes are reachable from the `nscp test` console: `discover` lists
 them, `discover <probe>` runs one and `discover <probe> <module>` runs it on
 the named module.
+
+## From the command line
+
+`nscp discovery` answers the same questions without the web server, a login
+or a running service. It starts an agent for the one command, with the
+modules the configuration enables, asks, and exits.
+
+| Command                                             | Does                                                                 |
+|-----------------------------------------------------|----------------------------------------------------------------------|
+| `nscp discovery --list`                             | Lists the probes the loaded modules answer.                          |
+| `nscp discovery --run <probe>`                      | Runs one probe and prints its records. Nothing is kept.              |
+| `nscp discovery --run <probe> --module <module>`    | The same, on the named module (its alias, or its name) when several answer the probe. |
+| `nscp discovery --suggest`                          | Shows the [suggested modules](#suggested-modules), why, and whether each is enabled. |
+| `nscp discovery --enable-suggested`                 | Enables every suggested module that is not enabled yet, and saves the configuration. |
+
+`--json` prints what the REST API answers instead of text (a listed probe has
+no `url`), for `--list`, `--run` and `--suggest`. The exit code is 0, or 1
+when the command could not be answered. For `--run` that is a probe nothing
+answers, one that failed, or one that several modules answer and no
+`--module` picked; with `--json` the refusal goes to stderr, so stdout is
+either the answer or empty. For `--suggest` and `--enable-suggested` it is
+when neither presence probe could be asked, so nothing about the host was
+looked at: the modules offered to every host are still shown, and enabled,
+and the reasons are printed. One probe failing (a container without systemd)
+is a note, not a failure. `--enable-suggested` also exits 1 when the
+configuration could not be saved, and then reports nothing as enabled.
+
+```
+$ nscp discovery --suggest
+Found on this host:
+  CheckDocker (not enabled)
+    The Docker service is running (service docker).
+    Checks: check_docker, check_docker_info, check_docker_stats
+For every host:
+  CheckSystem (loaded, not enabled)
+    CPU, memory, uptime and services: worth watching on every host.
+    Checks: check_cpu, check_memory, check_uptime, check_service
+  CheckDisk (enabled)
+    Free space on the drives: worth watching on every host.
+    Checks: check_drivesize
+Enable the ones not enabled yet with: nscp discovery --enable-suggested
+
+$ nscp discovery --enable-suggested
+CheckDisk: already enabled
+CheckDocker: enabled. The Docker service is running (service docker).
+CheckSystem: enabled. CPU, memory, uptime and services: worth watching on every host.
+Enabled 2 modules. Restart the service for it to load them.
+```
+
+The suggestions are built from what CheckSystem's two presence probes say,
+so `nscp discovery` loads CheckSystem for the run when the configuration does
+not enable it - a fresh install gets its suggestions without anything being
+set up first. That changes nothing in the configuration: CheckSystem ends up
+enabled only if `--enable-suggested` enables it, which it does, as one of the
+modules every host is offered. `--list` shows its probes for the same reason.
+
+`CheckSystem (loaded, not enabled)` in the sample is that: loaded for this
+run, not enabled in the configuration.
+
+`--enable-suggested` only adds: a module the configuration disables
+explicitly (`CheckSystem = disabled`) is left as it is and reported as left
+alone, and one enabled under an alias is not enabled a second time. It
+writes `<module> = enabled` under `[/modules]` for each
+module and nothing else: no module settings, and no checks are scheduled. A
+running service does not notice; restart it to load the modules. It enables
+both what was found on the host and the modules offered to every host. To
+choose, read `--suggest` and enable the ones wanted with
+`nscp settings --activate-module <module> ...`.
+
+The command runs as whoever starts it and reads the host directly, so it is
+not behind `discovery.run`; it needs what reading and writing the
+configuration needs, like `nscp settings`. A probe that reads with a stored
+login (`mssql.databases`, `mysql.databases`) uses the saved settings, as it
+does over REST.
