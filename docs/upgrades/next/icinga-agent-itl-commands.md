@@ -1,0 +1,17 @@
+---
+icon: "🧪 🔒"
+modules: [IcingaAgent]
+action: none
+---
+**`IcingaAgent` answers the ITL's Windows commands under their Icinga names.**
+Nothing to do: the module is experimental and not loaded by default. The
+Windows check commands of the Icinga Template Library (`disk-windows`,
+`load-windows`, `service-windows`, ..., and the `nscp-local` commands) are
+now answered under their Icinga names, with the service's own thresholds
+converted to the `-w` / `-c` of the matching query, so a host that ran the
+Icinga 2 agent keeps its services unchanged. Your own Icinga commands can be
+mapped to queries under `/settings/Icinga/agent/commands`, and
+`translate commands = false` turns the built-in translations off. See
+[Migrating from the Icinga 2 Windows Agent](../scenarios/migrating-from-icinga-agent.md).
+The query that results is what the permission policy sees; see the
+[security notice](../security/notices.md#icingaagent-icinga-commands-answered-under-their-own-names).
