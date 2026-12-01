@@ -150,8 +150,41 @@ describe("nscp discovery", () => {
     const second = await nscp.run(["discovery", "--enable-suggested"]);
     expect(second.exitCode).toBe(0);
     expect(second.stdout).toContain("CheckSystem: already enabled");
-    expect(second.stdout).toContain("Nothing to enable");
+    expect(second.stdout).toContain("Nothing to enable.");
     expect(enabledModules(nscp.settingsFile)).toEqual(wanted);
+  });
+
+  it("leaves a module the configuration disables explicitly alone, and says so", async () => {
+    const nscp = new NscpInstance();
+    await nscp.run(["settings", "--path", "/modules", "--key", "CheckSystem", "--set", "disabled"]);
+    const r = await nscp.run(["discovery", "--enable-suggested"], { allowFailure: true });
+    expect(r.stdout).toContain('CheckSystem: left alone, the configuration says "CheckSystem = disabled"');
+    expect(r.stdout).not.toContain("CheckSystem: enabled");
+    expect(enabledModules(nscp.settingsFile).has("CheckSystem")).toBe(false);
+    expect(fs.readFileSync(nscp.settingsFile, "utf8")).toMatch(/^CheckSystem\s*=\s*disabled/m);
+  });
+
+  it("does not enable a second time a module enabled under an alias", async () => {
+    const nscp = new NscpInstance();
+    await nscp.run(["settings", "--path", "/modules", "--key", "sys", "--set", "CheckSystem"]);
+    const r = await nscp.run(["discovery", "--enable-suggested"], { allowFailure: true });
+    expect(r.stdout).toContain("CheckSystem: already enabled (under another name)");
+    expect(enabledModules(nscp.settingsFile).has("CheckSystem")).toBe(false);
+  });
+
+  it("reports nothing as enabled when the configuration cannot be saved", async () => {
+    // Root writes through a read-only mode, so there is nothing to observe.
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    const nscp = new NscpInstance();
+    fs.chmodSync(nscp.settingsFile, 0o444);
+    try {
+      const r = await nscp.run(["discovery", "--enable-suggested"], { allowFailure: true });
+      expect(r.exitCode).toBe(1);
+      expect(r.stdout).not.toContain(": enabled.");
+      expect(r.stderr).not.toContain("Unable to parse command line");
+    } finally {
+      fs.chmodSync(nscp.settingsFile, 0o644);
+    }
   });
 
   it("leaves modules that were already enabled alone", async () => {

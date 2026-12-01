@@ -26,7 +26,8 @@ namespace nsclient_core {
 class discovery_client {
   std::shared_ptr<NSClient> core_;
   bool started_;
-  // Whether the system module had to be loaded for this run.
+  // Whether the system module had to be loaded for this run: it is then
+  // loaded without being enabled, which no other module can be here.
   bool loaded_system_module_;
 
   discovery_api::agent agent() const;
@@ -37,12 +38,15 @@ class discovery_client {
 
   bool started() const { return started_; }
 
-  // Each answers the process exit code: 0, or 1 when the command failed.
+  // Each answers the process exit code: 0, or 1 when the command could not
+  // be answered - for the two suggestion commands, when neither presence
+  // probe could be asked, so nothing about the host was looked at.
   int list(bool json);
   int run(const std::string& probe, const std::string& module, bool json);
   int suggest(bool json);
-  // Enable every suggested module that the configuration does not enable
-  // yet, and save. The running service picks them up when it is restarted.
+  // Enable every suggested module that the configuration says nothing about
+  // yet, and save. One it disables explicitly is left alone. The running
+  // service picks them up when it is restarted.
   int enable_suggested();
 };
 }  // namespace nsclient_core

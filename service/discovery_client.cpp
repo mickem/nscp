@@ -124,38 +124,70 @@ int nsclient_core::discovery_client::run(const std::string &probe, const std::st
   return result.code == 200 ? 0 : 1;
 }
 
+namespace {
+// Neither presence probe could be asked, so nothing about the host was
+// looked at: what is suggested then is only what every host is offered.
+bool saw_nothing(const discovery_api::suggestions &all) { return all.notes.size() >= 2; }
+}  // namespace
+
 int nsclient_core::discovery_client::suggest(const bool json) {
   const discovery_api::suggestions all = discovery_api::suggest(agent());
+  const int ret = saw_nothing(all) ? 1 : 0;
   if (json) {
     std::cout << discovery_api::to_json(all) << std::endl;
-    return 0;
+    return ret;
   }
   std::cout << discovery_api::to_text(all) << std::endl;
   bool pending = false;
   for (const discovery_recommender::recommendation &r : all.found) pending = pending || !r.enabled;
   if (pending) std::cout << "Enable the ones not enabled yet with: nscp discovery --enable-suggested" << std::endl;
-  return 0;
+  return ret;
 }
 
 int nsclient_core::discovery_client::enable_suggested() {
   const discovery_api::suggestions all = discovery_api::suggest(agent());
   for (const std::string &note : all.notes) std::cerr << "Could not look at all of the host: " << note << std::endl;
-  std::vector<std::string> enabled;
+  const int ret = saw_nothing(all) ? 1 : 0;
+  const settings::instance_ptr settings = settings_manager::get_core()->get();
+  std::vector<discovery_recommender::recommendation> enabled;
   for (const discovery_recommender::recommendation &r : all.found) {
     if (r.enabled) {
       std::cout << r.module << ": already enabled" << std::endl;
       continue;
     }
-    settings_manager::get_core()->get()->set_string(MAIN_MODULES_SECTION, r.module, "enabled");
-    enabled.push_back(r.module);
-    std::cout << r.module << ": enabled. " << r.evidence << std::endl;
+    // Loaded by the configuration without a key of its own name: enabled
+    // under an alias (`sys = CheckSystem`). The one module that can be loaded
+    // without the configuration saying so is the one this run loaded itself.
+    if (r.loaded && !(loaded_system_module_ && r.module == discovery_api::system_module)) {
+      std::cout << r.module << ": already enabled (under another name)" << std::endl;
+      continue;
+    }
+    // A key that is there and does not enable the module is someone's
+    // decision (`CheckSystem = disabled`): say so and leave it.
+    const std::string current = settings->get_string(MAIN_MODULES_SECTION, r.module, "");
+    if (!current.empty()) {
+      std::cout << r.module << ": left alone, the configuration says \"" << r.module << " = " << current << "\"" << std::endl;
+      continue;
+    }
+    settings->set_string(MAIN_MODULES_SECTION, r.module, "enabled");
+    enabled.push_back(r);
   }
   if (enabled.empty()) {
-    std::cout << "Nothing to enable: every suggested module is enabled already." << std::endl;
-    return 0;
+    std::cout << "Nothing to enable." << std::endl;
+    return ret;
   }
-  settings_manager::get_core()->get()->save(false);
+  // Nothing is reported as enabled until it is on disk.
+  try {
+    settings->save(false);
+  } catch (const std::exception &e) {
+    std::cerr << "Could not save the configuration, so nothing was enabled: " << utf8::utf8_from_native(e.what()) << std::endl;
+    return 1;
+  } catch (...) {
+    std::cerr << "Could not save the configuration, so nothing was enabled." << std::endl;
+    return 1;
+  }
+  for (const discovery_recommender::recommendation &r : enabled) std::cout << r.module << ": enabled. " << r.evidence << std::endl;
   std::cout << "Enabled " << enabled.size() << (enabled.size() == 1 ? " module" : " modules") << ". Restart the service for it to load "
             << (enabled.size() == 1 ? "it." : "them.") << std::endl;
-  return 0;
+  return ret;
 }

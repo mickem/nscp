@@ -287,9 +287,15 @@ modules the configuration enables, asks, and exits.
 
 `--json` prints what the REST API answers instead of text (a listed probe has
 no `url`), for `--list`, `--run` and `--suggest`. The exit code is 0, or 1
-when the command could not be answered: a probe nothing answers, one that
-failed, or one that several modules answer and no `--module` picked. With
-`--json` a refusal goes to stderr, so stdout is either the answer or empty.
+when the command could not be answered. For `--run` that is a probe nothing
+answers, one that failed, or one that several modules answer and no
+`--module` picked; with `--json` the refusal goes to stderr, so stdout is
+either the answer or empty. For `--suggest` and `--enable-suggested` it is
+when neither presence probe could be asked, so nothing about the host was
+looked at: the modules offered to every host are still shown, and enabled,
+and the reasons are printed. One probe failing (a container without systemd)
+is a note, not a failure. `--enable-suggested` also exits 1 when the
+configuration could not be saved, and then reports nothing as enabled.
 
 ```
 $ nscp discovery --suggest
@@ -298,7 +304,7 @@ Found on this host:
     The Docker service is running (service docker).
     Checks: check_docker, check_docker_info, check_docker_stats
 For every host:
-  CheckSystem (not enabled)
+  CheckSystem (loaded, not enabled)
     CPU, memory, uptime and services: worth watching on every host.
     Checks: check_cpu, check_memory, check_uptime, check_service
   CheckDisk (enabled)
@@ -307,9 +313,9 @@ For every host:
 Enable the ones not enabled yet with: nscp discovery --enable-suggested
 
 $ nscp discovery --enable-suggested
+CheckDisk: already enabled
 CheckDocker: enabled. The Docker service is running (service docker).
 CheckSystem: enabled. CPU, memory, uptime and services: worth watching on every host.
-CheckDisk: already enabled
 Enabled 2 modules. Restart the service for it to load them.
 ```
 
@@ -320,7 +326,13 @@ set up first. That changes nothing in the configuration: CheckSystem ends up
 enabled only if `--enable-suggested` enables it, which it does, as one of the
 modules every host is offered. `--list` shows its probes for the same reason.
 
-`--enable-suggested` writes `<module> = enabled` under `[/modules]` for each
+`CheckSystem (loaded, not enabled)` in the sample is that: loaded for this
+run, not enabled in the configuration.
+
+`--enable-suggested` only adds: a module the configuration disables
+explicitly (`CheckSystem = disabled`) is left as it is and reported as left
+alone, and one enabled under an alias is not enabled a second time. It
+writes `<module> = enabled` under `[/modules]` for each
 module and nothing else: no module settings, and no checks are scheduled. A
 running service does not notice; restart it to load the modules. It enables
 both what was found on the host and the modules offered to every host. To

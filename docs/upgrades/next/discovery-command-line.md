@@ -1,5 +1,5 @@
 ---
-modules: [core, CheckSystem]
+modules: [core, CheckSystem, WEBServer]
 action: none
 icon: "🔧"
 ---
