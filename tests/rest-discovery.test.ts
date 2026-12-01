@@ -187,7 +187,7 @@ describe("REST discovery controller", () => {
 
   describe("GET /api/v2/discovery/recommendations", () => {
     type Recommendations = {
-      recommendations: { module: string; loaded: boolean; commands: string[]; evidence: string; baseline: boolean }[];
+      recommendations: { module: string; loaded: boolean; enabled: boolean; commands: string[]; evidence: string; baseline: boolean }[];
       notes: string[];
     };
     const recommendations = async (): Promise<Recommendations> =>
@@ -216,6 +216,7 @@ describe("REST discovery controller", () => {
       const system = body.recommendations.find((r) => r.module === "CheckSystem");
       expect(system?.baseline).toBe(true);
       expect(system?.loaded).toBe(false);
+      expect(system?.enabled).toBe(false);
       expect(system?.commands).toContain("check_cpu");
       expect(body.notes.some((n) => n.startsWith("host.services:"))).toBe(true);
       expect(body.notes.some((n) => n.startsWith("host.software:"))).toBe(true);
@@ -287,6 +288,7 @@ describe("REST discovery controller", () => {
         for (const r of body.recommendations) {
           expect(r.module).toMatch(/^Check/);
           expect(typeof r.loaded).toBe("boolean");
+          expect(typeof r.enabled).toBe("boolean");
           expect(r.commands.length).toBeGreaterThan(0);
           expect(r.evidence).toMatch(/\.$/);
           expect(typeof r.baseline).toBe("boolean");

@@ -11,7 +11,7 @@
 
 // The two presence probes the system modules answer - what is installed and
 // what runs on this host - which is what the recommender reads to suggest
-// modules (modules/WEBServer/discovery_recommender.hpp).
+// modules (discovery/recommender.hpp).
 //
 //   host.software  one record per installed package: id = the package name
 //                  check_installed_software calls `name`, with its version

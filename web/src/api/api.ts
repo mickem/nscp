@@ -386,6 +386,8 @@ export interface DiscoveryRecommendation {
   module: string;
   /** Loaded now: accepting means adding checks rather than loading it. */
   loaded: boolean;
+  /** Enabled in the configuration, so it is loaded when the agent starts. Absent from an agent that predates the field. */
+  enabled?: boolean;
   /** The check commands in it that apply. */
   commands: string[];
   /** Why, in a sentence for the user. */
