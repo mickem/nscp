@@ -180,6 +180,7 @@ UNKNOWN: Network error: Failed to connect to 127.0.0.1:15670: Connection refused
 <a id="submit_icinga_service-template"></a>
 <a id="submit_icinga_check-command"></a>
 <a id="submit_icinga_check-source"></a>
+<a id="submit_icinga_tls-version"></a>
 <a id="submit_icinga_verify-mode"></a>
 <a id="submit_icinga_ca"></a>
 
@@ -234,7 +235,7 @@ UNKNOWN: Network error: Failed to connect to 127.0.0.1:15670: Connection refused
 | service-template                                |               | Templates used when auto-creating service objects (default: generic-service).                                                                                                                                                                                                                                                                                          |
 | check-command                                   |               | The check_command to set on auto-created service objects (default: dummy).                                                                                                                                                                                                                                                                                             |
 | check-source                                    |               | Override for the check_source field reported to Icinga 2.                                                                                                                                                                                                                                                                                                              |
-| [tls-version](#submit_icinga_tls-version)       | 1.3           | The TLS version to use 1.0, 1.1, 1.2, 1.3 or any                                                                                                                                                                                                                                                                                                                       |
+| tls-version                                     |               | The TLS version to use 1.0, 1.1, 1.2, 1.3 or any (default: the target's tls version, 1.3 unless configured)                                                                                                                                                                                                                                                            |
 | verify-mode                                     |               | Comma separated list of options: none, peer (or certificate), peer-cert, fail-if-no-cert (or fail-if-no-peer-cert, client-certificate). Any other value is rejected and the connection fails. For a self signed certificate use peer-cert and point --ca at that certificate; none disables verification entirely and sends the API credentials to an unverified peer. |
 | ca                                              |               | Certificate authority to use when verifying certificates.                                                                                                                                                                                                                                                                                                              |
 
@@ -245,12 +246,6 @@ UNKNOWN: Network error: Failed to connect to 127.0.0.1:15670: Connection refused
 Create missing host/service objects in Icinga 2 before submitting (true/false).
 
 *Default Value:* `true`
-
-<h5 id="submit_icinga_tls-version">tls-version:</h5>
-
-The TLS version to use 1.0, 1.1, 1.2, 1.3 or any
-
-*Default Value:* `1.3`
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.

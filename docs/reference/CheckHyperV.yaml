@@ -69,6 +69,7 @@ windows:
         perf-syntax: ${processor}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -117,6 +118,34 @@ windows:
         short_description: Sample the counters once instead of twice one second apart. The run-time counters
           are rates, so the second sample is what gives them a value; this skips the wait and reports
           0 for every rate.
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="total_run_time > N" and
+          replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="total_run_time > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="total_run_time > N" and
+          replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="total_run_time > N"
+          and replaces the default critical.'
     check_hyperv_host:
       common_fields:
       - count
@@ -156,6 +185,7 @@ windows:
         perf-syntax: vms
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -241,6 +271,34 @@ windows:
         required: false
         short_description: Seconds to wait for the virtual machine list (WMI) behind the over-commitment
           keywords. When it runs out the check still reports the health counters, with guests_known false.
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="health_critical > N" and
+          replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="health_critical > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="health_critical > N"
+          and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="health_critical > N"
+          and replaces the default critical.'
     check_hyperv_switches:
       common_fields:
       - count
@@ -259,6 +317,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: health != 'ok'
         debug: 'false'
@@ -279,8 +338,10 @@ windows:
         perf-syntax: ${switch}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: state not in ('enabled', 'not_applicable')
       fields:
@@ -348,6 +409,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: health != 'ok'
         debug: 'false'
@@ -368,8 +430,10 @@ windows:
         perf-syntax: ${vm}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: state = 'running' and heartbeat != 'ok' and heartbeat != 'disabled' and heartbeat !=
           'none'
@@ -473,7 +537,8 @@ windows:
         name: state_code
         short_description: ''
       - generic: false
-        long_description: Seconds since the VM was last started (0 when it is off)
+        long_description: Seconds since the VM was last started (0 when it is off); takes durations, e.g.
+          uptime < 10m
         name: uptime
         short_description: ''
       - generic: false

@@ -212,9 +212,13 @@ agent is OK|'nscp_crashes'=0;0;0 'nscp_errors'=0;0;0
 #### Command-line Arguments
 
         
+        
+        
 | Option                           | Default Value | Description                                                                                                                                               |
 |----------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [max-unit](#check_nscp_max-unit) | w             | Largest time unit used to render ${uptime} and ${crash_age}: s|m|h|d|w (default: w). For a 6-week uptime, w=>'6w 0d 00:00', d=>'42d 00:00', h=>'1008:00'. |
+| [w](#check_nscp_w)               |               | Short form of warning: -w CRASHES,ERRORS is the same as warning="crashes > CRASHES or errors > ERRORS" and replaces the default warning.                  |
+| [c](#check_nscp_c)               | 0,0           | Short form of critical: -c CRASHES,ERRORS is the same as critical="crashes > CRASHES or errors > ERRORS" and replaces the default critical.               |
 
 
 
@@ -223,6 +227,21 @@ agent is OK|'nscp_crashes'=0;0;0 'nscp_errors'=0;0;0
 Largest time unit used to render ${uptime} and ${crash_age}: s|m|h|d|w (default: w). For a 6-week uptime, w=>'6w 0d 00:00', d=>'42d 00:00', h=>'1008:00'.
 
 *Default Value:* `w`
+
+<h5 id="check_nscp_w">w:</h5>
+
+Short form of warning: -w CRASHES,ERRORS is the same as warning="crashes > CRASHES or errors > ERRORS" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+
+<h5 id="check_nscp_c">c:</h5>
+
+Short form of critical: -c CRASHES,ERRORS is the same as critical="crashes > CRASHES or errors > ERRORS" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+*Default Value:* `0,0`
 
 
 **Common options:**
@@ -249,6 +268,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nscp_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                                            |
 | <a id="check_nscp_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${crashes} crash(es), ${errors} error(s), uptime ${uptime} |
 | <a id="check_nscp_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | nscp                                                       |
+| <a id="check_nscp_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                      |
 | <a id="check_nscp_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                            |
 | <a id="check_nscp_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                            |
 | <a id="check_nscp_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                         |
@@ -426,10 +446,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nscp_update_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                        |
 | <a id="check_nscp_update_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${version} (latest: ${latest_version}) |
 | <a id="check_nscp_update_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | version                                |
+| <a id="check_nscp_update_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                  |
 | <a id="check_nscp_update_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                        |
+| <a id="check_nscp_update_c"></a>[c](../common-options.md#c)                                                       |                                        |
 | <a id="check_nscp_update_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                        |
 | <a id="check_nscp_update_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                     |
 | <a id="check_nscp_update_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                        |
+| <a id="check_nscp_update_w"></a>[w](../common-options.md#w)                                                       |                                        |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -583,10 +606,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nscp_version_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                      |
 | <a id="check_nscp_version_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${version} (${date}) |
 | <a id="check_nscp_version_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | version              |
+| <a id="check_nscp_version_show-query"></a>[show-query](../common-options.md#show-query)                            | false                |
 | <a id="check_nscp_version_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                      |
+| <a id="check_nscp_version_c"></a>[c](../common-options.md#c)                                                       |                      |
 | <a id="check_nscp_version_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                      |
 | <a id="check_nscp_version_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                   |
 | <a id="check_nscp_version_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                      |
+| <a id="check_nscp_version_w"></a>[w](../common-options.md#w)                                                       |                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.

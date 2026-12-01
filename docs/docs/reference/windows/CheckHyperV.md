@@ -123,9 +123,13 @@ Hyper-V counters (Hyper-V Hypervisor Logical Processor) not available - is the H
 #### Command-line Arguments
 
         
+        
+        
 | Option                                           | Default Value | Description                                                                                                                                                                                     |
 |--------------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [single-sample](#check_hyperv_cpu_single-sample) | false         | Sample the counters once instead of twice one second apart. The run-time counters are rates, so the second sample is what gives them a value; this skips the wait and reports 0 for every rate. |
+| [w](#check_hyperv_cpu_w)                         | 80            | Short form of warning: -w N is the same as warning="total_run_time > N" and replaces the default warning.                                                                                       |
+| [c](#check_hyperv_cpu_c)                         | 90            | Short form of critical: -c N is the same as critical="total_run_time > N" and replaces the default critical.                                                                                    |
 
 
 
@@ -134,6 +138,20 @@ Hyper-V counters (Hyper-V Hypervisor Logical Processor) not available - is the H
 Sample the counters once instead of twice one second apart. The run-time counters are rates, so the second sample is what gives them a value; this skips the wait and reports 0 for every rate.
 
 *Default Value:* `false`
+
+<h5 id="check_hyperv_cpu_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="total_run_time > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `80`
+
+<h5 id="check_hyperv_cpu_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="total_run_time > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `90`
 
 
 **Common options:**
@@ -160,6 +178,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_hyperv_cpu_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No logical processor counters found                                                                   |
 | <a id="check_hyperv_cpu_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${processor}: ${total_run_time}% total (${guest_run_time}% guest, ${hypervisor_run_time}% hypervisor) |
 | <a id="check_hyperv_cpu_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${processor}                                                                                          |
+| <a id="check_hyperv_cpu_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                 |
 | <a id="check_hyperv_cpu_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                       |
 | <a id="check_hyperv_cpu_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                       |
 | <a id="check_hyperv_cpu_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                    |
@@ -348,9 +367,13 @@ Hyper-V counters (Hyper-V Virtual Machine Health Summary, Hyper-V Hypervisor) no
 #### Command-line Arguments
 
         
+        
+        
 | Option                                      | Default Value | Description                                                                                                                                                                    |
 |---------------------------------------------|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [vm-timeout](#check_hyperv_host_vm-timeout) | 5             | Seconds to wait for the virtual machine list (WMI) behind the over-commitment keywords. When it runs out the check still reports the health counters, with guests_known false. |
+| [w](#check_hyperv_host_w)                   |               | Short form of warning: -w N is the same as warning="health_critical > N" and replaces the default warning.                                                                     |
+| [c](#check_hyperv_host_c)                   | 0             | Short form of critical: -c N is the same as critical="health_critical > N" and replaces the default critical.                                                                  |
 
 
 
@@ -359,6 +382,19 @@ Hyper-V counters (Hyper-V Virtual Machine Health Summary, Hyper-V Hypervisor) no
 Seconds to wait for the virtual machine list (WMI) behind the over-commitment keywords. When it runs out the check still reports the health counters, with guests_known false.
 
 *Default Value:* `5`
+
+<h5 id="check_hyperv_host_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="health_critical > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_hyperv_host_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="health_critical > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `0`
 
 
 **Common options:**
@@ -385,6 +421,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_hyperv_host_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No Hyper-V counters found                                                                                                                              |
 | <a id="check_hyperv_host_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${health_ok} VMs ok, ${health_critical} critical, ${partitions} partitions on ${logical_processors} logical processors (${virtual_processors} virtual) |
 | <a id="check_hyperv_host_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | vms                                                                                                                                                    |
+| <a id="check_hyperv_host_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                  |
 | <a id="check_hyperv_host_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                        |
 | <a id="check_hyperv_host_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                        |
 | <a id="check_hyperv_host_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                     |
@@ -542,10 +579,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_hyperv_switches_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No virtual switches found                      |
 | <a id="check_hyperv_switches_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${switch}: ${type}, ${state}, health ${health} |
 | <a id="check_hyperv_switches_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${switch}                                      |
+| <a id="check_hyperv_switches_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                          |
 | <a id="check_hyperv_switches_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                |
+| <a id="check_hyperv_switches_c"></a>[c](../common-options.md#c)                                                       |                                                |
 | <a id="check_hyperv_switches_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                |
 | <a id="check_hyperv_switches_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                             |
 | <a id="check_hyperv_switches_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                |
+| <a id="check_hyperv_switches_w"></a>[w](../common-options.md#w)                                                       |                                                |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -747,10 +787,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_hyperv_vms_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No virtual machines found                                                                   |
 | <a id="check_hyperv_vms_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${vm}: ${state}, heartbeat ${heartbeat}, health ${health}                                   |
 | <a id="check_hyperv_vms_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${vm}                                                                                       |
+| <a id="check_hyperv_vms_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                       |
 | <a id="check_hyperv_vms_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                             |
+| <a id="check_hyperv_vms_c"></a>[c](../common-options.md#c)                                                       |                                                                                             |
 | <a id="check_hyperv_vms_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                             |
 | <a id="check_hyperv_vms_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                          |
 | <a id="check_hyperv_vms_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                             |
+| <a id="check_hyperv_vms_w"></a>[w](../common-options.md#w)                                                       |                                                                                             |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -783,7 +826,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | snapshots          | Number of checkpoints (snapshots) the VM has                                                                                                                                                                                                         |
 | state              | Power state: running, off, saved, paused, starting, stopping, saving, pausing, resuming, fast_saved, fast_saving or state_<n> for an unknown code                                                                                                    |
 | state_code         | Raw EnabledState value behind `state`                                                                                                                                                                                                                |
-| uptime             | Seconds since the VM was last started (0 when it is off)                                                                                                                                                                                             |
+| uptime             | Seconds since the VM was last started (0 when it is off); takes durations, e.g. uptime < 10m                                                                                                                                                         |
 | vcpus              | Configured virtual processors                                                                                                                                                                                                                        |
 | version            | Configuration version of the VM (e.g. 9.0)                                                                                                                                                                                                           |
 | vm                 | Name of the virtual machine                                                                                                                                                                                                                          |

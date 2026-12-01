@@ -24,8 +24,14 @@ import {
 } from "./checkmk.ts";
 
 const ADVANCED: FieldSpec[] = [
-  // The agent ships the check_mk script (default_check_mk.lua); moving where
-  // the Lua scripts are read from is rarely needed.
+  // The agent ships the check_mk script (default_check_mk.lua); replacing it,
+  // or moving where the Lua scripts are read from, is rarely needed.
+  {
+    key: "script",
+    label: "Lua script",
+    kind: "text",
+    help: "The Lua script that renders the agent output, under the script root. It must register its callback with check_mk.server().",
+  },
   {
     key: "script root",
     label: "Script root",

@@ -195,10 +195,13 @@ Failed to connect to docker daemon at '/var/run/missing.sock': Failed to connect
     | <a id="check_docker_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No containers found          |
     | <a id="check_docker_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${names}=${container_state}  |
     | <a id="check_docker_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${names}                     |
+    | <a id="check_docker_show-query"></a>[show-query](../common-options.md#show-query)                            | false                        |
     | <a id="check_docker_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                              |
+    | <a id="check_docker_c"></a>[c](../common-options.md#c)                                                       |                              |
     | <a id="check_docker_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                              |
     | <a id="check_docker_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                           |
     | <a id="check_docker_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                              |
+    | <a id="check_docker_w"></a>[w](../common-options.md#w)                                                       |                              |
 
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -263,10 +266,13 @@ Failed to connect to docker daemon at '/var/run/missing.sock': Failed to connect
     | <a id="check_docker_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No containers found          |
     | <a id="check_docker_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${names}=${container_state}  |
     | <a id="check_docker_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${names}                     |
+    | <a id="check_docker_show-query"></a>[show-query](../common-options.md#show-query)                            | false                        |
     | <a id="check_docker_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                              |
+    | <a id="check_docker_c"></a>[c](../common-options.md#c)                                                       |                              |
     | <a id="check_docker_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                              |
     | <a id="check_docker_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                           |
     | <a id="check_docker_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                              |
+    | <a id="check_docker_w"></a>[w](../common-options.md#w)                                                       |                              |
 
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -427,10 +433,13 @@ OK: build cache 13752766549 (reclaimable 13752766549)|'docker build cache'=13752
     | <a id="check_docker_df_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No disk usage information returned |
     | <a id="check_docker_df_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${message}                                    |
     | <a id="check_docker_df_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | docker                                        |
+    | <a id="check_docker_df_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                         |
     | <a id="check_docker_df_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                               |
+    | <a id="check_docker_df_c"></a>[c](../common-options.md#c)                                                       |                                               |
     | <a id="check_docker_df_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                               |
     | <a id="check_docker_df_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                            |
     | <a id="check_docker_df_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                               |
+    | <a id="check_docker_df_w"></a>[w](../common-options.md#w)                                                       |                                               |
 
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -483,10 +492,13 @@ OK: build cache 13752766549 (reclaimable 13752766549)|'docker build cache'=13752
     | <a id="check_docker_df_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No disk usage information returned |
     | <a id="check_docker_df_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${message}                                    |
     | <a id="check_docker_df_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | docker                                        |
+    | <a id="check_docker_df_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                         |
     | <a id="check_docker_df_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                               |
+    | <a id="check_docker_df_c"></a>[c](../common-options.md#c)                                                       |                                               |
     | <a id="check_docker_df_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                               |
     | <a id="check_docker_df_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                            |
     | <a id="check_docker_df_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                               |
+    | <a id="check_docker_df_w"></a>[w](../common-options.md#w)                                                       |                                               |
 
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -638,10 +650,13 @@ Failed to connect to docker daemon at '/var/run/missing.sock': Failed to connect
     | <a id="check_docker_info_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No daemon information returned                                                                           |
     | <a id="check_docker_info_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | docker ${version} on ${name}: ${running} running, ${paused} paused, ${stopped} stopped containers, ${images} images |
     | <a id="check_docker_info_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                             |
+    | <a id="check_docker_info_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                               |
     | <a id="check_docker_info_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                     |
+    | <a id="check_docker_info_c"></a>[c](../common-options.md#c)                                                       |                                                                                                                     |
     | <a id="check_docker_info_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                     |
     | <a id="check_docker_info_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                  |
     | <a id="check_docker_info_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                     |
+    | <a id="check_docker_info_w"></a>[w](../common-options.md#w)                                                       |                                                                                                                     |
 
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -694,10 +709,13 @@ Failed to connect to docker daemon at '/var/run/missing.sock': Failed to connect
     | <a id="check_docker_info_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No daemon information returned                                                                           |
     | <a id="check_docker_info_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | docker ${version} on ${name}: ${running} running, ${paused} paused, ${stopped} stopped containers, ${images} images |
     | <a id="check_docker_info_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                             |
+    | <a id="check_docker_info_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                               |
     | <a id="check_docker_info_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                     |
+    | <a id="check_docker_info_c"></a>[c](../common-options.md#c)                                                       |                                                                                                                     |
     | <a id="check_docker_info_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                     |
     | <a id="check_docker_info_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                  |
     | <a id="check_docker_info_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                     |
+    | <a id="check_docker_info_w"></a>[w](../common-options.md#w)                                                       |                                                                                                                     |
 
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -814,11 +832,15 @@ OK: app-backend: 0 restarts, up 236s, exit=0 oom=0|'app-backend restarts'=0;0;0
 
 
 
+
+
     | Option                                    | Default Value          | Description                                                                                                                                                                                                |
     |-------------------------------------------|------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | [host](#check_docker_restarts_host)       | \\.\pipe\docker_engine | The local docker daemon socket (named pipe on Windows, unix socket elsewhere). Must match `endpoint` under [/settings/docker]: which daemon the agent talks to is an operator decision, not a request one. |
     | [timeout](#check_docker_restarts_timeout) | 10                     | Timeout for talking to the daemon, in seconds.                                                                                                                                                             |
     | container                                 |                        | Only inspect the named container (repeatable).                                                                                                                                                             |
+    | [w](#check_docker_restarts_w)             | 3                      | Short form of warning: -w N is the same as warning="restart_count > N and started < 15m and started >= 0": the default warning with its bound moved, the other conditions stay.                            |
+    | [c](#check_docker_restarts_c)             |                        | Short form of critical: -c N is the same as critical="restart_count > N and started < 15m and started >= 0 or oom_killed = 1": the default critical with its bound moved, the other conditions stay.       |
 
 
 
@@ -834,6 +856,19 @@ OK: app-backend: 0 restarts, up 236s, exit=0 oom=0|'app-backend restarts'=0;0;0
 
     *Default Value:* `10`
 
+    <h5 id="check_docker_restarts_w">w:</h5>
+
+    Short form of warning: -w N is the same as warning="restart_count > N and started < 15m and started >= 0": the default warning with its bound moved, the other conditions stay.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+    *Default Value:* `3`
+
+    <h5 id="check_docker_restarts_c">c:</h5>
+
+    Short form of critical: -c N is the same as critical="restart_count > N and started < 15m and started >= 0 or oom_killed = 1": the default critical with its bound moved, the other conditions stay.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
 
     **Common options:**
 
@@ -859,6 +894,7 @@ OK: app-backend: 0 restarts, up 236s, exit=0 oom=0|'app-backend restarts'=0;0;0
     | <a id="check_docker_restarts_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No containers found                                     |
     | <a id="check_docker_restarts_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${names}: ${restart_count} restarts, ${container_state} |
     | <a id="check_docker_restarts_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${names}                                                |
+    | <a id="check_docker_restarts_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                   |
     | <a id="check_docker_restarts_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                         |
     | <a id="check_docker_restarts_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                         |
     | <a id="check_docker_restarts_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                      |
@@ -874,11 +910,15 @@ OK: app-backend: 0 restarts, up 236s, exit=0 oom=0|'app-backend restarts'=0;0;0
 
 
 
+
+
     | Option                                    | Default Value        | Description                                                                                                                                                                                                |
     |-------------------------------------------|----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | [host](#check_docker_restarts_host)       | /var/run/docker.sock | The local docker daemon socket (named pipe on Windows, unix socket elsewhere). Must match `endpoint` under [/settings/docker]: which daemon the agent talks to is an operator decision, not a request one. |
     | [timeout](#check_docker_restarts_timeout) | 10                   | Timeout for talking to the daemon, in seconds.                                                                                                                                                             |
     | container                                 |                      | Only inspect the named container (repeatable).                                                                                                                                                             |
+    | [w](#check_docker_restarts_w)             | 3                    | Short form of warning: -w N is the same as warning="restart_count > N and started < 15m and started >= 0": the default warning with its bound moved, the other conditions stay.                            |
+    | [c](#check_docker_restarts_c)             |                      | Short form of critical: -c N is the same as critical="restart_count > N and started < 15m and started >= 0 or oom_killed = 1": the default critical with its bound moved, the other conditions stay.       |
 
 
 
@@ -893,6 +933,19 @@ OK: app-backend: 0 restarts, up 236s, exit=0 oom=0|'app-backend restarts'=0;0;0
     Timeout for talking to the daemon, in seconds.
 
     *Default Value:* `10`
+
+    <h5 id="check_docker_restarts_w">w:</h5>
+
+    Short form of warning: -w N is the same as warning="restart_count > N and started < 15m and started >= 0": the default warning with its bound moved, the other conditions stay.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+    *Default Value:* `3`
+
+    <h5 id="check_docker_restarts_c">c:</h5>
+
+    Short form of critical: -c N is the same as critical="restart_count > N and started < 15m and started >= 0 or oom_killed = 1": the default critical with its bound moved, the other conditions stay.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
     **Common options:**
@@ -919,6 +972,7 @@ OK: app-backend: 0 restarts, up 236s, exit=0 oom=0|'app-backend restarts'=0;0;0
     | <a id="check_docker_restarts_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No containers found                                     |
     | <a id="check_docker_restarts_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${names}: ${restart_count} restarts, ${container_state} |
     | <a id="check_docker_restarts_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${names}                                                |
+    | <a id="check_docker_restarts_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                   |
     | <a id="check_docker_restarts_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                         |
     | <a id="check_docker_restarts_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                         |
     | <a id="check_docker_restarts_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                      |
@@ -1036,11 +1090,15 @@ OK: web-frontend: cpu 1%, memory 12.4MB of 15.35GB (0%), app-backend: cpu 2%, me
 
 
 
+
+
     | Option                                 | Default Value          | Description                                                                                                                                                                                                |
     |----------------------------------------|------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | [host](#check_docker_stats_host)       | \\.\pipe\docker_engine | The local docker daemon socket (named pipe on Windows, unix socket elsewhere). Must match `endpoint` under [/settings/docker]: which daemon the agent talks to is an operator decision, not a request one. |
     | [timeout](#check_docker_stats_timeout) | 10                     | Timeout for talking to the daemon, in seconds.                                                                                                                                                             |
     | container                              |                        | Only sample the named container (repeatable). Sampling takes about a second per container, so scope this check on busy hosts.                                                                              |
+    | [w](#check_docker_stats_w)             |                        | Short form of warning: -w CPU_PCT,MEMORY_PCT is the same as warning="cpu_pct > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default warning.                                                       |
+    | [c](#check_docker_stats_c)             |                        | Short form of critical: -c CPU_PCT,MEMORY_PCT is the same as critical="cpu_pct > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default critical.                                                    |
 
 
 
@@ -1056,6 +1114,20 @@ OK: web-frontend: cpu 1%, memory 12.4MB of 15.35GB (0%), app-backend: cpu 2%, me
 
     *Default Value:* `10`
 
+    <h5 id="check_docker_stats_w">w:</h5>
+
+    Short form of warning: -w CPU_PCT,MEMORY_PCT is the same as warning="cpu_pct > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default warning.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+    Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+
+    <h5 id="check_docker_stats_c">c:</h5>
+
+    Short form of critical: -c CPU_PCT,MEMORY_PCT is the same as critical="cpu_pct > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default critical.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+    Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+
 
     **Common options:**
 
@@ -1081,6 +1153,7 @@ OK: web-frontend: cpu 1%, memory 12.4MB of 15.35GB (0%), app-backend: cpu 2%, me
     | <a id="check_docker_stats_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No running containers                                        |
     | <a id="check_docker_stats_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${names}: cpu ${cpu_pct}%, memory ${memory} (${memory_pct}%) |
     | <a id="check_docker_stats_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${names}                                                     |
+    | <a id="check_docker_stats_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                        |
     | <a id="check_docker_stats_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                              |
     | <a id="check_docker_stats_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                              |
     | <a id="check_docker_stats_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                           |
@@ -1096,11 +1169,15 @@ OK: web-frontend: cpu 1%, memory 12.4MB of 15.35GB (0%), app-backend: cpu 2%, me
 
 
 
+
+
     | Option                                 | Default Value        | Description                                                                                                                                                                                                |
     |----------------------------------------|----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | [host](#check_docker_stats_host)       | /var/run/docker.sock | The local docker daemon socket (named pipe on Windows, unix socket elsewhere). Must match `endpoint` under [/settings/docker]: which daemon the agent talks to is an operator decision, not a request one. |
     | [timeout](#check_docker_stats_timeout) | 10                   | Timeout for talking to the daemon, in seconds.                                                                                                                                                             |
     | container                              |                      | Only sample the named container (repeatable). Sampling takes about a second per container, so scope this check on busy hosts.                                                                              |
+    | [w](#check_docker_stats_w)             |                      | Short form of warning: -w CPU_PCT,MEMORY_PCT is the same as warning="cpu_pct > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default warning.                                                       |
+    | [c](#check_docker_stats_c)             |                      | Short form of critical: -c CPU_PCT,MEMORY_PCT is the same as critical="cpu_pct > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default critical.                                                    |
 
 
 
@@ -1115,6 +1192,20 @@ OK: web-frontend: cpu 1%, memory 12.4MB of 15.35GB (0%), app-backend: cpu 2%, me
     Timeout for talking to the daemon, in seconds.
 
     *Default Value:* `10`
+
+    <h5 id="check_docker_stats_w">w:</h5>
+
+    Short form of warning: -w CPU_PCT,MEMORY_PCT is the same as warning="cpu_pct > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default warning.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+    Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+
+    <h5 id="check_docker_stats_c">c:</h5>
+
+    Short form of critical: -c CPU_PCT,MEMORY_PCT is the same as critical="cpu_pct > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default critical.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+    Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
 
 
     **Common options:**
@@ -1141,6 +1232,7 @@ OK: web-frontend: cpu 1%, memory 12.4MB of 15.35GB (0%), app-backend: cpu 2%, me
     | <a id="check_docker_stats_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No running containers                                        |
     | <a id="check_docker_stats_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${names}: cpu ${cpu_pct}%, memory ${memory} (${memory_pct}%) |
     | <a id="check_docker_stats_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${names}                                                     |
+    | <a id="check_docker_stats_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                        |
     | <a id="check_docker_stats_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                              |
     | <a id="check_docker_stats_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                              |
     | <a id="check_docker_stats_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                           |

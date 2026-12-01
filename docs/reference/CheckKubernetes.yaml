@@ -109,6 +109,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: api_ready = 0
         debug: 'false'
@@ -130,8 +131,10 @@ common:
         perf-syntax: ${server}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -209,6 +212,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ready != 'True'
         debug: 'false'
@@ -229,8 +233,10 @@ common:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: memory_pressure = 1 or disk_pressure = 1 or pid_pressure = 1 or network_unavailable =
           1 or schedulable = 0
@@ -407,6 +413,7 @@ common:
         perf-syntax: ${namespace}/${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -542,6 +549,38 @@ common:
         short_description: 'Timeout in seconds for each network step of an API server request: the connect,
           the TLS handshake and each read. It is not a total for the check (a server that keeps trickling
           data takes longer). A positive number.'
+      - content_type: 2
+        default_value: '5'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="phase = ''Pending'' or
+          restarts > N": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="phase = ''Pending'' or
+          restarts > N": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="phase = ''Failed'' or
+          phase = ''Unknown'' or pod_status like ''BackOff'' or pod_status = ''OOMKilled'' or pod_status
+          = ''missing'' or restarts > N": the default critical with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="phase = ''Failed'' or
+          phase = ''Unknown'' or pod_status like ''BackOff'' or pod_status = ''OOMKilled'' or pod_status
+          = ''missing'' or restarts > N": the default critical with its bound moved, the other conditions
+          stay.'
     check_workloads:
       common_fields:
       - count
@@ -580,6 +619,7 @@ common:
         perf-syntax: ${namespace}/${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -700,6 +740,34 @@ common:
         short_description: 'Timeout in seconds for each network step of an API server request: the connect,
           the TLS handshake and each read. It is not a total for the check (a server that keeps trickling
           data takes longer). A positive number.'
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="missing > N or updated
+          < desired": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="missing > N or updated
+          < desired": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="missing > N or available
+          = 0 and desired > 0": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="missing > N or available
+          = 0 and desired > 0": the default critical with its bound moved, the other conditions stay.'
 module: CheckKubernetes
 namespace: check
 platforms:

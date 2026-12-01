@@ -166,7 +166,6 @@ OK: DBSRV01: SQL Server 16.0.4265.3 RTM Developer Edition (64-bit), uptime 144s
 <a id="check_mssql_user"></a>
 <a id="check_mssql_password"></a>
 <a id="check_mssql_driver"></a>
-<a id="check_mssql_trust-cert"></a>
 <a id="check_mssql_encrypt"></a>
 
         
@@ -189,7 +188,7 @@ OK: DBSRV01: SQL Server 16.0.4265.3 RTM Developer Edition (64-bit), uptime 144s
 | driver                                      |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                  | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                     |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
@@ -205,6 +204,12 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
 
 
 **Common options:**
@@ -231,10 +236,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No server information returned                                            |
 | <a id="check_mssql_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${server_name}: SQL Server ${version} ${product_level} ${edition}, uptime ${uptime}s |
 | <a id="check_mssql_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${server_name}                                                                       |
+| <a id="check_mssql_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                |
 | <a id="check_mssql_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                      |
+| <a id="check_mssql_c"></a>[c](../common-options.md#c)                                                       |                                                                                      |
 | <a id="check_mssql_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                      |
 | <a id="check_mssql_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                   |
 | <a id="check_mssql_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                      |
+| <a id="check_mssql_w"></a>[w](../common-options.md#w)                                                       |                                                                                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -362,7 +370,6 @@ CRITICAL: No availability groups found
 <a id="check_mssql_availability_groups_user"></a>
 <a id="check_mssql_availability_groups_password"></a>
 <a id="check_mssql_availability_groups_driver"></a>
-<a id="check_mssql_availability_groups_trust-cert"></a>
 <a id="check_mssql_availability_groups_encrypt"></a>
 
         
@@ -385,7 +392,7 @@ CRITICAL: No availability groups found
 | driver                                                          |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_availability_groups_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_availability_groups_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                                      | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_availability_groups_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                                         |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
@@ -401,6 +408,12 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_availability_groups_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
 
 
 **Common options:**
@@ -427,10 +440,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_availability_groups_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No availability groups found                                                              |
 | <a id="check_mssql_availability_groups_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${health}                                                                                   |
 | <a id="check_mssql_availability_groups_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                              |
+| <a id="check_mssql_availability_groups_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                |
 | <a id="check_mssql_availability_groups_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                      |
+| <a id="check_mssql_availability_groups_c"></a>[c](../common-options.md#c)                                                       |                                                                                                      |
 | <a id="check_mssql_availability_groups_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                      |
 | <a id="check_mssql_availability_groups_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                   |
 | <a id="check_mssql_availability_groups_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                      |
+| <a id="check_mssql_availability_groups_w"></a>[w](../common-options.md#w)                                                       |                                                                                                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -583,9 +599,10 @@ OK: All 2 databases have recent backups|'master_full_age'=248s;259200;0 'msdb_fu
 <a id="check_mssql_backup_user"></a>
 <a id="check_mssql_backup_password"></a>
 <a id="check_mssql_backup_driver"></a>
-<a id="check_mssql_backup_trust-cert"></a>
 <a id="check_mssql_backup_encrypt"></a>
 
+        
+        
         
         
         
@@ -610,8 +627,10 @@ OK: All 2 databases have recent backups|'master_full_age'=248s;259200;0 'msdb_fu
 | driver                                                     |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_backup_timeout)                     | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_backup_query-timeout)         | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                                 | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_backup_trust-cert)               | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                                    |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_backup_w)                                 | 3d            | Short form of warning: -w N is the same as warning="full_age > N" and replaces the default warning.                                                                                                                        |
+| [c](#check_mssql_backup_c)                                 | 7d            | Short form of critical: -c N is the same as critical="full_age < 0 or full_age > N": the default critical with its bound moved, the other conditions stay.                                                                 |
 
 
 
@@ -639,6 +658,28 @@ Query timeout in seconds.
 
 *Default Value:* `30`
 
+<h5 id="check_mssql_backup_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
+
+<h5 id="check_mssql_backup_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="full_age > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `3d`
+
+<h5 id="check_mssql_backup_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="full_age < 0 or full_age > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `7d`
+
 
 **Common options:**
 
@@ -664,6 +705,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_backup_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No databases found                                    |
 | <a id="check_mssql_backup_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: last full backup ${full_age}s ago                       |
 | <a id="check_mssql_backup_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                          |
+| <a id="check_mssql_backup_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                            |
 | <a id="check_mssql_backup_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                  |
 | <a id="check_mssql_backup_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                  |
 | <a id="check_mssql_backup_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                               |
@@ -796,9 +838,10 @@ so the orphaned-transaction warning correctly stays quiet while the generic
 <a id="check_mssql_blocking_user"></a>
 <a id="check_mssql_blocking_password"></a>
 <a id="check_mssql_blocking_driver"></a>
-<a id="check_mssql_blocking_trust-cert"></a>
 <a id="check_mssql_blocking_encrypt"></a>
 
+        
+        
         
         
         
@@ -819,8 +862,10 @@ so the orphaned-transaction warning correctly stays quiet while the generic
 | driver                                               |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_blocking_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_blocking_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                           | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_blocking_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                              |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_blocking_w)                         | 30            | Short form of warning: -w N is the same as warning="wait_time > N" and replaces the default warning.                                                                                                                       |
+| [c](#check_mssql_blocking_c)                         | 300           | Short form of critical: -c N is the same as critical="wait_time > N" and replaces the default critical.                                                                                                                    |
 
 
 
@@ -835,6 +880,28 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_blocking_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
+
+<h5 id="check_mssql_blocking_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="wait_time > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `30`
+
+<h5 id="check_mssql_blocking_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="wait_time > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `300`
 
 
 **Common options:**
@@ -861,6 +928,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_blocking_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No blocked sessions                                                                                       |
 | <a id="check_mssql_blocking_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${database}/${login} blocked by session ${blocking_session_id} (${blocking_login}) for ${wait_time}s on ${wait_type} |
 | <a id="check_mssql_blocking_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${session_id}                                                                                                        |
+| <a id="check_mssql_blocking_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                |
 | <a id="check_mssql_blocking_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                      |
 | <a id="check_mssql_blocking_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                      |
 | <a id="check_mssql_blocking_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                   |
@@ -1009,7 +1077,6 @@ OK: hit ratio 100%, PLE 4102s, 0 batches/s, 0 compilations/s, 0 lazy writes/s, 0
 <a id="check_mssql_counters_user"></a>
 <a id="check_mssql_counters_password"></a>
 <a id="check_mssql_counters_driver"></a>
-<a id="check_mssql_counters_trust-cert"></a>
 <a id="check_mssql_counters_encrypt"></a>
 
         
@@ -1032,7 +1099,7 @@ OK: hit ratio 100%, PLE 4102s, 0 batches/s, 0 compilations/s, 0 lazy writes/s, 0
 | driver                                               |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_counters_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_counters_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                           | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_counters_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                              |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
@@ -1048,6 +1115,12 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_counters_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
 
 
 **Common options:**
@@ -1074,10 +1147,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_counters_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No performance counters found                                                                                                                                                               |
 | <a id="check_mssql_counters_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | hit ratio ${hit_ratio}%, PLE ${page_life_expectancy}s, ${batch_requests} batches/s, ${compilations} compilations/s, ${lazy_writes} lazy writes/s, ${lock_waits} lock waits/s, ${deadlocks} deadlocks/s |
 | <a id="check_mssql_counters_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | mssql                                                                                                                                                                                                  |
+| <a id="check_mssql_counters_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                                                                  |
 | <a id="check_mssql_counters_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                                                                        |
+| <a id="check_mssql_counters_c"></a>[c](../common-options.md#c)                                                       |                                                                                                                                                                                                        |
 | <a id="check_mssql_counters_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                                                                        |
 | <a id="check_mssql_counters_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                                                                     |
 | <a id="check_mssql_counters_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                                                                                                        |
+| <a id="check_mssql_counters_w"></a>[w](../common-options.md#w)                                                       |                                                                                                                                                                                                        |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1258,9 +1334,10 @@ OK: All 5 databases are ONLINE|'appdb_data_headroom'=96468992B;-1;0 'master_data
 <a id="check_mssql_databases_user"></a>
 <a id="check_mssql_databases_password"></a>
 <a id="check_mssql_databases_driver"></a>
-<a id="check_mssql_databases_trust-cert"></a>
 <a id="check_mssql_databases_encrypt"></a>
 
+        
+        
         
         
         
@@ -1281,8 +1358,10 @@ OK: All 5 databases are ONLINE|'appdb_data_headroom'=96468992B;-1;0 'master_data
 | driver                                                |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_databases_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_databases_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                            | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_databases_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                               |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_databases_w)                         |               | Short form of warning: -w N is the same as warning="state = 'RESTORING' or state = 'RECOVERING' or state = 'OFFLINE' or log_used_pct > N": the default warning with its bound moved, the other conditions stay.            |
+| [c](#check_mssql_databases_c)                         |               | Short form of critical: -c N is the same as critical="state = 'SUSPECT' or state = 'EMERGENCY' or state = 'RECOVERY_PENDING' or log_used_pct > N": the default critical with its bound moved, the other conditions stay.   |
 
 
 
@@ -1297,6 +1376,24 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_databases_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
+
+<h5 id="check_mssql_databases_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="state = 'RESTORING' or state = 'RECOVERING' or state = 'OFFLINE' or log_used_pct > N": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mssql_databases_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="state = 'SUSPECT' or state = 'EMERGENCY' or state = 'RECOVERY_PENDING' or log_used_pct > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -1323,6 +1420,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_databases_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No databases found                                          |
 | <a id="check_mssql_databases_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${state}                                                      |
 | <a id="check_mssql_databases_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                |
+| <a id="check_mssql_databases_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                  |
 | <a id="check_mssql_databases_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                        |
 | <a id="check_mssql_databases_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                        |
 | <a id="check_mssql_databases_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                     |
@@ -1462,9 +1560,10 @@ turning the whole check UNKNOWN.
 <a id="check_mssql_integrity_user"></a>
 <a id="check_mssql_integrity_password"></a>
 <a id="check_mssql_integrity_driver"></a>
-<a id="check_mssql_integrity_trust-cert"></a>
 <a id="check_mssql_integrity_encrypt"></a>
 
+        
+        
         
         
         
@@ -1485,8 +1584,10 @@ turning the whole check UNKNOWN.
 | driver                                                |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_integrity_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_integrity_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                            | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_integrity_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                               |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_integrity_w)                         | 14d           | Short form of warning: -w N is the same as warning="checkdb_age > N or checkdb_age = -1": the default warning with its bound moved, the other conditions stay.                                                             |
+| [c](#check_mssql_integrity_c)                         |               | Short form of critical: -c N is the same as critical="checkdb_age > N or suspect_pages > 0": the default critical with its bound moved, the other conditions stay.                                                         |
 
 
 
@@ -1501,6 +1602,27 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_integrity_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
+
+<h5 id="check_mssql_integrity_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="checkdb_age > N or checkdb_age = -1": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `14d`
+
+<h5 id="check_mssql_integrity_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="checkdb_age > N or suspect_pages > 0": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
 
 
 **Common options:**
@@ -1527,6 +1649,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_integrity_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No databases found                                        |
 | <a id="check_mssql_integrity_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: checkdb age ${checkdb_age}s, ${suspect_pages} suspect pages |
 | <a id="check_mssql_integrity_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                              |
+| <a id="check_mssql_integrity_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                |
 | <a id="check_mssql_integrity_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                      |
 | <a id="check_mssql_integrity_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                      |
 | <a id="check_mssql_integrity_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                   |
@@ -1664,7 +1787,6 @@ OK: No enabled SQL Agent jobs found
 <a id="check_mssql_jobs_user"></a>
 <a id="check_mssql_jobs_password"></a>
 <a id="check_mssql_jobs_driver"></a>
-<a id="check_mssql_jobs_trust-cert"></a>
 <a id="check_mssql_jobs_encrypt"></a>
 
         
@@ -1687,7 +1809,7 @@ OK: No enabled SQL Agent jobs found
 | driver                                           |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_jobs_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_jobs_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                       | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_jobs_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                          |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
@@ -1703,6 +1825,12 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_jobs_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
 
 
 **Common options:**
@@ -1729,10 +1857,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_jobs_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No enabled SQL Agent jobs found                  |
 | <a id="check_mssql_jobs_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${last_run_status}                                 |
 | <a id="check_mssql_jobs_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                     |
+| <a id="check_mssql_jobs_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                       |
 | <a id="check_mssql_jobs_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                             |
+| <a id="check_mssql_jobs_c"></a>[c](../common-options.md#c)                                                       |                                                             |
 | <a id="check_mssql_jobs_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                             |
 | <a id="check_mssql_jobs_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                          |
 | <a id="check_mssql_jobs_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                             |
+| <a id="check_mssql_jobs_w"></a>[w](../common-options.md#w)                                                       |                                                             |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1867,7 +1998,6 @@ UNKNOWN: Query returned no result set (the statement produced no columns)
 <a id="check_mssql_query_user"></a>
 <a id="check_mssql_query_password"></a>
 <a id="check_mssql_query_driver"></a>
-<a id="check_mssql_query_trust-cert"></a>
 <a id="check_mssql_query_encrypt"></a>
 
         
@@ -1892,7 +2022,7 @@ UNKNOWN: Query returned no result set (the statement produced no columns)
 | driver                                            |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_query_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_query_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                        | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_query_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                           |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
@@ -1908,6 +2038,12 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_query_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
 
 
 **Common options:**
@@ -1934,10 +2070,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_query_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |               |
 | <a id="check_mssql_query_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | %(line)       |
 | <a id="check_mssql_query_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         |               |
+| <a id="check_mssql_query_show-query"></a>[show-query](../common-options.md#show-query)                            | false         |
 | <a id="check_mssql_query_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |               |
+| <a id="check_mssql_query_c"></a>[c](../common-options.md#c)                                                       |               |
 | <a id="check_mssql_query_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |               |
 | <a id="check_mssql_query_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1            |
 | <a id="check_mssql_query_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |               |
+| <a id="check_mssql_query_w"></a>[w](../common-options.md#w)                                                       |               |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -2053,9 +2192,10 @@ OK: appdb/app: 3 sessions (3 running)|'appdb/app_sessions'=3;100;0
 <a id="check_mssql_sessions_user"></a>
 <a id="check_mssql_sessions_password"></a>
 <a id="check_mssql_sessions_driver"></a>
-<a id="check_mssql_sessions_trust-cert"></a>
 <a id="check_mssql_sessions_encrypt"></a>
 
+        
+        
         
         
         
@@ -2076,8 +2216,10 @@ OK: appdb/app: 3 sessions (3 running)|'appdb/app_sessions'=3;100;0
 | driver                                               |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_sessions_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_sessions_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                           | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_sessions_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                              |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_sessions_w)                         |               | Short form of warning: -w N is the same as warning="sessions > N" and replaces the default warning.                                                                                                                        |
+| [c](#check_mssql_sessions_c)                         |               | Short form of critical: -c N is the same as critical="sessions > N" and replaces the default critical.                                                                                                                     |
 
 
 
@@ -2092,6 +2234,24 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_sessions_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
+
+<h5 id="check_mssql_sessions_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="sessions > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mssql_sessions_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="sessions > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -2118,6 +2278,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_sessions_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No user sessions found                  |
 | <a id="check_mssql_sessions_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${sessions} sessions (${running} running) |
 | <a id="check_mssql_sessions_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                            |
+| <a id="check_mssql_sessions_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                              |
 | <a id="check_mssql_sessions_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                    |
 | <a id="check_mssql_sessions_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                    |
 | <a id="check_mssql_sessions_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                 |
@@ -2248,9 +2409,10 @@ OK: tempdb 24% used of 603979776B (version store 0B, user 144310272B, internal 0
 <a id="check_mssql_tempdb_user"></a>
 <a id="check_mssql_tempdb_password"></a>
 <a id="check_mssql_tempdb_driver"></a>
-<a id="check_mssql_tempdb_trust-cert"></a>
 <a id="check_mssql_tempdb_encrypt"></a>
 
+        
+        
         
         
         
@@ -2271,8 +2433,10 @@ OK: tempdb 24% used of 603979776B (version store 0B, user 144310272B, internal 0
 | driver                                             |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_tempdb_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_tempdb_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                         | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_tempdb_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                            |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_tempdb_w)                         |               | Short form of warning: -w N is the same as warning="used_pct > N" and replaces the default warning.                                                                                                                        |
+| [c](#check_mssql_tempdb_c)                         |               | Short form of critical: -c N is the same as critical="used_pct > N" and replaces the default critical.                                                                                                                     |
 
 
 
@@ -2287,6 +2451,24 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_tempdb_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
+
+<h5 id="check_mssql_tempdb_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="used_pct > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mssql_tempdb_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="used_pct > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -2313,6 +2495,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_tempdb_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No tempdb information returned                                                                                    |
 | <a id="check_mssql_tempdb_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | tempdb ${used_pct}% used of ${size}B (version store ${version_store}B, user ${user_objects}B, internal ${internal_objects}B) |
 | <a id="check_mssql_tempdb_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | tempdb                                                                                                                       |
+| <a id="check_mssql_tempdb_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                        |
 | <a id="check_mssql_tempdb_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                              |
 | <a id="check_mssql_tempdb_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                              |
 | <a id="check_mssql_tempdb_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                           |
@@ -2451,9 +2634,10 @@ CRITICAL: 1/2 open transactions (appdb/sa session 54 idle in transaction for 349
 <a id="check_mssql_transactions_user"></a>
 <a id="check_mssql_transactions_password"></a>
 <a id="check_mssql_transactions_driver"></a>
-<a id="check_mssql_transactions_trust-cert"></a>
 <a id="check_mssql_transactions_encrypt"></a>
 
+        
+        
         
         
         
@@ -2474,8 +2658,10 @@ CRITICAL: 1/2 open transactions (appdb/sa session 54 idle in transaction for 349
 | driver                                                   |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_transactions_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_transactions_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                               | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_transactions_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                                  |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_transactions_w)                         | 30m           | Short form of warning: -w N is the same as warning="transaction_age > N or is_idle = 1 and transaction_age > 300": the default warning with its bound moved, the other conditions stay.                                    |
+| [c](#check_mssql_transactions_c)                         | 2h            | Short form of critical: -c N is the same as critical="transaction_age > N" and replaces the default critical.                                                                                                              |
 
 
 
@@ -2490,6 +2676,28 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_transactions_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
+
+<h5 id="check_mssql_transactions_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="transaction_age > N or is_idle = 1 and transaction_age > 300": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `30m`
+
+<h5 id="check_mssql_transactions_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="transaction_age > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `2h`
 
 
 **Common options:**
@@ -2516,6 +2724,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_transactions_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No open transactions                                                              |
 | <a id="check_mssql_transactions_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | session ${session_id} (${database}/${login}) open for ${transaction_age}s (idle: ${is_idle}) |
 | <a id="check_mssql_transactions_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${session_id}                                                                                |
+| <a id="check_mssql_transactions_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                        |
 | <a id="check_mssql_transactions_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                              |
 | <a id="check_mssql_transactions_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                              |
 | <a id="check_mssql_transactions_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                           |
@@ -2653,9 +2862,10 @@ OK: 0 runnable tasks on 16 schedulers, 0 queued; waits ms/s: cpu 0, io 0, log 29
 <a id="check_mssql_waits_user"></a>
 <a id="check_mssql_waits_password"></a>
 <a id="check_mssql_waits_driver"></a>
-<a id="check_mssql_waits_trust-cert"></a>
 <a id="check_mssql_waits_encrypt"></a>
 
+        
+        
         
         
         
@@ -2676,8 +2886,10 @@ OK: 0 runnable tasks on 16 schedulers, 0 queued; waits ms/s: cpu 0, io 0, log 29
 | driver                                            |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
 | [timeout](#check_mssql_waits_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
 | [query-timeout](#check_mssql_waits_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
-| trust-cert                                        | N/A           | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| [trust-cert](#check_mssql_waits_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
 | encrypt                                           |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_waits_w)                         |               | Short form of warning: -w N is the same as warning="signal_wait_pct > N" and replaces the default warning.                                                                                                                 |
+| [c](#check_mssql_waits_c)                         |               | Short form of critical: -c N is the same as critical="signal_wait_pct > N" and replaces the default critical.                                                                                                              |
 
 
 
@@ -2692,6 +2904,24 @@ Connection (login) timeout in seconds.
 Query timeout in seconds.
 
 *Default Value:* `30`
+
+<h5 id="check_mssql_waits_trust-cert">trust-cert:</h5>
+
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
+
+*Default Value:* `true`
+
+<h5 id="check_mssql_waits_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="signal_wait_pct > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mssql_waits_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="signal_wait_pct > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -2718,6 +2948,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_waits_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No scheduler information returned                                                                                                                                                                               |
 | <a id="check_mssql_waits_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${runnable_tasks} runnable tasks on ${schedulers} schedulers, ${work_queue} queued; waits ms/s: cpu ${cpu_waits}, io ${io_waits}, log ${log_waits}, lock ${lock_waits}, memory ${memory_waits}, signal ${signal_wait_pct}% |
 | <a id="check_mssql_waits_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | mssql                                                                                                                                                                                                                      |
+| <a id="check_mssql_waits_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                                                                                      |
 | <a id="check_mssql_waits_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                                                                                            |
 | <a id="check_mssql_waits_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                                                                                            |
 | <a id="check_mssql_waits_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                                                                                         |
@@ -3052,8 +3283,9 @@ mssql.databases=false
 Other SQL Servers the checks may connect to with the connection configured above, as <name> = <server> (host, host\INSTANCE or host,port). A request selects one with target=<name>; the login - the configured SQL login, or Windows integrated authentication as the agent's account - driver and certificate settings are the ones configured above. A request that names a server= of its own instead has to bring its own user and password.
 
 
+This is a section of objects. This means that you will create objects below this point by adding sections which all look the same.
 
-```ini
-# Other SQL Servers the checks may connect to with the connection configured above, as <name> = <server> (host, host\INSTANCE or host,port). A request selects one with target=<name>; the login - the configured SQL login, or Windows integrated authentication as the agent's account - driver and certificate settings are the ones configured above. A request that names a server= of its own instead has to bring its own user and password.
-[/settings/mssql/targets]
-```
+
+
+
+

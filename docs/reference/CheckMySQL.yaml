@@ -117,7 +117,7 @@ common:
           above, as <name> = <host> or <host>:<port>. A request selects one with target=<name>; the user,
           password or defaults file and the TLS setting are the ones configured above. A request that
           names a host= of its own instead has to bring its own user and password.
-        subkey: false
+        subkey: true
         title: MYSQL TARGETS
   queries:
     check_mysql:
@@ -159,6 +159,7 @@ common:
         perf-syntax: ${flavor}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -255,8 +256,8 @@ common:
         required: false
         short_description: Password to authenticate with.
       - content_type: 4
-        default_value: ''
-        is_simple: true
+        default_value: 'true'
+        is_simple: false
         long_description: 'Require TLS on the connection (default: the configured tls). Naming it requires
           user and password.'
         name: tls
@@ -280,6 +281,34 @@ common:
         repeatable: false
         required: false
         short_description: Query (read/write) timeout in seconds.
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="connections_pct > N" and
+          replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="connections_pct > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="connections_pct > N"
+          and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="connections_pct > N"
+          and replaces the default critical.'
     check_mysql_query:
       common_fields:
       - count
@@ -298,6 +327,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -318,8 +348,10 @@ common:
         perf-syntax: ''
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: ${list}
+        w: ''
         warn: ''
         warning: ''
       info:
@@ -393,8 +425,8 @@ common:
         required: false
         short_description: Password to authenticate with.
       - content_type: 4
-        default_value: ''
-        is_simple: true
+        default_value: 'true'
+        is_simple: false
         long_description: 'Require TLS on the connection (default: the configured tls). Naming it requires
           user and password.'
         name: tls

@@ -31,6 +31,15 @@ options:
 
       Performance data is unaffected - its unit is chosen separately and can be set with perf-config.'
     group: filter
+  c:
+    content_type: 2
+    description: 'Short form of critical: -c N is the same as critical="count > N" and replaces the default
+      critical.
+
+      Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above
+      10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as
+      it is.'
+    group: filter
   crit:
     content_type: 2
     description: Short alias for critical.
@@ -163,6 +172,15 @@ options:
     content_type: 4
     description: Show default values for a given command
     group: standard
+  show-query:
+    content_type: 4
+    description: 'Show the query the check would run with the given arguments, instead of running it.
+
+      Prints every option the check evaluates with its final value - the defaults, -w and -c resolved
+      into warning and critical, and whatever the check derives from its other options - as a line that
+      can be passed back. The expressions are still parsed, so an invalid one is reported as it would
+      be on a real run.'
+    group: filter
   thousands-separator:
     content_type: 2
     description: 'Character to group the thousands of the message with, for instance "." to render 1006.85
@@ -186,6 +204,15 @@ options:
     description: 'Unique syntax.
 
       Used to filter unique items (counted will still increase but messages will not repeated)'
+    group: filter
+  w:
+    content_type: 2
+    description: 'Short form of warning: -w N is the same as warning="count > N" and replaces the default
+      warning.
+
+      Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above
+      10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as
+      it is.'
     group: filter
   warn:
     content_type: 2

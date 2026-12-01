@@ -1,6 +1,6 @@
 ---
 title: "Discovery: a new admin-only API that tells its caller what is on the host"
-fixed_in: next
+fixed_in: 0.28.0
 severity: "Informational"
 modules: [WEBServer, CheckSystem, CheckMSSQL, CheckMySQL, CheckExternalScripts, PythonScript, LUAScript]
 action: conditional

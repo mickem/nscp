@@ -35,10 +35,10 @@ A list of all available queries (check commands)
 | [check_file_security](#check_file_security) *(experimental)*   | Check the owner and DACL of files, folders or service binaries; alerts on world-writable paths and unexpected owners. Windows only.                                           |
 | [check_firewall](#check_firewall) *(experimental)*             | Check the Windows firewall profile (Domain/Private/Public) enabled state. Windows only.                                                                                       |
 | [check_firewall_rules](#check_firewall_rules) *(experimental)* | Check individual Windows firewall rules: assert that specific rules exist and are enabled, and find inbound allow rules that restrict neither address nor port. Windows only. |
-| [check_group_members](#check_group_members) *(experimental)*   | Check local group membership (default Administrators) and alert on members not on an expected allow-list. Windows only.                                                       |
-| [check_local_accounts](#check_local_accounts) *(experimental)* | Check local user account hygiene: enabled/disabled, locked, password-required/expires, built-in admin/guest. Windows only.                                                    |
+| [check_group_members](#check_group_members) *(experimental)*   | Check local group membership (default Administrators on Windows, sudo or wheel on Linux) and alert on members not on an expected allow-list.                                  |
+| [check_local_accounts](#check_local_accounts) *(experimental)* | Check local user account hygiene: enabled/disabled, locked, password-required/expires, built-in admin/guest (Windows local SAM; Linux /etc/passwd and /etc/shadow).           |
 | [check_nla](#check_nla) *(experimental)*                       | Check the Network Location Awareness profile (public/private/domain) per network. Windows only.                                                                               |
-| [check_secureboot](#check_secureboot) *(experimental)*         | Check whether UEFI Secure Boot is enabled. Windows only.                                                                                                                      |
+| [check_secureboot](#check_secureboot) *(experimental)*         | Check whether UEFI Secure Boot is enabled (Windows registry; Linux UEFI variables under /sys/firmware/efi).                                                                   |
 | [check_users](#check_users) *(experimental)*                   | Check the count and detail of logged-on / RDP sessions (Windows and Linux).                                                                                                   |
 
 ### check_activation
@@ -228,10 +228,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_activation_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No licensing information found (Software Licensing service unavailable?) |
 | <a id="check_activation_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${activation_status} (${genuine_state}, grace ${grace_days}d)              |
 | <a id="check_activation_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | license                                                                             |
+| <a id="check_activation_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                               |
 | <a id="check_activation_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                     |
+| <a id="check_activation_c"></a>[c](../common-options.md#c)                                                       |                                                                                     |
 | <a id="check_activation_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                     |
 | <a id="check_activation_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                  |
 | <a id="check_activation_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                     |
+| <a id="check_activation_w"></a>[w](../common-options.md#w)                                                       |                                                                                     |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -247,7 +250,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | description           | Product description including the licensing channel                                                                                     |
 | genuine               | True when Windows reports itself as genuine (false also when it could not be determined)                                                |
 | genuine_state         | Genuine status as a word: genuine, invalid_license, tampered, offline, unknown                                                          |
-| grace_days            | Remaining grace/renewal period in whole days (0 when no grace period applies)                                                           |
+| grace_days            | Remaining grace/renewal period in whole days (0 when no grace period applies); takes d and w                                            |
 | grace_minutes         | Remaining grace/renewal period in minutes, as Windows reports it (0 when no grace period applies)                                       |
 | id                    | Product SKU id (GUID)                                                                                                                   |
 | is_windows            | True when the product is Windows itself (as opposed to another licensed product)                                                        |
@@ -367,10 +370,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_antivirus_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No antivirus product registered                       |
 | <a id="check_antivirus_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name} (enabled=${enabled} up_to_date=${up_to_date}) |
 | <a id="check_antivirus_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                               |
+| <a id="check_antivirus_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                 |
 | <a id="check_antivirus_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                       |
+| <a id="check_antivirus_c"></a>[c](../common-options.md#c)                                                       |                                                       |
 | <a id="check_antivirus_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                       |
 | <a id="check_antivirus_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                    |
 | <a id="check_antivirus_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                       |
+| <a id="check_antivirus_w"></a>[w](../common-options.md#w)                                                       |                                                       |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -493,10 +499,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_bitlocker_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No encryptable volumes found                |
 | <a id="check_bitlocker_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${drive} protected=${protected}             |
 | <a id="check_bitlocker_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${drive}                                    |
+| <a id="check_bitlocker_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                       |
 | <a id="check_bitlocker_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                             |
+| <a id="check_bitlocker_c"></a>[c](../common-options.md#c)                                                       |                                             |
 | <a id="check_bitlocker_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                             |
 | <a id="check_bitlocker_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                          |
 | <a id="check_bitlocker_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                             |
+| <a id="check_bitlocker_w"></a>[w](../common-options.md#w)                                                       |                                             |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -692,15 +701,19 @@ L        cli UNKNOWN: store= (certificate store) is only supported on Windows; u
         
         
         
-| Option                                    | Default Value | Description                                                                               |
-|-------------------------------------------|---------------|-------------------------------------------------------------------------------------------|
-| file                                      |               | A certificate file (PEM or DER) or a directory of them. Can be given multiple times.      |
-| path                                      |               | Alias for file.                                                                           |
-| [recursive](#check_certificate_recursive) | false         | Recurse into directories given via file=/path=.                                           |
-| password                                  |               | Password for PKCS#12 (.pfx/.p12) files.                                                   |
-| ca                                        |               | CA bundle to evaluate the 'trusted' keyword against (defaults to the system trust store). |
-| store                                     |               | Windows certificate store to enumerate (e.g. My, Root, CA). Windows only.                 |
-| [location](#check_certificate_location)   | LocalMachine  | Windows store location: LocalMachine or CurrentUser. Windows only.                        |
+        
+        
+| Option                                    | Default Value | Description                                                                                              |
+|-------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------|
+| file                                      |               | A certificate file (PEM or DER) or a directory of them. Can be given multiple times.                     |
+| path                                      |               | Alias for file.                                                                                          |
+| [recursive](#check_certificate_recursive) | false         | Recurse into directories given via file=/path=.                                                          |
+| password                                  |               | Password for PKCS#12 (.pfx/.p12) files.                                                                  |
+| ca                                        |               | CA bundle to evaluate the 'trusted' keyword against (defaults to the system trust store).                |
+| store                                     |               | Windows certificate store to enumerate (e.g. My, Root, CA). Windows only.                                |
+| [location](#check_certificate_location)   | LocalMachine  | Windows store location: LocalMachine or CurrentUser. Windows only.                                       |
+| [w](#check_certificate_w)                 | 30            | Short form of warning: -w N is the same as warning="expires_in < N" and replaces the default warning.    |
+| [c](#check_certificate_c)                 | 10            | Short form of critical: -c N is the same as critical="expires_in < N" and replaces the default critical. |
 
 
 
@@ -715,6 +728,22 @@ Recurse into directories given via file=/path=.
 Windows store location: LocalMachine or CurrentUser. Windows only.
 
 *Default Value:* `LocalMachine`
+
+<h5 id="check_certificate_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="expires_in < N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `30`
+
+<h5 id="check_certificate_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="expires_in < N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `10`
 
 
 **Common options:**
@@ -741,6 +770,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_certificate_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No certificates found                              |
 | <a id="check_certificate_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${subject} expires in ${expires_in}d (${valid_to}) |
 | <a id="check_certificate_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${subject}                                         |
+| <a id="check_certificate_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                              |
 | <a id="check_certificate_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                    |
 | <a id="check_certificate_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                    |
 | <a id="check_certificate_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                 |
@@ -756,9 +786,9 @@ This command also accepts the standard [help options](../common-options.md#stand
 | Option              | Description                                                                                                                         |
 |---------------------|-------------------------------------------------------------------------------------------------------------------------------------|
 | expired             | True if the certificate has already expired                                                                                         |
-| expires_in          | Whole days until the certificate expires (negative if already expired)                                                              |
+| expires_in          | Whole days until the certificate expires (negative if already expired); takes d and w, e.g. expires_in < 2w                         |
 | expires_in_days     | Alias for expires_in                                                                                                                |
-| expires_in_sec      | Seconds until the certificate expires (negative if already expired)                                                                 |
+| expires_in_sec      | Seconds until the certificate expires (negative if already expired); takes durations, e.g. expires_in_sec < 12h                     |
 | issuer              | Certificate issuer distinguished name                                                                                               |
 | key_size            | Public key size in bits                                                                                                             |
 | key_type            | Public key type (RSA, EC, DSA, ...)                                                                                                 |
@@ -893,6 +923,32 @@ OK: Defender enabled=1 realtime=1 tamper=1 sig_age=0d sig=1.455.84.0 engine=1.1.
 <a id="check_defender_options"></a>
 #### Command-line Arguments
 
+        
+        
+| Option                 | Default Value | Description                                                                                                                                                                            |
+|------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [w](#check_defender_w) | 3             | Short form of warning: -w N is the same as warning="signature_age > N" and replaces the default warning.                                                                               |
+| [c](#check_defender_c) | 7             | Short form of critical: -c N is the same as critical="enabled = 0 or realtime_enabled = 0 or signature_age > N": the default critical with its bound moved, the other conditions stay. |
+
+
+
+<h5 id="check_defender_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="signature_age > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `3`
+
+<h5 id="check_defender_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="enabled = 0 or realtime_enabled = 0 or signature_age > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `7`
+
+
 **Common options:**
 
 These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
@@ -917,6 +973,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_defender_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): Microsoft Defender status unavailable (not installed or another antivirus is active)                                                                  |
 | <a id="check_defender_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | Defender enabled=${enabled} realtime=${realtime_enabled} tamper=${tamper_protection} sig_age=${signature_age}d sig=${signature_version} engine=${engine_version} |
 | <a id="check_defender_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | defender                                                                                                                                                         |
+| <a id="check_defender_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                            |
 | <a id="check_defender_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                                  |
 | <a id="check_defender_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                                  |
 | <a id="check_defender_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                               |
@@ -1170,10 +1227,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_file_security_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No paths checked                                                            |
 | <a id="check_file_security_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${state}                                                                      |
 | <a id="check_file_security_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                                                                |
+| <a id="check_file_security_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                  |
 | <a id="check_file_security_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                        |
+| <a id="check_file_security_c"></a>[c](../common-options.md#c)                                                       |                                                                                        |
 | <a id="check_file_security_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                        |
 | <a id="check_file_security_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                     |
 | <a id="check_file_security_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                        |
+| <a id="check_file_security_w"></a>[w](../common-options.md#w)                                                       |                                                                                        |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1369,10 +1429,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_firewall_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No firewall profiles found                          |
 | <a id="check_firewall_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${profile}=${enabled}                               |
 | <a id="check_firewall_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${profile}                                          |
+| <a id="check_firewall_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                               |
 | <a id="check_firewall_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                     |
+| <a id="check_firewall_c"></a>[c](../common-options.md#c)                                                       |                                                     |
 | <a id="check_firewall_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                     |
 | <a id="check_firewall_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                  |
 | <a id="check_firewall_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                     |
+| <a id="check_firewall_w"></a>[w](../common-options.md#w)                                                       |                                                     |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1582,10 +1645,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_firewall_rules_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No firewall rules matched                 |
 | <a id="check_firewall_rules_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${state}                                    |
 | <a id="check_firewall_rules_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                              |
+| <a id="check_firewall_rules_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                |
 | <a id="check_firewall_rules_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                      |
+| <a id="check_firewall_rules_c"></a>[c](../common-options.md#c)                                                       |                                                      |
 | <a id="check_firewall_rules_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                      |
 | <a id="check_firewall_rules_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                   |
 | <a id="check_firewall_rules_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                      |
+| <a id="check_firewall_rules_w"></a>[w](../common-options.md#w)                                                       |                                                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1622,9 +1688,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ### check_group_members
 
-*Available on Windows only.*
-
-Check local group membership (default Administrators) and alert on members not on an expected allow-list. Windows only.
+Check local group membership (default Administrators on Windows, sudo or wheel on Linux) and alert on members not on an expected allow-list.
 
 #### About `check_group_members`
 
@@ -1810,10 +1874,10 @@ Local group not found: NSCP_NoSuchGroup_zzz
 
         
         
-| Option   | Default Value | Description                                                                                                                                                            |
-|----------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| group    |               | Local group to inspect (default: Administrators)                                                                                                                       |
-| expected |               | An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name. Any member NOT on this list is CRITICAL. When omitted, all members are listed instead. |
+| Option   | Default Value | Description                                                                                                                                                                                                              |
+|----------|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| group    |               | Local group to inspect (default: Administrators on Windows; on Linux the first of sudo and wheel that exists)                                                                                                            |
+| expected |               | An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name (case-insensitively on Windows, exactly on Linux). Any member NOT on this list is CRITICAL. When omitted, all members are listed instead. |
 
 
 
@@ -1842,10 +1906,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_group_members_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): Group is empty                                   |
 | <a id="check_group_members_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${member} (${type})                                         |
 | <a id="check_group_members_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${member}                                                   |
+| <a id="check_group_members_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                       |
 | <a id="check_group_members_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                             |
+| <a id="check_group_members_c"></a>[c](../common-options.md#c)                                                       |                                                             |
 | <a id="check_group_members_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                             |
 | <a id="check_group_members_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                          |
 | <a id="check_group_members_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                             |
+| <a id="check_group_members_w"></a>[w](../common-options.md#w)                                                       |                                                             |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1854,23 +1921,21 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_group_members_filter_keys"></a>
 #### Filter keywords
 
-| Option   | Description                                                              |
-|----------|--------------------------------------------------------------------------|
-| domain   | Member domain component (BUILTIN, machine, AD domain, ...)               |
-| expected | True if the member is on the expected= allow-list (or no list was given) |
-| group    | The local group being checked                                            |
-| member   | Member as 'DOMAIN\name'                                                  |
-| name     | Member name component                                                    |
-| sid      | Member SID                                                               |
-| type     | Member type: user, group, wellknown, alias, deleted, unknown             |
+| Option   | Description                                                                                                                                                                                      |
+|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| domain   | Member domain component (BUILTIN, machine, AD domain, ...); empty on Linux                                                                                                                       |
+| expected | True if the member is on the expected= allow-list (or no list was given)                                                                                                                         |
+| group    | The local group being checked                                                                                                                                                                    |
+| member   | Member as 'DOMAIN\name' (Windows) or the bare user name (Linux)                                                                                                                                  |
+| name     | Member name component                                                                                                                                                                            |
+| sid      | Member SID; on Linux the numeric UID, empty for a listed name with no /etc/passwd entry                                                                                                          |
+| type     | Member type: user, group, wellknown, alias, deleted, unknown. On Linux 'user' for an account in /etc/passwd and 'unknown' for a listed name that is not one (a directory user, or a stale entry) |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_local_accounts
 
-*Available on Windows only.*
-
-Check local user account hygiene: enabled/disabled, locked, password-required/expires, built-in admin/guest. Windows only.
+Check local user account hygiene: enabled/disabled, locked, password-required/expires, built-in admin/guest (Windows local SAM; Linux /etc/passwd and /etc/shadow).
 
 #### About `check_local_accounts`
 
@@ -2101,6 +2166,20 @@ OK: root (enabled=unknown, pw_req=unknown, pw_exp=unknown, locked=unknown), clau
 <a id="check_local_accounts_options"></a>
 #### Command-line Arguments
 
+        
+| Option                                                                   | Default Value | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+|--------------------------------------------------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [allow-unreadable-shadow](#check_local_accounts_allow-unreadable-shadow) | false         | Linux: report the accounts even when /etc/shadow cannot be read (the agent is not root) or has no usable entry for an account. The password and expiry keywords (enabled, disabled, locked, password_required, password_expires, password_*) of those accounts are then 'unknown' and no comparison on them is true - so a negated rule (not password_required = 1) does match them. Without it, such an account makes the check UNKNOWN. No effect on Windows. |
+
+
+
+<h5 id="check_local_accounts_allow-unreadable-shadow">allow-unreadable-shadow:</h5>
+
+Linux: report the accounts even when /etc/shadow cannot be read (the agent is not root) or has no usable entry for an account. The password and expiry keywords (enabled, disabled, locked, password_required, password_expires, password_*) of those accounts are then 'unknown' and no comparison on them is true - so a negated rule (not password_required = 1) does match them. Without it, such an account makes the check UNKNOWN. No effect on Windows.
+
+*Default Value:* `false`
+
+
 **Common options:**
 
 These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
@@ -2125,10 +2204,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_local_accounts_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No local accounts found                                                                      |
 | <a id="check_local_accounts_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name} (enabled=${enabled}, pw_req=${password_required}, pw_exp=${password_expires}, locked=${locked}) |
 | <a id="check_local_accounts_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                 |
+| <a id="check_local_accounts_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                   |
 | <a id="check_local_accounts_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                         |
+| <a id="check_local_accounts_c"></a>[c](../common-options.md#c)                                                       |                                                                                                         |
 | <a id="check_local_accounts_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                         |
 | <a id="check_local_accounts_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                      |
 | <a id="check_local_accounts_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                         |
+| <a id="check_local_accounts_w"></a>[w](../common-options.md#w)                                                       |                                                                                                         |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -2137,17 +2219,26 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_local_accounts_filter_keys"></a>
 #### Filter keywords
 
-| Option            | Description                                                      |
-|-------------------|------------------------------------------------------------------|
-| disabled          | True if the account is disabled                                  |
-| enabled           | True if the account is enabled (convenience inverse of disabled) |
-| is_builtin_admin  | True for the built-in Administrator account (RID 500)            |
-| is_builtin_guest  | True for the built-in Guest account (RID 501)                    |
-| locked            | True if the account is locked out                                |
-| name              | Account name                                                     |
-| password_expires  | True if the password is set to expire                            |
-| password_required | True if a password is required to log on                         |
-| sid               | Account SID                                                      |
+| Option            | Description                                                                                                                                                                                                                                                     |
+|-------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| disabled          | True if the account is disabled (Linux: the account expiry date in /etc/shadow has passed, or the password expired longer ago than its inactivity period allows)                                                                                                |
+| enabled           | True if the account is enabled (convenience inverse of disabled)                                                                                                                                                                                                |
+| gid               | Primary group id (Linux; 'unknown' on Windows)                                                                                                                                                                                                                  |
+| home              | Home directory (Linux; empty on Windows)                                                                                                                                                                                                                        |
+| interactive       | True if the login shell can run an interactive session, i.e. is not nologin, false, true, sync, shutdown or halt (Linux; 'unknown' on Windows)                                                                                                                  |
+| is_builtin_admin  | True for the built-in administrator: RID 500 on Windows, root (UID 0) on Linux                                                                                                                                                                                  |
+| is_builtin_guest  | True for the built-in Guest account (RID 501); always false on Linux                                                                                                                                                                                            |
+| is_extra_uid0     | True for a UID 0 account other than root, i.e. a second superuser (Linux)                                                                                                                                                                                       |
+| locked            | True if the account is locked out (Linux: the password is locked, its field starts with '!' - which also covers accounts whose password was never set)                                                                                                          |
+| name              | Account name                                                                                                                                                                                                                                                    |
+| password_age      | Seconds since the password was last changed (Linux); threshold with durations, e.g. password_age > 90d                                                                                                                                                          |
+| password_changed  | When the password was last changed, as epoch seconds (Linux, day resolution); compare with a relative date such as password_changed < -90d. 'unknown' when not recorded, when a change is forced at next logon, or on Windows                                   |
+| password_expires  | True if the password is set to expire (Linux: a maximum password age below 99999 days)                                                                                                                                                                          |
+| password_required | True if a password is required to log on (Linux: false only for an empty password field; '*' and '!' accounts cannot log on with a password at all, so they count as required)                                                                                  |
+| password_state    | What the password field allows (Linux): set (a password hash), empty (no password: passwordless logon), locked (starts with '!'), none ('*' or another value no password matches), unknown (/etc/shadow unreadable, or no usable entry in it). Empty on Windows |
+| shell             | Login shell (Linux; empty on Windows)                                                                                                                                                                                                                           |
+| sid               | Account SID (Windows); the numeric UID on Linux, which has no SIDs                                                                                                                                                                                              |
+| uid               | Numeric user id (Linux; 'unknown' on Windows)                                                                                                                                                                                                                   |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -2253,10 +2344,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nla_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No networks found          |
 | <a id="check_nla_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${network}=${category}     |
 | <a id="check_nla_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${network}                 |
+| <a id="check_nla_show-query"></a>[show-query](../common-options.md#show-query)                            | false                      |
 | <a id="check_nla_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                            |
+| <a id="check_nla_c"></a>[c](../common-options.md#c)                                                       |                            |
 | <a id="check_nla_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                            |
 | <a id="check_nla_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                         |
 | <a id="check_nla_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                            |
+| <a id="check_nla_w"></a>[w](../common-options.md#w)                                                       |                            |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -2275,9 +2369,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ### check_secureboot
 
-*Available on Windows only.*
-
-Check whether UEFI Secure Boot is enabled. Windows only.
+Check whether UEFI Secure Boot is enabled (Windows registry; Linux UEFI variables under /sys/firmware/efi).
 
 #### About `check_secureboot`
 
@@ -2431,10 +2523,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_secureboot_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No Secure Boot state                                  |
 | <a id="check_secureboot_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | secure boot enabled=${enabled} supported=${supported} |
 | <a id="check_secureboot_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | secureboot                                            |
+| <a id="check_secureboot_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                 |
 | <a id="check_secureboot_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                       |
+| <a id="check_secureboot_c"></a>[c](../common-options.md#c)                                                       |                                                       |
 | <a id="check_secureboot_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                       |
 | <a id="check_secureboot_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                    |
 | <a id="check_secureboot_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                       |
+| <a id="check_secureboot_w"></a>[w](../common-options.md#w)                                                       |                                                       |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -2443,10 +2538,11 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_secureboot_filter_keys"></a>
 #### Filter keywords
 
-| Option    | Description                                                                         |
-|-----------|-------------------------------------------------------------------------------------|
-| enabled   | True if UEFI Secure Boot is enabled                                                 |
-| supported | True if the platform reports a Secure Boot state (UEFI); false on legacy BIOS boots |
+| Option     | Description                                                                                                                                                                                                                                            |
+|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| enabled    | True if UEFI Secure Boot is enabled                                                                                                                                                                                                                    |
+| setup_mode | True if the UEFI firmware is in Setup Mode (no Platform Key enrolled: Secure Boot is not enforced and keys can be enrolled without authentication). Read on Linux; 'unknown' on Windows, on legacy BIOS boots and when the firmware does not expose it |
+| supported  | True if the platform reports a Secure Boot state (UEFI); false on legacy BIOS boots                                                                                                                                                                    |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -2568,10 +2664,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_users_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No users logged on                             |
 | <a id="check_users_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${user}                                        |
 | <a id="check_users_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${user}                                        |
+| <a id="check_users_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                          |
 | <a id="check_users_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                |
+| <a id="check_users_c"></a>[c](../common-options.md#c)                                                       |                                                |
 | <a id="check_users_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                |
 | <a id="check_users_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                             |
 | <a id="check_users_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                |
+| <a id="check_users_w"></a>[w](../common-options.md#w)                                                       |                                                |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
