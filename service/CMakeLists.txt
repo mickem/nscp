@@ -180,12 +180,35 @@ if(OPENSSL_FOUND)
         ${service_SRCS}
         fleet_sync.cpp
         fleet_sync.hpp
+        # `nscp update` and the background updater. Here because the digest
+        # check is OpenSSL's, through the onboarding library.
+        self_update.hpp
+        self_updater.cpp
+        self_updater.hpp
     )
+    if(WIN32)
+        set(service_SRCS
+            ${service_SRCS}
+            self_update_win.cpp
+            # The msiexec command line is quoted the way the script launcher
+            # quotes one.
+            ${NSCP_INCLUDEDIR}/process/argv_quote.cpp
+        )
+        # WinVerifyTrust and the Windows Installer API (self_update_win.cpp).
+        set(EXTRA_LIBS
+            ${EXTRA_LIBS}
+            wintrust
+            msi
+        )
+    else(WIN32)
+        set(service_SRCS ${service_SRCS} self_update_unix.cpp)
+    endif(WIN32)
     # fleet_sync talks HTTPS/mTLS through net/http/client.hpp, which only
-    # compiles its TLS transport under USE_SSL. Scoped to this file to keep
+    # compiles its TLS transport under USE_SSL. Scoped to these files to keep
     # the rest of the service target unchanged.
     set_source_files_properties(
         fleet_sync.cpp
+        self_updater.cpp
         PROPERTIES
             COMPILE_DEFINITIONS
                 USE_SSL
@@ -204,6 +227,14 @@ if(OPENSSL_FOUND)
         fleet_settings.hpp
         fleet_settings_test.cpp
         ${NSCP_INCLUDEDIR}/bytes/unzip.cpp
+        # The self update, against a scripted release server and a scripted
+        # platform (see self_update::seams). The platform file is never part
+        # of the test: nothing here may reach a real installer.
+        self_update.hpp
+        self_updater.cpp
+        self_updater.hpp
+        self_update_test.cpp
+        self_update_test_platform.cpp
     )
     set(FLEET_SYNC_TEST_LIBS
         nscp_net

@@ -24,6 +24,9 @@ typedef service_helper::impl<NSClientT>::system_service NSClient;
 
 #ifdef HAVE_ONBOARDING
 class fleet_sync;
+namespace self_update {
+class updater;
+}
 #endif
 
 /**
@@ -92,6 +95,9 @@ class NSClientT : public nsclient::core::core_interface {
   // thread reads it (to hand over metrics) while boot/shutdown writes it.
   std::shared_ptr<fleet_sync> fleet_sync_;
   mutable boost::mutex fleet_sync_mutex_;
+  // The background updater (see service/self_updater.hpp). Only running when
+  // [/settings/update] automatic is on, on a host it can update.
+  std::shared_ptr<self_update::updater> self_update_;
   std::shared_ptr<fleet_sync> get_fleet_sync() const;
 #endif
 
@@ -190,6 +196,8 @@ class NSClientT : public nsclient::core::core_interface {
   bool is_enrolled();
   void boot_fleet_sync();
   void stop_fleet_sync();
+  void boot_self_update();
+  void stop_self_update();
 
   PB::Metrics::MetricsBundle ownMetricsFetcher();
 };

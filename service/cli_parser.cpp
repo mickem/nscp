@@ -12,6 +12,9 @@
 #include "discovery_client.hpp"
 #include "service_manager.hpp"
 #include "settings_client.hpp"
+#ifdef HAVE_ONBOARDING
+#include "self_updater.hpp"
+#endif
 #ifndef WIN32
 #include <pid_file.hpp>
 #endif
@@ -188,6 +191,7 @@ cli_parser::handler_map cli_parser::get_handlers() {
   handlers["unit"] = [this](const int argc, char **argv) { return this->parse_unittest(argc, argv); };
   handlers["enroll"] = [this](const int argc, char **argv) { return this->parse_enroll(argc, argv); };
   handlers["discovery"] = [this](const int argc, char **argv) { return this->parse_discovery(argc, argv); };
+  handlers["update"] = [this](const int argc, char **argv) { return this->parse_update(argc, argv); };
   return handlers;
 }
 
@@ -838,6 +842,137 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
   }
 }
 
+// `nscp update`: what the background updater does ([/settings/update]
+// automatic), once and by hand. Without --install it only reports.
+int cli_parser::parse_update(int argc, char *argv[]) {
+#ifdef HAVE_ONBOARDING
+  try {
+    bool do_install = false;
+    bool check_only = false;
+    bool force = false;
+    bool experimental = false;
+    std::string tag;
+    std::string url;
+
+    po::options_description update_desc("Update options");
+    // clang-format off
+    update_desc.add_options()
+      ("check", po::bool_switch(&check_only), "Show the running version, the newest release and the installer for this build. The default when --install is not given; nothing is downloaded or changed")
+      ("install", po::bool_switch(&do_install), "Download the installer of the release, check it against the published SHA-256 and the publisher's signature, and start it. Windows only, for a copy installed by the MSI, from an elevated prompt. The installer stops the service, replaces it and starts it again; this command returns as soon as the installer is running")
+      ("release", po::value<std::string>(&tag), "The release to look up or install, by its tag (e.g. 0.28.0), instead of the newest. Installing an older release than the running one also takes --force")
+      ("experimental", po::bool_switch(&experimental), "Consider pre-releases too when looking for the newest release (as [/settings/update] channel = experimental)")
+      ("force", po::bool_switch(&force), "Install even when the release is the running version (a reinstall) or an older one (a downgrade)")
+      ("url", po::value<std::string>(&url), "Where to look releases up (default: the [/settings/update] url setting, normally the GitHub releases API)")
+    ;
+    // clang-format on
+
+    po::options_description all("Allowed options (update)");
+    all.add(common_light).add(common).add(update_desc);
+
+    po::variables_map vm;
+    po::store(do_parse(argc, argv, all), vm);
+    po::notify(vm);
+
+    if (process_common_options("update", all)) return 1;
+    if (check_only && do_install) {
+      std::cerr << "--check and --install cannot be combined" << std::endl;
+      return 1;
+    }
+
+    if (!core_->load_configuration_1()) {
+      std::cerr << "Failed to load configuration" << std::endl;
+      return 1;
+    }
+    std::vector<std::string> setting_errors;
+    self_update::config config = self_update::read(
+        [](const char *key, const char *, const char *, const char *, const char *fallback) {
+          return settings_manager::get_settings()->get_string(self_update::section, key, fallback);
+        },
+        setting_errors);
+    for (const std::string &e : setting_errors) std::cerr << e << std::endl;
+    config.ca = core_->get_path()->expand_path(config.ca);
+    config.folder = core_->get_path()->expand_path(config.folder);
+    config.allow_plaintext = settings_manager::get_core()->get_allow_plaintext();
+    config.proxy_url = settings_manager::get_core()->get_proxy_url();
+    config.no_proxy = settings_manager::get_core()->get_no_proxy();
+    if (!url.empty()) config.url = url;
+    if (experimental) config.experimental = true;
+
+    self_update::identity who;
+    who.running = self_update::parse_version(STRPRODUCTVER).to_string();
+    who.flavour = NSCP_RELEASE_FLAVOUR;
+    const self_update::version running = self_update::parse_version(who.running);
+
+    std::cout << "Running:   " << who.running << " (" << who.flavour << ")" << std::endl;
+
+    std::string error;
+    self_update::release rel;
+    if (!self_update::lookup(config, who, tag, rel, error)) {
+      std::cerr << "Cannot look up the release: " << error << std::endl;
+      return 1;
+    }
+    std::cout << (tag.empty() ? "Newest:    " : "Release:   ") << rel.number.to_string() << (rel.prerelease ? " (pre-release)" : "");
+    if (!rel.page.empty()) std::cout << "  " << rel.page;
+    std::cout << std::endl;
+
+    const self_update::decision decision = self_update::decide(running, rel.number, force);
+    self_update::asset installer;
+    std::string installer_error;
+    const bool has_installer = self_update::select_installer(rel, who.flavour, installer, installer_error);
+    if (has_installer) {
+      std::cout << "Installer: " << installer.name;
+      if (installer.size > 0) std::cout << " (" << str::format::format_byte_units(static_cast<long long>(installer.size)) << ")";
+      std::cout << std::endl;
+      std::cout << "SHA-256:   " << (installer.sha256.empty() ? "not published" : installer.sha256) << std::endl;
+    }
+
+    if (!do_install) {
+      if (!decision.install) {
+        std::cout << "Nothing to do: " << decision.reason << "." << std::endl;
+        return 0;
+      }
+      std::cout << "Update available: " << decision.reason << "." << std::endl;
+      if (!self_update::platform::supported()) {
+        std::cout << "This platform has no installer to run: install " << rel.tag << " with the package manager." << std::endl;
+      } else if (!has_installer) {
+        std::cout << "It cannot be installed from here: " << installer_error << "." << std::endl;
+      } else {
+        std::cout << "Run `nscp update --install` from an elevated prompt to install it." << std::endl;
+      }
+      return 0;
+    }
+
+    if (!decision.install) {
+      std::cout << "Nothing to install: " << decision.reason << ". Use --force to install it anyway." << std::endl;
+      return 0;
+    }
+    if (!has_installer) {
+      std::cerr << "Cannot install " << rel.tag << ": " << installer_error << std::endl;
+      return 1;
+    }
+    std::cout << "Downloading and checking " << installer.name << "..." << std::endl;
+    self_update::started result;
+    if (!self_update::install(config, who, rel, installer, result, error)) {
+      std::cerr << "Cannot install " << rel.tag << ": " << error << std::endl;
+      return 1;
+    }
+    if (!result.publisher.empty()) std::cout << "Signed by: " << result.publisher << std::endl;
+    std::cout << "The installer is running (" << decision.reason << "). It stops the service, replaces it and starts it again." << std::endl;
+    std::cout << "Installer log: " << result.log << std::endl;
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "Unable to parse command line (update): " << utf8::utf8_from_native(e.what()) << std::endl;
+    return 1;
+  } catch (...) {
+    std::cerr << "Unable to parse command line (update): UNKNOWN" << std::endl;
+    return 1;
+  }
+#else
+  std::cerr << "This build has no update support (it was built without OpenSSL)." << std::endl;
+  return 1;
+#endif
+}
+
 int cli_parser::parse_enroll(int argc, char *argv[]) {
 #ifdef HAVE_ONBOARDING
   try {
@@ -1211,6 +1346,8 @@ std::string cli_parser::get_description(const std::string &key) {
     return "Enroll (onboard) this host with a fleet server using a one-time bootstrap token.";
   } else if (key == "discovery") {
     return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
+  } else if (key == "update") {
+    return "Look up the newest release of NSClient++ and, on Windows, install it over this one.";
   } else if (key == "nrpe") {
     return "Use a NRPE client to request information from other systems via NRPE similar to standard NRPE check_nrpe command.";
   } else if (key == "nscp") {

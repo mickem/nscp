@@ -24,6 +24,11 @@
 #define DEFAULT_SERVICE_DEPS "@CONFIG_DEFAULT_SERVICE_DEPS@"
 
 // displayed name and version
+// The build as a release names it: what stands between the version and the
+// extension in a release file name (NSCP-<version>-<flavour>.msi). `nscp
+// update` uses it to pick the installer for the build that is running.
+#define NSCP_RELEASE_FLAVOUR "@VERSION_ARCH@@RELEASE_SUFFIX@"
+
 #define SERVICE_NAME APPLICATION_NAME " " CURRENT_SERVICE_VERSION " " SZARCH
 #define CURRENT_SERVICE_VERSION STRPRODUCTVER " " STRPRODUCTDATE
 

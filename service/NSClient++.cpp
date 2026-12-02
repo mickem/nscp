@@ -26,6 +26,9 @@
 
 #include "fleet_settings.hpp"
 #include "fleet_sync.hpp"
+#ifdef HAVE_ONBOARDING
+#include "self_updater.hpp"
+#endif
 #endif
 #ifdef WIN32
 #include "shared_folder.hpp"
@@ -493,6 +496,7 @@ bool NSClientT::boot_start_plugins(bool boot) {
     // correct a minute later.
     process_facts("startup");
     boot_fleet_sync();
+    boot_self_update();
     report_settings_problems();
   }
   LOG_DEBUG_CORE(utf8::cvt<std::string>(APPLICATION_NAME " - " CURRENT_SERVICE_VERSION " Started!"));
@@ -807,7 +811,81 @@ void NSClientT::stop_fleet_sync() {
 #endif
 }
 
+// Say how the last self update went and, when [/settings/update] automatic is
+// on, start the background updater. Once per process, like the fleet sync: a
+// configuration reload does not restart it, so the settings are read here.
+void NSClientT::boot_self_update() {
+#ifdef HAVE_ONBOARDING
+  try {
+    const std::string path = self_update::section;
+    settings_manager::get_core()->register_path(0xffff, path, "Updates",
+                                                "Settings for `nscp update` and for letting the service install new releases of NSClient++ by "
+                                                "itself (Windows, MSI installs).",
+                                                true, false);
+    // The keys, their descriptions and what is made of their values:
+    // self_update::read().
+    std::vector<std::string> setting_errors;
+    self_update::config config = self_update::read(
+        [&path](const char *key, const char *type, const char *title, const char *description, const char *fallback) {
+          settings_manager::get_core()->register_key(0xffff, path, key, type, title, description, fallback, true, false);
+          return settings_manager::get_settings()->get_string(path, key, fallback);
+        },
+        setting_errors);
+    log_setting_errors(log_instance_, setting_errors);
+    config.ca = path_->expand_path(config.ca);
+    config.folder = path_->expand_path(config.folder);
+    config.allow_plaintext = settings_manager::get_core()->get_allow_plaintext();
+    config.proxy_url = settings_manager::get_core()->get_proxy_url();
+    config.no_proxy = settings_manager::get_core()->get_no_proxy();
+
+    self_update::identity who;
+    who.running = self_update::parse_version(STRPRODUCTVER).to_string();
+    who.flavour = NSCP_RELEASE_FLAVOUR;
+
+    // Whoever started the installer - this service or `nscp update` - is gone
+    // by the time it finishes, so the outcome is reported by whoever comes up.
+    self_update::report_previous_attempt(config, who, log_instance_);
+
+    if (!config.automatic) return;
+    // Said once, here, rather than once an hour by an updater that can never
+    // install anything.
+    if (!self_update::platform::supported()) {
+      LOG_ERROR_CORE("[/settings/update] automatic is on, but installing a release is only supported on Windows: update this host with its package "
+                     "manager. Automatic updates not started.");
+      return;
+    }
+    if (!self_update::platform::installed_by_msi()) {
+      LOG_ERROR_CORE("[/settings/update] automatic is on, but this copy of NSClient++ was not installed by the MSI, so there is nothing for the "
+                     "installer to upgrade. Automatic updates not started.");
+      return;
+    }
+    self_update_ = std::make_shared<self_update::updater>(log_instance_, config, who);
+    self_update_->start();
+    log_instance_->info("update", __FILE__, __LINE__,
+                        "Automatic updates started (" + std::string(config.experimental ? "experimental" : "stable") + " releases from " + config.url + ")");
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE_STD("Failed to start automatic updates: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("Failed to start automatic updates: UNKNOWN");
+  }
+#endif
+}
+
+void NSClientT::stop_self_update() {
+#ifdef HAVE_ONBOARDING
+  std::shared_ptr<self_update::updater> updater;
+  updater.swap(self_update_);
+  if (updater) {
+    LOG_DEBUG_CORE("Stopping automatic updates");
+    updater->stop();
+  }
+#endif
+}
+
 bool NSClientT::stop_nsclient() {
+  // Before anything else: an installer started now would stop a service that
+  // is already on its way down.
+  stop_self_update();
   // Stop the fleet sync first: it can request (delayed) reloads, which make
   // no sense once shutdown has begun.
   stop_fleet_sync();
