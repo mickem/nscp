@@ -1,6 +1,6 @@
 ---
 title: "OpenSSL 3.5.10 bundled — the Windows builds move off OpenSSL 3.5.9"
-fixed_in: next
+fixed_in: 0.28.1
 fixed_in_note: "bundles OpenSSL 3.5.10"
 severity: "None reachable through NSClient++"
 modules: [packaging]
@@ -47,5 +47,5 @@ Not affected: the Linux packages (DEB/RPM) link the distribution's OpenSSL
 and receive these fixes through ordinary OS updates. The macOS tarball
 carries the Homebrew `openssl@3` bottle current when it is built.
 
-**What to do:** upgrade Windows installs to the next release to clear the
+**What to do:** upgrade Windows installs to 0.28.1 to clear the
 scanner findings. No configuration change is needed.
