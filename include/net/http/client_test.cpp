@@ -987,6 +987,58 @@ TEST(simple_client_proxy_integration, proxy_404_response_propagates_as_socket_ex
   server.stop();
 }
 
+namespace {
+// An https request through a fake proxy that answers CONNECT with `response`
+// and hangs up. Returns what the client made of it.
+std::string connect_through_fake_proxy(const std::string& response) {
+  FakeProxyServer server(response);
+  server.start();
+
+  http::proxy_config proxy;
+  proxy.type = http::proxy_type::HTTP;
+  proxy.host = "127.0.0.1";
+  proxy.port = std::to_string(server.port());
+
+  http::http_client_options opts("https", "tlsv1.2+", "none", "", proxy);
+  opts.timeout_seconds_ = 5;
+  http::simple_client client(opts);
+  http::request rq("GET", "target.example.com", "/x");
+
+  std::string outcome = "no exception";
+  try {
+    std::ostringstream body;
+    client.execute(body, "target.example.com", "443", rq);
+  } catch (const socket_helpers::socket_exception& e) {
+    outcome = e.reason();
+  } catch (const std::exception& e) {
+    outcome = std::string("std::exception: ") + e.what();
+  }
+  server.stop();
+  EXPECT_NE(server.captured_request().find("CONNECT target.example.com:443"), std::string::npos) << server.captured_request();
+  return outcome;
+}
+}  // namespace
+
+// A proxy may answer CONNECT with a status line and nothing else - Squid
+// does. The tunnel is up at that point: the client has to go on to the TLS
+// handshake (which fails here, the fake proxy hangs up) rather than wait for
+// headers that are not coming.
+TEST(simple_client_proxy_integration, connect_answer_without_headers_opens_the_tunnel) {
+  const std::string outcome = connect_through_fake_proxy("HTTP/1.1 200 Connection Established\r\n\r\n");
+  EXPECT_NE(outcome.find("TLS handshake via proxy tunnel failed"), std::string::npos) << outcome;
+}
+
+TEST(simple_client_proxy_integration, connect_answer_with_headers_opens_the_tunnel) {
+  const std::string outcome = connect_through_fake_proxy("HTTP/1.1 200 Connection Established\r\nProxy-Agent: test\r\n\r\n");
+  EXPECT_NE(outcome.find("TLS handshake via proxy tunnel failed"), std::string::npos) << outcome;
+}
+
+TEST(simple_client_proxy_integration, connect_refusal_without_headers_reports_status_and_body) {
+  const std::string outcome = connect_through_fake_proxy("HTTP/1.1 403 Forbidden\r\n\r\nblocked by policy");
+  EXPECT_NE(outcome.find("Proxy CONNECT failed with status 403"), std::string::npos) << outcome;
+  EXPECT_NE(outcome.find("blocked by policy"), std::string::npos) << outcome;
+}
+
 TEST(simple_client_proxy_integration, no_proxy_pattern_bypasses_proxy_and_fails_to_target) {
   // Configure a proxy that points at our fake server but bypass any host
   // matching ".invalid" — the bypass list should win and the client should

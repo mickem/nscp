@@ -588,14 +588,20 @@ struct ssl_socket final : generic_socket {
       throw socket_helpers::socket_exception("Failed to send CONNECT to proxy " + proxy_.host + ":" + proxy_.port + ": " + error.message());
     }
 
-    // Step 3 — Read status line
+    // Step 3 — Read the status line and the headers, in one go: up to the
+    // blank line that ends them. Reading the status line alone and the rest
+    // afterwards hangs on a proxy that sends no headers at all
+    // ("HTTP/1.1 200 Connection Established\r\n\r\n", as Squid does): the
+    // first read takes the whole answer, the status line is consumed out of
+    // it, and what is left is a lone "\r\n" that a second wait for
+    // "\r\n\r\n" never sees completed.
     boost::asio::streambuf response_buf;
     if (timeout_ == 0) {
-      boost::asio::read_until(tcp_sock, response_buf, "\r\n");
+      boost::asio::read_until(tcp_sock, response_buf, "\r\n\r\n");
     } else {
       boost::system::error_code read_ec;
       run_with_deadline(io_, tcp_sock, timeout_, "Proxy CONNECT read", read_ec,
-                        [&](auto handler) { boost::asio::async_read_until(tcp_sock, response_buf, "\r\n", handler); });
+                        [&](auto handler) { boost::asio::async_read_until(tcp_sock, response_buf, "\r\n\r\n", handler); });
       if (read_ec) {
         throw socket_helpers::socket_exception("Failed to read CONNECT response from proxy " + proxy_.host + ":" + proxy_.port + ": " + read_ec.message());
       }
@@ -619,13 +625,8 @@ struct ssl_socket final : generic_socket {
       // buffer without bound.
       static const std::size_t kMaxErrorDrainBytes = 16 * 1024;
       try {
-        if (timeout_ == 0) {
-          boost::asio::read_until(tcp_sock, response_buf, "\r\n\r\n", drain_ec);
-        } else {
-          run_with_deadline(io_, tcp_sock, timeout_, "Proxy CONNECT drain", drain_ec,
-                            [&](auto handler) { boost::asio::async_read_until(tcp_sock, response_buf, "\r\n\r\n", handler); });
-        }
-        // Read any remaining bytes (proxy typically closes after error).
+        // The headers are in already (step 3). Read any remaining bytes
+        // (proxy typically closes after error).
         while (!drain_ec && response_buf.size() < kMaxErrorDrainBytes) {
           if (timeout_ == 0) {
             boost::asio::read(tcp_sock, response_buf, boost::asio::transfer_at_least(1), drain_ec);
@@ -639,8 +640,13 @@ struct ssl_socket final : generic_socket {
       }
       std::string proxy_body((std::istreambuf_iterator<char>(&response_buf)), std::istreambuf_iterator<char>());
       // Strip the headers section if present so the snippet is just the body.
+      // With no headers at all, what follows the status line is the blank
+      // line itself.
       const auto header_end = proxy_body.find("\r\n\r\n");
-      if (header_end != std::string::npos) proxy_body.erase(0, header_end + 4);
+      if (proxy_body.compare(0, 2, "\r\n") == 0)
+        proxy_body.erase(0, 2);
+      else if (header_end != std::string::npos)
+        proxy_body.erase(0, header_end + 4);
       // Cap the snippet length to keep error messages readable.
       static const std::size_t kMaxSnippet = 256;
       if (proxy_body.size() > kMaxSnippet) proxy_body.resize(kMaxSnippet);
@@ -654,18 +660,6 @@ struct ssl_socket final : generic_socket {
       std::string msg = "Proxy CONNECT failed with status " + str::xtos(status_code) + ": " + status_message + " (proxy: " + proxy_label + ")";
       if (!proxy_body.empty()) msg += " — " + proxy_body;
       throw socket_helpers::socket_exception(msg);
-    }
-
-    // Drain remaining proxy response headers
-    if (timeout_ == 0) {
-      boost::asio::read_until(tcp_sock, response_buf, "\r\n\r\n");
-    } else {
-      boost::system::error_code header_ec;
-      run_with_deadline(io_, tcp_sock, timeout_, "Proxy CONNECT header read", header_ec,
-                        [&](auto handler) { boost::asio::async_read_until(tcp_sock, response_buf, "\r\n\r\n", handler); });
-      if (header_ec) {
-        throw socket_helpers::socket_exception("Failed to read CONNECT response from proxy " + proxy_.host + ":" + proxy_.port + ": " + header_ec.message());
-      }
     }
 
     // Step 4 — TLS handshake over the established tunnel
