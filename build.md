@@ -213,7 +213,7 @@ mkdir %BUILD_FOLDER%\nscp
 Run the following commands in the command prompt set up under Environment above (x64, v141):
 
 ```commandline
-SET OPENSSL_VERSION=3.5.9
+SET OPENSSL_VERSION=3.5.10
 cd %BUILD_FOLDER%
 curl -L https://github.com/openssl/openssl/releases/download/openssl-%OPENSSL_VERSION%/openssl-%OPENSSL_VERSION%.tar.gz --output openssl-%OPENSSL_VERSION%.tar.gz
 7z x openssl-%OPENSSL_VERSION%.tar.gz
@@ -506,7 +506,7 @@ set NSCP_VERSION=NORMALLY READ FROM GIT
 Run the following commands in the command prompt set up under Environment above (x86, v141_xp):
 
 ```commandline
-SET OPENSSL_VERSION=3.5.9
+SET OPENSSL_VERSION=3.5.10
 cd %BUILD_FOLDER%
 curl -L https://github.com/openssl/openssl/releases/download/openssl-%OPENSSL_VERSION%/openssl-%OPENSSL_VERSION%.tar.gz --output openssl-%OPENSSL_VERSION%.tar.gz
 7z x openssl-%OPENSSL_VERSION%.tar.gz
