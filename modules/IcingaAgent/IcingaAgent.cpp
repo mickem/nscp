@@ -19,6 +19,7 @@
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
+#include <nscapi/protobuf/functions_response.hpp>
 #include <nscapi/protobuf/registry.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
@@ -29,6 +30,7 @@
 #include <threads/guarded_thread.hpp>
 
 #include "icinga_agent_connection.hpp"
+#include "icinga_agent_import_command.hpp"
 #include "icinga_agent_json.hpp"
 #include "icinga_agent_pki.hpp"
 #include "icinga_agent_protocol.hpp"
@@ -443,6 +445,7 @@ bool IcingaAgent::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode m
 
   settings.register_all();
   settings.notify();
+  certificate_directory_ = config.certificate_directory;
 
   if (mode != NSCAPI::normalStart && mode != NSCAPI::reloadStart) return true;
   if (config.connection.host.empty()) {
@@ -506,5 +509,17 @@ bool IcingaAgent::unloadModule() {
     NSC_LOG_ERROR_EX("unload");
     return false;
   }
+  return true;
+}
+
+bool IcingaAgent::commandLineExec(const int target_mode, const PB::Commands::ExecuteRequestMessage::Request &request,
+                                  PB::Commands::ExecuteResponseMessage::Response *response, const PB::Commands::ExecuteRequestMessage &) {
+  // Only what was sent to this module (`nscp icinga-agent ...`). An exec
+  // offered to every module is somebody else's to answer.
+  if (target_mode != NSCAPI::target_module) return false;
+  if (request.arguments_size() > 0 && request.arguments(0) == "import") {
+    return icinga_agent::run_import_command(get_core(), get_id(), certificate_directory_, request, response);
+  }
+  nscapi::protobuf::functions::set_response_bad(*response, "Usage: nscp icinga-agent import --help");
   return true;
 }
