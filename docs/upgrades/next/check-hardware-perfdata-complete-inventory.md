@@ -8,8 +8,7 @@ inventory.** `hardware_memory` and `hardware_modules` are now emitted only when
 the module count and the memory total both come from a complete SMBIOS read
 (`memory_source` `smbios`). An agent that may not read the SMBIOS table (not
 root), a table that is damaged or lists no populated module, a module that does
-not report its size, and the UNKNOWN results emit no perf data at all, where
-0.28.0 graphed the kernel's memory-block total as `hardware_memory`. That total
+not report its size leave both out, where 0.28.0 graphed the kernel's memory-block total as `hardware_memory`. That total
 is not the installed memory, and mixing the two stepped the series whenever
 the agent gained or lost access to the table. If you graph `hardware_memory`
 from an unprivileged Linux agent, that series stops; run the agent as root for

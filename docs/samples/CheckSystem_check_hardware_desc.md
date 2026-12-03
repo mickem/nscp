@@ -65,7 +65,7 @@ Without root:
   empty. An `unknown` value compares false against every number, so
   `warn=modules < 8` never fires on an agent that simply may not read the
   table; test for the case with `modules = 'unknown'`;
-- no perf data is emitted;
+- `hardware_memory` and `hardware_modules` are not emitted as perf data;
 - `memory` falls back to the memory the kernel manages, counted in hotplug
   memory blocks (`/sys/devices/system/memory`). It is close to, but not exactly,
   the installed total; `memory_source` says which one you got (`smbios`,
@@ -108,9 +108,12 @@ module reports its size; otherwise it is the kernel's total (`memory_source`
 
 **Perf data follows the same rule (Linux).** `hardware_memory` and
 `hardware_modules` are emitted only when the memory inventory is the complete
-SMBIOS read (`memory_source` `smbios`). An UNKNOWN result, an unprivileged
-agent and every fallback above emit no perf data at all, so a graph never
-steps between the installed total and the kernel's approximation of it.
+SMBIOS read (`memory_source` `smbios`). An unprivileged agent and every
+fallback above leave both out, so a graph never steps between the installed
+total and the kernel's approximation of it. This goes by keyword, so it holds
+whatever `perf-syntax` names the series and whatever `perf-config` says about
+them. Every other keyword a threshold names (`slots`, `memory_speed`,
+`chassis_type`, ...) keeps its perf data; an UNKNOWN result emits none.
 
 `help` and argument errors are answered before any of this, so they work on a
 host with no inventory (and on macOS) too.

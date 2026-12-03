@@ -696,6 +696,21 @@ TEST(CheckHardwareUnix, GatherModuleOfUnknownSizeDoesNotSumMemory) {
   PB::Commands::QueryResponseMessage::Response r;
   EXPECT_EQ(run_check(h, {"warn=modules < 2 or memory < 1G"}, r), PB::Common::ResultCode::OK);
   EXPECT_EQ(perf_count(r), 0);
+  // Only memory and modules are held back: a threshold on any other keyword
+  // keeps its series on the same root agent.
+  PB::Commands::QueryResponseMessage::Response r2;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or chassis_type = 0 or modules < 2 or memory < 1G"}, r2), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r2, "hardware_slots"));
+  EXPECT_TRUE(has_perf(r2, "hardware_chassis_type"));
+  EXPECT_FALSE(has_perf(r2, "hardware_memory"));
+  EXPECT_FALSE(has_perf(r2, "hardware_modules"));
+  // The suppression goes by keyword, so a renamed series is held back too,
+  // and a caller's own perf-config for memory does not bring it back.
+  PB::Commands::QueryResponseMessage::Response r3;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or memory < 1G", "perf-syntax=host", "perf-config=memory(unit:G)"}, r3), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r3, "host_slots"));
+  EXPECT_FALSE(has_perf(r3, "host_memory"));
+  EXPECT_EQ(perf_count(r3), 1);
 }
 
 // --- the check ----------------------------------------------------------------------------
