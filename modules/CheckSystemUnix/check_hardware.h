@@ -173,6 +173,9 @@ extern const char *const no_dmi_message;
 
 // Testable core: renders / thresholds a pre-gathered inventory row, or
 // reports the no-data result when no DMI source answered.
+// The perf-config to build the filter with when the memory inventory is not
+// the complete SMBIOS read: the caller's, with memory and modules ignored.
+std::string hold_back_memory_perf(const std::string &perf_config);
 void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const hardware_info &info);
 
 // Live check.

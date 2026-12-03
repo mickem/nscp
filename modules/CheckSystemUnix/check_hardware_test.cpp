@@ -711,6 +711,25 @@ TEST(CheckHardwareUnix, GatherModuleOfUnknownSizeDoesNotSumMemory) {
   EXPECT_TRUE(has_perf(r3, "host_slots"));
   EXPECT_FALSE(has_perf(r3, "host_memory"));
   EXPECT_EQ(perf_count(r3), 1);
+  // perf-config=none is no configuration, not "no perfdata": it must not
+  // bring the fallback total back.
+  PB::Commands::QueryResponseMessage::Response r4;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or modules < 2 or memory < 1G", "perf-config=none"}, r4), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r4, "hardware_slots"));
+  EXPECT_FALSE(has_perf(r4, "hardware_memory"));
+  EXPECT_FALSE(has_perf(r4, "hardware_modules"));
+  // A mistyped perf-config is still refused (the log quotes it as the caller
+  // wrote it: see HoldBackMemoryPerf).
+  PB::Commands::QueryResponseMessage::Response r5;
+  EXPECT_EQ(run_check(h, {"warn=memory < 1G", "perf-config=memory(unit:G"}, r5), PB::Common::ResultCode::UNKNOWN);
+}
+
+TEST(CheckHardwareUnix, HoldBackMemoryPerf) {
+  const std::string rules = "memory(ignored:true)modules(ignored:true)";
+  EXPECT_EQ(hardware_check::hold_back_memory_perf(""), rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("none"), rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("extra(memory;modules)"), "extra(memory;modules)" + rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("memory(unit:G"), "memory(unit:G");
 }
 
 // --- the check ----------------------------------------------------------------------------

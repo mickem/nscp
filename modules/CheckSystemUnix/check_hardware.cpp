@@ -14,6 +14,7 @@
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
+#include <parsers/perfconfig/perfconfig.hpp>
 #include <set>
 #include <str/format.hpp>
 #include <str/xtos.hpp>
@@ -623,6 +624,20 @@ hardware_info gather_hardware_from(const std::string &root) {
   return out;
 }
 
+std::string hold_back_memory_perf(const std::string &perf_config) {
+  // By keyword, so it holds whatever perf-syntax names the series.
+  static const std::string rules = "memory(ignored:true)modules(ignored:true)";
+  // `none` is "no configuration" to the parser, not "no perfdata": a
+  // threshold naming memory still emits it. Replace it with the rules.
+  if (perf_config.empty() || perf_config == "none") return rules;
+  // A perf-config that does not parse is left as the caller wrote it, so the
+  // error quotes their text and not rules they never typed.
+  parsers::perfconfig::result_type parsed;
+  if (!parsers::perfconfig::parse(perf_config, parsed)) return perf_config;
+  // After the caller's own rules, so these win over any for memory/modules.
+  return perf_config + rules;
+}
+
 void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const hardware_info &info) {
   modern_filter::data_container data;
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
@@ -642,11 +657,9 @@ void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::C
   // total, is a different quantity from the SMBIOS one and would step the
   // series whenever the agent gains or loses access to the table. So memory
   // and modules are graphed only when the memory inventory is the complete
-  // SMBIOS read. Suppressed by keyword, appended after the caller's own
-  // perf-config so it wins, and whatever perf-syntax names the series; every
-  // other keyword a threshold names (slots, memory_speed, chassis_type, ...)
-  // keeps its perfdata.
-  if (!info.memory_inventory_complete() && data.perf_config != "none") data.perf_config += "memory(ignored:true)modules(ignored:true)";
+  // SMBIOS read; every other keyword a threshold names (slots, memory_speed,
+  // chassis_type, ...) keeps its perfdata.
+  if (!info.memory_inventory_complete()) data.perf_config = hold_back_memory_perf(data.perf_config);
   if (!filter_helper.build_filter(filter)) return;
 
   // Only after the options are parsed, so that `help` and a mistyped argument
