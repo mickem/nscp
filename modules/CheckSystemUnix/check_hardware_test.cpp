@@ -177,6 +177,12 @@ PB::Common::ResultCode run_check(const hardware_info &info, const std::vector<st
   return response.result();
 }
 
+int perf_count(const PB::Commands::QueryResponseMessage::Response &r) {
+  int n = 0;
+  for (int i = 0; i < r.lines_size(); ++i) n += r.lines(i).perf_size();
+  return n;
+}
+
 bool has_perf(const PB::Commands::QueryResponseMessage::Response &r, const std::string &alias) {
   for (int i = 0; i < r.lines_size(); ++i) {
     for (int j = 0; j < r.lines(i).perf_size(); ++j) {
@@ -586,6 +592,7 @@ TEST(CheckHardwareUnix, GatherTruncatedTableLeavesMemoryInventoryUnknown) {
   EXPECT_NE(h.gather_errors.find("malformed or truncated"), std::string::npos) << h.gather_errors;
   PB::Commands::QueryResponseMessage::Response r;
   EXPECT_EQ(run_check(h, {"crit=modules < 8"}, r), PB::Common::ResultCode::OK);
+  EXPECT_EQ(perf_count(r), 0);
 }
 
 TEST(CheckHardwareUnix, DevicesOfOtherOrUnknownArraysAreKept) {
@@ -669,6 +676,7 @@ TEST(CheckHardwareUnix, GatherNoPopulatedModuleIsUnknownNotZero) {
   EXPECT_EQ(h.memory_source, "sysfs");
   PB::Commands::QueryResponseMessage::Response r;
   EXPECT_EQ(run_check(h, {"warn=memory < 512M or modules < 1"}, r), PB::Common::ResultCode::OK);
+  EXPECT_EQ(perf_count(r), 0);  // the kernel's total is not the SMBIOS series
 }
 
 TEST(CheckHardwareUnix, GatherModuleOfUnknownSizeDoesNotSumMemory) {
@@ -682,9 +690,70 @@ TEST(CheckHardwareUnix, GatherModuleOfUnknownSizeDoesNotSumMemory) {
   EXPECT_EQ(h.slots.value(), 2);
   EXPECT_EQ(h.memory.value(), 128LL * 0x8000000);
   EXPECT_EQ(h.memory_source, "sysfs");
+  EXPECT_EQ(h.module_list, "A1: 8GB; A2: unknown");
+  // A known module count beside a fallback total: still no perfdata, even
+  // for a keyword a threshold names.
+  PB::Commands::QueryResponseMessage::Response r;
+  EXPECT_EQ(run_check(h, {"warn=modules < 2 or memory < 1G"}, r), PB::Common::ResultCode::OK);
+  EXPECT_EQ(perf_count(r), 0);
+  // Only memory and modules are held back: a threshold on any other keyword
+  // keeps its series on the same root agent.
+  PB::Commands::QueryResponseMessage::Response r2;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or chassis_type = 0 or modules < 2 or memory < 1G"}, r2), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r2, "hardware_slots"));
+  EXPECT_TRUE(has_perf(r2, "hardware_chassis_type"));
+  EXPECT_FALSE(has_perf(r2, "hardware_memory"));
+  EXPECT_FALSE(has_perf(r2, "hardware_modules"));
+  // The suppression goes by keyword, so a renamed series is held back too,
+  // and a caller's own perf-config for memory does not bring it back.
+  PB::Commands::QueryResponseMessage::Response r3;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or memory < 1G", "perf-syntax=host", "perf-config=memory(unit:G)"}, r3), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r3, "host_slots"));
+  EXPECT_FALSE(has_perf(r3, "host_memory"));
+  EXPECT_EQ(perf_count(r3), 1);
+  // perf-config=none is no configuration, not "no perfdata": it must not
+  // bring the fallback total back.
+  PB::Commands::QueryResponseMessage::Response r4;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or modules < 2 or memory < 1G", "perf-config=none"}, r4), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r4, "hardware_slots"));
+  EXPECT_FALSE(has_perf(r4, "hardware_memory"));
+  EXPECT_FALSE(has_perf(r4, "hardware_modules"));
+  // A mistyped perf-config is still refused (the log quotes it as the caller
+  // wrote it: see HoldBackMemoryPerf).
+  PB::Commands::QueryResponseMessage::Response r5;
+  EXPECT_EQ(run_check(h, {"warn=memory < 1G", "perf-config=memory(unit:G"}, r5), PB::Common::ResultCode::UNKNOWN);
+}
+
+TEST(CheckHardwareUnix, HoldBackMemoryPerf) {
+  const std::string rules = "memory(ignored:true)modules(ignored:true)";
+  EXPECT_EQ(hardware_check::hold_back_memory_perf(""), rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("none"), rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("extra(memory;modules)"), "extra(memory;modules)" + rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("memory(unit:G"), "memory(unit:G");
 }
 
 // --- the check ----------------------------------------------------------------------------
+
+TEST(CheckHardwareUnix, HelpAndBadArgumentsAreAnsweredWithoutAnInventory) {
+  // The no-data result must not swallow `help` or an argument error: on a
+  // host without DMI (and on macOS) the options are still parsed first.
+  FakeRoot fs;
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_EQ(h.unavailable, hardware_check::no_dmi_message);
+  PB::Commands::QueryResponseMessage::Response help;
+  run_check(h, {"help"}, help);
+  EXPECT_NE(join_lines(help).find("detail-syntax"), std::string::npos) << join_lines(help);
+  EXPECT_EQ(join_lines(help).find("No hardware inventory available"), std::string::npos);
+  PB::Commands::QueryResponseMessage::Response bad;
+  EXPECT_EQ(run_check(h, {"no-such-option=1"}, bad), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_NE(join_lines(bad).find("no-such-option"), std::string::npos) << join_lines(bad);
+  hardware_info unsupported;
+  unsupported.unavailable = "check_hardware is not supported on macOS yet";
+  PB::Commands::QueryResponseMessage::Response r;
+  EXPECT_EQ(run_check(unsupported, {}, r), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(perf_count(r), 0);
+  EXPECT_EQ(join_lines(r), "check_hardware is not supported on macOS yet");
+}
 
 TEST(CheckHardwareUnix, RendersInventoryLine) {
   FakeRoot fs;
@@ -729,7 +798,7 @@ TEST(CheckHardwareUnix, UnknownModuleCountNeverTrips) {
   PB::Commands::QueryResponseMessage::Response r;
   EXPECT_EQ(run_check(h, {"warn=modules < 8 or slots < 2 or memory_speed < 1000"}, r), PB::Common::ResultCode::OK);
   EXPECT_EQ(join_lines(r), "OK: LENOVO 20XW0055GE (Notebook), serial=, unknown memory module(s), 16GB");
-  EXPECT_FALSE(has_perf(r, "hardware_modules"));
+  EXPECT_EQ(perf_count(r), 0);  // memory is the sysfs fallback: not graphed
   PB::Commands::QueryResponseMessage::Response r2;
   EXPECT_EQ(run_check(h, {"crit=modules = 'unknown'"}, r2), PB::Common::ResultCode::CRITICAL);
 }
