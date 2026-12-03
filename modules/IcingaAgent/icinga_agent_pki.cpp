@@ -240,7 +240,10 @@ class replacement_set {
       const boost::filesystem::path saved = previous(e);
       boost::system::error_code ignored;
       boost::filesystem::remove(saved, ignored);
-      if (boost::filesystem::exists(e.target)) {
+      // Not exists(target): that throws, and a throw here would skip fail().
+      const boost::filesystem::file_status target = boost::filesystem::status(e.target, ec);
+      if (target.type() == boost::filesystem::status_error) return fail("Failed to look at " + e.target.string(), ec);
+      if (boost::filesystem::exists(target)) {
         boost::filesystem::rename(e.target, saved, ec);
         if (ec) return fail("Failed to set " + e.target.string() + " aside", ec);
         e.saved = true;

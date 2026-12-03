@@ -262,32 +262,38 @@ void import(nscapi::core_wrapper *core, const unsigned int plugin_id, const std:
 
   const std::vector<fs::path> created = missing_levels(fs::path(paths.key).parent_path());
   import_identity(paths, plan.endpoint_name, id.certificate, id.key, id.ca);
-  const bool readable = hand_to_service_account(core, paths, created, result);
-  const std::string settings_error = write_settings(core, plugin_id, plan);
-  if (!settings_error.empty()) {
-    pf::set_response_bad(*response, "The certificates were imported, but the settings could not be written: " + settings_error);
-    return;
-  }
-  result << "Settings written to " << agent_settings_path << "; the IcingaAgent module is enabled." << std::endl;
-  result << "The Icinga 2 agent's copy of the key is still at " << (certificate_source / (plan.endpoint_name + ".key")).string()
-         << ": delete it once that agent is uninstalled." << std::endl;
-  if (!readable) {
-    // Not a host to take the Icinga agent away from: NSClient++ would start
-    // without the identity that was just imported.
-    result << "The import is complete, but the NSClient++ service cannot read the imported identity until the owner is fixed."
-           << (args.stop_icinga ? " The Icinga 2 agent was not stopped." : "") << std::endl;
-    pf::set_response_bad(*response, result.str());
-    return;
-  }
-  if (args.stop_icinga) {
-    if (!stop_replaced_agent(plan.endpoint_name, result)) {
+  // From here on the identity is in place: whatever goes wrong must not read
+  // as "not imported".
+  try {
+    const bool readable = hand_to_service_account(core, paths, created, result);
+    const std::string settings_error = write_settings(core, plugin_id, plan);
+    if (!settings_error.empty()) {
+      pf::set_response_bad(*response, "The certificates were imported, but the settings could not be written: " + settings_error);
+      return;
+    }
+    result << "Settings written to " << agent_settings_path << "; the IcingaAgent module is enabled." << std::endl;
+    result << "The Icinga 2 agent's copy of the key is still at " << (certificate_source / (plan.endpoint_name + ".key")).string()
+           << ": delete it once that agent is uninstalled." << std::endl;
+    if (!readable) {
+      // Not a host to take the Icinga agent away from: NSClient++ would start
+      // without the identity that was just imported.
+      result << "The import is complete, but the NSClient++ service cannot read the imported identity until the owner is fixed."
+             << (args.stop_icinga ? " The Icinga 2 agent was not stopped." : "") << std::endl;
       pf::set_response_bad(*response, result.str());
       return;
     }
-  } else {
-    result << "Next: stop the Icinga 2 agent, then restart NSClient++. Both cannot be connected as '" << plan.endpoint_name << "' at once." << std::endl;
+    if (args.stop_icinga) {
+      if (!stop_replaced_agent(plan.endpoint_name, result)) {
+        pf::set_response_bad(*response, result.str());
+        return;
+      }
+    } else {
+      result << "Next: stop the Icinga 2 agent, then restart NSClient++. Both cannot be connected as '" << plan.endpoint_name << "' at once." << std::endl;
+    }
+    pf::set_response_good(*response, result.str());
+  } catch (const std::exception &e) {
+    pf::set_response_bad(*response, result.str() + "The certificates were imported, but the import did not finish: " + utf8::utf8_from_native(e.what()));
   }
-  pf::set_response_good(*response, result.str());
 }
 
 }  // namespace

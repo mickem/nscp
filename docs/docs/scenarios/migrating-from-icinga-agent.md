@@ -275,6 +275,10 @@ measures or reports something else than the plugin did:
 | `network-windows` | The plugin added up all interfaces and compared the sum. `check_network` compares each interface on its own.         |
 | `disk-windows`    | Without `disk_win_path` the plugin walked fixed and remote volumes; so does the query, through a filter on the drive type that also keeps the query's own `mounted = 1`, so a locked or disconnected volume is left out rather than reported. Volumes without a drive letter are listed by their mount point. |
 | `procs-windows`   | With `procs_win_user` the query resolves each process's owner, which needs the agent to run as an account that may (LocalSystem does). |
+| `uptime-windows`  | With `uptime_win_unit` of `m` or `h` the plugin compared whole units, rounded down: `uptime_win_warn = 24` in hours alerted once 25 full hours had passed. `check_uptime` compares the exact uptime, so the same threshold alerts just after 24 hours (and a `!` threshold clears that much earlier). Add one to a threshold that has to keep its old boundary. |
+| `network-windows` | `network_no_isatap` has no counterpart and is ignored: ISATAP interfaces are compared like any other. Leave them out with a filter in an alias if they matter. |
+| `ping4-windows`, `ping6-windows` | The plugin's `-4` / `-6` has no counterpart: `check_ping` pings the address it is given and resolves a host name itself. Give these services a literal address (the ITL's `$address$` / `$address6$` normally are) where the family matters. |
+| `perfmon-windows` | The query takes two samples a second apart, as the plugin did by default; `perfmon_win_wait` and `perfmon_win_syntax` have no counterpart and are ignored. |
 | `update-windows`  | `update_win_reboot` ("may need a reboot" counts as "needs one") has no counterpart and is ignored.                  |
 | `service-windows` | `service_win_description` (match by display name) is refused: name the service.                                     |
 | `uptime-windows`  | `uptime_win_unit = "ms"` is refused; `s`, `m` and `h` work.                                                         |

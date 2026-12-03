@@ -212,6 +212,9 @@ translated_command perfmon_windows(const json::object &macros) {
   out.query = "check_pdh";
   if (!has_value(macros, "perfmon_win_counter")) throw translation_error("perfmon_win_counter is required");
   out.arguments.push_back("counter=" + macro_text(macros, "perfmon_win_counter"));
+  // The plugin always took two samples a second apart, which a rate counter
+  // needs to have a value at all.
+  out.arguments.push_back("averages=true");
   if (has_value(macros, "perfmon_win_type")) {
     const std::string type = macro_text(macros, "perfmon_win_type");
     out.arguments.push_back(std::string("type=") + (type == "int64" ? "large" : type));

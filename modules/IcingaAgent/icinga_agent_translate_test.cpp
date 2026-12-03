@@ -91,7 +91,7 @@ TEST(IcingaAgentTranslate, CountsAndTimes) {
 
   t = builtin("perfmon-windows", R"({"perfmon_win_counter":"\\Processor(_Total)\\% Idle Time","perfmon_win_type":"double","perfmon_win_crit":"!10"})");
   EXPECT_EQ(t.query, "check_pdh");
-  EXPECT_EQ(t.arguments, (args{"counter=\\Processor(_Total)\\% Idle Time", "type=double", "w=none", "c=@~:10"}));
+  EXPECT_EQ(t.arguments, (args{"counter=\\Processor(_Total)\\% Idle Time", "averages=true", "type=double", "w=none", "c=@~:10"}));
 }
 
 TEST(IcingaAgentTranslate, PingWindows) {
@@ -277,7 +277,7 @@ TEST(IcingaAgentTranslate, PerfmonWindows) {
   translated_command t = builtin("perfmon-windows", R"({"perfmon_win_counter":"\\Memory\\Pages/sec","perfmon_win_type":"int64",
                                                        "perfmon_win_warn":"[100-200]","perfmon_win_wait":1000,"perfmon_win_syntax":"pages"})");
   // int64 is the query's `large`; the wait and the label have no counterpart.
-  EXPECT_EQ(t.arguments, (args{"counter=\\Memory\\Pages/sec", "type=large", "w=@100:200", "c=none"}));
+  EXPECT_EQ(t.arguments, (args{"counter=\\Memory\\Pages/sec", "averages=true", "type=large", "w=@100:200", "c=none"}));
   EXPECT_THROW(translate_command(translation_config(), "perfmon-windows", json::parse(R"({"perfmon_win_warn":5})").as_object()), translation_error);
 }
 
