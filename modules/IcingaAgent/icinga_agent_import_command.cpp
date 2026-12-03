@@ -182,6 +182,49 @@ std::string write_settings(nscapi::core_wrapper *core, const unsigned int plugin
   return s.validate_response() ? std::string() : s.get_response_error();
 }
 
+// The levels of `directory` that are not there yet, outermost first: the ones
+// the import is about to create, and so the ones it has to hand over.
+std::vector<fs::path> missing_levels(const fs::path &directory) {
+  std::vector<fs::path> missing;
+  boost::system::error_code ec;
+  for (fs::path level = directory; !level.empty() && !fs::exists(level, ec); level = level.parent_path()) missing.insert(missing.begin(), level);
+  return missing;
+}
+
+// The import runs as root where the Icinga 2 agent's files are root's to
+// read, while the packaged service runs as its own account: a key written
+// private to root is one the service cannot load. Hand what was written, and
+// any folder made for it, to the owner of ${data-path}, as `nscp nrpe install`
+// does with a certificate it generates. Nothing happens unless this is root
+// and the service is somebody else (never on Windows). False when a file
+// could not be handed over, with the command that repairs it in `out`.
+bool hand_to_service_account(nscapi::core_wrapper *core, const pki_paths &paths, const std::vector<fs::path> &created, std::ostream &out) {
+  const std::string reference = core->expand_path("${data-path}");
+  std::vector<std::string> targets;
+  for (const fs::path &folder : created) targets.push_back(folder.string());
+  targets.push_back(paths.key);
+  targets.push_back(paths.certificate);
+  targets.push_back(paths.ca);
+  bool handed_over = false;
+  bool failed = false;
+  for (const std::string &target : targets) {
+    std::string error;
+    switch (socket_helpers::adopt_file_owner(target, reference, error)) {
+      case socket_helpers::owner_handoff::handed_over:
+        handed_over = true;
+        break;
+      case socket_helpers::owner_handoff::failed:
+        failed = true;
+        out << "WARNING: " << error << ". Fix it with: " << socket_helpers::chown_repair_hint(target, reference, false) << std::endl;
+        break;
+      case socket_helpers::owner_handoff::not_needed:
+        break;
+    }
+  }
+  if (handed_over) out << "The imported files were handed to the service account (the owner of " << reference << ")." << std::endl;
+  return !failed;
+}
+
 // The last step, and only after everything else worked: until here the host
 // is still monitored by the Icinga agent. False when it could not be stopped.
 bool stop_replaced_agent(const std::string &endpoint_name, std::ostream &out) {
@@ -217,7 +260,9 @@ void import(nscapi::core_wrapper *core, const unsigned int plugin_id, const std:
     return;
   }
 
+  const std::vector<fs::path> created = missing_levels(fs::path(paths.key).parent_path());
   import_identity(paths, plan.endpoint_name, id.certificate, id.key, id.ca);
+  const bool readable = hand_to_service_account(core, paths, created, result);
   const std::string settings_error = write_settings(core, plugin_id, plan);
   if (!settings_error.empty()) {
     pf::set_response_bad(*response, "The certificates were imported, but the settings could not be written: " + settings_error);
@@ -226,6 +271,14 @@ void import(nscapi::core_wrapper *core, const unsigned int plugin_id, const std:
   result << "Settings written to " << agent_settings_path << "; the IcingaAgent module is enabled." << std::endl;
   result << "The Icinga 2 agent's copy of the key is still at " << (certificate_source / (plan.endpoint_name + ".key")).string()
          << ": delete it once that agent is uninstalled." << std::endl;
+  if (!readable) {
+    // Not a host to take the Icinga agent away from: NSClient++ would start
+    // without the identity that was just imported.
+    result << "The import is complete, but the NSClient++ service cannot read the imported identity until the owner is fixed."
+           << (args.stop_icinga ? " The Icinga 2 agent was not stopped." : "") << std::endl;
+    pf::set_response_bad(*response, result.str());
+    return;
+  }
   if (args.stop_icinga) {
     if (!stop_replaced_agent(plan.endpoint_name, result)) {
       pf::set_response_bad(*response, result.str());

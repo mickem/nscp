@@ -24,9 +24,12 @@ std::string stop_icinga_service() {
   try {
     if (!win_service_control::isInstalled(name)) throw std::runtime_error("There is no icinga2 service on this host");
     win_service_control::SetStartType(name, SERVICE_DISABLED);
-    // Returns once the service has stopped; a service that was not running
-    // is left as it is.
+    // Returns once the service has stopped. It also returns, saying nothing,
+    // when the stop was not accepted: that is how a service that was not
+    // running reads, and equally one that is still starting or that another
+    // service depends on. So ask afterwards rather than take its word.
     win_service_control::Stop(name);
+    if (win_service_control::isStarted(name)) throw std::runtime_error("The icinga2 service is disabled but did not accept the stop: it is still running");
   } catch (const win_service_control::service_control_exception &e) {
     throw std::runtime_error(std::string(e.what()) + " (the service manager needs an elevated prompt)");
   }

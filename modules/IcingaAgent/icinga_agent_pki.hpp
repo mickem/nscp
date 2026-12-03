@@ -45,8 +45,9 @@ void check_identity(const std::string &cn, const std::string &cert_pem, const st
 // certificate is for `cn` and for that key, and the CA issued it. Throws
 // std::runtime_error with nothing written when it cannot (check_identity()).
 // The three files replace what is there together or not at all. The key is
-// written private to the account NSClient++ runs as, whatever the directory
-// allows.
+// written private to the account that runs the import, whatever the
+// directory allows; handing it to the service account, where that is another
+// one, is the caller's (`nscp icinga-agent import` does).
 void import_identity(const pki_paths &paths, const std::string &cn, const std::string &cert_pem, const std::string &key_pem, const std::string &ca_pem);
 
 // True when `certificate` exists and is not self-signed (issuer != subject).

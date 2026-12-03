@@ -69,7 +69,9 @@ import.
 
 Nothing is copied unless it would work: the certificate has to be for that endpoint name and that key, and issued by
 the CA beside it. An agent with two parents, or one its parent connected to, is refused with the option that settles
-it. The key is written readable only by the account NSClient++ runs as. The
+it. The key is written readable only by its owner. On Linux, where the import runs as root and the packaged service
+as `nsclient`, the imported files are then handed to the service account (the owner of `${data-path}`); when that
+fails the command says how to repair it, exits non-zero and leaves the Icinga 2 agent running. The
 [migration scenario](../../scenarios/migrating-from-icinga-agent.md) walks through the whole move.
 
 #### How the parent is trusted
