@@ -19,6 +19,16 @@ nothing is clicked or typed, and no screenshot leaves the device.
 
 ## Prerequisites
 
+The module is not installed by default. On Windows, select **Screen
+validation** in the installer's feature tree, or name the feature on a silent
+install (`ADDLOCAL=ALL` includes it too):
+
+```
+msiexec /i NSCP-<version>-x64.msi ADDLOCAL=CheckPlugins,NRPEPlugins,ScreenPlugin
+```
+
+Then enable it:
+
 ```ini
 [/modules]
 CheckScreen = enabled

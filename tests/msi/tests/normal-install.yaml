@@ -78,6 +78,12 @@ required_files:
   mysql:
     - libmariadb.dll
     - modules/CheckMySQL.dll
+  # The ScreenPlugin feature: off by default (Level="1000"), but ADDLOCAL=ALL
+  # installs every feature. The helper sits next to nscp.exe, not in modules\ -
+  # see screen-plugin-default-off for the other half of this.
+  screen:
+    - nscp-screen-helper.exe
+    - modules/CheckScreen.dll
   exe-files:
     - check_nrpe.exe
     - check_nsclient.exe

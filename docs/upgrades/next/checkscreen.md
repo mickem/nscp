@@ -5,7 +5,9 @@ action: none
 ---
 **New experimental `CheckScreen` module checks what a kiosk or wall screen is
 showing.** Nothing to do: the module is Windows only, experimental and not
-loaded by default. `check_screen` compares configured regions of the
+loaded by default, and its installer feature, `ScreenPlugin`, is not
+installed by default either - select it, or add it to `ADDLOCAL`. An
+`ADDLOCAL=ALL` install does include it; `REMOVE=ScreenPlugin` leaves it out. `check_screen` compares configured regions of the
 console's screen with references learned on the device (`similarity`,
 `brightness`, `uniformity`, `dominant_color`, `unchanged_for`), and
 `check_window` reports the windows on it (foreground title and process,

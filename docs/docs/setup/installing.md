@@ -780,12 +780,21 @@ NSClient++ consists of the following features most which can be disabled when do
 | NSCPlugins        | check_nt support       | NSClient Server Plugin. Support for the old NSClient protocol (check_nt)                  |
 | NCPAPlugins       | NCPA support           | NCPA Server Plugin. Serves the Nagios NCPA API (check_ncpa.py and the XI NCPA wizard)     |
 | IcingaAgentPlugin | Icinga 2 agent         | Native Icinga 2 agent: runs the checks an Icinga 2 master schedules on it (experimental)  |
+| ScreenPlugin      | Screen validation      | CheckScreen and its capture helper: checks what a kiosk or wall screen shows (experimental). **Not installed by default**, see below |
 | PythonScript      | Python Scripting       | Allows running INTERNAL scripts written in Python                                         |
 | SampleScripts     | Scripts                | Scripts for checking and testing various aspects of your computer and NSClient++          |
 | Shortcuts         | Shortcuts              | Main Service shortcuts                                                                    |
 | WEBPlugins        | WEB Server             | NSClient WEB Server. Use this to administrate or check NSClient via a browser or REST API |
 | VCRuntime         | Visual C++ runtime     | The Microsoft Visual C++ runtime the agent needs. Deselect it only where the Microsoft redistributable is installed, see [Visual C++ runtime](#visual-c-runtime) |
 | OP5Monitoring     | OP5 Monitoring         | Scripts/config for the op5 monitoring system.                                             |
+
+`ScreenPlugin` is the one feature that is off by default: it reads the
+console's screen and window titles and brings `nscp-screen-helper.exe`, which
+the agent starts in the logged-in user's session, and only a kiosk or a wall
+screen needs that. Select it in the feature tree, or name it on a silent
+install, either on its own list (`ADDLOCAL=CheckPlugins,NRPEPlugins,ScreenPlugin`)
+or after `ADDLOCAL=ALL`, which installs every feature, this one included. To
+keep it out of an `ADDLOCAL=ALL` install, add `REMOVE=ScreenPlugin`.
 
 The NSCA-NG client (`NSCANgClient`) is not an installer feature. A few
 antivirus engines report its DLL as malware with generic, unconfirmed
