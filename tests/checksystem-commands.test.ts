@@ -149,7 +149,11 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     // Our own process is running: at least one, never a thousand.
     const ok = await executeQuery(key, "check_process", { process: SELF_EXE, w: "1:", c: "1:" });
     expect(ok.result).toBe(OK);
-    const crit = await executeQuery(key, "check_process", { process: SELF_EXE, w: "1:", c: "1000:" });
+    const crit = await executeQuery(key, "check_process", {
+      process: SELF_EXE,
+      w: "1:",
+      c: "1000:",
+    });
     expect(crit.result).toBe(CRITICAL);
   });
 
@@ -224,10 +228,13 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(messageOf(q)).toMatch(/Invalid warmup-state: okay/);
   });
 
-  it.each(WARMUP_CHECKS)("%s takes the short status spellings for warmup-state", async (command) => {
-    const q = await executeQuery(key, command, { "warmup-state": "warn" });
-    expect(messageOf(q)).not.toMatch(/Invalid warmup-state/);
-  });
+  it.each(WARMUP_CHECKS)(
+    "%s takes the short status spellings for warmup-state",
+    async (command) => {
+      const q = await executeQuery(key, command, { "warmup-state": "warn" });
+      expect(messageOf(q)).not.toMatch(/Invalid warmup-state/);
+    },
+  );
 
   it("check_cpu accepts a valued cores=true over REST", async () => {
     // REST sends the flag as one `cores=true` token, which a bool_switch
@@ -684,7 +691,8 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
       {
         warning: "l2_cache > 999999G",
         critical: "l3_cache > 999999G",
-        "detail-syntax": "arch=${architecture} cores=${cores}/${logical_processors} l2=${l2_cache} l3=${l3_cache}",
+        "detail-syntax":
+          "arch=${architecture} cores=${cores}/${logical_processors} l2=${l2_cache} l3=${l3_cache}",
       },
       (r) => r.result !== UNKNOWN,
       20_000,
@@ -746,6 +754,103 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     );
     expect(q.result).toBe(OK);
     expect(Object.keys(perfOf(q)).length).toBeGreaterThan(0);
+  });
+
+  // `total` adds one record that sums the interfaces the filter keeps. It is a
+  // valued option over REST (`total=true`, `total=only`), on both platforms.
+  it("check_network total=true adds a total record that is the sum of the interfaces", async () => {
+    const args = {
+      total: "true",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}=${throughput}",
+    };
+    const q = await pollQuery(
+      key,
+      "check_network",
+      args,
+      (r) => r.result !== UNKNOWN && /total=\d+/.test(messageOf(r)),
+    );
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q)
+      .split(", ")
+      .map((row) => {
+        const at = row.lastIndexOf("=");
+        return { name: row.slice(0, at), throughput: Number(row.slice(at + 1)) };
+      });
+    const total = rows.filter((r) => r.name === "total");
+    const interfaces = rows.filter((r) => r.name !== "total");
+    // One total, after the interfaces it adds up, and at least one of those.
+    expect(total).toHaveLength(1);
+    expect(rows[rows.length - 1].name).toBe("total");
+    expect(interfaces.length).toBeGreaterThan(0);
+    // One snapshot rendered the whole list, so the sum is exact.
+    expect(total[0].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+  });
+
+  it("check_network total=only reports the total alone, of the interfaces the filter keeps", async () => {
+    const base = {
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}:${is_total}",
+    };
+    const only = await pollQuery(
+      key,
+      "check_network",
+      { ...base, total: "only" },
+      (r) => r.result !== UNKNOWN,
+    );
+    expect(only.result).toBe(OK);
+    expect(messageOf(only)).toBe("total:1");
+
+    // The filter is written for interfaces: it would not keep a record named
+    // "total". It still says what is added up, and the total is reported.
+    const filtered = await executeQuery(key, "check_network", {
+      ...base,
+      total: "only",
+      filter: "name = 'no-such-interface'",
+      "detail-syntax": "${name}:${throughput}:${received}:${sent}",
+    });
+    expect(filtered.result).toBe(OK);
+    expect(messageOf(filtered)).toBe("total:0:0:0");
+
+    // With the interfaces listed too, the same filter leaves the total alone.
+    const withRows = await executeQuery(key, "check_network", {
+      ...base,
+      total: "true",
+      filter: "name = 'no-such-interface'",
+    });
+    expect(messageOf(withRows)).toBe("total:1");
+  });
+
+  it("check_network thresholds apply to the total, and total=false is the check as it was", async () => {
+    const alerting = await executeQuery(key, "check_network", {
+      total: "only",
+      warning: "none",
+      critical: "throughput >= 0",
+      "top-syntax": "${status}: ${list}",
+      "detail-syntax": "${name}",
+    });
+    expect(alerting.result).toBe(CRITICAL);
+    expect(messageOf(alerting)).toContain("total");
+    // Perfdata for the total is labelled by its name.
+    expect(Object.keys(perfOf(alerting)).some((k) => k.startsWith("total"))).toBe(true);
+
+    const plain = await executeQuery(key, "check_network", {
+      total: "false",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}:${is_total}",
+    });
+    expect(messageOf(plain)).not.toContain("total:1");
+    expect(messageOf(plain)).toMatch(/:0/);
+
+    const refused = await executeQuery(key, "check_network", { total: "sometimes" });
+    expect(refused.result).toBe(UNKNOWN);
+    expect(messageOf(refused)).toContain("expected true, false or only");
   });
 
   // --- check_service summary (Windows) ---------------------------------------
@@ -1314,12 +1419,15 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     const q = await executeQuery(key, "check_printjobs", {
       warning: "none",
       critical: "none",
-      "detail-syntax": "id=${id} doc=[${document}] owner=[${owner}] status=${job_status} size=${size} pages=${pages}/${pages_printed} age=${age}",
+      "detail-syntax":
+        "id=${id} doc=[${document}] owner=[${owner}] status=${job_status} size=${size} pages=${pages}/${pages_printed} age=${age}",
       "top-syntax": "${list}",
     });
     expect(messageOf(q)).not.toMatch(/does not take any arguments|invalid|error parsing/i);
     if (/id=/.test(messageOf(q))) {
-      expect(messageOf(q)).toMatch(/id=\d+ doc=\[.*\] owner=\[.*\] status=\S+ size=\d+ pages=\d+\/\d+ age=-?\d+/);
+      expect(messageOf(q)).toMatch(
+        /id=\d+ doc=\[.*\] owner=\[.*\] status=\S+ size=\d+ pages=\d+\/\d+ age=-?\d+/,
+      );
     }
   });
 
@@ -1375,7 +1483,8 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
       critical: "none",
       "empty-state": "ok",
       "top-syntax": "${list}",
-      "detail-syntax": "type=${adapter_type} luid=${luid} load=${utilization} mem=${dedicated_pct}/${shared_pct} procs=${processes}",
+      "detail-syntax":
+        "type=${adapter_type} luid=${luid} load=${utilization} mem=${dedicated_pct}/${shared_pct} procs=${processes}",
     });
     if (q.result === UNKNOWN) {
       // No counter sets (pre-1709), or DXGI could not name the adapters -
@@ -1389,7 +1498,9 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     const msg = messageOf(q);
     if (/No GPU adapters found/.test(msg)) return;
     for (const row of msg.split(", ")) {
-      expect(row).toMatch(/^type=(hardware|software|unknown) luid=0x[0-9A-F]{8}_0x[0-9A-F]{8} load=\d+ mem=\d+\/\d+ procs=\d+$/);
+      expect(row).toMatch(
+        /^type=(hardware|software|unknown) luid=0x[0-9A-F]{8}_0x[0-9A-F]{8} load=\d+ mem=\d+\/\d+ procs=\d+$/,
+      );
     }
   });
 
@@ -1410,12 +1521,15 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     const q = await executeQuery(key, "check_w32time", {
       warning: "none",
       critical: "none",
-      "detail-syntax": "svc=${service_state}/${start_type} type=${sync_type} from=${source_from} peers=${peer_count} run=${running} sync=${synchronized}",
+      "detail-syntax":
+        "svc=${service_state}/${start_type} type=${sync_type} from=${source_from} peers=${peer_count} run=${running} sync=${synchronized}",
       "top-syntax": "${list}",
     });
     // service_state and start_type come from the SCM, sync_type from the W32Time
     // registry, source_from says whether the source is live or the configured one.
-    expect(messageOf(q)).toMatch(/svc=(running|stopped|starting|stopping|paused|not installed)\/\w+/);
+    expect(messageOf(q)).toMatch(
+      /svc=(running|stopped|starting|stopping|paused|not installed)\/\w+/,
+    );
     expect(messageOf(q)).toMatch(/type=(NT5DS|NTP|AllSync|NoSync|unknown)/);
     expect(messageOf(q)).toMatch(/from=(service|configuration|unknown)/);
     expect(messageOf(q)).toMatch(/peers=\d+ run=[01] sync=[01]/);
@@ -1487,7 +1601,12 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
 
   it("check_load percpu reports the scaled per-core load", async () => {
     // percpu is a valued boolean over REST (the bool_switch trap).
-    const q = await pollQuery(key, "check_load", { percpu: "true", "detail-syntax": "${type}" }, (r) => r.result === OK);
+    const q = await pollQuery(
+      key,
+      "check_load",
+      { percpu: "true", "detail-syntax": "${type}" },
+      (r) => r.result === OK,
+    );
     expect(q.result).toBe(OK);
     expect(messageOf(q)).toMatch(/scaled/);
   });
@@ -1685,70 +1804,80 @@ describeOnWindows("CheckSystem check_process delta with the CPU collector (Windo
   });
 });
 
-describeWithModules("CheckSystem")("CheckSystem check_uptime timezone and max-unit (#365, #452, #590)", () => {
-  // Port of scripts/python/test_uptime.py. The module reads
-  // `/settings/default/timezone` once, in loadModuleEx, so each zone gets its
-  // own one-shot boot over the client-query path rather than a live reload.
-  // That path prints the raw Nagios message with no status word, so the
-  // verdict is read from the exit code.
-  let nscp: NscpInstance;
+describeWithModules("CheckSystem")(
+  "CheckSystem check_uptime timezone and max-unit (#365, #452, #590)",
+  () => {
+    // Port of scripts/python/test_uptime.py. The module reads
+    // `/settings/default/timezone` once, in loadModuleEx, so each zone gets its
+    // own one-shot boot over the client-query path rather than a live reload.
+    // That path prints the raw Nagios message with no status word, so the
+    // verdict is read from the exit code.
+    let nscp: NscpInstance;
 
-  async function uptime(args: string[]): Promise<{ out: string; code: number }> {
-    const r = await nscp.run(["client", "--module", "CheckSystem", "--boot", "--query", "check_uptime", ...args], {
-      allowFailure: true,
-    });
-    return { out: r.stdout, code: r.exitCode };
-  }
+    async function uptime(args: string[]): Promise<{ out: string; code: number }> {
+      const r = await nscp.run(
+        ["client", "--module", "CheckSystem", "--boot", "--query", "check_uptime", ...args],
+        {
+          allowFailure: true,
+        },
+      );
+      return { out: r.stdout, code: r.exitCode };
+    }
 
-  beforeAll(() => {
-    nscp = new NscpInstance();
-  });
-
-  describe.each([
-    ["local", "local", "UTC"],
-    ["utc", "UTC", "local"],
-  ])("timezone=%s", (tz, label, opposite) => {
-    beforeAll(async () => {
-      await nscp.configure({ "/settings/default": { timezone: tz } });
+    beforeAll(() => {
+      nscp = new NscpInstance();
     });
 
-    it("names the zone in the default detail-syntax", async () => {
-      // Thresholds that never trip: the defaults (warn < 2d) alert on a freshly
-      // booted CI machine.
-      const { out, code } = await uptime(["show-all", "warn=uptime < 0", "crit=uptime < 0"]);
-      expect(code).toBe(OK);
-      expect(out).toContain(label);
-      expect(out).not.toContain(opposite);
-      expect(out).toContain("boot:");
-      expect(out).toContain("uptime:");
-    });
+    describe.each([
+      ["local", "local", "UTC"],
+      ["utc", "UTC", "local"],
+    ])("timezone=%s", (tz, label, opposite) => {
+      beforeAll(async () => {
+        await nscp.configure({ "/settings/default": { timezone: tz } });
+      });
 
-    it("max-unit=d rolls weeks into days and ${tz} resolves", async () => {
-      const { out, code } = await uptime([
-        "show-all",
-        "max-unit=d",
-        "warn=uptime < 0",
-        "crit=uptime < 0",
-        "detail-syntax=uptime=${uptime} tz=${tz}",
-      ]);
-      expect(code).toBe(OK);
-      expect(out).toMatch(/uptime=\S/);
-      expect(out).not.toMatch(/\dw\b/);
-      expect(out).toContain(`tz=${label}`);
-    });
+      it("names the zone in the default detail-syntax", async () => {
+        // Thresholds that never trip: the defaults (warn < 2d) alert on a freshly
+        // booted CI machine.
+        const { out, code } = await uptime(["show-all", "warn=uptime < 0", "crit=uptime < 0"]);
+        expect(code).toBe(OK);
+        expect(out).toContain(label);
+        expect(out).not.toContain(opposite);
+        expect(out).toContain("boot:");
+        expect(out).toContain("uptime:");
+      });
 
-    it("rejects an unknown max-unit", async () => {
-      const { code } = await uptime(["show-all", "max-unit=foo"]);
-      expect(code).toBe(UNKNOWN);
-    });
+      it("max-unit=d rolls weeks into days and ${tz} resolves", async () => {
+        const { out, code } = await uptime([
+          "show-all",
+          "max-unit=d",
+          "warn=uptime < 0",
+          "crit=uptime < 0",
+          "detail-syntax=uptime=${uptime} tz=${tz}",
+        ]);
+        expect(code).toBe(OK);
+        expect(out).toMatch(/uptime=\S/);
+        expect(out).not.toMatch(/\dw\b/);
+        expect(out).toContain(`tz=${label}`);
+      });
 
-    it.each(["30m", "2h", "1d", "2w"])("parses a %s duration threshold", async (spec) => {
-      const { out, code } = await uptime(["show-all", `warn=uptime < ${spec}`, "detail-syntax=ok"]);
-      expect(out).not.toMatch(/parse|invalid/i);
-      expect(code).not.toBe(UNKNOWN);
+      it("rejects an unknown max-unit", async () => {
+        const { code } = await uptime(["show-all", "max-unit=foo"]);
+        expect(code).toBe(UNKNOWN);
+      });
+
+      it.each(["30m", "2h", "1d", "2w"])("parses a %s duration threshold", async (spec) => {
+        const { out, code } = await uptime([
+          "show-all",
+          `warn=uptime < ${spec}`,
+          "detail-syntax=ok",
+        ]);
+        expect(out).not.toMatch(/parse|invalid/i);
+        expect(code).not.toBe(UNKNOWN);
+      });
     });
-  });
-});
+  },
+);
 
 describeWithModules("CheckSystem")("CheckSystem show-query (client query)", () => {
   // show-query is answered by build_filter(), after the check has made its own
@@ -1758,9 +1887,12 @@ describeWithModules("CheckSystem")("CheckSystem show-query (client query)", () =
   let nscp: NscpInstance;
 
   async function run(command: string, args: string[]): Promise<{ out: string; code: number }> {
-    const r = await nscp.run(["client", "--module", "CheckSystem", "--boot", "--query", command, ...args], {
-      allowFailure: true,
-    });
+    const r = await nscp.run(
+      ["client", "--module", "CheckSystem", "--boot", "--query", command, ...args],
+      {
+        allowFailure: true,
+      },
+    );
     return { out: r.stdout, code: r.exitCode };
   }
 

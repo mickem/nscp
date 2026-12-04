@@ -150,3 +150,43 @@ to scope a check to teamed adapters.
 The counters, hardware address and link speed come from the kernel's interface
 list (the `NET_RT_IFLIST2` sysctl, the source `netstat` uses) with 64-bit
 counters, and `status` from the interface's media state. The loopback is `lo0`.
+
+#### Adding the interfaces up (`total`)
+
+`total` adds one more record, named `total`, that is the sum of the interfaces
+the check reports. It answers "how much traffic is this host moving" without
+naming interfaces: one that carries nothing adds nothing, so a host with a
+dozen unused adapters needs no filter to leave them out.
+
+| `total=`          | Reports                                             |
+|-------------------|-----------------------------------------------------|
+| `false` (default) | The interfaces, as before                           |
+| `true`            | The interfaces, and the total after them            |
+| `only`            | The total alone                                     |
+
+The filter still says which interfaces the check is about, so it also says
+which ones are added up. It is not applied to the total itself:
+`total=only "filter=name != 'lo'"` reports a total of every interface but the
+loopback.
+
+On the total, the byte and packet rates and the error counters are sums.
+A sum has no adapter behind it, so `MAC` is empty and there is no link speed:
+`usage_in`, `usage_out` and `usage_total` read 0, as for any interface whose
+speed is unknown. On Linux and macOS its `link_status` is `up` when at least
+one of the interfaces is. The `is_total` keyword is 1 on the total and 0 on an
+interface, for a threshold that should treat the two differently:
+
+```
+check_network total=true "critical=(is_total = 1 and throughput > 100000000) or rx_errors > 0"
+```
+
+A total hides which interface the traffic is on, and a single failed or
+saturated link behind the others. Keep per-interface thresholds for that.
+
+On Windows:
+
+* with `mode=both`, where every interface is listed under both sources, the
+  total counts each one once (its `interface` record);
+* with `mode=adapter`, a NIC team and its members are separate records and are
+  all counted. Leave one of them out with the filter, for instance
+  `filter=team = ''` to count the team and not its members.

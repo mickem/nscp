@@ -14,6 +14,7 @@
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
+#include <parsers/filter/total_row.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
 #include <str/format.hpp>
@@ -60,7 +61,9 @@ filter_obj_handler::filter_obj_handler() {
       .add_int_var("received_packets", &filter_obj::get_received_packets, "Packets received per second")
       .add_int_var("sent_packets", &filter_obj::get_sent_packets, "Packets sent per second")
       .add_int_var("rx_errors", &filter_obj::get_rx_errors, "Cumulative receive errors since boot")
-      .add_int_var("tx_errors", &filter_obj::get_tx_errors, "Cumulative transmit errors since boot");
+      .add_int_var("tx_errors", &filter_obj::get_tx_errors, "Cumulative transmit errors since boot")
+      .add_int_var("is_total", parsers::where::type_bool, &filter_obj::get_is_total,
+                   "1 on the record total=true adds (the sum of the interfaces), 0 on an interface");
 
   // Negotiated link speed and best-effort percent-of-link usage. Speed is
   // unreliable on virtual interfaces (reads 0); filter on speed_bps > 0 before
@@ -92,19 +95,37 @@ void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::Qu
   filter_helper.add_short_threshold("throughput", modern_filter::shorthand::above, modern_filter::shorthand::unit_plain, "10000", "100000");
   filter_helper.add_syntax("${status}: ${list}", "${name} >${sent_human}/s <${received_human}/s", "${name}", "", "%(status): Network interfaces seem ok.");
   filter_helper.add_warmup_option();
+  std::string total = "false";
+  // clang-format off
+  filter_helper.get_desc().add_options()
+    ("total", po::value<std::string>(&total)->implicit_value("true")->default_value("false"),
+     "Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. "
+     "Rates and error counters are sums; the total has no link speed, so its usage_* are 0.")
+    ;
+  // clang-format on
 
   if (!filter_helper.parse_options()) return;
+  modern_filter::total_row::mode total_mode;
+  if (!modern_filter::total_row::parse_mode(total, total_mode)) {
+    return nscapi::protobuf::functions::set_response_bad(*response, "Invalid total '" + total + "': expected true, false or only");
+  }
+  modern_filter::total_row::selector<filter_type> totals(total_mode, data.filter_string, "is_total = 1");
   if (!filter_helper.build_filter(filter)) return;
+  std::string total_error;
+  if (!totals.build(filter, data.debug, total_error)) return nscapi::protobuf::functions::set_response_bad(*response, total_error);
 
   if (!collector) {
     return nscapi::protobuf::functions::set_response_bad(*response, "Network collector not initialized");
   }
   if (filter_helper.answer_unless_sampled(collector->network_status(), "network")) return;
 
+  network_interface sum = make_total();
   for (const network_interface &v : collector->get_network()) {
     const std::shared_ptr<filter_obj> record(new filter_obj(v));
-    filter.match(record);
+    if (totals.adds_up() && totals.selects(filter, record)) sum.add(v);
+    if (totals.reports_records()) filter.match(record);
   }
+  if (totals.adds_up()) filter.match(std::make_shared<filter_obj>(sum));
   filter_helper.post_process(filter);
 }
 

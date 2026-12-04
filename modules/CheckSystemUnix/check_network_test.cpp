@@ -96,3 +96,45 @@ TEST(CheckNetworkInterface, CopyAndAssignPreserveCounters) {
   EXPECT_EQ(nic.get_mac(), assigned.get_mac());
   EXPECT_EQ(nic.get_usage_total(), assigned.get_usage_total());
 }
+
+// total=true: one more record that adds up the interfaces.
+TEST(CheckNetworkInterface, ATotalAddsUpInterfaces) {
+  network_interface total = network_check::make_total();
+  EXPECT_EQ("total", total.get_name());
+  EXPECT_EQ(1, total.get_is_total());
+  EXPECT_EQ(0, make_nic().get_is_total());
+  // Nothing added yet: no traffic, and no link that is up.
+  EXPECT_EQ(0, total.get_total());
+  EXPECT_EQ("down", total.get_status());
+
+  network_interface idle = make_nic();
+  idle.name = "eth1";
+  idle.status = "down";
+  idle.rx_bytes_per_sec = idle.tx_bytes_per_sec = 0;
+  idle.rx_packets_per_sec = idle.tx_packets_per_sec = 0;
+  idle.rx_errors = idle.tx_errors = 0;
+  total.add(idle);
+  // An interface that carries nothing changes nothing.
+  EXPECT_EQ(0, total.get_total());
+  EXPECT_EQ("down", total.get_status());
+
+  total.add(make_nic());
+  total.add(make_nic());
+  EXPECT_EQ(20LL * 1000 * 1000, total.get_received());
+  EXPECT_EQ(10LL * 1000 * 1000, total.get_sent());
+  EXPECT_EQ(30LL * 1000 * 1000, total.get_total());
+  EXPECT_EQ(1600, total.get_received_packets());
+  EXPECT_EQ(800, total.get_sent_packets());
+  EXPECT_EQ(6, total.get_rx_errors());
+  EXPECT_EQ(2, total.get_tx_errors());
+  // Up as soon as one of them is, and it stays up.
+  EXPECT_EQ("up", total.get_status());
+  total.add(idle);
+  EXPECT_EQ("up", total.get_status());
+  // A sum has no link speed and no MAC: usage reads 0, as for any interface
+  // whose speed is unknown.
+  EXPECT_EQ(0, total.get_speed_bps());
+  EXPECT_EQ(0, total.get_usage_total());
+  EXPECT_EQ("", total.get_mac());
+  EXPECT_EQ("total", total.get_name());
+}
