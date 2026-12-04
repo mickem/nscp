@@ -33,8 +33,23 @@ where the operator put it:
   information (`https://user:pw@host`) is refused rather than sent.
 - **Read-only is enough.** Every request is a `GET`; the documentation
   creates the token with the PVEAuditor role, which cannot change anything.
+- **Facts and discovery use the same settings.** The `proxmox` fact sets
+  and the `proxmox.vms` / `proxmox.storages` discovery probes take no
+  arguments: they reach the configured urls with the configured token and
+  scope, and report failures with the same redacted messages as the checks.
+  Running a probe needs the `discovery.run` privilege, and it shows its
+  caller the guest names, VMIDs, nodes and storage the token can see.
+- **Facts leave the host when a fleet server is configured.** The fact sets
+  are off by default. Switched on under `[/settings/proxmox/facts]`, they
+  put the Proxmox VE version, the cluster name and node names, and an
+  inventory of the guests on the nodes in scope (names, VMIDs, nodes,
+  allocated vCPUs, memory and disk, tags, pools, template and HA flags) in
+  the host's facts document, which `/api/v2/facts` serves to callers with
+  `facts.get` and the agent sends to the fleet server when one is
+  configured. The token, the urls and the guests' state are never in it.
 
 **What to do:** nothing unless you enable the module. When you do, give it a
 dedicated, read-only token (PVEAuditor), prefer `token file` with permissions
 limited to the agent's account, and keep `verify mode = peer` with `ca`
-pointing at the cluster CA.
+pointing at the cluster CA. Turn on the `proxmox` fact sets only where the
+guest inventory may go to the fleet server.
