@@ -1,0 +1,288 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#pragma once
+
+// The API client the CheckProxmox commands share: the fetcher contract, URL
+// failover across the configured endpoints, the {"data": ...} envelope and
+// the stable UNKNOWN error contract (401 names the token setting, 403 the
+// privilege to grant; the secret never appears in a message).
+
+#include <atomic>
+#include <boost/json.hpp>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <nscapi/protobuf/command.hpp>
+#include <nscapi/protobuf/functions_response.hpp>
+#include <stdexcept>
+#include <str/utf8.hpp>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "pve_settings.hpp"
+
+namespace pve_checks {
+
+// An endpoint answered with a non-2xx status. Distinct from a transport
+// failure (any other exception out of the fetcher): here the node was
+// reached, and the status says why it would not serve the request. pveproxy
+// puts the reason in the status line ("Permission check failed (/, Sys.Audit)"),
+// so `reason` is kept apart from the body.
+class pve_http_error : public std::runtime_error {
+  long status_;
+  std::string reason_;
+  std::string body_;
+
+ public:
+  pve_http_error(const long status, std::string reason, std::string body = std::string())
+      : std::runtime_error("HTTP " + std::to_string(status) + (reason.empty() ? "" : " " + reason)),
+        status_(status),
+        reason_(std::move(reason)),
+        body_(std::move(body)) {}
+  long status() const { return status_; }
+  const std::string &reason() const { return reason_; }
+  const std::string &body() const { return body_; }
+};
+
+// GET `api_path` (below /api2/json, with its query string: "/cluster/resources?type=vm")
+// from one endpoint and return the body. Throws pve_http_error on a non-2xx
+// status and some other exception on a transport failure.
+typedef std::function<std::string(const endpoint &where, const std::string &api_path)> fetcher;
+
+// Creates the fetcher for a resolved target. Injectable so the checks (and
+// their unit tests) never touch the HTTP client; the module wires in the
+// real HTTPS transport from CheckProxmox.cpp. A check calls it once and
+// issues every request of that invocation through the one fetcher.
+typedef std::function<fetcher(const target &)> fetcher_factory;
+
+// Which endpoint answered last, kept by the module across checks so a node
+// that is down costs one timeout, not one per check: the next check starts
+// at the endpoint that worked.
+struct failover_memory {
+  std::atomic<std::size_t> preferred{0};
+};
+
+// Every endpoint failed to answer.
+class pve_unreachable : public std::runtime_error {
+ public:
+  explicit pve_unreachable(const std::string &message) : std::runtime_error(message) {}
+};
+
+// A status that says "this node cannot serve you right now" rather than
+// answering the question: another node may well answer it.
+inline bool is_failover_status(const long status) { return status == 502 || status == 503 || status == 504; }
+
+// The client one check invocation uses: tries the endpoints in order,
+// starting with the one that answered last, and moves on when one cannot be
+// reached. A node that answers - with data or with an error such as 401 or
+// 403 - has answered: another node of the same cluster would say the same.
+class api_client {
+  const target &target_;
+  fetcher fetch_;
+  std::shared_ptr<failover_memory> memory_;
+  std::size_t current_ = 0;
+
+ public:
+  api_client(const target &t, fetcher f, std::shared_ptr<failover_memory> memory = std::shared_ptr<failover_memory>())
+      : target_(t), fetch_(std::move(f)), memory_(std::move(memory)) {
+    if (memory_ && !target_.endpoints.empty()) current_ = memory_->preferred.load() % target_.endpoints.size();
+  }
+
+  const target &get_target() const { return target_; }
+
+  // The endpoint that answered the last request (the first one before any).
+  const endpoint &current() const { return target_.endpoints.at(current_); }
+
+  std::string get(const std::string &api_path) {
+    const std::size_t n = target_.endpoints.size();
+    if (n == 0) throw pve_unreachable("no API url configured");
+    std::string failures;
+    for (std::size_t attempt = 0; attempt < n; ++attempt) {
+      const std::size_t idx = (current_ + attempt) % n;
+      const endpoint &e = target_.endpoints.at(idx);
+      try {
+        std::string body = fetch_(e, api_path);
+        remember(idx);
+        return body;
+      } catch (const pve_http_error &err) {
+        if (!is_failover_status(err.status())) {
+          remember(idx);
+          throw;
+        }
+        failures += (failures.empty() ? "" : "; ") + e.address() + ": " + err.what();
+      } catch (const std::exception &err) {
+        failures += (failures.empty() ? "" : "; ") + e.address() + ": " + utf8::utf8_from_native(err.what());
+      }
+    }
+    throw pve_unreachable(failures);
+  }
+
+ private:
+  void remember(const std::size_t idx) {
+    current_ = idx;
+    if (memory_) memory_->preferred.store(idx);
+  }
+};
+
+// --- the error contract -------------------------------------------------------
+
+// Replace the secret (and so the whole Authorization value) wherever it
+// might have ended up. Nothing is expected to echo it, but an error text out
+// of a proxy or the TLS stack is not ours to vouch for.
+inline std::string redact(const target &t, std::string message) {
+  if (t.token_secret.size() >= 4) {
+    std::string::size_type pos = 0;
+    while ((pos = message.find(t.token_secret, pos)) != std::string::npos) {
+      message.replace(pos, t.token_secret.size(), "<redacted>");
+      pos += 10;
+    }
+  }
+  return message;
+}
+
+// set_response_bad appends, so a failure raised after post_process() has
+// already written the result line would produce a garbled two-line UNKNOWN.
+// Drop anything already rendered so the error is the only thing reported.
+inline void fail(PB::Commands::QueryResponseMessage::Response *response, const target &t, const std::string &message) {
+  response->clear_lines();
+  nscapi::protobuf::functions::set_response_bad(*response, redact(t, message));
+}
+inline void fail(PB::Commands::QueryResponseMessage::Response *response, const std::string &message) {
+  response->clear_lines();
+  nscapi::protobuf::functions::set_response_bad(*response, message);
+}
+
+// One line for a non-2xx answer, actionable and without the credential:
+// 401 is the token, 403 is the privilege to grant.
+inline std::string describe_http_error(const target &t, const endpoint &where, const std::string &api_path, const pve_http_error &e) {
+  const std::string api = "Proxmox VE API at '" + where.address() + "'";
+  const std::string request = "GET " + api_path;
+  if (e.status() == 401) {
+    return api + " rejected the API token '" + t.token_id + "' (" + e.what() + " for " + request + "): the token id or secret is wrong, or the token was " +
+           "removed or has expired - check `token id` and " + t.credential;
+  }
+  if (e.status() == 403) {
+    const std::string user = t.token_id.substr(0, t.token_id.find('!'));
+    return api + " denied " + request + " (" + e.what() + "): grant the API token '" + t.token_id +
+           "' read access, e.g. the PVEAuditor role on / (`pveum acl modify / --users " + user + " --roles PVEAuditor`; a token created with privilege " +
+           "separation needs the role itself: `--tokens '" + t.token_id + "'`)";
+  }
+  return api + " returned " + std::string(e.what()) + " for " + request;
+}
+
+// The handshake failing on an untrusted certificate is the first thing
+// everyone meets: the PVE certificate is signed by the cluster's own CA.
+inline std::string tls_hint(const std::string &failures) {
+  const bool untrusted = failures.find("certificate verify failed") != std::string::npos || failures.find("self-signed") != std::string::npos ||
+                         failures.find("self signed") != std::string::npos || failures.find("unable to get local issuer") != std::string::npos;
+  if (!untrusted) return "";
+  return std::string(" - if the node certificate is signed by the cluster's own CA, point `ca` under ") + settings_path() +
+         " at it (/etc/pve/pve-root-ca.pem on any node)";
+}
+
+inline std::string describe_unreachable(const target &t, const pve_unreachable &e) {
+  const std::string failures = e.what();
+  const std::string which = t.endpoints.size() == 1 ? "the Proxmox VE API at '" + t.endpoints.front().address() + "'"
+                                                    : "any Proxmox VE API endpoint (" + std::to_string(t.endpoints.size()) + " tried)";
+  return "Failed to connect to " + which + ": " + failures + tls_hint(failures);
+}
+
+// Apply a check's `timeout=` to the resolved target. The HTTP client reads 0
+// as "no deadline", so a non-positive value is refused rather than passed
+// on. False when the response has been failed.
+inline bool set_request_timeout(target &t, const int timeout, PB::Commands::QueryResponseMessage::Response *response) {
+  if (timeout <= 0) {
+    fail(response, "Invalid timeout=" + std::to_string(timeout) + ": give the deadline for each API request in seconds, a positive number");
+    return false;
+  }
+  t.timeout = timeout;
+  return true;
+}
+
+// Build the check's fetcher. The real factory constructs the TLS client,
+// which loads the CA bundle up front, so a missing `ca` file throws here
+// rather than on the first request. Reported the way a failed connection
+// is. False when the response has been failed.
+inline bool open_fetcher(const fetcher_factory &make_fetcher, const target &t, fetcher &out, PB::Commands::QueryResponseMessage::Response *response) {
+  try {
+    out = make_fetcher(t);
+    return true;
+  } catch (const std::exception &e) {
+    fail(response, t, "Failed to set up the connection to the Proxmox VE API (" + t.addresses() + "): " + utf8::utf8_from_native(e.what()));
+    return false;
+  }
+}
+
+// GET one API path and unwrap the {"data": ...} envelope every PVE answer
+// comes in. Returns false when the response has already been failed.
+inline bool fetch_data(api_client &client, const std::string &api_path, boost::json::value &data, PB::Commands::QueryResponseMessage::Response *response) {
+  const target &t = client.get_target();
+  std::string body;
+  try {
+    body = client.get(api_path);
+  } catch (const pve_http_error &e) {
+    fail(response, t, describe_http_error(t, client.current(), api_path, e));
+    return false;
+  } catch (const pve_unreachable &e) {
+    fail(response, t, describe_unreachable(t, e));
+    return false;
+  } catch (const std::exception &e) {
+    fail(response, t, "Failed to query the Proxmox VE API: " + utf8::utf8_from_native(e.what()));
+    return false;
+  }
+  boost::json::value root;
+  try {
+    root = boost::json::parse(body);
+  } catch (const std::exception &e) {
+    fail(response, t,
+         "Failed to parse the answer of the Proxmox VE API at '" + client.current().address() + "' to GET " + api_path + ": " +
+             utf8::utf8_from_native(e.what()));
+    return false;
+  }
+  const boost::json::value *d = root.is_object() ? root.as_object().if_contains("data") : nullptr;
+  if (!d) {
+    fail(response, t, "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "' to GET " + api_path + ": no \"data\" member");
+    return false;
+  }
+  data = *d;
+  return true;
+}
+
+// --- "must exist" names -------------------------------------------------------
+
+// The bookkeeping behind vm=: only the named guests take part in the check,
+// and a name the API did not return is synthesised by the caller so it shows
+// up (and trips the default critical) instead of silently disappearing. A
+// guest is named by its name or its numeric VMID.
+class required_names {
+  std::vector<std::string> names_;
+  std::vector<bool> seen_;
+
+ public:
+  explicit required_names(std::vector<std::string> names) : names_(std::move(names)), seen_(names_.size(), false) {}
+
+  bool empty() const { return names_.empty(); }
+
+  // True when the guest is one of the required names, by name or by VMID;
+  // marks every matching entry as seen.
+  bool claim(const std::string &name, const std::string &vmid) {
+    bool matched = false;
+    for (std::size_t i = 0; i < names_.size(); ++i) {
+      if ((!name.empty() && names_[i] == name) || (!vmid.empty() && names_[i] == vmid)) {
+        seen_[i] = true;
+        matched = true;
+      }
+    }
+    return matched;
+  }
+
+  template <class F> void for_each_missing(F fn) const {
+    for (std::size_t i = 0; i < names_.size(); ++i) {
+      if (!seen_[i]) fn(names_[i]);
+    }
+  }
+};
+
+}  // namespace pve_checks

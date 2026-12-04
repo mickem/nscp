@@ -117,6 +117,7 @@ std::string installer_feature_hint(const std::string &module) {
       {"CheckNet", "Check Plugins"},
       {"CheckDocker", "Check Plugins"},
       {"CheckKubernetes", "Check Plugins"},
+      {"CheckProxmox", "Check Plugins"},
   };
   // Not in the MSI at all: antivirus engines flag the DLL with generic
   // machine-learning verdicts, so it ships in the zip only (see the NSCANg

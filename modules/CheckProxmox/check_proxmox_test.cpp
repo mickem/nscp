@@ -1,0 +1,645 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+// The CheckProxmox checks, the settings resolver and the failover client,
+// driven through an injected fetcher that serves canned API answers per
+// endpoint: no HTTP, no agent.
+
+#include "check_proxmox.hpp"
+
+#include <gtest/gtest.h>
+
+#include <boost/filesystem.hpp>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <memory>
+#include <nscapi/nscapi_helper_singleton.hpp>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "check_proxmox_vms.hpp"
+#include "pve_client.hpp"
+#include "pve_payloads.hpp"
+#include "pve_settings.hpp"
+
+// Test binaries have no generated module glue, so the plugin singleton
+// (normally provided by NSC_WRAP_DLL()) must be defined here.
+static nscapi::helper_singleton test_plugin_singleton;
+nscapi::helper_singleton *nscapi::plugin_singleton = &test_plugin_singleton;
+
+namespace {
+
+const char *const TOKEN_ID = "nscp@pve!monitoring";
+const char *const SECRET = "5f0c3a8e-9d1b-4c7e-a2f6-1b8d0e4c9a77";
+
+typedef PB::Commands::QueryResponseMessage::Response response_t;
+
+std::string join_lines(const response_t &r) {
+  std::string out;
+  for (int i = 0; i < r.lines_size(); ++i) {
+    if (!out.empty()) out += "\n";
+    out += r.lines(i).message();
+  }
+  return out;
+}
+
+std::string perf_of(const response_t &r) {
+  std::string out;
+  for (int i = 0; i < r.lines_size(); ++i) {
+    for (int j = 0; j < r.lines(i).perf_size(); ++j) {
+      const auto &p = r.lines(i).perf(j);
+      if (!out.empty()) out += " ";
+      out += p.alias() + "=" + std::to_string(static_cast<long long>(p.float_value().value())) + p.float_value().unit();
+    }
+  }
+  return out;
+}
+
+// A cluster of API endpoints serving canned answers. Routes are shared by
+// every endpoint (every node of a cluster answers for the whole cluster);
+// an endpoint can be taken down (transport failure) or made to answer one
+// path with an error status.
+struct fake_api {
+  std::map<std::string, std::string> routes;                            // api path -> body
+  std::map<std::string, std::pair<long, std::string>> errors;           // api path -> (status, reason)
+  std::map<std::string, std::pair<long, std::string>> endpoint_errors;  // host -> (status, reason) for every path
+  std::set<std::string> down;                                           // hosts that cannot be reached
+  std::vector<std::string> requests;                                    // "host path"
+  pve_checks::target last_target;
+  int factories = 0;
+
+  void serve(const std::string &path, const std::string &body) { routes[path] = body; }
+
+  pve_checks::fetcher_factory factory() {
+    return [this](const pve_checks::target &t) -> pve_checks::fetcher {
+      last_target = t;
+      ++factories;
+      return [this](const pve_checks::endpoint &where, const std::string &path) -> std::string {
+        requests.push_back(where.host + " " + path);
+        if (down.count(where.host)) throw std::runtime_error("Failed to connect to " + where.host + ":" + where.port + ": Connection refused");
+        const auto ee = endpoint_errors.find(where.host);
+        if (ee != endpoint_errors.end()) throw pve_checks::pve_http_error(ee->second.first, ee->second.second);
+        const auto err = errors.find(path);
+        if (err != errors.end()) throw pve_checks::pve_http_error(err->second.first, err->second.second);
+        const auto it = routes.find(path);
+        if (it != routes.end()) return it->second;
+        throw pve_checks::pve_http_error(501, "Method 'GET " + path + "' not implemented");
+      };
+    };
+  }
+
+  // The usual healthy cluster, as seen from any node.
+  static fake_api cluster() {
+    fake_api api;
+    api.serve("/version", pve_payloads::version());
+    api.serve("/cluster/status", pve_payloads::cluster_status_healthy());
+    api.serve("/cluster/resources?type=vm", pve_payloads::cluster_resources_vm());
+    return api;
+  }
+};
+
+pve_checks::settings configured() {
+  pve_checks::settings s;
+  s.url = "https://pve1.example.com:8006";
+  s.token_id = TOKEN_ID;
+  s.token_secret = SECRET;
+  s.local_hostname = "monitor01";
+  return s;
+}
+
+PB::Common::ResultCode run_cluster(fake_api &api, const std::vector<std::string> &args, response_t &response, const pve_checks::settings &s = configured(),
+                                   const std::shared_ptr<pve_checks::failover_memory> &memory = std::shared_ptr<pve_checks::failover_memory>()) {
+  PB::Commands::QueryRequestMessage::Request request;
+  request.set_command("check_proxmox");
+  for (const std::string &a : args) request.add_arguments(a);
+  pve_checks::check_proxmox(s, request, &response, api.factory(), memory);
+  return response.result();
+}
+
+PB::Common::ResultCode run_vms(fake_api &api, const std::vector<std::string> &args, response_t &response, const pve_checks::settings &s = configured()) {
+  PB::Commands::QueryRequestMessage::Request request;
+  request.set_command("check_proxmox_vms");
+  for (const std::string &a : args) request.add_arguments(a);
+  pve_checks::check_proxmox_vms(s, request, &response, api.factory());
+  return response.result();
+}
+
+// A scratch file that is removed with the test.
+struct temp_file {
+  boost::filesystem::path path;
+  explicit temp_file(const std::string &content) {
+    path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-pve-%%%%-%%%%.tmp");
+    std::ofstream out(path.string().c_str(), std::ios::binary);
+    out << content;
+  }
+  ~temp_file() {
+    boost::system::error_code ec;
+    boost::filesystem::remove(path, ec);
+  }
+};
+
+}  // namespace
+
+// ============================================================================
+// Settings
+// ============================================================================
+
+TEST(PveSettings, UrlForms) {
+  pve_checks::endpoint e;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_url("pve1", e, error)) << error;
+  EXPECT_EQ(e.host, "pve1");
+  EXPECT_EQ(e.port, "8006") << "pveproxy's port is the default";
+  EXPECT_EQ(e.address(), "https://pve1:8006");
+  EXPECT_EQ(e.request_path("/version"), "/api2/json/version");
+
+  ASSERT_TRUE(pve_checks::parse_url("https://pve1.example.com:8006/api2/json/", e, error)) << error;
+  EXPECT_EQ(e.base_path, "") << "the documented base url is accepted as well";
+  EXPECT_EQ(e.request_path("/version"), "/api2/json/version");
+
+  ASSERT_TRUE(pve_checks::parse_url("https://[fd00::11]:8006", e, error)) << error;
+  EXPECT_EQ(e.host, "fd00::11");
+  EXPECT_EQ(e.address(), "https://[fd00::11]:8006");
+
+  ASSERT_TRUE(pve_checks::parse_url("https://gw.example.com:443/pve", e, error)) << error;
+  EXPECT_EQ(e.address(), "https://gw.example.com/pve");
+  EXPECT_EQ(e.request_path("/cluster/status"), "/pve/api2/json/cluster/status");
+}
+
+TEST(PveSettings, PlainHttpAndUserInfoAreRefused) {
+  pve_checks::endpoint e;
+  std::string error;
+  EXPECT_FALSE(pve_checks::parse_url("http://pve1:8006", e, error));
+  EXPECT_NE(error.find("is not https"), std::string::npos) << error;
+  EXPECT_FALSE(pve_checks::parse_url("https://root:pw@pve1:8006", e, error));
+  EXPECT_NE(error.find("carries user information"), std::string::npos) << error;
+  EXPECT_FALSE(pve_checks::parse_url("https://pve1:80o6", e, error));
+  EXPECT_FALSE(pve_checks::parse_url("https://:8006", e, error));
+}
+
+TEST(PveSettings, SeveralUrlsAreKeptInOrderAndEveryOneMustParse) {
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006, pve2 ,https://pve3.example.com:8006,";
+  pve_checks::target t;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_target(s, t, error)) << error;
+  ASSERT_EQ(t.endpoints.size(), 3u);
+  EXPECT_EQ(t.addresses(), "https://pve1:8006, https://pve2:8006, https://pve3.example.com:8006");
+
+  s.url = "https://pve1:8006,http://pve2:8006";
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error.find("Invalid `url` under [/settings/proxmox]: 'http://pve2:8006' is not https"), 0u) << error;
+
+  s.url = " , ";
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error, "Invalid `url` under [/settings/proxmox]: no url given");
+}
+
+TEST(PveSettings, TheDefaultIsThisHostButATokenIsRequired) {
+  pve_checks::settings s;
+  pve_checks::target t;
+  std::string error;
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error,
+            "No API token configured for Proxmox VE: set `token id` (user@realm!tokenid) and `token secret` (or `token file`) under "
+            "[/settings/proxmox]");
+  s.token_id = TOKEN_ID;
+  s.token_secret = SECRET;
+  ASSERT_TRUE(pve_checks::resolve_target(s, t, error)) << error;
+  ASSERT_EQ(t.endpoints.size(), 1u);
+  EXPECT_EQ(t.endpoints[0].address(), "https://localhost:8006");
+  EXPECT_EQ(t.verify_mode, "peer") << "verification is on by default: the token crosses the network";
+  EXPECT_EQ(t.timeout, 10);
+  EXPECT_EQ(t.max_response_bytes, 16u * 1024u * 1024u);
+  EXPECT_EQ(t.authorization(), std::string("PVEAPIToken=") + TOKEN_ID + "=" + SECRET);
+}
+
+TEST(PveSettings, TokenIdMustBeUserAtRealmBangName) {
+  for (const std::string bad : {"nscp@pve", "nscp!monitoring", "@pve!x", "nscp@!x", "nscp@pve!", "nscp@pve!a=b", "nscp@pve!a b", "nscp@pve!a!b"}) {
+    EXPECT_FALSE(pve_checks::valid_token_id(bad)) << bad;
+  }
+  EXPECT_TRUE(pve_checks::valid_token_id("nscp@pve!monitoring"));
+  EXPECT_TRUE(pve_checks::valid_token_id("monitor@pam!nscp-01"));
+
+  pve_checks::settings s = configured();
+  s.token_id = "nscp@pve";
+  pve_checks::target t;
+  std::string error;
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error, "Invalid `token id` under [/settings/proxmox]: 'nscp@pve' - expected user@realm!tokenid, e.g. nscp@pve!monitoring");
+}
+
+TEST(PveSettings, SecretRefusalsNeverEchoTheSecret) {
+  pve_checks::settings s = configured();
+  pve_checks::target t;
+  std::string error;
+  s.token_secret = "";
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error, "No secret for the API token 'nscp@pve!monitoring': set `token secret` or `token file` under [/settings/proxmox]");
+
+  s.token_secret = "abc=def-secretvalue";
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error.find("Invalid API token secret (`token secret` under [/settings/proxmox])"), 0u) << error;
+  EXPECT_EQ(error.find("secretvalue"), std::string::npos) << error;
+
+  s.token_secret = "abc\r\nX-Injected: 1";
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error)) << "a line break would end the Authorization header";
+  EXPECT_EQ(error.find("Injected"), std::string::npos) << error;
+}
+
+TEST(PveSettings, TokenFileWinsAndIsTrimmed) {
+  temp_file file(std::string(SECRET) + "\n");
+  pve_checks::settings s = configured();
+  s.token_secret = "ignored-because-the-file-wins";
+  s.token_file = file.path.string();
+  pve_checks::target t;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_target(s, t, error)) << error;
+  EXPECT_EQ(t.token_secret, SECRET);
+  EXPECT_EQ(t.credential, "`token file` ('" + file.path.string() + "') under [/settings/proxmox]");
+
+  s.token_file = "/nonexistent-nscp-test/pve-token";
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error, "Invalid `token file` under [/settings/proxmox]: Failed to read token file '/nonexistent-nscp-test/pve-token'");
+
+  temp_file empty("\n");
+  s.token_file = empty.path.string();
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_NE(error.find("is empty"), std::string::npos) << error;
+}
+
+TEST(PveSettings, TimeoutAndResponseCapAreValidated) {
+  pve_checks::settings s = configured();
+  pve_checks::target t;
+  std::string error;
+  s.timeout = 0;
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error.find("Invalid `timeout` under [/settings/proxmox]: 0"), 0u) << error;
+  s.timeout = 5;
+  s.max_response_mb = -1;
+  EXPECT_FALSE(pve_checks::resolve_target(s, t, error));
+  EXPECT_EQ(error.find("Invalid `max response size` under [/settings/proxmox]: -1"), 0u) << error;
+  s.max_response_mb = 0;
+  ASSERT_TRUE(pve_checks::resolve_target(s, t, error)) << error;
+  EXPECT_EQ(t.max_response_bytes, 0u) << "0 is the documented no-cap value";
+  s.max_response_mb = 4096;
+  ASSERT_TRUE(pve_checks::resolve_target(s, t, error)) << error;
+  EXPECT_NE(t.max_response_bytes, 0u) << "a 32-bit size_t must clamp, not wrap to no-cap";
+}
+
+TEST(PveSettings, NoCheckArgumentSelectsTheServerOrTheToken) {
+  fake_api api = fake_api::cluster();
+  for (const std::string arg : {"url=https://evil.example.com:8006", "host=evil.example.com", "token=x", "token-id=a@b!c", "token-secret=x"}) {
+    response_t response;
+    EXPECT_EQ(run_cluster(api, {arg}, response), PB::Common::ResultCode::UNKNOWN) << arg;
+    response_t vms;
+    EXPECT_EQ(run_vms(api, {arg}, vms), PB::Common::ResultCode::UNKNOWN) << arg;
+  }
+  for (const std::string &r : api.requests) EXPECT_EQ(r.find("evil"), std::string::npos) << r;
+}
+
+// ============================================================================
+// Failover
+// ============================================================================
+
+TEST(PveFailover, ADownNodeIsSkippedAndTheNextOneAnswers) {
+  fake_api api = fake_api::cluster();
+  api.down.insert("pve1");
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006,https://pve3:8006";
+  auto memory = std::make_shared<pve_checks::failover_memory>();
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s, memory), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: Proxmox VE 9.0.3 at https://pve2:8006: cluster prod quorate, 3/3 nodes online");
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1 /version", "pve2 /version", "pve2 /cluster/status"}))
+      << "the second request of the check starts at the node that answered";
+  EXPECT_EQ(api.factories, 1) << "one client for the whole check";
+
+  // The next check starts where the last one succeeded: a node that is down
+  // costs one timeout, not one per check.
+  api.requests.clear();
+  response_t again;
+  EXPECT_EQ(run_cluster(api, {}, again, s, memory), PB::Common::ResultCode::OK) << join_lines(again);
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve2 /version", "pve2 /cluster/status"}));
+}
+
+TEST(PveFailover, EveryNodeDownIsUnknownNamingEachOne) {
+  fake_api api = fake_api::cluster();
+  api.down = {"pve1", "pve2"};
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006";
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
+  EXPECT_EQ(join_lines(response),
+            "Failed to connect to any Proxmox VE API endpoint (2 tried): https://pve1:8006: Failed to connect to pve1:8006: Connection refused; "
+            "https://pve2:8006: Failed to connect to pve2:8006: Connection refused");
+}
+
+TEST(PveFailover, AnUnavailableAnswerFailsOverButARejectionDoesNot) {
+  fake_api api = fake_api::cluster();
+  api.endpoint_errors["pve1"] = std::make_pair(503, "Service Unavailable");
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006";
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_NE(join_lines(response).find("at https://pve2:8006"), std::string::npos) << join_lines(response);
+
+  // A 401 is the cluster's answer about the token: every node would say the
+  // same, so the next one is not asked.
+  api.requests.clear();
+  api.endpoint_errors["pve1"] = std::make_pair(401, "invalid token value!");
+  response_t rejected;
+  EXPECT_EQ(run_cluster(api, {}, rejected, s), PB::Common::ResultCode::UNKNOWN) << join_lines(rejected);
+  EXPECT_EQ(api.requests, std::vector<std::string>{"pve1 /version"});
+}
+
+TEST(PveFailover, AnUntrustedCertificateSaysWhereTheClusterCaIs) {
+  pve_checks::target t;
+  t.endpoints.resize(1);
+  t.endpoints[0].host = "pve1";
+  const pve_checks::pve_unreachable e("https://pve1:8006: Failed to connect to pve1:8006: certificate verify failed (SSL routines)");
+  const std::string msg = pve_checks::describe_unreachable(t, e);
+  EXPECT_EQ(msg,
+            "Failed to connect to the Proxmox VE API at 'https://pve1:8006': https://pve1:8006: Failed to connect to pve1:8006: certificate verify failed "
+            "(SSL routines) - if the node certificate is signed by the cluster's own CA, point `ca` under [/settings/proxmox] at it "
+            "(/etc/pve/pve-root-ca.pem on any node)");
+}
+
+TEST(PveFailover, AClientThatCannotBeBuiltIsUnknown) {
+  PB::Commands::QueryRequestMessage::Request request;
+  response_t response;
+  pve_checks::check_proxmox(configured(), request, &response,
+                            [](const pve_checks::target &) -> pve_checks::fetcher { throw std::runtime_error("Failed to load CA bundle"); });
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(response), "Failed to set up the connection to the Proxmox VE API (https://pve1.example.com:8006): Failed to load CA bundle");
+}
+
+// ============================================================================
+// The error contract
+// ============================================================================
+
+TEST(PveErrors, RejectedTokenNamesTheSettingButNotTheSecret) {
+  fake_api api = fake_api::cluster();
+  api.errors["/version"] = std::make_pair(401, "invalid token value!");
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
+  const std::string msg = join_lines(response);
+  EXPECT_EQ(msg,
+            "Proxmox VE API at 'https://pve1.example.com:8006' rejected the API token 'nscp@pve!monitoring' (HTTP 401 invalid token value! for GET "
+            "/version): the token id or secret is wrong, or the token was removed or has expired - check `token id` and `token secret` under "
+            "[/settings/proxmox]");
+  EXPECT_EQ(msg.find(SECRET), std::string::npos);
+}
+
+TEST(PveErrors, ForbiddenNamesTheRoleToGrant) {
+  fake_api api = fake_api::cluster();
+  api.errors["/cluster/status"] = std::make_pair(403, "Permission check failed (/, Sys.Audit)");
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
+  const std::string msg = join_lines(response);
+  EXPECT_EQ(msg,
+            "Proxmox VE API at 'https://pve1.example.com:8006' denied GET /cluster/status (HTTP 403 Permission check failed (/, Sys.Audit)): grant the "
+            "API token 'nscp@pve!monitoring' read access, e.g. the PVEAuditor role on / (`pveum acl modify / --users nscp@pve --roles PVEAuditor`; a "
+            "token created with privilege separation needs the role itself: `--tokens 'nscp@pve!monitoring'`)");
+  EXPECT_EQ(msg.find(SECRET), std::string::npos);
+}
+
+TEST(PveErrors, AnyOtherStatusIsReportedWithThePath) {
+  fake_api api = fake_api::cluster();
+  api.errors["/cluster/resources?type=vm"] = std::make_pair(500, "internal error");
+  response_t response;
+  pve_checks::settings s = configured();
+  s.node = "*";
+  EXPECT_EQ(run_vms(api, {}, response, s), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(response), "Proxmox VE API at 'https://pve1.example.com:8006' returned HTTP 500 internal error for GET /cluster/resources?type=vm");
+}
+
+TEST(PveErrors, ATransportErrorEchoingTheSecretIsRedacted) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  response_t response;
+  PB::Commands::QueryRequestMessage::Request request;
+  pve_checks::check_proxmox(s, request, &response, [](const pve_checks::target &t) -> pve_checks::fetcher {
+    const std::string auth = t.authorization();
+    return [auth](const pve_checks::endpoint &, const std::string &) -> std::string { throw std::runtime_error("proxy said: bad header " + auth); };
+  });
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
+  const std::string msg = join_lines(response);
+  EXPECT_EQ(msg.find(SECRET), std::string::npos) << msg;
+  EXPECT_NE(msg.find("PVEAPIToken=nscp@pve!monitoring=<redacted>"), std::string::npos) << msg;
+}
+
+TEST(PveErrors, AnAnswerWithoutTheDataEnvelopeIsUnknown) {
+  fake_api api = fake_api::cluster();
+  api.serve("/version", R"({"errors":{"x":"y"}})");
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(response), "Unexpected answer from the Proxmox VE API at 'https://pve1.example.com:8006' to GET /version: no \"data\" member");
+  api.serve("/version", "<html>not json</html>");
+  response_t html;
+  EXPECT_EQ(run_cluster(api, {}, html), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(html).find("Failed to parse the answer of the Proxmox VE API at 'https://pve1.example.com:8006' to GET /version"), 0u)
+      << join_lines(html);
+}
+
+TEST(PveErrors, NonPositiveTimeoutOptionIsRefused) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {"timeout=0"}, response), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(response), "Invalid timeout=0: give the deadline for each API request in seconds, a positive number");
+  EXPECT_TRUE(api.requests.empty());
+  response_t ok;
+  EXPECT_EQ(run_cluster(api, {"timeout=3"}, ok), PB::Common::ResultCode::OK) << join_lines(ok);
+  EXPECT_EQ(api.last_target.timeout, 3);
+}
+
+// ============================================================================
+// check_proxmox
+// ============================================================================
+
+TEST(CheckProxmox, HealthyClusterIsOkWithNodePerfdata) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: Proxmox VE 9.0.3 at https://pve1.example.com:8006: cluster prod quorate, 3/3 nodes online");
+  EXPECT_NE(perf_of(response).find("prod nodes online=3"), std::string::npos) << perf_of(response);
+  EXPECT_NE(perf_of(response).find("prod nodes=3"), std::string::npos) << perf_of(response);
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /version", "pve1.example.com /cluster/status"}));
+  EXPECT_EQ(api.last_target.authorization(), std::string("PVEAPIToken=nscp@pve!monitoring=") + SECRET);
+}
+
+TEST(CheckProxmox, AnOfflineNodeIsAWarning) {
+  fake_api api = fake_api::cluster();
+  api.serve("/cluster/status", pve_payloads::cluster_status_pve3_offline());
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {"detail-syntax=%(cluster_state): %(nodes_offline) offline (%(offline_nodes)), answered by %(node)"}, response),
+            PB::Common::ResultCode::WARNING)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "WARNING: cluster prod quorate: 1 offline (pve3), answered by pve1");
+}
+
+TEST(CheckProxmox, LostQuorumIsCritical) {
+  fake_api api = fake_api::cluster();
+  api.serve("/cluster/status", pve_payloads::cluster_status_no_quorum());
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response), PB::Common::ResultCode::CRITICAL) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: Proxmox VE 9.0.3 at https://pve1.example.com:8006: cluster lab NOT quorate, 1/2 nodes online");
+}
+
+TEST(CheckProxmox, AStandaloneNodeIsOk) {
+  fake_api api = fake_api::cluster();
+  api.serve("/cluster/status", pve_payloads::cluster_status_standalone());
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {"detail-syntax=%(cluster_state) %(cluster) clustered=%(clustered) quorate=%(quorate) %(release)"}, response),
+            PB::Common::ResultCode::OK)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: standalone node pve standalone clustered=0 quorate=1 9.0");
+  EXPECT_NE(perf_of(response).find("standalone nodes online=1"), std::string::npos) << perf_of(response);
+}
+
+TEST(CheckProxmox, ThresholdsOnTheNodeCounts) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {"warning=nodes_online < 4", "critical=nodes_online < 2"}, response), PB::Common::ResultCode::WARNING) << join_lines(response);
+  EXPECT_NE(perf_of(response).find("prod nodes online=3"), std::string::npos) << perf_of(response);
+}
+
+// ============================================================================
+// check_proxmox_vms
+// ============================================================================
+
+TEST(CheckProxmoxVms, FromOutsideTheClusterEveryNodeIsCheckedWithConservativeDefaults) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  // monitor01 is not a node: every node's guests. Flagged: mail (HA error,
+  // critical) and legacy (its node is offline, warning). Not flagged: db01
+  // (stopped, but nothing says it should run), files (a backup lock), the
+  // template (filtered out).
+  EXPECT_EQ(run_vms(api, {}, response), PB::Common::ResultCode::CRITICAL) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: mail: stopped, legacy: unknown");
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /cluster/status", "pve1.example.com /cluster/resources?type=vm"}));
+}
+
+TEST(CheckProxmoxVms, OnANodeOnlyItsOwnGuestsAreChecked) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.local_hostname = "pve1.example.com";
+  response_t response;
+  EXPECT_EQ(run_vms(api, {}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: All 3 guests are fine") << "web01, db01 and files; not the template";
+}
+
+TEST(CheckProxmoxVms, AnExplicitNodeListAndStar) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve2";
+  response_t response;
+  EXPECT_EQ(run_vms(api, {"detail-syntax=%(vm)"}, response, s), PB::Common::ResultCode::CRITICAL) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: mail");
+
+  s.node = "*";
+  api.requests.clear();
+  response_t all;
+  EXPECT_EQ(run_vms(api, {"filter=vmid > 0", "top-syntax=%(count)"}, all, s), PB::Common::ResultCode::CRITICAL) << join_lines(all);
+  EXPECT_EQ(join_lines(all), "7") << "a filter that does not exclude templates shows the template too";
+  EXPECT_EQ(api.requests, std::vector<std::string>{"pve1.example.com /cluster/resources?type=vm"}) << "* needs no node list";
+
+  s.node = "pve9";
+  response_t bad;
+  EXPECT_EQ(run_vms(api, {}, bad, s), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(bad).find("Invalid `node` under [/settings/proxmox]: 'pve9' is not a node of this cluster (nodes: pve1, pve2, pve3)"), 0u)
+      << join_lines(bad);
+}
+
+TEST(CheckProxmoxVms, KeywordsAreExposed) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  EXPECT_EQ(run_vms(api,
+                    {"filter=vmid = 100", "warning=vmid > 0",
+                     "detail-syntax=%(vm) %(vmid) %(id) %(type) %(node) %(state) lock=%(lock) ha=%(ha_state) tmpl=%(template) tags=%(tags) "
+                     "pool=%(pool) cpu=%(cpu) vcpus=%(vcpus) mem=%(memory)/%(memory_max) %(memory_pct)% disk=%(disk)/%(disk_max) up=%(uptime) "
+                     "req=%(required)"},
+                    response),
+            PB::Common::ResultCode::WARNING)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response),
+            "WARNING: web01 100 qemu/100 qemu pve1 running lock= ha=started tmpl=0 tags=prod;web pool=production cpu=25.12 vcpus=4 "
+            "mem=4294967296/8589934592 50% disk=0/34359738368 up=86400 req=0");
+}
+
+TEST(CheckProxmoxVms, LockAndContainerKeywords) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "*";
+  response_t response;
+  EXPECT_EQ(
+      run_vms(api, {"warning=lock != ''", "critical=type = 'lxc' and state = 'running' and disk > 512M", "detail-syntax=%(vm)=%(lock)%(disk)"}, response, s),
+      PB::Common::ResultCode::CRITICAL)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: files=backup0, dns=1073741824");
+}
+
+TEST(CheckProxmoxVms, ThresholdsTakeUnitsAndEmitPerfdata) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve1";
+  response_t response;
+  EXPECT_EQ(run_vms(api, {"warning=cpu > 20", "critical=memory_pct > 90 or (state = 'running' and uptime < 10m)"}, response, s),
+            PB::Common::ResultCode::CRITICAL)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: web01: running, files: running") << "web01 is at 25% cpu (warning); files was started 300s ago (critical)";
+  const std::string perf = perf_of(response);
+  EXPECT_NE(perf.find("web01 cpu=25%"), std::string::npos) << perf;
+  EXPECT_NE(perf.find("web01 memory=4294967296B"), std::string::npos) << perf;
+  EXPECT_NE(perf.find("web01 memory pct=50%"), std::string::npos) << perf;
+  EXPECT_NE(perf.find("db01 uptime=0s"), std::string::npos) << perf;
+}
+
+TEST(CheckProxmoxVms, CpuAndMemoryAlwaysGraphed) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve2";
+  response_t response;
+  EXPECT_EQ(run_vms(api, {"filter=vm = 'dns'"}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: All 1 guests are fine");
+  EXPECT_EQ(perf_of(response), "dns cpu=0% dns memory=104857600B");
+}
+
+TEST(CheckProxmoxVms, NamedGuestsMustExistAndRun) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.local_hostname = "pve1";  // the scope would be pve1: vm= looks cluster-wide anyway
+  response_t found;
+  EXPECT_EQ(run_vms(api, {"vm=web01", "vm=200"}, found, s), PB::Common::ResultCode::OK) << join_lines(found);
+  EXPECT_EQ(join_lines(found), "OK: All 2 guests are fine") << "dns (by vmid) is on pve2 and still found";
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /cluster/resources?type=vm"})) << "vm= needs no node list";
+
+  response_t missing;
+  EXPECT_EQ(run_vms(api, {"vm=web01", "vm=ghost", "vm=db01", "detail-syntax=%(vm)=%(state) required=%(required)"}, missing, s),
+            PB::Common::ResultCode::CRITICAL)
+      << join_lines(missing);
+  EXPECT_EQ(join_lines(missing), "CRITICAL: db01=stopped required=1, ghost=missing required=1")
+      << "a named guest must be running; one the API did not return is missing";
+}
+
+TEST(CheckProxmoxVms, NoGuestsIsOk) {
+  fake_api api = fake_api::cluster();
+  api.serve("/cluster/resources?type=vm", R"({"data":[]})");
+  pve_checks::settings s = configured();
+  s.node = "*";
+  response_t response;
+  EXPECT_EQ(run_vms(api, {}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: No guests found");
+}
+
+TEST(CheckProxmoxVms, AFailureOnTheSecondRequestIsReportedAlone) {
+  fake_api api = fake_api::cluster();
+  api.errors["/cluster/resources?type=vm"] = std::make_pair(403, "Permission check failed");
+  response_t response;
+  EXPECT_EQ(run_vms(api, {}, response), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(response.lines_size(), 1);
+  EXPECT_EQ(join_lines(response).find("Proxmox VE API at 'https://pve1.example.com:8006' denied GET /cluster/resources?type=vm"), 0u) << join_lines(response);
+}

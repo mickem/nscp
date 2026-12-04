@@ -1,0 +1,462 @@
+/**
+ * Exercises the CheckProxmox module end-to-end against a fake Proxmox VE API:
+ * an HTTPS listener in Node, signed by a throwaway CA, that requires the
+ * configured API token (`Authorization: PVEAPIToken=<id>=<secret>`) and
+ * serves canned /api2/json answers wrapped in {"data": ...}. That keeps the
+ * suite deterministic on every CI runner with no Proxmox host.
+ *
+ * Most cases run a one-shot client query - `nscp client --module
+ * CheckProxmox --boot --query <cmd> k=v ...` - which passes k=v as single
+ * tokens, the same shape REST uses. Its output is the raw Nagios
+ * "message|perfdata" line (the status word in it is the checks' own
+ * top-syntax). One case goes over
+ * the REST API of a long-lived `nscp test`, which is where argument quoting
+ * differs from the CLI. No CheckProxmox option is a boolean, so there is no
+ * valued-boolean (`x=true`) case.
+ */
+import * as https from "https";
+import type { AddressInfo } from "net";
+import type { IncomingMessage, ServerResponse } from "http";
+
+import {
+  NscpInstance,
+  WARNING,
+  executeQuery,
+  generateCertChain,
+  messageOf,
+  perfOf,
+  setupQueryNscp,
+} from "@fixtures/index";
+
+jest.setTimeout(180_000);
+
+const TOKEN_ID = "nscp@pve!monitoring";
+const SECRET = "5f0c3a8e-9d1b-4c7e-a2f6-1b8d0e4c9a77";
+
+// --- what the fake API serves (the shape PVE 9 answers in) -------------------
+
+const VERSION = { release: "9.0", repoid: "9f36c4b1ad5d8f6b", version: "9.0.3" };
+
+function nodeEntry(name: string, nodeid: number, online: number, local = 0) {
+  return {
+    id: `node/${name}`,
+    ip: `10.0.0.${10 + nodeid}`,
+    level: "",
+    local,
+    name,
+    nodeid,
+    online,
+    type: "node",
+  };
+}
+
+function clusterStatus(pve3Online: number, quorate = 1) {
+  return [
+    { id: "cluster", name: "prod", nodes: 3, quorate, type: "cluster", version: 7 },
+    nodeEntry("pve1", 1, 1, 1),
+    nodeEntry("pve2", 2, 1),
+    nodeEntry("pve3", 3, pve3Online),
+  ];
+}
+
+const GUESTS = [
+  {
+    cpu: 0.2512,
+    disk: 0,
+    hastate: "started",
+    id: "qemu/100",
+    maxcpu: 4,
+    maxdisk: 34359738368,
+    maxmem: 8589934592,
+    mem: 4294967296,
+    name: "web01",
+    node: "pve1",
+    pool: "production",
+    status: "running",
+    tags: "prod;web",
+    template: 0,
+    type: "qemu",
+    uptime: 86400,
+    vmid: 100,
+  },
+  {
+    cpu: 0,
+    disk: 0,
+    id: "qemu/101",
+    maxcpu: 8,
+    maxdisk: 107374182400,
+    maxmem: 17179869184,
+    mem: 0,
+    name: "db01",
+    node: "pve1",
+    status: "stopped",
+    template: 0,
+    type: "qemu",
+    uptime: 0,
+    vmid: 101,
+  },
+  {
+    cpu: 0.0312,
+    disk: 0,
+    id: "qemu/102",
+    lock: "backup",
+    maxcpu: 2,
+    maxdisk: 53687091200,
+    maxmem: 4294967296,
+    mem: 1073741824,
+    name: "files",
+    node: "pve1",
+    status: "running",
+    template: 0,
+    type: "qemu",
+    uptime: 300,
+    vmid: 102,
+  },
+  {
+    cpu: 0,
+    id: "qemu/9000",
+    maxcpu: 2,
+    maxdisk: 10737418240,
+    maxmem: 2147483648,
+    mem: 0,
+    name: "debian-13-tmpl",
+    node: "pve1",
+    status: "stopped",
+    template: 1,
+    type: "qemu",
+    uptime: 0,
+    vmid: 9000,
+  },
+  {
+    cpu: 0.0021,
+    disk: 1073741824,
+    id: "lxc/200",
+    maxcpu: 2,
+    maxdisk: 8589934592,
+    maxmem: 2147483648,
+    mem: 104857600,
+    name: "dns",
+    node: "pve2",
+    status: "running",
+    template: 0,
+    type: "lxc",
+    uptime: 3600,
+    vmid: 200,
+  },
+  {
+    cpu: 0,
+    disk: 0,
+    hastate: "error",
+    id: "lxc/201",
+    maxcpu: 1,
+    maxdisk: 8589934592,
+    maxmem: 1073741824,
+    mem: 0,
+    name: "mail",
+    node: "pve2",
+    status: "stopped",
+    template: 0,
+    type: "lxc",
+    uptime: 0,
+    vmid: 201,
+  },
+  { id: "qemu/300", name: "legacy", node: "pve3", status: "unknown", type: "qemu", vmid: 300 },
+];
+
+// --- the fake API ------------------------------------------------------------
+
+interface FakePve {
+  url: string;
+  /** Every request seen: the path and the Authorization header. */
+  requests: { path: string; authorization: string | undefined }[];
+  /** Flipped by a test. */
+  state: { pve3Online: number; quorate: number; forbidStatus: boolean };
+  close: () => Promise<void>;
+}
+
+function answer(res: ServerResponse, data: unknown): void {
+  res.writeHead(200, { "Content-Type": "application/json;charset=UTF-8" });
+  res.end(JSON.stringify({ data }));
+}
+
+// pveproxy puts the reason in the status line and answers {"data":null}.
+function refuse(res: ServerResponse, code: number, reason: string): void {
+  res.writeHead(code, reason, { "Content-Type": "application/json;charset=UTF-8" });
+  res.end(JSON.stringify({ data: null }));
+}
+
+function startFakePve(cert: { keyPem: string; certPem: string }): Promise<FakePve> {
+  const requests: FakePve["requests"] = [];
+  const state = { pve3Online: 1, quorate: 1, forbidStatus: false };
+  const handler = (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "/", "https://localhost");
+    requests.push({ path: url.pathname + url.search, authorization: req.headers.authorization });
+    if (req.headers.authorization !== `PVEAPIToken=${TOKEN_ID}=${SECRET}`)
+      return refuse(res, 401, "invalid token value!");
+    switch (url.pathname) {
+      case "/api2/json/version":
+        return answer(res, VERSION);
+      case "/api2/json/cluster/status":
+        if (state.forbidStatus) return refuse(res, 403, "Permission check failed (/, Sys.Audit)");
+        return answer(res, clusterStatus(state.pve3Online, state.quorate));
+      case "/api2/json/cluster/resources":
+        if (url.searchParams.get("type") !== "vm")
+          return refuse(res, 400, "Parameter verification failed.");
+        return answer(res, GUESTS);
+      default:
+        return refuse(res, 501, `Method 'GET ${url.pathname}' not implemented`);
+    }
+  };
+  return new Promise((resolve) => {
+    const srv = https.createServer({ key: cert.keyPem, cert: cert.certPem }, handler);
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as AddressInfo).port;
+      resolve({
+        url: `https://127.0.0.1:${port}`,
+        requests,
+        state,
+        close: () => new Promise<void>((r) => srv.close(() => r())),
+      });
+    });
+  });
+}
+
+// --- the suite ----------------------------------------------------------------
+
+describe("CheckProxmox commands", () => {
+  let nscp: NscpInstance;
+  let api: FakePve;
+  let key: string;
+  let caPath: string;
+
+  /** Run a CheckProxmox query through the one-shot client and return its output. */
+  async function query(
+    command: string,
+    args: string[] = [],
+    instance: NscpInstance = nscp,
+  ): Promise<{ out: string; exitCode: number }> {
+    const r = await instance.run(
+      ["client", "--module", "CheckProxmox", "--boot", "--query", command, ...args],
+      { allowFailure: true },
+    );
+    return { out: r.all ?? `${r.stdout}\n${r.stderr}`, exitCode: r.exitCode ?? -1 };
+  }
+
+  /** A separate agent configured with `settings` under /settings/proxmox. */
+  async function instanceWith(settings: Record<string, string>): Promise<NscpInstance> {
+    const other = new NscpInstance();
+    await other.configure({
+      "/modules": { CheckProxmox: "enabled" },
+      "/settings/proxmox": {
+        url: api.url,
+        "token id": TOKEN_ID,
+        "token secret": SECRET,
+        ca: caPath,
+        ...settings,
+      },
+    });
+    return other;
+  }
+
+  beforeAll(async () => {
+    nscp = new NscpInstance();
+    // A CA-signed server certificate with SAN DNS:localhost + IP:127.0.0.1,
+    // so the default `verify mode = peer` (chain and host name) passes
+    // against the CA - the way a node's pve-ssl.pem verifies against
+    // /etc/pve/pve-root-ca.pem.
+    const bundle = generateCertChain({
+      outDir: nscp.scratch("pve_certs"),
+      signed: { server: { commonName: "localhost", isServer: true } },
+    });
+    caPath = bundle.ca.certPath;
+    api = await startFakePve(bundle.signed.server);
+    key = await setupQueryNscp(nscp, "CheckProxmox", {
+      "/settings/proxmox": {
+        url: api.url,
+        "token id": TOKEN_ID,
+        "token secret": SECRET,
+        ca: caPath,
+        node: "*",
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+    await api?.close();
+  });
+
+  beforeEach(() => {
+    api.requests.length = 0;
+    api.state.pve3Online = 1;
+    api.state.quorate = 1;
+    api.state.forbidStatus = false;
+  });
+
+  it("check_proxmox reports the version and a quorate cluster with every node online", async () => {
+    const { out, exitCode } = await query("check_proxmox");
+    expect(out).toMatch(`Proxmox VE 9.0.3 at ${api.url}: cluster prod quorate, 3/3 nodes online`);
+    expect(out).toMatch(/'prod nodes online'=3/);
+    expect(exitCode).toBe(0);
+    expect(api.requests.map((r) => r.path)).toEqual([
+      "/api2/json/version",
+      "/api2/json/cluster/status",
+    ]);
+    expect(api.requests.every((r) => r.authorization === `PVEAPIToken=${TOKEN_ID}=${SECRET}`)).toBe(
+      true,
+    );
+  });
+
+  it("check_proxmox warns about an offline node and goes critical without quorum", async () => {
+    api.state.pve3Online = 0;
+    const offline = await query("check_proxmox", [
+      "detail-syntax=%(cluster_state): %(nodes_online)/%(nodes) online, offline: %(offline_nodes)",
+    ]);
+    expect(offline.out).toMatch(/cluster prod quorate: 2\/3 online, offline: pve3/);
+    expect(offline.exitCode).toBe(1);
+
+    api.state.quorate = 0;
+    const lost = await query("check_proxmox");
+    expect(lost.out).toMatch(/cluster prod NOT quorate, 2\/3 nodes online/);
+    expect(lost.exitCode).toBe(2);
+  });
+
+  it("check_proxmox_vms flags HA errors and guests on an offline node, not stopped or locked guests", async () => {
+    const { out, exitCode } = await query("check_proxmox_vms");
+    expect(out).toMatch(/mail: stopped, legacy: unknown\|/);
+    expect(out.split("|")[0]).not.toMatch(/db01|files|tmpl/);
+    expect(exitCode).toBe(2);
+    expect(api.requests.map((r) => r.path)).toEqual(["/api2/json/cluster/resources?type=vm"]);
+  });
+
+  it("check_proxmox_vms vm= finds guests by name or vmid and reports a missing one", async () => {
+    const found = await query("check_proxmox_vms", ["vm=web01", "vm=200"]);
+    expect(found.out).toMatch(/All 2 guests are fine/);
+    expect(found.exitCode).toBe(0);
+
+    const missing = await query("check_proxmox_vms", ["vm=web01", "vm=ghost", "vm=db01"]);
+    expect(missing.out).toMatch(/db01: stopped, ghost: missing/);
+    expect(missing.exitCode).toBe(2);
+  });
+
+  it("check_proxmox_vms over REST takes a filter with spaces and quotes and exposes the keywords", async () => {
+    const q = await executeQuery(key, "check_proxmox_vms", {
+      filter: "type = 'qemu' and node = 'pve1' and template = 0",
+      warning: "cpu > 20 or lock != ''",
+      critical: "memory > 6G",
+      "detail-syntax":
+        "%(vm) %(vmid) %(state) cpu=%(cpu) mem=%(memory_pct)% lock=%(lock) ha=%(ha_state) tags=%(tags)",
+    });
+    expect(q.result).toBe(WARNING);
+    expect(messageOf(q)).toBe(
+      "WARNING: web01 100 running cpu=25.12 mem=50% lock= ha=started tags=prod;web, files 102 running cpu=3.12 mem=25% lock=backup ha= tags=",
+    );
+    expect(perfOf(q)["web01 cpu"]?.value).toBeCloseTo(25.12, 1);
+    expect(perfOf(q)["web01 memory"]?.value).toBe(4294967296);
+  });
+
+  it("node= in the settings scopes the listing to that node", async () => {
+    const pve2 = await instanceWith({ node: "pve2" });
+    const { out, exitCode } = await query(
+      "check_proxmox_vms",
+      ["detail-syntax=%(vm)@%(node)"],
+      pve2,
+    );
+    expect(out).toMatch(/: mail@pve2\|'dns cpu'/);
+    expect(exitCode).toBe(2);
+
+    const typo = await instanceWith({ node: "pve9" });
+    const bad = await query("check_proxmox_vms", [], typo);
+    expect(bad.out).toMatch(/'pve9' is not a node of this cluster \(nodes: pve1, pve2, pve3\)/);
+    expect(bad.exitCode).toBe(3);
+  });
+
+  it("a node that is down is skipped and the next url answers", async () => {
+    const failover = await instanceWith({ url: `https://127.0.0.1:1, ${api.url}` });
+    const { out, exitCode } = await query("check_proxmox", [], failover);
+    expect(out).toMatch(`Proxmox VE 9.0.3 at ${api.url}: cluster prod quorate`);
+    expect(exitCode).toBe(0);
+  });
+
+  it("every url down is UNKNOWN naming each one", async () => {
+    const down = await instanceWith({ url: "https://127.0.0.1:1, https://127.0.0.1:2" });
+    const { out, exitCode } = await query("check_proxmox", [], down);
+    expect(out).toMatch(
+      /Failed to connect to any Proxmox VE API endpoint \(2 tried\): https:\/\/127\.0\.0\.1:1: .*; https:\/\/127\.0\.0\.1:2: /,
+    );
+    expect(out).not.toContain(SECRET);
+    expect(exitCode).toBe(3);
+  });
+
+  it("a rejected token is UNKNOWN, names the setting and never shows the secret", async () => {
+    const wrong = await instanceWith({ "token secret": "00000000-wrong-secret-value" });
+    const { out, exitCode } = await query("check_proxmox", [], wrong);
+    expect(out).toMatch(
+      /rejected the API token 'nscp@pve!monitoring' \(HTTP 401 invalid token value! for GET \/version\)/,
+    );
+    expect(out).toMatch(/check `token id` and `token secret` under \[\/settings\/proxmox\]/);
+    expect(out).not.toContain("00000000-wrong-secret-value");
+    expect(exitCode).toBe(3);
+  });
+
+  it("a missing privilege is UNKNOWN naming the role to grant", async () => {
+    api.state.forbidStatus = true;
+    const { out, exitCode } = await query("check_proxmox");
+    expect(out).toMatch(
+      /denied GET \/cluster\/status \(HTTP 403 Permission check failed \(\/, Sys\.Audit\)\): grant the API token 'nscp@pve!monitoring' read access/,
+    );
+    expect(out).not.toContain(SECRET);
+    expect(exitCode).toBe(3);
+  });
+
+  it("an untrusted server certificate is refused before the token is sent", async () => {
+    const other = new NscpInstance();
+    const otherBundle = generateCertChain({
+      outDir: other.scratch("other_certs"),
+      caCommonName: "some-other-ca",
+      signed: { client: { commonName: "unused" } },
+    });
+    await other.configure({
+      "/modules": { CheckProxmox: "enabled" },
+      "/settings/proxmox": {
+        url: api.url,
+        "token id": TOKEN_ID,
+        "token secret": SECRET,
+        ca: otherBundle.ca.certPath,
+      },
+    });
+    const { out, exitCode } = await query("check_proxmox", [], other);
+    expect(out).toMatch(/Failed to connect to the Proxmox VE API at 'https:\/\/127\.0\.0\.1:\d+'/);
+    expect(out).toMatch(
+      /point `ca` under \[\/settings\/proxmox\] at it \(\/etc\/pve\/pve-root-ca\.pem/,
+    );
+    expect(out).not.toContain(SECRET);
+    expect(exitCode).toBe(3);
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("plain http and a missing token are refused before anything is contacted", async () => {
+    const http = await instanceWith({ url: api.url.replace("https://", "http://") });
+    const plain = await query("check_proxmox", [], http);
+    expect(plain.out).toMatch(/Invalid `url` under \[\/settings\/proxmox\]: .* is not https/);
+    expect(plain.exitCode).toBe(3);
+
+    const none = new NscpInstance();
+    await none.configure({ "/modules": { CheckProxmox: "enabled" } });
+    const empty = await query("check_proxmox_vms", [], none);
+    expect(empty.out).toMatch(/No API token configured for Proxmox VE: set `token id`/);
+    expect(empty.exitCode).toBe(3);
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("a check request cannot point the agent at another server", async () => {
+    for (const command of ["check_proxmox", "check_proxmox_vms"]) {
+      for (const arg of ["url=https://evil.example.com", "host=evil.example.com", "token=x"]) {
+        const { out, exitCode } = await query(command, [arg]);
+        expect(out).toMatch(/unrecognised option|unknown option|Unknown option/i);
+        expect(exitCode).toBe(3);
+      }
+    }
+    expect(api.requests).toHaveLength(0);
+  });
+});

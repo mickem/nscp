@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+// The payload parsing and the node-scope resolution, against canned API
+// answers: no agent, no HTTP.
+
+#include "pve_model.hpp"
+
+#include <gtest/gtest.h>
+
+#include <boost/json.hpp>
+#include <string>
+#include <vector>
+
+#include "pve_payloads.hpp"
+#include "pve_scope.hpp"
+
+namespace {
+
+boost::json::value data_of(const char *payload) { return boost::json::parse(payload).as_object().at("data"); }
+
+}  // namespace
+
+// --- /version -----------------------------------------------------------------
+
+TEST(PveModel, VersionIsRead) {
+  pve_checks::version_info v;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_version(data_of(pve_payloads::version()), v, error)) << error;
+  EXPECT_EQ(v.version, "9.0.3");
+  EXPECT_EQ(v.release, "9.0");
+  EXPECT_EQ(v.repoid, "9f36c4b1ad5d8f6b");
+}
+
+TEST(PveModel, VersionWithoutAVersionIsRefused) {
+  pve_checks::version_info v;
+  std::string error;
+  EXPECT_FALSE(pve_checks::parse_version(boost::json::parse(R"({"release":"9.0"})"), v, error));
+  EXPECT_EQ(error, "/version: no version reported");
+  EXPECT_FALSE(pve_checks::parse_version(boost::json::parse("[]"), v, error));
+}
+
+// --- /cluster/status ------------------------------------------------------------
+
+TEST(PveModel, ClusterStatusWithAnOfflineNode) {
+  pve_checks::cluster_status s;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_cluster_status(data_of(pve_payloads::cluster_status_pve3_offline()), s, error)) << error;
+  EXPECT_TRUE(s.clustered);
+  EXPECT_EQ(s.name, "prod");
+  EXPECT_TRUE(s.quorate);
+  EXPECT_EQ(s.config_version, 7);
+  EXPECT_EQ(s.expected_nodes, 3);
+  ASSERT_EQ(s.nodes.size(), 3u);
+  EXPECT_EQ(s.online(), 2);
+  EXPECT_EQ(s.local_node(), "pve1");
+  EXPECT_EQ(s.nodes[2].name, "pve3");
+  EXPECT_FALSE(s.nodes[2].online);
+  EXPECT_EQ(s.nodes[1].ip, "10.0.0.12");
+  EXPECT_EQ(s.nodes[1].nodeid, 2);
+  EXPECT_EQ(s.names(), (std::vector<std::string>{"pve1", "pve2", "pve3"}));
+}
+
+TEST(PveModel, ClusterWithoutQuorum) {
+  pve_checks::cluster_status s;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_cluster_status(data_of(pve_payloads::cluster_status_no_quorum()), s, error)) << error;
+  EXPECT_TRUE(s.clustered);
+  EXPECT_FALSE(s.quorate);
+  EXPECT_EQ(s.online(), 1);
+}
+
+TEST(PveModel, StandaloneNodeIsNotAnError) {
+  pve_checks::cluster_status s;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_cluster_status(data_of(pve_payloads::cluster_status_standalone()), s, error)) << error;
+  EXPECT_FALSE(s.clustered);
+  EXPECT_TRUE(s.name.empty());
+  EXPECT_TRUE(s.quorate) << "a standalone node is trivially quorate";
+  ASSERT_EQ(s.nodes.size(), 1u);
+  EXPECT_EQ(s.online(), 1);
+  EXPECT_EQ(s.local_node(), "pve");
+}
+
+TEST(PveModel, FlagsAreReadInEveryFormPveUses) {
+  // 0/1 integers are the documented form; booleans and strings are accepted
+  // so a release that changes the encoding does not flip every flag to false.
+  pve_checks::cluster_status s;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_cluster_status(boost::json::parse(R"([
+      {"type":"cluster","name":"c","quorate":true},
+      {"type":"node","name":"a","online":"1","local":true},
+      {"type":"node","name":"b","online":false},
+      {"type":"node","name":"c"}])"),
+                                               s, error))
+      << error;
+  EXPECT_TRUE(s.quorate);
+  EXPECT_TRUE(s.nodes[0].online);
+  EXPECT_TRUE(s.nodes[0].local);
+  EXPECT_FALSE(s.nodes[1].online);
+  EXPECT_FALSE(s.nodes[2].online) << "a remote node without the flag is not assumed online";
+}
+
+TEST(PveModel, ALocalNodeWithoutAnOnlineFlagAnsweredSoItIsOnline) {
+  pve_checks::cluster_status s;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_cluster_status(boost::json::parse(R"([{"type":"node","name":"pve","local":1}])"), s, error)) << error;
+  EXPECT_EQ(s.online(), 1);
+}
+
+TEST(PveModel, ClusterStatusMustListNodes) {
+  pve_checks::cluster_status s;
+  std::string error;
+  EXPECT_FALSE(pve_checks::parse_cluster_status(boost::json::parse(R"([{"type":"cluster","name":"c","quorate":1}])"), s, error));
+  EXPECT_EQ(error, "/cluster/status: no node entries");
+  EXPECT_FALSE(pve_checks::parse_cluster_status(boost::json::parse("{}"), s, error));
+  EXPECT_EQ(error, "/cluster/status: expected a list");
+}
+
+// --- /cluster/resources?type=vm -------------------------------------------------
+
+TEST(PveModel, GuestsAreRead) {
+  std::vector<pve_checks::guest> guests;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_guests(data_of(pve_payloads::cluster_resources_vm()), guests, error)) << error;
+  ASSERT_EQ(guests.size(), 7u);
+
+  const pve_checks::guest &web = guests[0];
+  EXPECT_EQ(web.id, "qemu/100");
+  EXPECT_EQ(web.vmid, 100);
+  EXPECT_EQ(web.name, "web01");
+  EXPECT_EQ(web.type, "qemu");
+  EXPECT_EQ(web.node, "pve1");
+  EXPECT_EQ(web.state, "running");
+  EXPECT_EQ(web.ha_state, "started");
+  EXPECT_EQ(web.tags, "prod;web");
+  EXPECT_EQ(web.pool, "production");
+  EXPECT_FALSE(web.is_template);
+  EXPECT_EQ(web.vcpus, 4);
+  EXPECT_NEAR(web.cpu_pct(), 25.12, 0.0001);
+  EXPECT_EQ(web.memory, 4294967296LL);
+  EXPECT_EQ(web.memory_max, 8589934592LL);
+  EXPECT_DOUBLE_EQ(web.memory_pct(), 50.0);
+  EXPECT_EQ(web.disk_max, 34359738368LL);
+  EXPECT_EQ(web.uptime, 86400);
+  EXPECT_TRUE(web.lock.empty());
+
+  EXPECT_EQ(guests[2].lock, "backup");
+  EXPECT_TRUE(guests[3].is_template);
+  EXPECT_EQ(guests[4].type, "lxc");
+  EXPECT_EQ(guests[4].disk, 1073741824LL);
+  EXPECT_EQ(guests[5].ha_state, "error");
+
+  // A guest on an offline node comes with little more than its identity.
+  const pve_checks::guest &legacy = guests[6];
+  EXPECT_EQ(legacy.state, "unknown");
+  EXPECT_EQ(legacy.memory_max, 0);
+  EXPECT_DOUBLE_EQ(legacy.memory_pct(), 0.0) << "no division by a zero memory_max";
+}
+
+TEST(PveModel, NonGuestEntriesAreSkipped) {
+  std::vector<pve_checks::guest> guests;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_guests(boost::json::parse(R"([
+      {"id":"node/pve1","type":"node","node":"pve1","status":"online"},
+      {"id":"storage/pve1/local","type":"storage","node":"pve1"},
+      {"id":"lxc/105","type":"lxc","vmid":"105","node":"pve1","status":"running"}])"),
+                                       guests, error));
+  ASSERT_EQ(guests.size(), 1u);
+  EXPECT_EQ(guests[0].vmid, 105) << "a vmid sent as a string is still read";
+  EXPECT_EQ(guests[0].label(), "105") << "a guest without a name is shown by its vmid";
+}
+
+TEST(PveModel, AGuestWithoutAnIdGetsOneFromTypeAndVmid) {
+  pve_checks::guest g;
+  ASSERT_TRUE(pve_checks::parse_guest(boost::json::parse(R"({"type":"qemu","vmid":123})").as_object(), g));
+  EXPECT_EQ(g.id, "qemu/123");
+}
+
+// --- node scope -----------------------------------------------------------------
+
+namespace {
+const std::vector<std::string> kNodes = {"pve1", "pve2", "pve3"};
+}
+
+TEST(PveScope, EmptyMeansThisHostWhenItIsAClusterNode) {
+  pve_checks::node_scope scope;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_node_scope("", "PVE2.example.com", kNodes, scope, error)) << error;
+  EXPECT_FALSE(scope.all);
+  EXPECT_EQ(scope.nodes, std::vector<std::string>{"pve2"}) << "the cluster's spelling, matched on the short name, case-insensitively";
+  EXPECT_EQ(scope.how, "node pve2 (this host)");
+  EXPECT_TRUE(scope.contains("pve2"));
+  EXPECT_FALSE(scope.contains("pve1"));
+}
+
+TEST(PveScope, EmptyMeansEveryNodeWhenTheAgentIsElsewhere) {
+  pve_checks::node_scope scope;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_node_scope("", "monitor01", kNodes, scope, error)) << error;
+  EXPECT_TRUE(scope.all);
+  EXPECT_EQ(scope.how, "all nodes");
+  EXPECT_TRUE(scope.contains("pve3"));
+  // An unknown host name (the lookup failed) is "elsewhere" too.
+  ASSERT_TRUE(pve_checks::resolve_node_scope("", "", kNodes, scope, error)) << error;
+  EXPECT_TRUE(scope.all);
+}
+
+TEST(PveScope, StarIsEveryNodeAndNeedsNoNodeList) {
+  EXPECT_FALSE(pve_checks::scope_needs_node_list(" * "));
+  EXPECT_TRUE(pve_checks::scope_needs_node_list(""));
+  EXPECT_TRUE(pve_checks::scope_needs_node_list("pve1"));
+  pve_checks::node_scope scope;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_node_scope("*", "pve1", kNodes, scope, error)) << error;
+  EXPECT_TRUE(scope.all);
+}
+
+TEST(PveScope, ExplicitNodesAreCheckedAgainstTheCluster) {
+  pve_checks::node_scope scope;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_node_scope("pve1, PVE3", "pve2", kNodes, scope, error)) << error;
+  EXPECT_FALSE(scope.all);
+  EXPECT_EQ(scope.nodes, (std::vector<std::string>{"pve1", "pve3"}));
+  EXPECT_EQ(scope.how, "nodes pve1, pve3");
+  EXPECT_FALSE(scope.contains("pve2"));
+
+  EXPECT_FALSE(pve_checks::resolve_node_scope("pve1,pve9", "pve2", kNodes, scope, error));
+  EXPECT_EQ(error,
+            "Invalid `node` under [/settings/proxmox]: 'pve9' is not a node of this cluster (nodes: pve1, pve2, pve3). Leave it empty for this host "
+            "(or every node when the agent is not on one), or use * for every node");
+}

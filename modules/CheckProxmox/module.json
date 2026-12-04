@@ -1,0 +1,20 @@
+{
+	"module"		: {
+		"title"			: "Proxmox VE checker",
+		"description"	: "Check a Proxmox VE node or cluster through its REST API: cluster quorum and node state, and the state of its VMs and containers.",
+		"category"	: "container",
+		"name"			: "CheckProxmox",
+		"alias"			: "proxmox",
+		"version"		: "auto",
+		"experimental"	: true
+	},
+
+	"settings"		: {
+		"default_alias"	: "proxmox"
+	},
+
+	"commands" : {
+		"check_proxmox"		: "Check that the Proxmox VE API is reachable and the cluster is quorate with every node online.",
+		"check_proxmox_vms"	: "Check the state of Proxmox VE guests (QEMU VMs and LXC containers): power state, HA state, locks, CPU and memory."
+	}
+}
