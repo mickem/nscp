@@ -1091,7 +1091,7 @@ TEST(CheckProxmoxVms, AGuestWithoutANameIsNamedByItsVmid) {
   EXPECT_EQ(join_lines(listing), "150=qemu/150");
   response_t named;
   EXPECT_EQ(run_vms(api, {"vm=150"}, named, s), PB::Common::ResultCode::OK) << join_lines(named);
-  EXPECT_EQ(join_lines(named), "OK: All 1 guests are fine");
+  EXPECT_EQ(join_lines(named), "OK: All 1 guest(s) are ok");
 }
 
 // --- the client and the error contract --------------------------------------
