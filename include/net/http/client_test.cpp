@@ -175,6 +175,28 @@ TEST(alpn_wire_format, rejects_a_name_that_does_not_fit_its_length_byte) {
 // and fail later in the CA/cert parsing, which is exactly what proves the guard
 // did not fire for them.
 
+// A host that drops the SYN (powered off, black-holed) must cost the caller's
+// timeout, not the OS connect timeout (~21s on Windows, minutes on Linux).
+// 192.0.2.1 is TEST-NET-1 (RFC 5737): never routed, so the connect either
+// fails at once (no route) or hangs until a deadline ends it. Both are bounded.
+TEST(tcp_socket, connect_is_bounded_by_the_timeout) {
+  boost::asio::io_context io;
+  http::tcp_socket socket(io);
+  socket.set_timeouts(1);
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_THROW(socket.connect("192.0.2.1", "9"), socket_helpers::socket_exception);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+}
+
+TEST(tcp_socket, connect_still_reaches_a_listening_peer_with_a_timeout) {
+  boost::asio::io_context io;
+  boost::asio::ip::tcp::acceptor acceptor(io, {boost::asio::ip::address_v4::loopback(), 0});
+  http::tcp_socket socket(io);
+  socket.set_timeouts(5);
+  EXPECT_NO_THROW(socket.connect("127.0.0.1", std::to_string(acceptor.local_endpoint().port())));
+  EXPECT_TRUE(socket.is_open());
+}
+
 TEST(ssl_socket, refuses_client_cert_without_pin_or_verification) {
   http::client_identity id;
   id.cert_pem = "client-cert";  // non-empty -> has_client_cert()

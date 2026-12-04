@@ -139,6 +139,30 @@ std::size_t run_with_deadline(boost::asio::io_context &io, CancelTarget &cancel_
   return transferred;
 }
 
+// Connect one resolved address, bounded by the same deadline as the reads and
+// writes. A synchronous connect to a host that drops the SYN (powered off,
+// black-holed by a firewall) waits for the OS connect timeout - about 21s on
+// Windows, two minutes or more on Linux - however short the caller's timeout
+// is, which defeats a failover that promises to move on after `seconds`.
+// A timeout is reported through `error` (timed_out) like any other connect
+// failure, so the caller goes on to the next address. Zero keeps the
+// historical blocking connect.
+template <typename Socket>
+void connect_with_deadline(boost::asio::io_context &io, Socket &socket, const tcp::endpoint &endpoint, const unsigned int seconds,
+                           boost::system::error_code &error) {
+  if (seconds == 0) {
+    socket.connect(endpoint, error);
+    return;
+  }
+  try {
+    run_with_deadline(io, socket, seconds, "Connect", error, [&](auto handler) {
+      socket.async_connect(endpoint, [handler](const boost::system::error_code &ec) mutable { handler(ec, 0); });
+    });
+  } catch (const socket_helpers::socket_exception &) {
+    error = boost::asio::error::timed_out;
+  }
+}
+
 struct generic_socket {
   typedef boost::asio::ip::basic_endpoint<tcp> tcp_iterator;
 
@@ -188,7 +212,7 @@ struct tcp_socket final : generic_socket {
 
   void connect_tcp(const tcp_iterator &endpoint_iterator, const std::string &_server_name, boost::system::error_code &error) {
     socket_.close();
-    socket_.connect(endpoint_iterator, error);
+    connect_with_deadline(io_, socket_, endpoint_iterator, timeout_, error);
   }
 
   void connect(const std::string &server, const std::string &port) override {
@@ -516,7 +540,7 @@ struct ssl_socket final : generic_socket {
 
   void connect_tcp(const tcp_iterator &endpoint_iterator, const std::string &server_name, boost::system::error_code &error) {
     ssl_socket_.lowest_layer().close();
-    ssl_socket_.lowest_layer().connect(endpoint_iterator, error);
+    connect_with_deadline(io_, ssl_socket_.lowest_layer(), endpoint_iterator, timeout_, error);
 
     if (error) {
       return;
@@ -562,7 +586,7 @@ struct ssl_socket final : generic_socket {
     error = boost::asio::error::host_not_found;
     for (auto it = proxy_endpoints.begin(); error && it != proxy_endpoints.end(); ++it) {
       tcp_sock.close();
-      tcp_sock.connect(it->endpoint(), error);
+      connect_with_deadline(io_, tcp_sock, it->endpoint(), timeout_, error);
     }
     if (error) {
       throw socket_helpers::socket_exception("Failed to connect to proxy " + proxy_.host + ":" + proxy_.port + ": " + error.message());
