@@ -8,7 +8,10 @@
 //
 //   GET /version          -> version_info
 //   GET /cluster/status   -> cluster_status (a cluster entry plus one entry per node)
-//   GET /cluster/resources?type=vm -> one guest per QEMU VM or LXC container
+//   GET /cluster/resources?type=vm      -> one guest per QEMU VM or LXC container
+//   GET /cluster/resources?type=node    -> one node_resource per cluster node
+//   GET /cluster/resources?type=storage -> one storage_entry per storage and node,
+//                                          grouped into storage_rows by group_storages()
 //
 // Every record owns its values (no references into the parsed JSON), so a
 // filter can evaluate thresholds after the payload is gone.
@@ -240,6 +243,170 @@ inline bool parse_guests(const boost::json::value &data, std::vector<guest> &out
     if (parse_guest(v.as_object(), g)) out.push_back(g);
   }
   return true;
+}
+
+// --- GET /cluster/resources?type=node -----------------------------------------
+
+// A node as the cluster resource list reports it. An offline node keeps its
+// entry with status "offline" (or "unknown") and its usage fields absent or
+// stale, so the usage of a node that is not online is reported as 0.
+struct node_resource {
+  std::string name;    // `node`
+  std::string state;   // `status`: online, offline, unknown
+  double cpu = 0.0;    // fraction of all logical CPUs in use (1.0 = every one busy)
+  long long cpus = 0;  // `maxcpu`: logical CPUs
+  long long memory = 0;
+  long long memory_max = 0;
+  long long disk = 0;      // root file system in use
+  long long disk_max = 0;  // root file system size
+  long long uptime = 0;
+
+  bool online() const { return state == "online"; }
+  double cpu_pct() const { return cpu * 100.0; }
+  double memory_pct() const { return memory_max > 0 ? static_cast<double>(memory) * 100.0 / static_cast<double>(memory_max) : 0.0; }
+  double disk_pct() const { return disk_max > 0 ? static_cast<double>(disk) * 100.0 / static_cast<double>(disk_max) : 0.0; }
+};
+
+inline bool parse_nodes(const boost::json::value &data, std::vector<node_resource> &out, std::string &error) {
+  out.clear();
+  if (!data.is_array()) {
+    error = "/cluster/resources: expected a list";
+    return false;
+  }
+  for (const auto &v : data.as_array()) {
+    if (!v.is_object()) continue;
+    const boost::json::object &o = v.as_object();
+    if (get_str(o, "type") != "node") continue;
+    node_resource n;
+    n.name = get_str(o, "node");
+    if (n.name.empty()) continue;
+    n.state = get_str(o, "status");
+    if (n.state.empty()) n.state = "unknown";
+    n.cpus = static_cast<long long>(get_double(o, "maxcpu"));
+    if (n.online()) {
+      n.cpu = get_double(o, "cpu");
+      n.memory = get_num(o, "mem");
+      n.memory_max = get_num(o, "maxmem");
+      n.disk = get_num(o, "disk");
+      n.disk_max = get_num(o, "maxdisk");
+      n.uptime = get_num(o, "uptime");
+    }
+    out.push_back(n);
+  }
+  return true;
+}
+
+// --- GET /cluster/resources?type=storage --------------------------------------
+
+// One storage as one node sees it: the resource list has an entry per
+// storage per node, a shared storage included.
+struct storage_entry {
+  std::string name;  // `storage`: the storage id in storage.cfg
+  std::string node;
+  std::string type;     // `plugintype`: dir, lvmthin, zfspool, nfs, cifs, rbd, cephfs, pbs, ...
+  std::string content;  // comma separated: images,rootdir,iso,vztmpl,backup,snippets,...
+  std::string state;    // `status`: available; unknown when the node is offline or the storage is not active there
+  bool shared = false;
+  long long used = 0;  // `disk`
+  long long size = 0;  // `maxdisk`
+
+  bool available() const { return state == "available"; }
+};
+
+inline bool parse_storages(const boost::json::value &data, std::vector<storage_entry> &out, std::string &error) {
+  out.clear();
+  if (!data.is_array()) {
+    error = "/cluster/resources: expected a list";
+    return false;
+  }
+  for (const auto &v : data.as_array()) {
+    if (!v.is_object()) continue;
+    const boost::json::object &o = v.as_object();
+    if (get_str(o, "type") != "storage") continue;
+    storage_entry e;
+    e.name = get_str(o, "storage");
+    e.node = get_str(o, "node");
+    if (e.name.empty()) continue;
+    e.type = get_str(o, "plugintype");
+    e.content = get_str(o, "content");
+    e.state = get_str(o, "status");
+    if (e.state.empty()) e.state = "unknown";
+    e.shared = get_flag(o, "shared");
+    e.used = get_num(o, "disk");
+    e.size = get_num(o, "maxdisk");
+    out.push_back(e);
+  }
+  return true;
+}
+
+// What check_proxmox_storage reports: one row per node-local storage per
+// node, and ONE row per shared storage however many nodes see it - a shared
+// storage is the same space whichever node is asked, so a row per node would
+// repeat its usage (and its alert, and its perfdata) once per node.
+//
+//   label  node/storage for a node-local one (local exists on every node),
+//          the storage name for a shared one
+//   state  available when every node that reports it says so; otherwise the
+//          first other status seen, with those nodes in `unavailable`
+//   usage  taken from the first node that has it available (for a shared
+//          storage the nodes agree: it is one pool of space)
+struct storage_row {
+  std::string name;
+  std::string label;
+  std::string type;
+  std::string content;
+  std::string state;
+  bool shared = false;
+  std::vector<std::string> nodes;        // the nodes (in scope) that report it
+  std::vector<std::string> unavailable;  // those of them that do not have it available
+  long long used = 0;
+  long long size = 0;
+  bool have_usage = false;
+
+  long long free() const { return size > used ? size - used : 0; }
+  double used_pct() const { return size > 0 ? static_cast<double>(used) * 100.0 / static_cast<double>(size) : 0.0; }
+  double free_pct() const { return size > 0 ? static_cast<double>(free()) * 100.0 / static_cast<double>(size) : 0.0; }
+};
+
+inline std::string join_names(const std::vector<std::string> &v) {
+  std::string out;
+  for (const std::string &s : v) out += (out.empty() ? "" : ",") + s;
+  return out;
+}
+
+// Group the entries the `in_scope` predicate keeps (a node filter) into rows,
+// in the order the API listed them.
+template <class InScope> std::vector<storage_row> group_storages(const std::vector<storage_entry> &entries, InScope in_scope) {
+  std::vector<storage_row> rows;
+  for (const storage_entry &e : entries) {
+    if (!in_scope(e.node)) continue;
+    const std::string label = e.shared ? e.name : e.node + "/" + e.name;
+    std::size_t at = rows.size();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      if (rows[i].label == label) at = i;
+    }
+    if (at == rows.size()) {
+      storage_row fresh;
+      fresh.name = e.name;
+      fresh.label = label;
+      fresh.type = e.type;
+      fresh.content = e.content;
+      fresh.shared = e.shared;
+      fresh.state = "available";
+      rows.push_back(fresh);
+    }
+    storage_row &row = rows[at];
+    row.nodes.push_back(e.node);
+    if (!e.available()) {
+      if (row.unavailable.empty()) row.state = e.state;
+      row.unavailable.push_back(e.node);
+    } else if (!row.have_usage) {
+      row.used = e.used;
+      row.size = e.size;
+      row.have_usage = true;
+    }
+  }
+  return rows;
 }
 
 }  // namespace pve_checks

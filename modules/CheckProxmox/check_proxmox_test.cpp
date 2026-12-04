@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "check_proxmox_nodes.hpp"
+#include "check_proxmox_storage.hpp"
 #include "check_proxmox_vms.hpp"
 #include "pve_client.hpp"
 #include "pve_payloads.hpp"
@@ -97,6 +99,8 @@ struct fake_api {
     api.serve("/version", pve_payloads::version());
     api.serve("/cluster/status", pve_payloads::cluster_status_healthy());
     api.serve("/cluster/resources?type=vm", pve_payloads::cluster_resources_vm());
+    api.serve("/cluster/resources?type=node", pve_payloads::cluster_resources_node());
+    api.serve("/cluster/resources?type=storage", pve_payloads::cluster_resources_storage());
     return api;
   }
 };
@@ -124,6 +128,22 @@ PB::Common::ResultCode run_vms(fake_api &api, const std::vector<std::string> &ar
   request.set_command("check_proxmox_vms");
   for (const std::string &a : args) request.add_arguments(a);
   pve_checks::check_proxmox_vms(s, request, &response, api.factory());
+  return response.result();
+}
+
+PB::Common::ResultCode run_nodes(fake_api &api, const std::vector<std::string> &args, response_t &response, const pve_checks::settings &s = configured()) {
+  PB::Commands::QueryRequestMessage::Request request;
+  request.set_command("check_proxmox_nodes");
+  for (const std::string &a : args) request.add_arguments(a);
+  pve_checks::check_proxmox_nodes(s, request, &response, api.factory());
+  return response.result();
+}
+
+PB::Common::ResultCode run_storage(fake_api &api, const std::vector<std::string> &args, response_t &response, const pve_checks::settings &s = configured()) {
+  PB::Commands::QueryRequestMessage::Request request;
+  request.set_command("check_proxmox_storage");
+  for (const std::string &a : args) request.add_arguments(a);
+  pve_checks::check_proxmox_storage(s, request, &response, api.factory());
   return response.result();
 }
 
@@ -642,4 +662,153 @@ TEST(CheckProxmoxVms, AFailureOnTheSecondRequestIsReportedAlone) {
   EXPECT_EQ(run_vms(api, {}, response), PB::Common::ResultCode::UNKNOWN);
   EXPECT_EQ(response.lines_size(), 1);
   EXPECT_EQ(join_lines(response).find("Proxmox VE API at 'https://pve1.example.com:8006' denied GET /cluster/resources?type=vm"), 0u) << join_lines(response);
+}
+
+// --- check_proxmox_nodes ------------------------------------------------------
+
+TEST(CheckProxmoxNodes, FromOutsideTheClusterEveryNodeIsChecked) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  // pve3 is offline (critical); pve2 is at 92% memory (warning); pve1 is fine.
+  EXPECT_EQ(run_nodes(api, {}, response), PB::Common::ResultCode::CRITICAL) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: pve2: online, memory 92.1875%, root fs 30%, pve3: offline, memory 0%, root fs 0%");
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /cluster/status", "pve1.example.com /cluster/resources?type=node"}));
+}
+
+TEST(CheckProxmoxNodes, OnANodeOnlyThatNodeIsChecked) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.local_hostname = "pve1.example.com";
+  response_t response;
+  EXPECT_EQ(run_nodes(api, {}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: All 1 nodes are fine");
+  // cpu, memory and disk always; memory_pct and disk_pct because the default
+  // thresholds name them.
+  EXPECT_EQ(perf_of(response), "pve1 cpu=4% pve1 disk=12000000000B pve1 disk pct=12% pve1 memory=21474836480B pve1 memory pct=31%");
+}
+
+TEST(CheckProxmoxNodes, KeywordsAreExposed) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "*";
+  response_t response;
+  EXPECT_EQ(run_nodes(api,
+                      {"filter=node = 'pve2'", "warning=cpus > 0",
+                       "detail-syntax=%(node) %(state) online=%(online) cpu=%(cpu) cpus=%(cpus) mem=%(memory)/%(memory_max) %(memory_pct)% "
+                       "disk=%(disk)/%(disk_max) %(disk_pct)% up=%(uptime)"},
+                      response, s),
+            PB::Common::ResultCode::WARNING)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response),
+            "WARNING: pve2 online online=1 cpu=35.18 cpus=16 mem=63350767616/68719476736 92.1875% disk=30000000000/100000000000 30% up=86400");
+  EXPECT_EQ(api.requests, std::vector<std::string>{"pve1.example.com /cluster/resources?type=node"}) << "* needs no node list";
+}
+
+TEST(CheckProxmoxNodes, ThresholdsTakeUnitsAndDurations) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve1,pve2";
+  response_t response;
+  EXPECT_EQ(run_nodes(api, {"warning=memory > 32G", "critical=uptime < 2d", "detail-syntax=%(node)"}, response, s), PB::Common::ResultCode::CRITICAL)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: pve2") << "pve2 booted a day ago and uses 59 GiB";
+}
+
+TEST(CheckProxmoxNodes, AnOfflineNodeHasNoUsage) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve3";
+  response_t response;
+  EXPECT_EQ(run_nodes(api, {"detail-syntax=%(node) %(state) cpus=%(cpus) mem=%(memory_pct)"}, response, s), PB::Common::ResultCode::CRITICAL)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: pve3 offline cpus=8 mem=0");
+}
+
+TEST(CheckProxmoxNodes, ADeniedRequestIsUnknown) {
+  fake_api api = fake_api::cluster();
+  api.errors["/cluster/resources?type=node"] = std::make_pair(403, "Permission check failed");
+  response_t response;
+  EXPECT_EQ(run_nodes(api, {}, response), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(response).find("Proxmox VE API at 'https://pve1.example.com:8006' denied GET /cluster/resources?type=node"), 0u) << join_lines(response);
+}
+
+// --- check_proxmox_storage ----------------------------------------------------
+
+TEST(CheckProxmoxStorage, FromOutsideTheClusterASharedStorageIsOneRow) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  // Critical: pve2/local-lvm at 92%. Warning: pve2/local at 85%,
+  // nfs-backup at 87.5%, and everything pve3 (offline) reports as unknown -
+  // ceph-vm and nfs-backup once each, not once per node. Listed in the
+  // order the API returned them.
+  EXPECT_EQ(run_storage(api, {"detail-syntax=%(label)"}, response), PB::Common::ResultCode::CRITICAL) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: ceph-vm, nfs-backup, pve2/local, pve2/local-lvm, pve3/local, pve3/local-lvm");
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /cluster/status", "pve1.example.com /cluster/resources?type=storage"}));
+}
+
+TEST(CheckProxmoxStorage, OnANodeItsOwnAndTheSharedStorage) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.local_hostname = "pve1";
+  response_t response;
+  EXPECT_EQ(run_storage(api, {}, response, s), PB::Common::ResultCode::WARNING) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "WARNING: nfs-backup: available, 87.5% used");
+  const std::string perf = perf_of(response);
+  EXPECT_NE(perf.find("ceph-vm used=4000000000000B"), std::string::npos) << perf;
+  EXPECT_NE(perf.find("pve1/local used pct=20%"), std::string::npos) << perf;
+  EXPECT_EQ(perf.find("pve2/"), std::string::npos) << perf;
+}
+
+TEST(CheckProxmoxStorage, KeywordsAreExposed) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "*";
+  response_t response;
+  EXPECT_EQ(run_storage(api,
+                        {"filter=storage = 'ceph-vm'", "warning=size > 0",
+                         "detail-syntax=%(storage) %(label) node=%(node) nodes=%(nodes) unavailable=%(unavailable_on) %(type) %(content) "
+                         "shared=%(shared) %(state) %(used)/%(size) free=%(free) %(used_pct)% %(free_pct)%"},
+                        response, s),
+            PB::Common::ResultCode::WARNING)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response),
+            "WARNING: ceph-vm ceph-vm node=pve1,pve2,pve3 nodes=3 unavailable=pve3 rbd images,rootdir shared=1 unknown 4000000000000/10000000000000 "
+            "free=6000000000000 40% 60%");
+}
+
+TEST(CheckProxmoxStorage, FiltersAndThresholdsWithUnits) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve1,pve2";
+  response_t response;
+  EXPECT_EQ(run_storage(api, {"filter=shared = 0 and type = 'lvmthin'", "warning=free < 500G", "critical=free < 100G", "detail-syntax=%(label)"}, response, s),
+            PB::Common::ResultCode::CRITICAL)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: pve2/local-lvm") << "80G free of 1T";
+
+  response_t shared;
+  EXPECT_EQ(run_storage(api, {"filter=shared = 1", "top-syntax=%(status): %(count) %(list)", "detail-syntax=%(label)=%(state)"}, shared, s),
+            PB::Common::ResultCode::WARNING)
+      << join_lines(shared);
+  EXPECT_EQ(join_lines(shared), "WARNING: 2 ceph-vm=available, nfs-backup=available") << "pve3 is out of scope, so both are available";
+}
+
+TEST(CheckProxmoxStorage, NoStorageIsUnknown) {
+  fake_api api = fake_api::cluster();
+  api.serve("/cluster/resources?type=storage", R"({"data":[]})");
+  pve_checks::settings s = configured();
+  s.node = "*";
+  response_t response;
+  EXPECT_EQ(run_storage(api, {}, response, s), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "UNKNOWN: No storage found");
+}
+
+TEST(CheckProxmoxStorage, AnUnknownNodeSettingIsRefused) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve9";
+  response_t response;
+  EXPECT_EQ(run_storage(api, {}, response, s), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(join_lines(response).find("Invalid `node` under [/settings/proxmox]: 'pve9' is not a node of this cluster"), 0u) << join_lines(response);
+  EXPECT_EQ(api.requests, std::vector<std::string>{"pve1.example.com /cluster/status"}) << "no storage request once the scope is refused";
 }

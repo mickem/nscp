@@ -230,3 +230,123 @@ TEST(PveScope, ExplicitNodesAreCheckedAgainstTheCluster) {
             "Invalid `node` under [/settings/proxmox]: 'pve9' is not a node of this cluster (nodes: pve1, pve2, pve3). Leave it empty for this host "
             "(or every node when the agent is not on one), or use * for every node");
 }
+
+// --- /cluster/resources?type=node ---------------------------------------------
+
+TEST(PveModel, NodesAreReadAndAnOfflineNodeHasNoUsage) {
+  std::vector<pve_checks::node_resource> nodes;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_nodes(data_of(pve_payloads::cluster_resources_node()), nodes, error)) << error;
+  ASSERT_EQ(nodes.size(), 3u);
+  EXPECT_EQ(nodes[0].name, "pve1");
+  EXPECT_TRUE(nodes[0].online());
+  EXPECT_EQ(nodes[0].cpus, 16);
+  EXPECT_NEAR(nodes[0].cpu_pct(), 4.12, 0.001);
+  EXPECT_NEAR(nodes[0].memory_pct(), 31.25, 0.001);
+  EXPECT_NEAR(nodes[0].disk_pct(), 12.0, 0.001);
+  EXPECT_EQ(nodes[0].uptime, 1209600);
+  EXPECT_EQ(nodes[2].name, "pve3");
+  EXPECT_EQ(nodes[2].state, "offline");
+  EXPECT_FALSE(nodes[2].online());
+  EXPECT_EQ(nodes[2].cpus, 8);
+  EXPECT_EQ(nodes[2].memory_max, 0);
+  EXPECT_EQ(nodes[2].memory_pct(), 0.0);
+}
+
+TEST(PveModel, NodeListSkipsOtherResourcesAndRefusesANonList) {
+  std::vector<pve_checks::node_resource> nodes;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_nodes(data_of(pve_payloads::cluster_resources_vm()), nodes, error)) << error;
+  EXPECT_TRUE(nodes.empty());
+  EXPECT_FALSE(pve_checks::parse_nodes(boost::json::parse("{}"), nodes, error));
+  EXPECT_EQ(error, "/cluster/resources: expected a list");
+}
+
+// --- /cluster/resources?type=storage ------------------------------------------
+
+namespace {
+std::vector<pve_checks::storage_entry> prod_storage() {
+  std::vector<pve_checks::storage_entry> out;
+  std::string error;
+  EXPECT_TRUE(pve_checks::parse_storages(data_of(pve_payloads::cluster_resources_storage()), out, error)) << error;
+  return out;
+}
+const pve_checks::storage_row *row_named(const std::vector<pve_checks::storage_row> &rows, const std::string &label) {
+  for (const auto &r : rows) {
+    if (r.label == label) return &r;
+  }
+  return nullptr;
+}
+}  // namespace
+
+TEST(PveModel, StorageEntriesAreRead) {
+  const auto entries = prod_storage();
+  ASSERT_EQ(entries.size(), 12u);
+  EXPECT_EQ(entries[0].name, "ceph-vm");
+  EXPECT_EQ(entries[0].node, "pve1");
+  EXPECT_EQ(entries[0].type, "rbd");
+  EXPECT_EQ(entries[0].content, "images,rootdir");
+  EXPECT_TRUE(entries[0].shared);
+  EXPECT_TRUE(entries[0].available());
+  EXPECT_EQ(entries[0].used, 4000000000000LL);
+  EXPECT_EQ(entries[0].size, 10000000000000LL);
+  EXPECT_FALSE(entries[1].shared);
+  EXPECT_EQ(entries[8].state, "unknown");
+}
+
+TEST(PveModel, ASharedStorageIsOneRowANodeLocalOneIsOnePerNode) {
+  const auto rows = pve_checks::group_storages(prod_storage(), [](const std::string &) { return true; });
+  std::vector<std::string> labels;
+  for (const auto &r : rows) labels.push_back(r.label);
+  EXPECT_EQ(labels, (std::vector<std::string>{"ceph-vm", "pve1/local", "pve1/local-lvm", "nfs-backup", "pve2/local", "pve2/local-lvm", "pve3/local",
+                                              "pve3/local-lvm"}));
+
+  const auto *ceph = row_named(rows, "ceph-vm");
+  ASSERT_NE(ceph, nullptr);
+  EXPECT_EQ(ceph->nodes, (std::vector<std::string>{"pve1", "pve2", "pve3"}));
+  EXPECT_EQ(ceph->unavailable, std::vector<std::string>{"pve3"});
+  EXPECT_EQ(ceph->state, "unknown") << "not available on every node that reports it";
+  EXPECT_EQ(ceph->used, 4000000000000LL) << "usage from a node that has it available";
+  EXPECT_NEAR(ceph->used_pct(), 40.0, 0.001);
+  EXPECT_NEAR(ceph->free_pct(), 60.0, 0.001);
+  EXPECT_EQ(ceph->free(), 6000000000000LL);
+
+  const auto *pve3 = row_named(rows, "pve3/local");
+  ASSERT_NE(pve3, nullptr);
+  EXPECT_EQ(pve3->state, "unknown");
+  EXPECT_EQ(pve3->size, 0);
+  EXPECT_EQ(pve3->used_pct(), 0.0);
+}
+
+TEST(PveModel, StorageScopeDropsOtherNodesSoASharedStorageCanBeAvailable) {
+  const auto rows = pve_checks::group_storages(prod_storage(), [](const std::string &n) { return n == "pve1" || n == "pve2"; });
+  ASSERT_EQ(rows.size(), 6u);
+  const auto *nfs = row_named(rows, "nfs-backup");
+  ASSERT_NE(nfs, nullptr);
+  EXPECT_EQ(nfs->state, "available");
+  EXPECT_EQ(nfs->nodes, (std::vector<std::string>{"pve1", "pve2"}));
+  EXPECT_TRUE(nfs->unavailable.empty());
+  EXPECT_NEAR(nfs->used_pct(), 87.5, 0.001);
+  EXPECT_EQ(row_named(rows, "pve3/local"), nullptr);
+}
+
+TEST(PveModel, StorageAvailableOnALaterNodeTakesItsUsage) {
+  std::vector<pve_checks::storage_entry> entries;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_storages(boost::json::parse(R"([
+    {"type":"storage","storage":"nfs","node":"a","shared":1,"status":"unknown"},
+    {"type":"storage","storage":"nfs","node":"b","shared":1,"status":"available","disk":10,"maxdisk":40},
+    {"type":"node","node":"a"},
+    {"type":"storage","node":"c"}
+  ])"),
+                                         entries, error))
+      << error;
+  ASSERT_EQ(entries.size(), 2u) << "a node entry and a storage without a name are skipped";
+  const auto rows = pve_checks::group_storages(entries, [](const std::string &) { return true; });
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].state, "unknown");
+  EXPECT_EQ(rows[0].unavailable, std::vector<std::string>{"a"});
+  EXPECT_EQ(rows[0].used, 10);
+  EXPECT_EQ(rows[0].size, 40);
+  EXPECT_EQ(pve_checks::join_names(rows[0].nodes), "a,b");
+}

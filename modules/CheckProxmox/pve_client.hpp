@@ -216,38 +216,48 @@ inline bool open_fetcher(const fetcher_factory &make_fetcher, const target &t, f
 }
 
 // GET one API path and unwrap the {"data": ...} envelope every PVE answer
-// comes in. Returns false when the response has already been failed.
-inline bool fetch_data(api_client &client, const std::string &api_path, boost::json::value &data, PB::Commands::QueryResponseMessage::Response *response) {
+// comes in. On failure `error` holds one redacted line (the error contract
+// above) and false is returned; the facts and discovery producers, which have
+// no check response, use this form.
+inline bool fetch_data(api_client &client, const std::string &api_path, boost::json::value &data, std::string &error) {
   const target &t = client.get_target();
   std::string body;
   try {
     body = client.get(api_path);
   } catch (const pve_http_error &e) {
-    fail(response, t, describe_http_error(t, client.current(), api_path, e));
+    error = redact(t, describe_http_error(t, client.current(), api_path, e));
     return false;
   } catch (const pve_unreachable &e) {
-    fail(response, t, describe_unreachable(t, e));
+    error = redact(t, describe_unreachable(t, e));
     return false;
   } catch (const std::exception &e) {
-    fail(response, t, "Failed to query the Proxmox VE API: " + utf8::utf8_from_native(e.what()));
+    error = redact(t, "Failed to query the Proxmox VE API: " + utf8::utf8_from_native(e.what()));
     return false;
   }
   boost::json::value root;
   try {
     root = boost::json::parse(body);
   } catch (const std::exception &e) {
-    fail(response, t,
-         "Failed to parse the answer of the Proxmox VE API at '" + client.current().address() + "' to GET " + api_path + ": " +
-             utf8::utf8_from_native(e.what()));
+    error = redact(t, "Failed to parse the answer of the Proxmox VE API at '" + client.current().address() + "' to GET " + api_path + ": " +
+                          utf8::utf8_from_native(e.what()));
     return false;
   }
   const boost::json::value *d = root.is_object() ? root.as_object().if_contains("data") : nullptr;
   if (!d) {
-    fail(response, t, "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "' to GET " + api_path + ": no \"data\" member");
+    error = "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "' to GET " + api_path + ": no \"data\" member";
     return false;
   }
   data = *d;
   return true;
+}
+
+// The same for a check: returns false when the response has already been
+// failed.
+inline bool fetch_data(api_client &client, const std::string &api_path, boost::json::value &data, PB::Commands::QueryResponseMessage::Response *response) {
+  std::string error;
+  if (fetch_data(client, api_path, data, error)) return true;
+  fail(response, client.get_target(), error);
+  return false;
 }
 
 // --- "must exist" names -------------------------------------------------------

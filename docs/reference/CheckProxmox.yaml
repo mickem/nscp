@@ -4,8 +4,8 @@ platforms:
 - unix
 unix:
   info:
-    description: 'Check a Proxmox VE node or cluster through its REST API: cluster quorum and node state,
-      and the state of its VMs and containers.'
+    description: 'Check a Proxmox VE node or cluster through its REST API: cluster quorum, its nodes,
+      its storage and the state of its VMs and containers.'
     experimental: true
     title: CheckProxmox
   paths:
@@ -195,6 +195,241 @@ unix:
       info:
         description: Check that the Proxmox VE API is reachable and the cluster is quorate with every
           node online.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
+          each read), per endpoint tried. A positive number.
+        name: timeout
+        repeatable: false
+        required: false
+        short_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
+          each read), per endpoint tried. A positive number.
+    check_proxmox_nodes:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: online = 0 or disk_pct > 90
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${node}: ${state}, memory ${memory_pct}%, root fs ${disk_pct}%'
+        empty-state: unknown
+        empty-syntax: '%(status): No nodes found'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) nodes are fine'
+        perf-config: ''
+        perf-syntax: ${node}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: memory_pct > 90 or disk_pct > 80
+      fields:
+      - generic: false
+        long_description: CPU in use, in % of all the node's logical CPUs (0 when the node is not online)
+        name: cpu
+        short_description: ''
+      - generic: false
+        long_description: Logical CPUs of the node (the API's maxcpu)
+        name: cpus
+        short_description: ''
+      - generic: false
+        long_description: Root file system in use, in bytes (0 when not online; thresholds take units)
+        name: disk
+        short_description: ''
+      - generic: false
+        long_description: Size of the root file system, in bytes (thresholds take units)
+        name: disk_max
+        short_description: ''
+      - generic: false
+        long_description: Root file system in use, in % of disk_max
+        name: disk_pct
+        short_description: ''
+      - generic: false
+        long_description: Memory in use, in bytes (0 when not online); thresholds take units, e.g. memory
+          > 48G
+        name: memory
+        short_description: ''
+      - generic: false
+        long_description: Memory of the node, in bytes (thresholds take units)
+        name: memory_max
+        short_description: ''
+      - generic: false
+        long_description: Memory in use, in % of memory_max
+        name: memory_pct
+        short_description: ''
+      - generic: false
+        long_description: Node name
+        name: node
+        short_description: ''
+      - generic: false
+        long_description: True when the node is online
+        name: online
+        short_description: ''
+      - generic: false
+        long_description: 'The API''s status of the node: online, offline or unknown'
+        name: state
+        short_description: ''
+      - generic: false
+        long_description: Seconds since the node booted (0 when not online); takes durations, e.g. uptime
+          < 10m
+        name: uptime
+        short_description: ''
+      info:
+        description: 'Check the nodes of a Proxmox VE cluster: online state, CPU, memory and root file
+          system usage.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
+          each read), per endpoint tried. A positive number.
+        name: timeout
+        repeatable: false
+        required: false
+        short_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
+          each read), per endpoint tried. A positive number.
+    check_proxmox_storage:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: used_pct > 90
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${label}: ${state}, ${used_pct}% used'
+        empty-state: unknown
+        empty-syntax: '%(status): No storage found'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) storages are fine'
+        perf-config: ''
+        perf-syntax: ${label}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: used_pct > 80 or state != 'available'
+      fields:
+      - generic: false
+        long_description: 'Content types the storage holds, comma separated: images, rootdir, iso, vztmpl,
+          backup, snippets, ...'
+        name: content
+        short_description: ''
+      - generic: false
+        long_description: Free space, in bytes (thresholds take units)
+        name: free
+        short_description: ''
+      - generic: false
+        long_description: Free space, in % of the size (0 when the size is unknown)
+        name: free_pct
+        short_description: ''
+      - generic: false
+        long_description: 'What the check calls the row: node/storage for a node-local storage (local
+          exists on every node), the storage name for a shared one'
+        name: label
+        short_description: ''
+      - generic: false
+        long_description: Node the storage is on; for a shared storage the nodes in scope that report
+          it, comma separated
+        name: node
+        short_description: ''
+      - generic: false
+        long_description: Number of nodes in scope that report the storage (1 for a node-local storage)
+        name: nodes
+        short_description: ''
+      - generic: false
+        long_description: True for a storage every node reaches (NFS, Ceph, ...)
+        name: shared
+        short_description: ''
+      - generic: false
+        long_description: Size of the storage, in bytes (thresholds take units)
+        name: size
+        short_description: ''
+      - generic: false
+        long_description: available when every node in scope that reports the storage has it available;
+          otherwise the status another node gave (unknown when that node is offline or the storage is
+          not active there)
+        name: state
+        short_description: ''
+      - generic: false
+        long_description: Storage name, as configured in Datacenter > Storage (storage.cfg)
+        name: storage
+        short_description: ''
+      - generic: false
+        long_description: 'Storage type (the API''s plugintype): dir, lvm, lvmthin, zfspool, nfs, cifs,
+          rbd, cephfs, pbs, ...'
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: Nodes that report the storage but do not have it available, comma separated;
+          empty when it is available everywhere
+        name: unavailable_on
+        short_description: ''
+      - generic: false
+        long_description: Space in use, in bytes; thresholds take units, e.g. used > 500G
+        name: used
+        short_description: ''
+      - generic: false
+        long_description: Space in use, in % of the size (0 when the size is unknown)
+        name: used_pct
+        short_description: ''
+      info:
+        description: 'Check Proxmox VE storage: whether each storage is available on its nodes and how
+          full it is.'
         experimental: true
       params:
       - content_type: 2

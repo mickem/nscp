@@ -163,6 +163,64 @@ const GUESTS = [
   { id: "qemu/300", name: "legacy", node: "pve3", status: "unknown", type: "qemu", vmid: 300 },
 ];
 
+// pve1 is fine; pve2 is at 92% memory; pve3 follows `pve3Online`.
+function nodeResources(pve3Online: number) {
+  const online = (name: string, cpu: number, mem: number, disk: number, uptime: number) => ({
+    cpu,
+    disk,
+    id: `node/${name}`,
+    level: "",
+    maxcpu: 16,
+    maxdisk: 100000000000,
+    maxmem: 68719476736,
+    mem,
+    node: name,
+    status: "online",
+    type: "node",
+    uptime,
+  });
+  return [
+    online("pve1", 0.0412, 21474836480, 12000000000, 1209600),
+    online("pve2", 0.3518, 63350767616, 30000000000, 86400),
+    pve3Online
+      ? online("pve3", 0.01, 8589934592, 10000000000, 3600)
+      : { id: "node/pve3", maxcpu: 8, node: "pve3", status: "offline", type: "node" },
+  ];
+}
+
+// One entry per storage per node: `local` on each node (pve2's at 85%),
+// `ceph-vm` shared by all three.
+function storageResources(pve3Online: number) {
+  const entry = (node: string, storage: string, shared: number, used: number, size: number) =>
+    node === "pve3" && !pve3Online
+      ? {
+          id: `storage/${node}/${storage}`,
+          node,
+          shared,
+          status: "unknown",
+          storage,
+          type: "storage",
+        }
+      : {
+          content: shared ? "images,rootdir" : "iso,vztmpl,backup",
+          disk: used,
+          id: `storage/${node}/${storage}`,
+          maxdisk: size,
+          node,
+          plugintype: shared ? "rbd" : "dir",
+          shared,
+          status: "available",
+          storage,
+          type: "storage",
+        };
+  const out = [];
+  for (const node of ["pve1", "pve2", "pve3"]) {
+    out.push(entry(node, "ceph-vm", 1, 4000000000000, 10000000000000));
+    out.push(entry(node, "local", 0, node === "pve2" ? 85000000000 : 20000000000, 100000000000));
+  }
+  return out;
+}
+
 // --- the fake API ------------------------------------------------------------
 
 interface FakePve {
@@ -200,9 +258,16 @@ function startFakePve(cert: { keyPem: string; certPem: string }): Promise<FakePv
         if (state.forbidStatus) return refuse(res, 403, "Permission check failed (/, Sys.Audit)");
         return answer(res, clusterStatus(state.pve3Online, state.quorate));
       case "/api2/json/cluster/resources":
-        if (url.searchParams.get("type") !== "vm")
-          return refuse(res, 400, "Parameter verification failed.");
-        return answer(res, GUESTS);
+        switch (url.searchParams.get("type")) {
+          case "vm":
+            return answer(res, GUESTS);
+          case "node":
+            return answer(res, nodeResources(state.pve3Online));
+          case "storage":
+            return answer(res, storageResources(state.pve3Online));
+          default:
+            return refuse(res, 400, "Parameter verification failed.");
+        }
       default:
         return refuse(res, 501, `Method 'GET ${url.pathname}' not implemented`);
     }
@@ -371,6 +436,63 @@ describe("CheckProxmox commands", () => {
     expect(bad.exitCode).toBe(3);
   });
 
+  it("check_proxmox_nodes warns about memory and goes critical for an offline node", async () => {
+    const busy = await query("check_proxmox_nodes");
+    expect(busy.out).toMatch(/^WARNING: pve2: online, memory 92.1875%, root fs 30%\|/m);
+    expect(busy.out).toMatch(/'pve1 memory'=21474836480B/);
+    expect(busy.exitCode).toBe(1);
+    expect(api.requests.map((r) => r.path)).toEqual(["/api2/json/cluster/resources?type=node"]);
+
+    api.state.pve3Online = 0;
+    const down = await query("check_proxmox_nodes", ["detail-syntax=%(node)=%(state)"]);
+    expect(down.out).toMatch(/^CRITICAL: pve2=online, pve3=offline\|/m);
+    expect(down.exitCode).toBe(2);
+  });
+
+  it("check_proxmox_nodes over REST exposes the keywords", async () => {
+    const q = await executeQuery(key, "check_proxmox_nodes", {
+      filter: "node = 'pve1'",
+      warning: "uptime > 1d",
+      "detail-syntax":
+        "%(node) %(state) cpu=%(cpu) cpus=%(cpus) mem=%(memory_pct)% disk=%(disk_pct)% up=%(uptime)",
+    });
+    expect(q.result).toBe(WARNING);
+    expect(messageOf(q)).toBe(
+      "WARNING: pve1 online cpu=4.12 cpus=16 mem=31.25% disk=12% up=1209600",
+    );
+    expect(perfOf(q)["pve1 cpu"]?.value).toBeCloseTo(4.12, 1);
+  });
+
+  it("check_proxmox_storage shows a shared storage once and flags a full or unavailable one", async () => {
+    const full = await query("check_proxmox_storage", ["detail-syntax=%(label) %(used_pct)%"]);
+    expect(full.out).toMatch(/^WARNING: pve2\/local 85%\|/m);
+    expect(full.out).toMatch(/'ceph-vm used'=4000000000000B/);
+    expect(full.out).not.toMatch(/pve1\/ceph-vm|pve2\/ceph-vm/);
+    expect(full.exitCode).toBe(1);
+    expect(api.requests.map((r) => r.path)).toEqual(["/api2/json/cluster/resources?type=storage"]);
+
+    api.state.pve3Online = 0;
+    const down = await query("check_proxmox_storage", [
+      "detail-syntax=%(label)=%(state) on %(node), unavailable on %(unavailable_on)",
+    ]);
+    expect(down.out).toMatch(
+      /ceph-vm=unknown on pve1,pve2,pve3, unavailable on pve3, pve2\/local=available on pve2, unavailable on , pve3\/local=unknown on pve3, unavailable on pve3\|/,
+    );
+    expect(down.exitCode).toBe(1);
+  });
+
+  it("check_proxmox_storage over REST takes a filter with quotes and thresholds with units", async () => {
+    const q = await executeQuery(key, "check_proxmox_storage", {
+      filter: "shared = 0 and type = 'dir'",
+      warning: "free < 50G",
+      critical: "free < 10G",
+      "detail-syntax": "%(label) free=%(free)",
+    });
+    expect(q.result).toBe(WARNING);
+    expect(messageOf(q)).toBe("WARNING: pve2/local free=15000000000");
+    expect(perfOf(q)["pve2/local used"]?.value).toBe(85000000000);
+  });
+
   it("a node that is down is skipped and the next url answers", async () => {
     const failover = await instanceWith({ url: `https://127.0.0.1:1, ${api.url}` });
     const { out, exitCode } = await query("check_proxmox", [], failover);
@@ -450,7 +572,12 @@ describe("CheckProxmox commands", () => {
   });
 
   it("a check request cannot point the agent at another server", async () => {
-    for (const command of ["check_proxmox", "check_proxmox_vms"]) {
+    for (const command of [
+      "check_proxmox",
+      "check_proxmox_vms",
+      "check_proxmox_nodes",
+      "check_proxmox_storage",
+    ]) {
       for (const arg of ["url=https://evil.example.com", "host=evil.example.com", "token=x"]) {
         const { out, exitCode } = await query(command, [arg]);
         expect(out).toMatch(/unrecognised option|unknown option|Unknown option/i);

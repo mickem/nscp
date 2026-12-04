@@ -181,6 +181,8 @@ const CHECKS: Record<string, Entry> = {
   check_hyperv_switches: ["virtualization", "network"],
   check_proxmox: ["virtualization", "cluster"],
   check_proxmox_vms: ["virtualization"],
+  check_proxmox_nodes: ["virtualization", "cluster"],
+  check_proxmox_storage: ["virtualization", "disk"],
   // CheckEventLog, CheckLogFile
   check_eventlog: { tags: ["logs"], icon: EventNoteIcon },
   check_logfile: ["logs", "files"],

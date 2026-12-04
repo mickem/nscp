@@ -49,7 +49,9 @@ class CheckProxmoxModule : public ::testing::Test {
   // Every check, with the message it answered.
   std::vector<std::pair<std::string, std::string> > run_all() {
     const std::vector<std::pair<check_fn, std::string> > checks = {{&CheckProxmox::check_proxmox, "check_proxmox"},
-                                                                   {&CheckProxmox::check_proxmox_vms, "check_proxmox_vms"}};
+                                                                   {&CheckProxmox::check_proxmox_vms, "check_proxmox_vms"},
+                                                                   {&CheckProxmox::check_proxmox_nodes, "check_proxmox_nodes"},
+                                                                   {&CheckProxmox::check_proxmox_storage, "check_proxmox_storage"}};
     std::vector<std::pair<std::string, std::string> > ret;
     for (const auto &c : checks) {
       request_type request;

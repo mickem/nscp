@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "pve_model.hpp"
+#include "pve_query.hpp"
 #include "pve_scope.hpp"
 
 namespace json = boost::json;
@@ -142,19 +143,12 @@ void check_proxmox_vms(const settings &defaults, const PB::Commands::QueryReques
   // for the plain listing.
   required_names wanted(required);
   node_scope scope;
-  if (wanted.empty() && scope_needs_node_list(defaults.node)) {
-    json::value s;
-    if (!fetch_data(client, "/cluster/status", s, response)) return;
-    cluster_status status;
-    if (!parse_cluster_status(s, status, error))
-      return fail(response, t, "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "': " + error);
-    if (!resolve_node_scope(defaults.node, defaults.local_hostname, status.names(), scope, error)) return fail(response, t, error);
-  }
+  if (wanted.empty() && !fetch_scope(client, defaults, scope, response)) return;
 
   json::value r;
   if (!fetch_data(client, "/cluster/resources?type=vm", r, response)) return;
   std::vector<guest> guests;
-  if (!parse_guests(r, guests, error)) return fail(response, t, "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "': " + error);
+  if (!parse_guests(r, guests, error)) return fail(response, t, unexpected_answer(client, error));
 
   for (guest &g : guests) {
     if (!wanted.empty()) {

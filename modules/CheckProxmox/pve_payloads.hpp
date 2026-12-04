@@ -75,4 +75,52 @@ inline const char *cluster_resources_vm() {
   ]})json";
 }
 
+// The nodes of "prod" with pve3 offline:
+//   pve1 online, 4% cpu of 16, 20 GiB of 64 GiB memory, root fs 12%
+//   pve2 online, 59 GiB of 64 GiB memory (92%), root fs 30%
+//   pve3 offline (the API keeps its maxcpu, nothing else is current)
+inline const char *cluster_resources_node() {
+  return R"json({"data":[
+    {"cgroup-mode":2,"cpu":0.0412,"disk":12000000000,"id":"node/pve1","level":"","maxcpu":16,"maxdisk":100000000000,"maxmem":68719476736,
+     "mem":21474836480,"node":"pve1","status":"online","type":"node","uptime":1209600},
+    {"cgroup-mode":2,"cpu":0.3518,"disk":30000000000,"id":"node/pve2","level":"","maxcpu":16,"maxdisk":100000000000,"maxmem":68719476736,
+     "mem":63350767616,"node":"pve2","status":"online","type":"node","uptime":86400},
+    {"id":"node/pve3","maxcpu":8,"node":"pve3","status":"offline","type":"node"}
+  ]})json";
+}
+
+// Storage of "prod" with pve3 offline, one entry per storage per node:
+//   local      dir     node-local: pve1 20%, pve2 85%, pve3 unknown
+//   local-lvm  lvmthin node-local: pve1 30%, pve2 92%, pve3 unknown
+//   ceph-vm    rbd     shared: 40% (pve1, pve2), unknown on pve3
+//   nfs-backup nfs     shared: 87.5% (pve1, pve2), unknown on pve3
+inline const char *cluster_resources_storage() {
+  return R"json({"data":[
+    {"content":"images,rootdir","disk":4000000000000,"id":"storage/pve1/ceph-vm","maxdisk":10000000000000,"node":"pve1","plugintype":"rbd",
+     "shared":1,"status":"available","storage":"ceph-vm","type":"storage"},
+    {"content":"iso,vztmpl,backup","disk":20000000000,"id":"storage/pve1/local","maxdisk":100000000000,"node":"pve1","plugintype":"dir",
+     "shared":0,"status":"available","storage":"local","type":"storage"},
+    {"content":"images,rootdir","disk":300000000000,"id":"storage/pve1/local-lvm","maxdisk":1000000000000,"node":"pve1","plugintype":"lvmthin",
+     "shared":0,"status":"available","storage":"local-lvm","type":"storage"},
+    {"content":"backup","disk":7000000000000,"id":"storage/pve1/nfs-backup","maxdisk":8000000000000,"node":"pve1","plugintype":"nfs",
+     "shared":1,"status":"available","storage":"nfs-backup","type":"storage"},
+    {"content":"images,rootdir","disk":4000000000000,"id":"storage/pve2/ceph-vm","maxdisk":10000000000000,"node":"pve2","plugintype":"rbd",
+     "shared":1,"status":"available","storage":"ceph-vm","type":"storage"},
+    {"content":"iso,vztmpl,backup","disk":85000000000,"id":"storage/pve2/local","maxdisk":100000000000,"node":"pve2","plugintype":"dir",
+     "shared":0,"status":"available","storage":"local","type":"storage"},
+    {"content":"images,rootdir","disk":920000000000,"id":"storage/pve2/local-lvm","maxdisk":1000000000000,"node":"pve2","plugintype":"lvmthin",
+     "shared":0,"status":"available","storage":"local-lvm","type":"storage"},
+    {"content":"backup","disk":7000000000000,"id":"storage/pve2/nfs-backup","maxdisk":8000000000000,"node":"pve2","plugintype":"nfs",
+     "shared":1,"status":"available","storage":"nfs-backup","type":"storage"},
+    {"content":"images,rootdir","id":"storage/pve3/ceph-vm","node":"pve3","plugintype":"rbd","shared":1,"status":"unknown","storage":"ceph-vm",
+     "type":"storage"},
+    {"content":"iso,vztmpl,backup","id":"storage/pve3/local","node":"pve3","plugintype":"dir","shared":0,"status":"unknown","storage":"local",
+     "type":"storage"},
+    {"content":"images,rootdir","id":"storage/pve3/local-lvm","node":"pve3","plugintype":"lvmthin","shared":0,"status":"unknown",
+     "storage":"local-lvm","type":"storage"},
+    {"content":"backup","id":"storage/pve3/nfs-backup","node":"pve3","plugintype":"nfs","shared":1,"status":"unknown","storage":"nfs-backup",
+     "type":"storage"}
+  ]})json";
+}
+
 }  // namespace pve_payloads

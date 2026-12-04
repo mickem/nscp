@@ -14,6 +14,8 @@
 #include <nscapi/settings/proxy.hpp>
 
 #include "check_proxmox.hpp"
+#include "check_proxmox_nodes.hpp"
+#include "check_proxmox_storage.hpp"
 #include "check_proxmox_vms.hpp"
 
 namespace sh = nscapi::settings_helper;
@@ -145,4 +147,14 @@ void CheckProxmox::check_proxmox(const PB::Commands::QueryRequestMessage::Reques
 void CheckProxmox::check_proxmox_vms(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   const std::shared_ptr<const pve_checks::settings> defaults = defaults_.get();
   pve_checks::check_proxmox_vms(*defaults, request, response, api_fetcher_factory(), failover());
+}
+
+void CheckProxmox::check_proxmox_nodes(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  const std::shared_ptr<const pve_checks::settings> defaults = defaults_.get();
+  pve_checks::check_proxmox_nodes(*defaults, request, response, api_fetcher_factory(), failover());
+}
+
+void CheckProxmox::check_proxmox_storage(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  const std::shared_ptr<const pve_checks::settings> defaults = defaults_.get();
+  pve_checks::check_proxmox_storage(*defaults, request, response, api_fetcher_factory(), failover());
 }

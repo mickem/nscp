@@ -1,0 +1,46 @@
+#### About `check_proxmox_nodes`
+
+`check_proxmox_nodes` reports one row per cluster node from
+`GET /api2/json/cluster/resources?type=node`: whether it is online, and its
+CPU, memory and root file system use. It is a filter check: every keyword can
+be used in `filter`, `warning`, `critical` and the syntax options.
+
+Which nodes take part is the `node` setting under `[/settings/proxmox]`, as
+for `check_proxmox_vms`: empty means this host when the agent runs on a node
+of the cluster (otherwise every node), `*` every node, or a list of names.
+Resolving an empty or named `node` costs one extra request
+(`GET /cluster/status`); `*` does not.
+
+`check_proxmox` answers "is the cluster healthy" with node counts;
+`check_proxmox_nodes` answers "which node, and how loaded" with a row each.
+
+#### Default thresholds
+
+| Default  | Expression                            | Why |
+|----------|----------------------------------------|-----|
+| warning  | `memory_pct > 90 or disk_pct > 80`    | Memory and the root file system filling up are the slow failures worth hearing about first. |
+| critical | `online = 0 or disk_pct > 90`         | A node that is not online runs none of its guests; a full root file system stops the node's services. |
+
+CPU is not in the defaults: the API's figure is a short sample, and a busy
+hypervisor is not by itself a fault. Add `warning=cpu > 80` if you want it.
+With no node in scope the check is UNKNOWN (`No nodes found`): there is always
+at least one node, so an empty list means the token cannot see them.
+
+#### Notes on the values
+
+- `cpu` is the share of all the node's logical CPUs in use, as a percentage
+  (the API reports a fraction); `cpus` is the number of logical CPUs.
+- `memory` and `memory_max` are the node's memory use and size; `disk` and
+  `disk_max` its root file system (not its guest storage - see
+  `check_proxmox_storage`). All four take size units in thresholds
+  (`memory > 48G`).
+- A node that is not online keeps its row, with `state` `offline` (or
+  `unknown`) and every usage value 0, so a usage threshold does not fire on
+  numbers the cluster no longer has.
+- `cpu`, `memory` and `disk` are always emitted as performance data, per
+  node; other keywords are when a threshold names them (the defaults name
+  `memory_pct` and `disk_pct`).
+- Load average, kernel and Proxmox VE version are not reported: the cluster
+  resource list does not carry them, and reading them would take one
+  `GET /nodes/{node}/status` per node on every check, each proxied to that
+  node and waiting out the timeout when it is down.
