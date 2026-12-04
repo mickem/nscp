@@ -65,6 +65,11 @@ jobs:
       with:
         name: NSCP-${{ inputs.version }}-debian-trixie-arm64
 
+    # Debian 13 amd64 (the base of Proxmox VE 9)
+    - uses: actions/download-artifact@v8
+      with:
+        name: NSCP-${{ inputs.version }}-debian-trixie-x64
+
     # RedHat (rocky) artifacts
     - uses: actions/download-artifact@v8
       with:
@@ -194,6 +199,7 @@ jobs:
           NSCP-${{ inputs.version }}-ubuntu-24.04-amd64.deb
           NSCP-${{ inputs.version }}-ubuntu-24.04-arm64.deb
           NSCP-${{ inputs.version }}-debian-trixie-arm64.deb
+          NSCP-${{ inputs.version }}-debian-trixie-amd64.deb
           NSCP-${{ inputs.version }}-rocky-9-x86_64.rpm
           NSCP-${{ inputs.version }}-rocky-9-aarch64.rpm
           NSCP-${{ inputs.version }}-rocky-10-x86_64.rpm

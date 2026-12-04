@@ -76,8 +76,8 @@ jobs:
     with:
       architecture: x64
       version: ${{ needs.get-version.outputs.version }}
-      # Adds the Raspberry Pi OS / Debian package; the feature build stays on
-      # the Ubuntu pair.
+      # Adds the Debian 13 packages (Raspberry Pi OS arm64, Debian amd64); the
+      # feature build stays on the Ubuntu pair.
       targets: all
   build-redhat:
     needs: [get-version, create-test-bundle]
