@@ -102,7 +102,7 @@ std::string publish_guests(nscapi::facts::section &set, const char *key, const s
   // something, and an absent list would read as "not collected".
   nscapi::facts::record_list list = set.list(key);
   const std::vector<std::string> ids = record_ids(guests);
-  const std::size_t count = std::min(guests.size(), max_records);
+  const std::size_t count = (std::min)(guests.size(), max_records);
   for (std::size_t n = 0; n < count; ++n) {
     const guest &g = guests[n];
     nscapi::facts::section record = list.record(ids[n]);
