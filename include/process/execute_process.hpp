@@ -66,6 +66,11 @@ class exec_arguments {
   std::string password;
   std::string encoding;
   std::string session;
+  // Windows: the window station and desktop the child starts on
+  // (STARTUPINFO::lpDesktop), e.g. "winsta0\\default". Empty leaves it to
+  // CreateProcess, which hands the child the caller's own - and a service's
+  // is not one the console session has. Ignored on Unix.
+  std::string desktop;
   bool display;
   bool ignore_perf;
   bool fork;

@@ -61,6 +61,7 @@ nav:
       - Network Checks: scenarios/network-checks.md
       - Host Security Posture: scenarios/security-posture.md
       - Active Directory & Identity: scenarios/active-directory.md
+      - Kiosk & Wall Screens: scenarios/kiosk-screen.md
       - Active Monitoring with NRPE: scenarios/nrpe.md
       - Passive Monitoring (NSCA/NRDP): scenarios/passive-monitoring-nsca.md
       - Passive Monitoring (NSCA-NG): scenarios/passive-monitoring-nsca-ng.md
@@ -93,6 +94,7 @@ nav:
         - CheckEventLog (Windows): reference/windows/CheckEventLog.md
         - CheckHyperV (Windows): reference/windows/CheckHyperV.md
         - CheckMSSQL (Windows): reference/windows/CheckMSSQL.md
+        - CheckScreen (Windows): reference/check/CheckScreen.md
         - CheckTaskSched (Windows): reference/windows/CheckTaskSched.md
         - CheckWindowsApps (Windows): reference/windows/CheckWindowsApps.md
         - CheckWMI (Windows): reference/windows/CheckWMI.md

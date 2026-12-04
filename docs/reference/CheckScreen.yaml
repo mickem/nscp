@@ -1,0 +1,286 @@
+module: CheckScreen
+namespace: check
+platforms:
+- windows
+windows:
+  info:
+    description: 'On-screen validation for kiosks and wall screens: compares configured regions of the
+      console''s screen with references learned on the device (similarity, brightness, uniformity, dominant
+      colour, time since the last change) and inspects the windows on it (foreground title and process,
+      dialogs, hung windows). Only observes: nothing is clicked or typed and no screenshot leaves the
+      device.'
+    experimental: true
+    title: CheckScreen
+  paths:
+    /settings/screen:
+      info:
+        advanced: false
+        description: On-screen validation for kiosks and wall screens.
+        subkey: false
+        title: CheckScreen
+      keys:
+        timeout:
+          advanced: false
+          default_value: '30'
+          description: Seconds a check waits for the capture helper before giving up (it normally takes
+            well under one).
+          sample: false
+          title: TIMEOUT
+    /settings/screen/regions:
+      info:
+        advanced: false
+        description: The parts of the console's screen check_screen watches, one section per region (/settings/screen/regions/<name>).
+          Learn each region's reference with `nscp screen --learn <name>` while the screen is correct.
+        subkey: true
+        title: Screen regions
+      sample:
+        keys:
+          alias:
+            advanced: true
+            default_value: ''
+            description: The alias (service name) to report to server
+            sample: false
+            title: ALIAS
+          area:
+            advanced: false
+            default_value: 0%,0%,100%,100%
+            description: 'The part of the monitor to watch, as x,y,width,height in percent of the monitor
+              (0%,12%,100%,88% is everything below a 12% header). Percentages, so a resolution change
+              does not move the region. Changing it makes the learned reference stale: learn the region
+              again.'
+            sample: true
+            title: AREA
+          is template:
+            advanced: true
+            default_value: 'false'
+            description: Declare this object as a template (this means it will not be available as a separate
+              object)
+            sample: false
+            title: IS TEMPLATE
+          mask:
+            advanced: false
+            default_value: ''
+            description: 'Parts of the region to ignore, for clocks, tickers and anything else that legitimately
+              changes: x,y,width,height in percent of the region, several separated by ;. Ignored parts
+              count for no keyword.'
+            sample: true
+            title: MASK
+          monitor:
+            advanced: false
+            default_value: '0'
+            description: 'The monitor the region is on: 0 is the primary monitor, the others follow in
+              the order Windows lists them (`nscp screen --show` lists them).'
+            sample: true
+            title: MONITOR
+          parent:
+            advanced: true
+            default_value: default
+            description: The parent the target inherits from
+            sample: false
+            title: PARENT
+  queries:
+    check_screen:
+      common_fields: &id001
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: brightness < 3 or (has_reference = 1 and similarity < 70)
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${region}: similarity ${similarity}%, brightness ${brightness}%, ${dominant_color}'
+        empty-state: unknown
+        empty-syntax: No screen regions
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(list)'
+        perf-config: ''
+        perf-syntax: ${region}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: has_reference = 0
+      fields:
+      - generic: false
+        long_description: Mean luminance of the region, 0-100; near 0 is a black screen
+        name: brightness
+        short_description: ''
+      - generic: false
+        long_description: 'Named bucket of the most common colour: black, white, grey, red, orange, yellow,
+          green, cyan, blue, purple or magenta'
+        name: dominant_color
+        short_description: ''
+      - generic: false
+        long_description: True when a reference has been learned for the region with its current monitor
+          and area (nscp screen --learn)
+        name: has_reference
+        short_description: ''
+      - generic: false
+        long_description: Height of the captured region in pixels
+        name: height
+        short_description: ''
+      - generic: false
+        long_description: Monitor the region is on (0 is the primary)
+        name: monitor
+        short_description: ''
+      - generic: false
+        long_description: Configured name of the region
+        name: region
+        short_description: ''
+      - generic: false
+        long_description: 'How closely the region matches its learned reference, 0-100: the share of the
+          region that still looks like it did when it was learned. 0 when the region has no reference
+          (see has_reference)'
+        name: similarity
+        short_description: ''
+      - generic: false
+        long_description: Seconds since the region was last seen to change, measured between captures
+          (so its resolution is the check interval); 0 on the first capture after the agent started or
+          the region was reconfigured
+        name: unchanged_for
+        short_description: ''
+      - generic: false
+        long_description: How close the region is to a single flat colour, 0-100; high on blank and error
+          pages
+        name: uniformity
+        short_description: ''
+      - generic: false
+        long_description: Width of the captured region in pixels
+        name: width
+        short_description: ''
+      info:
+        description: 'Check configured regions of the console''s screen against their learned references:
+          similarity, brightness, uniformity, dominant colour and how long each has been unchanged.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Region to check, by its name under /settings/screen/regions. Repeat it for more
+          than one; leave it out to check every configured region.
+        name: region
+        repeatable: false
+        required: false
+        short_description: Region to check, by its name under /settings/screen/regions. Repeat it for
+          more than one; leave it out to check every configured region.
+      - content_type: 2
+        default_value: unknown
+        is_simple: false
+        long_description: 'State to return when nobody is logged in at the console, the console is locked,
+          or the agent cannot reach the console session: ok, warning, '
+        name: no-session
+        repeatable: false
+        required: false
+        short_description: 'State to return when nobody is logged in at the console, the console is locked,
+          or the agent cannot reach the console session: ok, warning, '
+    check_window:
+      common_fields: *id001
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: is_hung = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${process}: ${title}'
+        empty-state: ok
+        empty-syntax: No matching windows
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(count) window(s) ok'
+        perf-config: ''
+        perf-syntax: ${process}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: is_dialog = 1
+      fields:
+      - generic: false
+        long_description: Window class name
+        name: class
+        short_description: ''
+      - generic: false
+        long_description: 'True for a standard dialog box (window class #32770)'
+        name: is_dialog
+        short_description: ''
+      - generic: false
+        long_description: True for the window that has input focus
+        name: is_foreground
+        short_description: ''
+      - generic: false
+        long_description: True when the window covers its whole monitor
+        name: is_fullscreen
+        short_description: ''
+      - generic: false
+        long_description: True when Windows reports the window as not responding
+        name: is_hung
+        short_description: ''
+      - generic: false
+        long_description: True for a window flagged always-on-top
+        name: is_topmost
+        short_description: ''
+      - generic: false
+        long_description: Monitor the window is mostly on (0 is the primary), -1 when it is on none
+        name: monitor
+        short_description: ''
+      - generic: false
+        long_description: Process id of the owning process
+        name: pid
+        short_description: ''
+      - generic: false
+        long_description: Executable name of the owning process (empty when the agent may not read it)
+        name: process
+        short_description: ''
+      - generic: false
+        long_description: Window title
+        name: title
+        short_description: ''
+      info:
+        description: 'Check the visible top-level windows on the console''s screen: title, process, class,
+          and whether each is in the foreground, a dialog, hung, topmost or full screen.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: unknown
+        is_simple: false
+        long_description: 'State to return when nobody is logged in at the console, the console is locked,
+          or the agent cannot reach the console session: ok, warning, '
+        name: no-session
+        repeatable: false
+        required: false
+        short_description: 'State to return when nobody is logged in at the console, the console is locked,
+          or the agent cannot reach the console session: ok, warning, '

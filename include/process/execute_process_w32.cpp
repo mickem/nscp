@@ -353,6 +353,9 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
   }
   si.wShowWindow = SW_HIDE;
   if (args.display) si.wShowWindow = SW_SHOW;
+  // Kept alive until CreateProcess* below has copied it.
+  std::wstring desktop_w = utf8::cvt<std::wstring>(args.desktop);
+  if (!desktop_w.empty()) si.lpDesktop = &desktop_w[0];
 
   // With the API present the list is the protection, so a failure to build
   // it is a failed spawn rather than a silent fall back to full inheritance

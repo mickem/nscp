@@ -1,0 +1,13 @@
+windows:
+  - source: 'GDI `BitBlt` of the console screen, run by `nscp-screen-helper.exe` inside the console session'
+    provides: similarity, brightness, uniformity, dominant_color, unchanged_for, width, height
+    privilege: elevated
+    note: The agent starts the helper in the console session with WTSQueryUserToken and CreateProcessAsUser, which needs LocalSystem (the default service account). The helper itself runs as the user logged in at the console. When the agent already runs in the console session (`nscp test`) the helper is started there and no privilege is needed.
+    requires:
+      - A user logged in at the physical console (not a Remote Desktop session)
+      - An unlocked console
+    without: 'Nobody logged in, or the console locked: UNKNOWN "No interactive console session: ..." (state set by `no-session`); the agent not LocalSystem: UNKNOWN "Screen capture failed: Cannot start the capture helper in the console session ..."'
+  - source: '`${data-path}/screen-references.txt`, written by `nscp screen --learn`'
+    provides: has_reference, similarity
+    note: Learned 32x32 signatures, not images.
+    without: 'No file, or no reference for a region: has_reference is false and similarity 0'

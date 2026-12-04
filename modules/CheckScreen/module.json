@@ -1,0 +1,22 @@
+{
+	"module"		: {
+		"title"			: "Kiosk and wall-screen checks",
+		"description"		: "On-screen validation for kiosks and wall screens: compares configured regions of the console's screen with references learned on the device (similarity, brightness, uniformity, dominant colour, time since the last change) and inspects the windows on it (foreground title and process, dialogs, hung windows). Only observes: nothing is clicked or typed and no screenshot leaves the device.",
+		"category"		: "check",
+		"name"			: "CheckScreen",
+		"alias"			: "screen",
+		"version"		: "auto",
+		"experimental"	: true
+	},
+
+	"settings"		: {
+		"default_alias"	: "screen"
+	},
+
+	"commands" : {
+		"check_screen"	: "Check configured regions of the console's screen against their learned references: similarity, brightness, uniformity, dominant colour and how long each has been unchanged.",
+		"check_window"	: "Check the visible top-level windows on the console's screen: title, process, class, and whether each is in the foreground, a dialog, hung, topmost or full screen."
+	},
+
+	"command line exec" : "legacy"
+}

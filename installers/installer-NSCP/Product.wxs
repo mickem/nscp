@@ -63,6 +63,11 @@
           <Component Id="CheckNRPE" Guid="798DE5B5-C876-436F-86A5-03CD93CDD5FB" Win64="$(var.Win64)">
             <File Id="CheckNRPEExe" Name="check_nrpe.exe" DiskId="1" Source="$(var.Source)/check_nrpe.exe" Vital="no" />
           </Component>
+          <!-- CheckScreen starts this helper inside the console session; the module
+               looks for it next to nscp.exe (${exe-path}), not under modules. -->
+          <Component Id="ScreenHelper" Guid="53F7CA7D-108F-432F-99B1-C74BDF252C91" Win64="$(var.Win64)">
+            <File Id="NscpScreenHelperExe" Name="nscp-screen-helper.exe" DiskId="1" Source="$(var.Source)/nscp-screen-helper.exe" Vital="no" />
+          </Component>
 
           <!-- Transitive, and conditioned on CURRENT_LAYOUT (set by ReadLayout
                from boot.ini before costing): on a modern-layout host the
@@ -202,6 +207,7 @@
               <File Id="ModCheckNet.dll" Name="CheckNet.dll" DiskId="1" Source="$(var.Source)/modules/CheckNet.dll" Vital="no" />
               <File Id="ModCheckDocker.dll" Name="CheckDocker.dll" DiskId="1" Source="$(var.Source)/modules/CheckDocker.dll" Vital="no" />
               <File Id="ModCheckKubernetes.dll" Name="CheckKubernetes.dll" DiskId="1" Source="$(var.Source)/modules/CheckKubernetes.dll" Vital="no" />
+              <File Id="ModCheckScreen.dll" Name="CheckScreen.dll" DiskId="1" Source="$(var.Source)/modules/CheckScreen.dll" Vital="no" />
               <File Id="RemoteModules" Name="remote-modules.zip" DiskId="1" Source="$(var.Source)/modules/remote-modules.zip" Vital="no" />
             </Component>
             <Component Id="LuaScript" Guid="C5A3C7E2-77A0-4BE2-B60D-808F4B14F56F" Win64="$(var.Win64)">
@@ -356,6 +362,7 @@
       <Feature Id="Plugins" Title="Plugins" Description="Plugins" Level="1" Absent="allow">
         <Feature Id="CheckPlugins" Title="Check Plugins" Description="Various plugins to check your system. (Includes all check plugins)" Level="1">
           <ComponentRef Id="Plugins" />
+          <ComponentRef Id="ScreenHelper" />
         </Feature>
         <!--
         Level="1" so it is installed by default (and by ADDLOCAL=ALL), Absent="allow"
