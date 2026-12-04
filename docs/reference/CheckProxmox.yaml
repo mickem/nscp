@@ -1,0 +1,372 @@
+module: CheckProxmox
+namespace: check
+platforms:
+- unix
+unix:
+  info:
+    description: 'Check a Proxmox VE node or cluster through its REST API: cluster quorum and node state,
+      and the state of its VMs and containers.'
+    experimental: true
+    title: CheckProxmox
+  paths:
+    /settings/proxmox:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        ca:
+          advanced: false
+          default_value: ${ca-path}
+          description: 'CA bundle (a PEM file or a hashed directory) used to verify the API certificate.
+            Defaults to the trusted system store, which does not know a cluster''s own CA: point it at
+            /etc/pve/pve-root-ca.pem (copied from any node) unless the nodes carry a publicly trusted
+            (ACME) certificate.'
+          sample: false
+          title: CERTIFICATE AUTHORITY
+        max response size:
+          advanced: true
+          default_value: '16'
+          description: Largest API response the agent will buffer, in megabytes; 0 removes the cap.
+          sample: false
+          title: MAX RESPONSE SIZE
+        node:
+          advanced: false
+          default_value: ''
+          description: 'Which nodes'' guests the checks look at. Empty: this host when it is one of the
+            cluster''s nodes (an agent on a PVE node watches its own guests), otherwise every node. *
+            for every node, or a comma separated list of node names.'
+          sample: false
+          title: NODE
+        timeout:
+          advanced: true
+          default_value: '10'
+          description: 'Timeout in seconds for each network step of an API request: the connect, the TLS
+            handshake and each read. A node that is down costs up to this much before the next url is
+            tried. Must be positive: the checks refuse 0 or less rather than wait forever.'
+          sample: false
+          title: TIMEOUT
+        tls version:
+          advanced: true
+          default_value: tlsv1.2+
+          description: 'Minimum TLS protocol version accepted: tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+ (the
+            default: TLS 1.2 and 1.3), tlsv1.3.'
+          sample: false
+          title: TLS VERSION
+        token file:
+          advanced: false
+          default_value: ''
+          description: Path to a file holding only the token secret, read at check time so a rotated secret
+            works without a reload. Takes precedence over `token secret`.
+          sample: false
+          title: API TOKEN SECRET FILE
+        token id:
+          advanced: false
+          default_value: ''
+          description: 'The API token to authenticate with, as user@realm!tokenid (e.g. nscp@pve!monitoring)
+            - what `pveum user token add` prints as full-tokenid. Read-only access is enough: the PVEAuditor
+            role on /.'
+          sample: false
+          title: API TOKEN ID
+        token secret:
+          advanced: false
+          default_value: ''
+          description: The secret of the API token (the UUID `pveum user token add` prints once). Prefer
+            `token file` to keep it out of the configuration.
+          sample: false
+          title: API TOKEN SECRET
+        url:
+          advanced: false
+          default_value: https://localhost:8006
+          description: 'The Proxmox VE API, e.g. https://pve1.example.com:8006. Give several, comma separated,
+            and they are tried in order until one answers: every node of a cluster serves the whole cluster''s
+            API, so an agent watching a cluster from outside does not go blind when one node is down.
+            https only (port 8006 unless given). Which server the agent talks to is an operator decision:
+            a check request cannot choose another one.'
+          sample: false
+          title: API URL
+        verify mode:
+          advanced: false
+          default_value: peer
+          description: 'Comma separated list of options: none, peer (or certificate), peer-cert, fail-if-no-cert
+            (or fail-if-no-peer-cert, client-certificate). The default verifies the certificate chain
+            and the host name; none disables verification and sends the API token to an unverified peer.'
+          sample: false
+          title: TLS PEER VERIFY MODE
+  queries:
+    check_proxmox:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: quorate = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: 'Proxmox VE ${version} at ${url}: ${cluster_state}, ${nodes_online}/${nodes} nodes
+          online'
+        empty-state: unknown
+        empty-syntax: '%(status): No cluster information returned'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${cluster}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: nodes_offline > 0
+      fields:
+      - generic: false
+        long_description: Cluster name, or 'standalone' for a node that is not part of a cluster
+        name: cluster
+        short_description: ''
+      - generic: false
+        long_description: 'One-phrase summary: cluster <name> quorate, cluster <name> NOT quorate, or
+          standalone node <name>'
+        name: cluster_state
+        short_description: ''
+      - generic: false
+        long_description: True when the node is part of a cluster
+        name: clustered
+        short_description: ''
+      - generic: false
+        long_description: Name of the node that answered
+        name: node
+        short_description: ''
+      - generic: false
+        long_description: Number of nodes in the cluster (1 when standalone)
+        name: nodes
+        short_description: ''
+      - generic: false
+        long_description: Number of nodes the cluster reports offline
+        name: nodes_offline
+        short_description: ''
+      - generic: false
+        long_description: Number of nodes the cluster reports online
+        name: nodes_online
+        short_description: ''
+      - generic: false
+        long_description: Names of the nodes the cluster reports offline, comma separated
+        name: offline_nodes
+        short_description: ''
+      - generic: false
+        long_description: True when the cluster has quorum (always true for a standalone node)
+        name: quorate
+        short_description: ''
+      - generic: false
+        long_description: Proxmox VE release reported by /version (e.g. 9.0)
+        name: release
+        short_description: ''
+      - generic: false
+        long_description: The API endpoint that answered (never the credential); with several `url`s,
+          the first that could be reached
+        name: url
+        short_description: ''
+      - generic: false
+        long_description: Proxmox VE version reported by /version (e.g. 9.0.3)
+        name: version
+        short_description: ''
+      info:
+        description: Check that the Proxmox VE API is reachable and the cluster is quorate with every
+          node online.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
+          each read), per endpoint tried. A positive number.
+        name: timeout
+        repeatable: false
+        required: false
+        short_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
+          each read), per endpoint tried. A positive number.
+    check_proxmox_vms:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: state = 'missing' or ha_state = 'error' or (required = 1 and state != 'running')
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${vm}: ${state}'
+        empty-state: ok
+        empty-syntax: '%(status): No guests found'
+        escape-html: 'false'
+        filter: template = 0
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) guests are fine'
+        perf-config: ''
+        perf-syntax: ${vm}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: state = 'unknown' or ha_state = 'fence' or ha_state = 'recovery'
+      fields:
+      - generic: false
+        long_description: CPU in use, in % of the guest's allocated vCPUs (100 = all of them busy; 0 when
+          stopped)
+        name: cpu
+        short_description: ''
+      - generic: false
+        long_description: Root disk in use, in bytes - reported for containers; the API reports 0 for
+          a VM (thresholds take units)
+        name: disk
+        short_description: ''
+      - generic: false
+        long_description: Size of the guest's root disk, in bytes (thresholds take units)
+        name: disk_max
+        short_description: ''
+      - generic: false
+        long_description: HA manager state of the guest (started, stopped, disabled, ignored, error, fence,
+          freeze, migrate, relocate, recovery, ...); empty when the guest is not HA-managed
+        name: ha_state
+        short_description: ''
+      - generic: false
+        long_description: 'Resource id as the API names it: qemu/<vmid> or lxc/<vmid>'
+        name: id
+        short_description: ''
+      - generic: false
+        long_description: Lock held on the guest's configuration (backup, migrate, snapshot, rollback,
+          clone, create, disk, ...); empty when unlocked
+        name: lock
+        short_description: ''
+      - generic: false
+        long_description: Memory in use, in bytes (0 when stopped); thresholds take units, e.g. memory
+          > 4G
+        name: memory
+        short_description: ''
+      - generic: false
+        long_description: Memory allocated to the guest, in bytes (thresholds take units)
+        name: memory_max
+        short_description: ''
+      - generic: false
+        long_description: Memory in use, in % of memory_max
+        name: memory_pct
+        short_description: ''
+      - generic: false
+        long_description: Node the guest is on
+        name: node
+        short_description: ''
+      - generic: false
+        long_description: Resource pool the guest belongs to; empty when none
+        name: pool
+        short_description: ''
+      - generic: false
+        long_description: True when the guest was named in vm=
+        name: required
+        short_description: ''
+      - generic: false
+        long_description: 'The API''s status of the guest: running or stopped; unknown when its node is
+          offline; missing for a vm= name the API did not return (the guest does not exist, or the token
+          may not see it)'
+        name: state
+        short_description: ''
+      - generic: false
+        long_description: 'Tags, as the API gives them: separated by '';'''
+        name: tags
+        short_description: ''
+      - generic: false
+        long_description: True for a template
+        name: template
+        short_description: ''
+      - generic: false
+        long_description: qemu for a virtual machine, lxc for a container
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: Seconds since the guest was started (0 when stopped); takes durations, e.g.
+          uptime < 10m
+        name: uptime
+        short_description: ''
+      - generic: false
+        long_description: vCPUs allocated to the guest (the API's maxcpu)
+        name: vcpus
+        short_description: ''
+      - generic: false
+        long_description: Guest name (the VMID when the guest has no name)
+        name: vm
+        short_description: ''
+      - generic: false
+        long_description: Numeric guest id (VMID)
+        name: vmid
+        short_description: ''
+      info:
+        description: 'Check the state of Proxmox VE guests (QEMU VMs and LXC containers): power state,
+          HA state, locks, CPU and memory.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Name or VMID of a guest that must exist (repeatable). Only the named guests
+          take part in the check, looked up across the whole cluster whatever the `node` setting says
+          (so a migrated guest is still found); a name the API does not return gets state 'missing', and
+          a named guest that is not running is critical with the default thresholds.
+        name: vm
+        repeatable: false
+        required: false
+        short_description: Name or VMID of a guest that must exist (repeatable). Only the named guests
+          take part in the check, looked up across the whole cluster whatever the `node` setting says
+          (so a migrated guest is still found); a name the API does not return gets state 'missing', and
+          a named guest that is not running is critical with the default thresholds.
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
+          each read), per endpoint tried. A positive number.
+        name: timeout
+        repeatable: false
+        required: false
+        short_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
+          each read), per endpoint tried. A positive number.

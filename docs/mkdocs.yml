@@ -87,6 +87,7 @@ nav:
         - CheckMySQL: reference/check/CheckMySQL.md
         - CheckNet: reference/check/CheckNet.md
         - CheckNSCP: reference/check/CheckNSCP.md
+        - CheckProxmox: reference/check/CheckProxmox.md
         - CheckSecurity: reference/check/CheckSecurity.md
         - CheckSystem: reference/check/CheckSystem.md
         - CheckActiveDirectory (Windows): reference/windows/CheckActiveDirectory.md
