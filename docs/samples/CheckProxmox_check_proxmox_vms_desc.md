@@ -27,7 +27,7 @@ So the defaults only flag what is wrong whatever the operator intended:
 
 | Default  | Expression                                                                 | Why |
 |----------|-----------------------------------------------------------------------------|-----|
-| filter   | `template = 0`                                                              | Templates never run. |
+| filter   | `template = 0 or required = 1`                                              | Templates never run, so they are left out - unless named in `vm=`. |
 | warning  | `state = 'unknown' or ha_state = 'fence' or ha_state = 'recovery'`         | `unknown`: the guest's node is offline, so nobody knows. `fence`/`recovery`: the HA manager is moving it off a failed node. |
 | critical | `state = 'missing' or ha_state = 'error' or (required = 1 and state != 'running')` | The HA manager gave up on the guest (`error`); or a guest named in `vm=` is missing or not running. |
 
@@ -55,6 +55,18 @@ whatever `node` says, so a guest that HA or an operator migrated to another
 node is still found rather than reported missing. A name the API does not
 return gets `state` `missing` (critical by default); a named guest that is not
 `running` is critical by default (`required` is 1 for the named guests).
+
+The default filter keeps a named template (naming one is asking about it).
+A `filter=` of your own applies to the named guests too, and a named guest -
+found or missing - that it drops cannot be reported on, so the check refuses
+rather than answer `OK: No guests found`:
+
+```
+The filter excludes a guest named in vm= (dns), so the check cannot report on it: widen `filter` or drop the name from vm=
+```
+
+That is UNKNOWN. Keep `required = 1` in your filter
+(`filter=node = 'pve1' or required = 1`) or name only guests it keeps.
 
 A guest the token is not allowed to see is not returned at all - the API
 filters the list by permission rather than refusing it - so it shows up as

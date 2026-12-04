@@ -508,7 +508,7 @@ unix:
         empty-state: ok
         empty-syntax: '%(status): No guests found'
         escape-html: 'false'
-        filter: template = 0
+        filter: template = 0 or required = 1
         help: ''
         help-pb: ''
         help-short: ''

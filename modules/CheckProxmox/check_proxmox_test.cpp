@@ -645,6 +645,31 @@ TEST(CheckProxmoxVms, NamedGuestsMustExistAndRun) {
       << "a named guest must be running; one the API did not return is missing";
 }
 
+TEST(CheckProxmoxVms, ANamedTemplateIsCheckedDespiteTheDefaultFilter) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  EXPECT_EQ(run_vms(api, {"vm=debian-13-tmpl", "detail-syntax=%(vm)=%(state) template=%(template)"}, response), PB::Common::ResultCode::CRITICAL)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: debian-13-tmpl=stopped template=1") << "naming a template is asking about it, not OK: No guests found";
+}
+
+TEST(CheckProxmoxVms, ANamedGuestTheFilterDropsIsUnknownNotGreen) {
+  fake_api api = fake_api::cluster();
+  response_t dropped;
+  EXPECT_EQ(run_vms(api, {"vm=web01", "vm=dns", "filter=node = 'pve1'"}, dropped), PB::Common::ResultCode::UNKNOWN) << join_lines(dropped);
+  EXPECT_EQ(join_lines(dropped),
+            "The filter excludes a guest named in vm= (dns), so the check cannot report on it: widen `filter` or drop the name from vm=");
+
+  // A missing name has no node either, so the same filter would hide it.
+  response_t missing;
+  EXPECT_EQ(run_vms(api, {"vm=web01", "vm=ghost", "filter=node = 'pve1'"}, missing), PB::Common::ResultCode::UNKNOWN) << join_lines(missing);
+  EXPECT_NE(join_lines(missing).find("(ghost (missing))"), std::string::npos) << join_lines(missing);
+
+  // Without vm= a filter is just a filter.
+  response_t listing;
+  EXPECT_EQ(run_vms(api, {"filter=node = 'pve1' and template = 0"}, listing), PB::Common::ResultCode::OK) << join_lines(listing);
+}
+
 TEST(CheckProxmoxVms, NoGuestsIsOk) {
   fake_api api = fake_api::cluster();
   api.serve("/cluster/resources?type=vm", R"({"data":[]})");

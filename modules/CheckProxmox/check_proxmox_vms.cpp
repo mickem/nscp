@@ -98,6 +98,15 @@ struct guest_obj_handler : public guest_context {
 };
 typedef modern_filter::modern_filters<guest_obj, guest_obj_handler> guest_filter;
 
+// vm= asks about a guest; a filter that drops it means the question cannot
+// be answered, which is not the same as "all is well".
+std::string excluded_by_filter(const std::vector<std::string> &labels) {
+  std::string names;
+  for (const std::string &l : labels) names += (names.empty() ? "" : ", ") + l;
+  return "The filter excludes " + std::string(labels.size() == 1 ? "a guest" : "guests") + " named in vm= (" + names +
+         "), so the check cannot report on " + (labels.size() == 1 ? "it" : "them") + ": widen `filter` or drop the name from vm=";
+}
+
 }  // namespace
 
 void check_proxmox_vms(const settings &defaults, const PB::Commands::QueryRequestMessage::Request &request,
@@ -114,10 +123,11 @@ void check_proxmox_vms(const settings &defaults, const PB::Commands::QueryReques
   // only an alert when it was named in vm=. A lock (a backup in progress) is
   // normal and its age is not in this answer, so it raises nothing. What is
   // flagged: guests on an offline node (state unknown) and HA trouble, and
-  // the HA manager's own error state as critical.
+  // the HA manager's own error state as critical. Templates are left out of
+  // a listing, but not when named in vm=: naming one is asking about it.
   filter_helper.add_options("state = 'unknown' or ha_state = 'fence' or ha_state = 'recovery'",
-                            "state = 'missing' or ha_state = 'error' or (required = 1 and state != 'running')", "template = 0", filter.get_filter_syntax(),
-                            "ok");
+                            "state = 'missing' or ha_state = 'error' or (required = 1 and state != 'running')", "template = 0 or required = 1",
+                            filter.get_filter_syntax(), "ok");
   filter_helper.add_syntax("${status}: ${problem_list}", "${vm}: ${state}", "${vm}", "%(status): No guests found", "%(status): All %(count) guests are fine");
   // clang-format off
   filter_helper.get_desc().add_options()
@@ -150,6 +160,10 @@ void check_proxmox_vms(const settings &defaults, const PB::Commands::QueryReques
   std::vector<guest> guests;
   if (!parse_guests(r, guests, error)) return fail(response, t, unexpected_answer(client, error));
 
+  // A named guest the filter drops would be neither reported nor missing,
+  // and the check would go green on "No guests found": collected instead,
+  // and refused below.
+  std::vector<std::string> excluded;
   for (guest &g : guests) {
     if (!wanted.empty()) {
       if (!wanted.claim(g.name, std::to_string(g.vmid))) continue;
@@ -157,18 +171,21 @@ void check_proxmox_vms(const settings &defaults, const PB::Commands::QueryReques
     } else if (!scope.contains(g.node)) {
       continue;
     }
-    filter.match(std::make_shared<guest_obj>(g));
+    const std::string label = g.label();
+    if (!filter.match(std::make_shared<guest_obj>(std::move(g))).matched_filter && !wanted.empty()) excluded.push_back(label);
   }
 
   // A named guest the API did not return is synthesised so it shows up (and
   // trips the default critical) instead of silently disappearing.
-  wanted.for_each_missing([&filter](const std::string &name) {
+  wanted.for_each_missing([&filter, &excluded](const std::string &name) {
     guest g;
     g.name = name;
     g.state = "missing";
     g.required = true;
-    filter.match(std::make_shared<guest_obj>(g));
+    if (!filter.match(std::make_shared<guest_obj>(g)).matched_filter) excluded.push_back(name + " (missing)");
   });
+
+  if (!excluded.empty()) return fail(response, t, excluded_by_filter(excluded));
 
   filter_helper.post_process(filter);
 }
