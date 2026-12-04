@@ -16,7 +16,7 @@ WARNING: pve2: online, memory 92.1875%, root fs 30%|'pve1 cpu'=4.12% 'pve1 disk'
 
 ```
 check_proxmox_nodes
-CRITICAL: pve2: online, memory 92.1875%, root fs 30%, pve3: offline, memory unknown%, root fs unknown%|'pve1 cpu'=4.12% 'pve1 disk'=12000000000B 'pve1 disk pct'=12%;80;90 'pve1 memory'=21474836480B 'pve1 memory pct'=31.25%;90 'pve2 cpu'=35.18% 'pve2 disk'=30000000000B 'pve2 disk pct'=30%;80;90 'pve2 memory'=63350767616B 'pve2 memory pct'=92.1875%;90
+CRITICAL: pve2: online, memory 92.1875%, root fs 30%, pve3: offline, no usage reported|'pve1 cpu'=4.12% 'pve1 disk'=12000000000B 'pve1 disk pct'=12%;80;90 'pve1 memory'=21474836480B 'pve1 memory pct'=31.25%;90 'pve2 cpu'=35.18% 'pve2 disk'=30000000000B 'pve2 disk pct'=30%;80;90 'pve2 memory'=63350767616B 'pve2 memory pct'=92.1875%;90
 ```
 
 **One node (`node = pve1`, or empty on the node pve1 itself):**

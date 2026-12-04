@@ -280,7 +280,7 @@ unix:
         debug: 'false'
         decimal-separator: ''
         decimals: '-1'
-        detail-syntax: '${node}: ${state}, memory ${memory_pct}%, root fs ${disk_pct}%'
+        detail-syntax: '${node}: ${state}, ${usage}'
         empty-state: unknown
         empty-syntax: '%(status): No nodes found'
         escape-html: 'false'
@@ -322,7 +322,8 @@ unix:
         name: disk_max
         short_description: ''
       - generic: false
-        long_description: Root file system in use, in % of disk_max (unknown when not online)
+        long_description: Root file system in use, in % of disk_max (unknown when not online, or when
+          the node reports no disk_max)
         name: disk_pct
         short_description: ''
       - generic: false
@@ -335,7 +336,8 @@ unix:
         name: memory_max
         short_description: ''
       - generic: false
-        long_description: Memory in use, in % of memory_max (unknown when not online)
+        long_description: Memory in use, in % of memory_max (unknown when not online, or when the node
+          reports no memory_max)
         name: memory_pct
         short_description: ''
       - generic: false
@@ -354,6 +356,12 @@ unix:
         long_description: Seconds since the node booted (unknown when not online); takes durations, e.g.
           uptime < 10m
         name: uptime
+        short_description: ''
+      - generic: false
+        long_description: 'Memory and root fs in use as text, e.g. ''memory 45.5%, root fs 30%'' (''memory
+          unknown'' for a share the node does not report; ''no usage reported'' when the node is not online).
+          For the detail line; compare memory_pct and disk_pct instead'
+        name: usage
         short_description: ''
       info:
         description: 'Check the nodes of a Proxmox VE cluster: online state, CPU, memory and root file
@@ -394,7 +402,7 @@ unix:
         debug: 'false'
         decimal-separator: ''
         decimals: '-1'
-        detail-syntax: '${label}: ${state}, ${used_pct}% used'
+        detail-syntax: '${label}: ${state}, ${usage}'
         empty-state: unknown
         empty-syntax: '%(status): No storage found'
         escape-html: 'false'
@@ -428,7 +436,7 @@ unix:
         short_description: ''
       - generic: false
         long_description: Free space, in % of the size (unknown when no node in scope has the storage
-          available)
+          available, or it reports no size)
         name: free_pct
         short_description: ''
       - generic: false
@@ -475,13 +483,18 @@ unix:
         name: unavailable_on
         short_description: ''
       - generic: false
+        long_description: Space in use as text, e.g. '85% used', or 'usage unknown'. For the detail line;
+          compare used_pct instead
+        name: usage
+        short_description: ''
+      - generic: false
         long_description: Space in use, in bytes (unknown when no node in scope has the storage available);
           thresholds take units, e.g. used > 500G
         name: used
         short_description: ''
       - generic: false
         long_description: Space in use, in % of the size (unknown when no node in scope has the storage
-          available)
+          available, or it reports no size)
         name: used_pct
         short_description: ''
       info:

@@ -42,7 +42,11 @@ at least one node, so an empty list means the token cannot see them.
   matches the row, in either direction (`memory_pct < 50` does not match it
   any more than `memory_pct > 90`), and they emit no performance data, so a
   graph shows a gap instead of a node that dropped to zero. The default
-  detail line shows it as `pve3: offline, memory unknown%, root fs unknown%`.
+  detail line shows it as `pve3: offline, no usage reported`.
+- `memory_pct` and `disk_pct` are also `unknown` for an online node that
+  reports no `maxmem` or `maxdisk`: a share of nothing is not 0%, which would
+  pass every threshold. The `usage` keyword, which the default detail line
+  uses, says `memory unknown` there.
 - `cpu`, `memory` and `disk` are always emitted as performance data, per
   online node; other keywords are when a threshold names them (the defaults
   name `memory_pct` and `disk_pct`).

@@ -11,6 +11,7 @@
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
+#include <str/xtos.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,6 +37,13 @@ struct node_obj {
   explicit node_obj(node_resource n) : n(std::move(n)) {}
 
   std::string show() const { return n.name + " (" + n.state + ")"; }
+
+  // The default detail line's usage phrase: a `%` sign only after a number.
+  std::string usage() const {
+    if (!n.reports_usage()) return "no usage reported";
+    const auto pct = [](const bool known, const double v) { return known ? str::xtos(v) + "%" : std::string(kNoUsage); };
+    return "memory " + pct(n.reports_memory_pct(), n.memory_pct()) + ", root fs " + pct(n.reports_disk_pct(), n.disk_pct());
+  }
 };
 
 typedef parsers::where::filter_handler_impl<std::shared_ptr<node_obj>> node_context;
@@ -54,14 +62,14 @@ struct node_obj_handler : public node_context {
     // flags the node) and they emit no performance data, rather than a 0
     // that was never measured.
     typedef std::shared_ptr<node_obj> obj;
-    const auto usage = [](double (node_resource::*f)() const) {
-      return [f](const obj &o) { return o->n.reports_usage() ? boost::optional<double>((o->n.*f)()) : boost::optional<double>(); };
+    const auto usage = [](double (node_resource::*f)() const, bool (node_resource::*known)() const) {
+      return [f, known](const obj &o) { return (o->n.*known)() ? boost::optional<double>((o->n.*f)()) : boost::optional<double>(); };
     };
     const auto usage_int = [](long long node_resource::*f) {
       return [f](const obj &o) { return o->n.reports_usage() ? boost::optional<long long>(o->n.*f) : boost::optional<long long>(); };
     };
     registry_
-        .add_optional_float_var("cpu", usage(&node_resource::cpu_pct), nullptr, kNoUsage,
+        .add_optional_float_var("cpu", usage(&node_resource::cpu_pct, &node_resource::reports_usage), nullptr, kNoUsage,
                                 "CPU in use, in % of all the node's logical CPUs (unknown when the node is not online)")
         .add_float_perf("%", "", " cpu");
     registry_.add_int_var("cpus", type_int, [](auto o) { return o->n.cpus; }, "Logical CPUs of the node (the API's maxcpu)").no_perf();
@@ -74,8 +82,8 @@ struct node_obj_handler : public node_context {
                               "Memory of the node, in bytes (unknown when not online; thresholds take units)")
         .add_int_perf("B", "", " memory max");
     registry_
-        .add_optional_float_var("memory_pct", usage(&node_resource::memory_pct), nullptr, kNoUsage,
-                                "Memory in use, in % of memory_max (unknown when not online)")
+        .add_optional_float_var("memory_pct", usage(&node_resource::memory_pct, &node_resource::reports_memory_pct), nullptr, kNoUsage,
+                                "Memory in use, in % of memory_max (unknown when not online, or when the node reports no memory_max)")
         .add_float_perf("%", "", " memory pct");
     registry_
         .add_optional_int_var("disk", type_size, usage_int(&node_resource::disk), kNoUsage,
@@ -86,13 +94,16 @@ struct node_obj_handler : public node_context {
                               "Size of the root file system, in bytes (unknown when not online; thresholds take units)")
         .add_int_perf("B", "", " disk max");
     registry_
-        .add_optional_float_var("disk_pct", usage(&node_resource::disk_pct), nullptr, kNoUsage,
-                                "Root file system in use, in % of disk_max (unknown when not online)")
+        .add_optional_float_var("disk_pct", usage(&node_resource::disk_pct, &node_resource::reports_disk_pct), nullptr, kNoUsage,
+                                "Root file system in use, in % of disk_max (unknown when not online, or when the node reports no disk_max)")
         .add_float_perf("%", "", " disk pct");
     registry_
         .add_optional_int_var("uptime", parsers::where::type_custom_int_1, usage_int(&node_resource::uptime), kNoUsage,
                               "Seconds since the node booted (unknown when not online); takes durations, e.g. uptime < 10m")
         .add_int_perf("s", "", " uptime");
+    registry_.add_string_var("usage", [](auto o) { return o->usage(); },
+                             "Memory and root fs in use as text, e.g. 'memory 45.5%, root fs 30%' ('memory unknown' for a share the node does not "
+                             "report; 'no usage reported' when the node is not online). For the detail line; compare memory_pct and disk_pct instead");
     registry_.add_converter(parsers::where::type_custom_int_1, &duration_keyword::parse_duration<std::shared_ptr<node_obj>>);
   }
 };
@@ -113,7 +124,7 @@ void check_proxmox_nodes(const settings &defaults, const PB::Commands::QueryRequ
   // first. CPU is left out of the defaults: the API's figure is a short
   // sample, and a busy hypervisor is not by itself a fault.
   filter_helper.add_options("memory_pct > 90 or disk_pct > 80", "online = 0 or disk_pct > 90", "", filter.get_filter_syntax(), "unknown");
-  filter_helper.add_syntax("${status}: ${problem_list}", "${node}: ${state}, memory ${memory_pct}%, root fs ${disk_pct}%", "${node}",
+  filter_helper.add_syntax("${status}: ${problem_list}", "${node}: ${state}, ${usage}", "${node}",
                            "%(status): No nodes found", "%(status): All %(count) node(s) are ok");
   // clang-format off
   filter_helper.get_desc().add_options()

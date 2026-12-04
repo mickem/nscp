@@ -10,6 +10,7 @@
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
+#include <str/xtos.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,6 +36,9 @@ struct storage_obj {
   explicit storage_obj(storage_row s) : s(std::move(s)) {}
 
   std::string show() const { return s.label + " (" + s.state + ")"; }
+
+  // The default detail line's usage phrase: a `%` sign only after a number.
+  std::string usage() const { return s.reports_pct() ? str::xtos(s.used_pct()) + "% used" : std::string("usage unknown"); }
 };
 
 typedef parsers::where::filter_handler_impl<std::shared_ptr<storage_obj>> storage_context;
@@ -79,7 +83,7 @@ struct storage_obj_handler : public storage_context {
     // was never measured.
     typedef std::shared_ptr<storage_obj> obj;
     const auto usage = [](double (storage_row::*f)() const) {
-      return [f](const obj &o) { return o->s.have_usage ? boost::optional<double>((o->s.*f)()) : boost::optional<double>(); };
+      return [f](const obj &o) { return o->s.reports_pct() ? boost::optional<double>((o->s.*f)()) : boost::optional<double>(); };
     };
     registry_
         .add_optional_int_var(
@@ -98,12 +102,14 @@ struct storage_obj_handler : public storage_context {
         .add_int_perf("B", "", " free");
     registry_
         .add_optional_float_var("used_pct", usage(&storage_row::used_pct), nullptr, kNoUsage,
-                                "Space in use, in % of the size (unknown when no node in scope has the storage available)")
+                                "Space in use, in % of the size (unknown when no node in scope has the storage available, or it reports no size)")
         .add_float_perf("%", "", " used pct");
     registry_
         .add_optional_float_var("free_pct", usage(&storage_row::free_pct), nullptr, kNoUsage,
-                                "Free space, in % of the size (unknown when no node in scope has the storage available)")
+                                "Free space, in % of the size (unknown when no node in scope has the storage available, or it reports no size)")
         .add_float_perf("%", "", " free pct");
+    registry_.add_string_var("usage", [](auto o) { return o->usage(); },
+                             "Space in use as text, e.g. '85% used', or 'usage unknown'. For the detail line; compare used_pct instead");
   }
 };
 typedef modern_filter::modern_filters<storage_obj, storage_obj_handler> storage_filter;
@@ -125,7 +131,7 @@ void check_proxmox_storage(const settings &defaults, const PB::Commands::QueryRe
   // every node has at least `local`, so an empty list means the token cannot
   // see storage (it lacks Datastore.Audit) or the filter matched nothing.
   filter_helper.add_options("used_pct > 80 or state != 'available'", "used_pct > 90", "", filter.get_filter_syntax(), "unknown");
-  filter_helper.add_syntax("${status}: ${problem_list}", "${label}: ${state}, ${used_pct}% used", "${label}", "%(status): No storage found",
+  filter_helper.add_syntax("${status}: ${problem_list}", "${label}: ${state}, ${usage}", "${label}", "%(status): No storage found",
                            "%(status): All %(count) storage(s) are ok");
   // clang-format off
   filter_helper.get_desc().add_options()

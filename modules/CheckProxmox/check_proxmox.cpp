@@ -106,17 +106,27 @@ void check_proxmox(const settings &defaults, const PB::Commands::QueryRequestMes
   if (!open_fetcher(make_fetcher, t, fetch, response)) return;
   api_client client(t, fetch, memory);
 
-  json::value v;
-  if (!fetch_data(client, "/version", v, response)) return;
+  const auto read_version = [&](version_info &out) {
+    json::value v;
+    if (!fetch_data(client, "/version", v, response)) return false;
+    std::string why;
+    if (parse_version(v, out, why)) return true;
+    fail(response, t, "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "': " + why);
+    return false;
+  };
   version_info version;
-  if (!parse_version(v, version, error))
-    return fail(response, t, "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "': " + error);
+  if (!read_version(version)) return;
+  const std::string version_from = client.current().address();
 
   json::value s;
   if (!fetch_data(client, "/cluster/status", s, response)) return;
   cluster_status status;
   if (!parse_cluster_status(s, status, error))
     return fail(response, t, "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "': " + error);
+  // The node that answered /version went away before /cluster/status and the
+  // client failed over: ask the node that answered for its version too, so
+  // url, version and node describe one server.
+  if (client.current().address() != version_from && !read_version(version)) return;
 
   auto record = std::make_shared<cluster_obj>();
   record->url = client.current().address();

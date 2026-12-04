@@ -276,6 +276,10 @@ struct node_resource {
   // Usage (cpu, memory, root fs, uptime) is only read for an online node:
   // the API has none for the others, and a 0 there was never measured.
   bool reports_usage() const { return online(); }
+  // A share needs the whole it is a share of: an online node that reports no
+  // memory or root fs size has usage, but no percentage of it.
+  bool reports_memory_pct() const { return reports_usage() && memory_max > 0; }
+  bool reports_disk_pct() const { return reports_usage() && disk_max > 0; }
   double cpu_pct() const { return cpu_percent(cpu); }
   double memory_pct() const { return memory_max > 0 ? static_cast<double>(memory) * 100.0 / static_cast<double>(memory_max) : 0.0; }
   double disk_pct() const { return disk_max > 0 ? static_cast<double>(disk) * 100.0 / static_cast<double>(disk_max) : 0.0; }
@@ -378,6 +382,8 @@ struct storage_row {
   bool have_usage = false;
 
   long long free() const { return size > used ? size - used : 0; }
+  // Usage with a size to take a share of; see node_resource::reports_memory_pct.
+  bool reports_pct() const { return have_usage && size > 0; }
   double used_pct() const { return size > 0 ? static_cast<double>(used) * 100.0 / static_cast<double>(size) : 0.0; }
   double free_pct() const { return size > 0 ? static_cast<double>(free()) * 100.0 / static_cast<double>(size) : 0.0; }
 };

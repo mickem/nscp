@@ -11,6 +11,7 @@
 
 #include <boost/filesystem.hpp>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -70,6 +71,8 @@ struct fake_api {
   std::map<std::string, std::pair<long, std::string>> endpoint_errors;  // host -> (status, reason) for every path
   std::set<std::string> down;                                           // hosts that cannot be reached
   std::vector<std::string> requests;                                    // "host path"
+  std::map<std::string, std::string> host_routes;                       // "host path" -> body, ahead of routes
+  std::function<void(const std::string &)> on_request;                  // handed "host path" before it is answered
   pve_checks::target last_target;
   int factories = 0;
 
@@ -81,11 +84,14 @@ struct fake_api {
       ++factories;
       return [this](const pve_checks::endpoint &where, const std::string &path) -> std::string {
         requests.push_back(where.host + " " + path);
+        if (on_request) on_request(requests.back());
         if (down.count(where.host)) throw std::runtime_error("Failed to connect to " + where.host + ":" + where.port + ": Connection refused");
         const auto ee = endpoint_errors.find(where.host);
         if (ee != endpoint_errors.end()) throw pve_checks::pve_http_error(ee->second.first, ee->second.second);
         const auto err = errors.find(path);
         if (err != errors.end()) throw pve_checks::pve_http_error(err->second.first, err->second.second);
+        const auto hr = host_routes.find(requests.back());
+        if (hr != host_routes.end()) return hr->second;
         const auto it = routes.find(path);
         if (it != routes.end()) return it->second;
         throw pve_checks::pve_http_error(501, "Method 'GET " + path + "' not implemented");
@@ -359,6 +365,46 @@ TEST(PveFailover, ADownNodeIsSkippedAndTheNextOneAnswers) {
   response_t again;
   EXPECT_EQ(run_cluster(api, {}, again, s, memory), PB::Common::ResultCode::OK) << join_lines(again);
   EXPECT_EQ(api.requests, (std::vector<std::string>{"pve2 /version", "pve2 /cluster/status"}));
+}
+
+// The node that answered /version goes down before /cluster/status: the line
+// must not pair its version with the url (and node) of the one that answered
+// next, so /version is asked again there.
+TEST(PveFailover, ANodeLostBetweenTheRequestsDoesNotMixTwoNodesInOneLine) {
+  fake_api api = fake_api::cluster();
+  api.host_routes["pve2 /version"] = R"({"data":{"version":"9.0.4","release":"9.0","repoid":"abc"}})";
+  // pve1 answers /version, then is gone.
+  const auto lose_pve1 = [&api](const std::string &request) {
+    if (request == "pve1 /cluster/status") api.down.insert("pve1");
+  };
+  api.on_request = lose_pve1;
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006";
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: Proxmox VE 9.0.4 at https://pve2:8006: cluster prod quorate, 3/3 nodes online");
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1 /version", "pve1 /cluster/status", "pve2 /cluster/status", "pve2 /version"}));
+
+  // The second /version can be refused like any request ...
+  api.requests.clear();
+  api.down.clear();
+  api.on_request = [&](const std::string &request) {
+    lose_pve1(request);
+    if (request == "pve2 /cluster/status") api.errors["/version"] = std::make_pair(403L, std::string("Permission check failed (/, Sys.Audit)"));
+  };
+  response_t denied;
+  EXPECT_EQ(run_cluster(api, {}, denied, s), PB::Common::ResultCode::UNKNOWN) << join_lines(denied);
+  EXPECT_NE(join_lines(denied).find("denied GET /version"), std::string::npos) << join_lines(denied);
+
+  // ... or answer something that is not a version.
+  api.requests.clear();
+  api.down.clear();
+  api.errors.clear();
+  api.host_routes["pve2 /version"] = R"({"data":{"release":"9.0"}})";
+  api.on_request = lose_pve1;
+  response_t odd;
+  EXPECT_EQ(run_cluster(api, {}, odd, s), PB::Common::ResultCode::UNKNOWN) << join_lines(odd);
+  EXPECT_EQ(join_lines(odd), "Unexpected answer from the Proxmox VE API at 'https://pve2:8006': /version: no version reported");
 }
 
 TEST(PveFailover, EveryNodeDownIsUnknownNamingEachOne) {
@@ -748,12 +794,29 @@ TEST(CheckProxmoxVms, AFailureOnTheSecondRequestIsReportedAlone) {
 
 // --- check_proxmox_nodes ------------------------------------------------------
 
+// An online node that reports no maximum has no share to compare: unknown,
+// like check_proxmox_vms, not a 0% that passes every threshold.
+TEST(CheckProxmoxNodes, AnOnlineNodeWithoutAMaximumHasNoPercentage) {
+  fake_api api = fake_api::cluster();
+  api.serve("/cluster/resources?type=node",
+            R"({"data":[{"id":"node/pve1","node":"pve1","status":"online","type":"node","maxcpu":4,"cpu":0.5,"mem":1000,"maxmem":0,)"
+            R"("disk":2000,"maxdisk":4000,"uptime":60}]})");
+  response_t response;
+  EXPECT_EQ(run_nodes(api, {"warning=memory_pct >= 0", "critical=disk_pct > 90", "top-syntax=${status}: ${list}"}, response),
+            PB::Common::ResultCode::OK)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: pve1: online, memory unknown, root fs 50%");
+  const std::string perf = perf_of(response);
+  EXPECT_EQ(perf.find("memory pct"), std::string::npos) << perf;
+  EXPECT_NE(perf.find("pve1 disk pct=50%"), std::string::npos) << perf;
+}
+
 TEST(CheckProxmoxNodes, FromOutsideTheClusterEveryNodeIsChecked) {
   fake_api api = fake_api::cluster();
   response_t response;
   // pve3 is offline (critical); pve2 is at 92% memory (warning); pve1 is fine.
   EXPECT_EQ(run_nodes(api, {}, response), PB::Common::ResultCode::CRITICAL) << join_lines(response);
-  EXPECT_EQ(join_lines(response), "CRITICAL: pve2: online, memory 92.1875%, root fs 30%, pve3: offline, memory unknown%, root fs unknown%");
+  EXPECT_EQ(join_lines(response), "CRITICAL: pve2: online, memory 92.1875%, root fs 30%, pve3: offline, no usage reported");
   // An offline node keeps its row (online = 0 makes it critical) but has no usage to graph.
   EXPECT_EQ(perf_of(response).find("pve3"), std::string::npos) << perf_of(response);
   EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /cluster/status", "pve1.example.com /cluster/resources?type=node"}));
@@ -850,6 +913,27 @@ TEST(CheckProxmoxStorage, AStorageNoNodeHasAvailableHasNoUsage) {
       << join_lines(response);
   EXPECT_EQ(join_lines(response), "WARNING: pve3/local unknown unknown% used=unknown free=unknown");
   EXPECT_EQ(perf_of(response), "");
+}
+
+TEST(CheckProxmoxStorage, TheDefaultLineSaysUsageUnknownNotUnknownPercent) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve3";
+  response_t response;
+  EXPECT_EQ(run_storage(api, {"filter=label = 'pve3/local'"}, response, s), PB::Common::ResultCode::WARNING) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "WARNING: pve3/local: unknown, usage unknown");
+}
+
+// A storage the API reports without a size has usage, but no share of it.
+TEST(CheckProxmoxStorage, AStorageWithoutASizeHasNoPercentage) {
+  fake_api api = fake_api::cluster();
+  api.serve("/cluster/resources?type=storage",
+            R"({"data":[{"id":"storage/pve1/odd","node":"pve1","storage":"odd","type":"storage","plugintype":"dir","shared":0,"status":"available",)"
+            R"("disk":5000,"maxdisk":0,"content":"images"}]})");
+  response_t response;
+  EXPECT_EQ(run_storage(api, {"warning=used_pct >= 0", "top-syntax=${status}: ${list}"}, response), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: pve1/odd: available, usage unknown");
+  EXPECT_EQ(perf_of(response).find("used pct"), std::string::npos) << perf_of(response);
 }
 
 TEST(CheckProxmoxStorage, OnANodeItsOwnAndTheSharedStorage) {
