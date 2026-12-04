@@ -34,7 +34,8 @@ API.
 
 Every value is a gauge. A node's `cpu` is the share of all its logical CPUs in
 use; a guest's is the share of its virtual CPUs, so a guest using two of its
-four vCPUs flat out is at 50.
+four vCPUs flat out is at 50. Both are rounded to two decimals, as in the
+checks.
 
 - **A guest is keyed by its VMID**, unique in a cluster and stable across a
   rename; its name is the `name` label. Templates are left out: they never

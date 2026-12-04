@@ -29,17 +29,23 @@ at least one node, so an empty list means the token cannot see them.
 #### Notes on the values
 
 - `cpu` is the share of all the node's logical CPUs in use, as a percentage
-  (the API reports a fraction); `cpus` is the number of logical CPUs.
+  rounded to two decimals (the API reports a fraction); `cpus` is the number
+  of logical CPUs.
 - `memory` and `memory_max` are the node's memory use and size; `disk` and
   `disk_max` its root file system (not its guest storage - see
   `check_proxmox_storage`). All four take size units in thresholds
   (`memory > 48G`).
 - A node that is not online keeps its row, with `state` `offline` (or
-  `unknown`) and every usage value 0, so a usage threshold does not fire on
-  numbers the cluster no longer has.
+  `unknown`), so `online = 0` still makes it critical. The API has no usage
+  for it, so `cpu`, `memory`, `memory_max`, `memory_pct`, `disk`, `disk_max`,
+  `disk_pct` and `uptime` read `unknown` rather than 0: no threshold on them
+  matches the row, in either direction (`memory_pct < 50` does not match it
+  any more than `memory_pct > 90`), and they emit no performance data, so a
+  graph shows a gap instead of a node that dropped to zero. The default
+  detail line shows it as `pve3: offline, memory unknown%, root fs unknown%`.
 - `cpu`, `memory` and `disk` are always emitted as performance data, per
-  node; other keywords are when a threshold names them (the defaults name
-  `memory_pct` and `disk_pct`).
+  online node; other keywords are when a threshold names them (the defaults
+  name `memory_pct` and `disk_pct`).
 - Load average, kernel and Proxmox VE version are not reported: the cluster
   resource list does not carry them, and reading them would take one
   `GET /nodes/{node}/status` per node on every check, each proxied to that

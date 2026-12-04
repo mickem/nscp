@@ -76,12 +76,20 @@ PVEAuditor role on `/` (see `check_proxmox`) to see every guest.
 #### Notes on the values
 
 - `cpu` is the share of the guest's allocated vCPUs in use, as a percentage
-  (100 = every vCPU busy); the API reports it as a fraction.
+  rounded to two decimals (100 = every vCPU busy); the API reports it as a
+  fraction.
+- A stopped guest uses nothing: its `cpu`, `memory` and `uptime` are a real 0.
+  A guest whose node is offline (`state` `unknown`) and a `vm=` name the API
+  did not return (`missing`) have no usage at all: `cpu`, `memory`,
+  `memory_pct`, `disk` and `uptime` read `unknown`, match no threshold in
+  either direction, and emit no performance data; the state is what flags
+  them. `memory_max` and `disk_max` read `unknown` when the API does not
+  report them.
 - `memory` is the guest's memory use as the API reports it (`mem`);
   `memory_pct` is `memory` over `memory_max`. `memory`, `memory_max`, `disk`
   and `disk_max` take size units in thresholds (`memory > 4G`).
 - `disk` is reported for containers; the API reports 0 for a VM.
 - `tags` are as the API gives them, separated by `;`: match one with
   `tags like 'prod'`.
-- `cpu` and `memory` are always emitted as performance data, per guest; other
-  keywords are when a threshold names them.
+- `cpu` and `memory` are always emitted as performance data, per guest that
+  reports usage; other keywords are when a threshold names them.

@@ -147,7 +147,7 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       .add_bool(pve_facts::id_vms, sh::bool_key(&facts_vms, false),
         "PROXMOX VE VM FACTS",
         "Collect the `proxmox.vms` fact set: one record per QEMU virtual machine on the nodes in scope (the `node` setting), templates included "
-        "- its name (the record id, the same value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name), "
+        "- its name (the record id, the same value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name, and to a guest named exactly like such an id, until every id is unique), "
         "VMID, node, vCPUs, memory and disk size, tags, pool, and whether it is a template or HA-managed. Not its state, uptime, load, lock "
         "or HA state: that is monitoring, and it lives in check_proxmox_vms. One GET /cluster/resources?type=vm per facts round (shared with "
         "`proxmox.containers`), plus GET /cluster/status unless `node` is *. The inventory is sent to the fleet server when one is "

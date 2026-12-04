@@ -416,7 +416,7 @@ describe("CheckProxmox commands", () => {
 
   it("check_proxmox_vms vm= finds guests by name or vmid and reports a missing one", async () => {
     const found = await query("check_proxmox_vms", ["vm=web01", "vm=200"]);
-    expect(found.out).toMatch(/All 2 guests are fine/);
+    expect(found.out).toMatch(/All 2 guest\(s\) are ok/);
     expect(found.exitCode).toBe(0);
 
     const missing = await query("check_proxmox_vms", ["vm=web01", "vm=ghost", "vm=db01"]);
@@ -467,6 +467,9 @@ describe("CheckProxmox commands", () => {
     const down = await query("check_proxmox_nodes", ["detail-syntax=%(node)=%(state)"]);
     expect(down.out).toMatch(/^CRITICAL: pve2=online, pve3=offline\|/m);
     expect(down.exitCode).toBe(2);
+    // The offline node keeps its row, but nothing was measured on it: no perfdata.
+    expect(down.out).toMatch(/'pve2 cpu'=35.18%/);
+    expect(down.out).not.toMatch(/'pve3 /);
   });
 
   it("check_proxmox_nodes over REST exposes the keywords", async () => {
@@ -655,6 +658,10 @@ describe("CheckProxmox commands", () => {
     );
     expect(text).toMatch(/^# TYPE proxmox_node_cpu_percent gauge$/m);
     expect(text).toMatch(/^proxmox_node_memory_total_bytes\{node="pve1"\} 68719476736$/m);
+    // CPU is rounded to two decimals where it is computed, not 25.119999999999997.
+    expect(text).toMatch(
+      /^proxmox_guest_cpu_percent\{vmid="100",name="web01",node="pve1",type="qemu"\} 25\.12$/m,
+    );
     // One family for every guest, told apart by labels; templates left out.
     expect(text).toMatch(
       /^proxmox_guest_memory_max_bytes\{vmid="100",name="web01",node="pve1",type="qemu"\} 8589934592$/m,

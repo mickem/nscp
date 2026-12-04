@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <boost/json.hpp>
 #include <cctype>
+#include <cmath>
 #include <json/accessors.hpp>
 #include <string>
 #include <vector>
@@ -58,6 +59,12 @@ inline double get_double(const boost::json::object &o, const char *key) {
   }
   return 0.0;
 }
+
+// The API reports CPU as a fraction (0.2512); as a percentage it is rounded
+// to two decimals, so the checks, /api/v2/metrics and OpenMetrics all show
+// 25.12 rather than the 25.119999999999997 the multiplication yields. The
+// API's figure is a short sample: finer digits carry nothing.
+inline double cpu_percent(const double fraction) { return std::round(fraction * 10000.0) / 100.0; }
 
 // A numeric field that some releases send as a string (vmid has been both).
 inline long long get_int_or_string(const boost::json::object &o, const char *key) {
@@ -199,7 +206,11 @@ struct guest {
   long long uptime = 0;
   bool required = false;  // named in vm=
 
-  double cpu_pct() const { return cpu * 100.0; }
+  // False while nothing is known about what the guest uses: its node is
+  // offline (`unknown`), or it is a vm= name the API did not return
+  // (`missing`). A stopped guest does report: it uses nothing, truly 0.
+  bool reports_usage() const { return !state.empty() && state != "unknown" && state != "missing"; }
+  double cpu_pct() const { return cpu_percent(cpu); }
   double memory_pct() const { return memory_max > 0 ? static_cast<double>(memory) * 100.0 / static_cast<double>(memory_max) : 0.0; }
   std::string label() const { return name.empty() ? std::to_string(vmid) : name; }
 };
@@ -262,7 +273,10 @@ struct node_resource {
   long long uptime = 0;
 
   bool online() const { return state == "online"; }
-  double cpu_pct() const { return cpu * 100.0; }
+  // Usage (cpu, memory, root fs, uptime) is only read for an online node:
+  // the API has none for the others, and a 0 there was never measured.
+  bool reports_usage() const { return online(); }
+  double cpu_pct() const { return cpu_percent(cpu); }
   double memory_pct() const { return memory_max > 0 ? static_cast<double>(memory) * 100.0 / static_cast<double>(memory_max) : 0.0; }
   double disk_pct() const { return disk_max > 0 ? static_cast<double>(disk) * 100.0 / static_cast<double>(disk_max) : 0.0; }
 };

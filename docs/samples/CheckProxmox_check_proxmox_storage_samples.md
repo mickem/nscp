@@ -19,14 +19,14 @@ node reports it.
 
 ```
 check_proxmox_storage "detail-syntax=%(label): %(state) (unavailable on %(unavailable_on))"
-WARNING: ceph-vm: unknown (unavailable on pve3), pve2/local: available (unavailable on ), pve3/local: unknown (unavailable on pve3)|'ceph-vm used'=4000000000000B 'ceph-vm used pct'=40%;80;90 'pve1/local used'=20000000000B 'pve1/local used pct'=20%;80;90 'pve2/local used'=85000000000B 'pve2/local used pct'=85%;80;90 'pve3/local used'=0B 'pve3/local used pct'=0%;80;90
+WARNING: ceph-vm: unknown (unavailable on pve3), pve2/local: available (unavailable on ), pve3/local: unknown (unavailable on pve3)|'ceph-vm used'=4000000000000B 'ceph-vm used pct'=40%;80;90 'pve1/local used'=20000000000B 'pve1/local used pct'=20%;80;90 'pve2/local used'=85000000000B 'pve2/local used pct'=85%;80;90
 ```
 
 **One node's storage (`node = pve1`, or empty on the node pve1 itself):**
 
 ```
 check_proxmox_storage
-OK: All 2 storages are fine|'ceph-vm used'=4000000000000B 'ceph-vm used pct'=40%;80;90 'pve1/local used'=20000000000B 'pve1/local used pct'=20%;80;90
+OK: All 2 storage(s) are ok|'ceph-vm used'=4000000000000B 'ceph-vm used pct'=40%;80;90 'pve1/local used'=20000000000B 'pve1/local used pct'=20%;80;90
 ```
 
 **Free space thresholds with units on node-local storage only:**

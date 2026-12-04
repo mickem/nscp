@@ -116,7 +116,7 @@ void publish_nodes(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
     if (n.cpus > 0) node.metric("cpus").help("Logical CPUs of the node").gauge(n.cpus);
     // A node that is not online reports no usage (or a stale one), and a 0
     // would claim an idle, empty node: leave the series out instead.
-    if (!n.online()) continue;
+    if (!n.reports_usage()) continue;
     node.metric("cpu").help("CPU in use, across all logical CPUs of the node").unit("percent").gauge(n.cpu_pct());
     node.metric("memory_used").help("Memory in use").unit("bytes").gauge(n.memory);
     node.metric("memory_total").help("Memory of the node").unit("bytes").gauge(n.memory_max);
@@ -141,7 +141,7 @@ void publish_guests(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
     if (g.disk_max > 0) guest("disk_max").help("Size of the guest's root disk").unit("bytes").gauge(g.disk_max);
     // A guest whose node is offline is "unknown": the API has nothing on what
     // it is doing, and a 0 would say it is stopped and idle.
-    if (g.state == "unknown" || g.state.empty()) continue;
+    if (!g.reports_usage()) continue;
     guest("running").help("1 when the guest is running, else 0").gauge(g.state == "running" ? 1 : 0);
     guest("cpu").help("CPU in use, as a share of the guest's virtual CPUs").unit("percent").gauge(g.cpu_pct());
     guest("memory_used").help("Memory the guest uses").unit("bytes").gauge(g.memory);

@@ -4,6 +4,7 @@
 #include "check_proxmox_vms.hpp"
 
 #include <boost/json.hpp>
+#include <boost/optional.hpp>
 #include <check/duration_keyword.hpp>
 #include <memory>
 #include <nscapi/nscapi_program_options.hpp>
@@ -24,6 +25,9 @@ namespace po = boost::program_options;
 namespace pve_checks {
 
 namespace {
+
+// What a usage or size keyword reads as when the API reported none.
+const char *const kNoUsage = "unknown";
 
 // Owns its guest record outright: thresholds are evaluated after the payload
 // it was parsed from has been released.
@@ -62,36 +66,53 @@ struct guest_obj_handler : public guest_context {
     registry_.add_string_var("tags", [](auto o) { return o->g.tags; }, "Tags, as the API gives them: separated by ';'");
     registry_.add_string_var("pool", [](auto o) { return o->g.pool; }, "Resource pool the guest belongs to; empty when none");
     registry_.add_int_var("required", type_bool, [](auto o) { return o->g.required ? 1LL : 0LL; }, "True when the guest was named in vm=").no_perf();
+    // Usage is unknown for a guest whose node is offline (state unknown) and
+    // for a vm= name the API did not return (state missing); the sizes are
+    // unknown when the API does not report them. Such keywords match no
+    // threshold and emit no performance data, rather than a 0 that was never
+    // measured. A stopped guest does report: it uses nothing.
+    typedef std::shared_ptr<guest_obj> obj;
+    const auto none_int = boost::optional<long long>();
     registry_
-        .add_numbers(
-            "cpu", type_float, [](auto o) { return static_cast<long long>(o->g.cpu_pct()); }, [](auto o) { return o->g.cpu_pct(); },
-            "CPU in use, in % of the guest's allocated vCPUs (100 = all of them busy; 0 when stopped)")
+        .add_optional_float_var(
+            "cpu", [](const obj &o) { return o->g.reports_usage() ? boost::optional<double>(o->g.cpu_pct()) : boost::optional<double>(); }, nullptr,
+            kNoUsage, "CPU in use, in % of the guest's allocated vCPUs (100 = all of them busy; 0 when stopped; unknown when its node is offline)")
         .add_float_perf("%", "", " cpu");
     registry_.add_int_var("vcpus", type_int, [](auto o) { return o->g.vcpus; }, "vCPUs allocated to the guest (the API's maxcpu)").no_perf();
     registry_
-        .add_int_var(
-            "memory", type_size, [](auto o) { return o->g.memory; }, "Memory in use, in bytes (0 when stopped); thresholds take units, e.g. memory > 4G")
+        .add_optional_int_var(
+            "memory", type_size, [none_int](const obj &o) { return o->g.reports_usage() ? boost::optional<long long>(o->g.memory) : none_int; },
+            kNoUsage, "Memory in use, in bytes (0 when stopped; unknown when its node is offline); thresholds take units, e.g. memory > 4G")
         .add_int_perf("B", "", " memory");
-    registry_.add_int_var(
-                 "memory_max", type_size, [](auto o) { return o->g.memory_max; }, "Memory allocated to the guest, in bytes (thresholds take units)")
+    registry_
+        .add_optional_int_var(
+            "memory_max", type_size, [none_int](const obj &o) { return o->g.memory_max > 0 ? boost::optional<long long>(o->g.memory_max) : none_int; },
+            kNoUsage, "Memory allocated to the guest, in bytes (unknown when the API does not report it; thresholds take units)")
         .add_int_perf("B", "", " memory max");
     registry_
-        .add_numbers(
-            "memory_pct", type_float, [](auto o) { return static_cast<long long>(o->g.memory_pct()); }, [](auto o) { return o->g.memory_pct(); },
-            "Memory in use, in % of memory_max")
+        .add_optional_float_var(
+            "memory_pct",
+            [](const obj &o) {
+              return o->g.reports_usage() && o->g.memory_max > 0 ? boost::optional<double>(o->g.memory_pct()) : boost::optional<double>();
+            },
+            nullptr, kNoUsage, "Memory in use, in % of memory_max (unknown when either is)")
         .add_float_perf("%", "", " memory pct");
     registry_
-        .add_int_var(
-            "disk", type_size, [](auto o) { return o->g.disk; },
-            "Root disk in use, in bytes - reported for containers; the API reports 0 for a VM (thresholds take units)")
+        .add_optional_int_var(
+            "disk", type_size, [none_int](const obj &o) { return o->g.reports_usage() ? boost::optional<long long>(o->g.disk) : none_int; },
+            kNoUsage,
+            "Root disk in use, in bytes - reported for containers; the API reports 0 for a VM; unknown when its node is offline (thresholds take units)")
         .add_int_perf("B", "", " disk");
-    registry_.add_int_var(
-                 "disk_max", type_size, [](auto o) { return o->g.disk_max; }, "Size of the guest's root disk, in bytes (thresholds take units)")
+    registry_
+        .add_optional_int_var(
+            "disk_max", type_size, [none_int](const obj &o) { return o->g.disk_max > 0 ? boost::optional<long long>(o->g.disk_max) : none_int; },
+            kNoUsage, "Size of the guest's root disk, in bytes (unknown when the API does not report it; thresholds take units)")
         .add_int_perf("B", "", " disk max");
     registry_
-        .add_int_var(
-            "uptime", parsers::where::type_custom_int_1, [](auto o) { return o->g.uptime; },
-            "Seconds since the guest was started (0 when stopped); takes durations, e.g. uptime < 10m")
+        .add_optional_int_var(
+            "uptime", parsers::where::type_custom_int_1,
+            [none_int](const obj &o) { return o->g.reports_usage() ? boost::optional<long long>(o->g.uptime) : none_int; }, kNoUsage,
+            "Seconds since the guest was started (0 when stopped; unknown when its node is offline); takes durations, e.g. uptime < 10m")
         .add_int_perf("s", "", " uptime");
     registry_.add_converter(parsers::where::type_custom_int_1, &duration_keyword::parse_duration<std::shared_ptr<guest_obj>>);
   }
@@ -128,7 +149,7 @@ void check_proxmox_vms(const settings &defaults, const PB::Commands::QueryReques
   filter_helper.add_options("state = 'unknown' or ha_state = 'fence' or ha_state = 'recovery'",
                             "state = 'missing' or ha_state = 'error' or (required = 1 and state != 'running')", "template = 0 or required = 1",
                             filter.get_filter_syntax(), "ok");
-  filter_helper.add_syntax("${status}: ${problem_list}", "${vm}: ${state}", "${vm}", "%(status): No guests found", "%(status): All %(count) guests are fine");
+  filter_helper.add_syntax("${status}: ${problem_list}", "${vm}: ${state}", "${vm}", "%(status): No guests found", "%(status): All %(count) guest(s) are ok");
   // clang-format off
   filter_helper.get_desc().add_options()
     ("vm", po::value<std::vector<std::string>>(&required), "Name or VMID of a guest that must exist (repeatable). Only the named guests take part in the check, looked up across the whole cluster whatever the `node` setting says (so a migrated guest is still found); a name the API does not return gets state 'missing', and a named guest that is not running is critical with the default thresholds.")

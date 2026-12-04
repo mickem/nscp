@@ -16,7 +16,7 @@ want it there.
     Every output on this page was captured from the agent running against
     the fake Proxmox VE API of the integration suite: a three-node test
     cluster called `prod` with PVE 9-shaped answers, served on
-    `https://127.0.0.1:39521`. Against a real cluster only the address, the
+    `https://127.0.0.1:41813`. Against a real cluster only the address, the
     names and the numbers differ.
 
 ---
@@ -173,7 +173,7 @@ prints an UNKNOWN without the status word in front.
 
 ```
 check_proxmox
-OK: Proxmox VE 9.0.3 at https://127.0.0.1:39521: cluster prod quorate, 3/3 nodes online|'prod nodes'=3 'prod nodes offline'=0;0 'prod nodes online'=3
+OK: Proxmox VE 9.0.3 at https://127.0.0.1:41813: cluster prod quorate, 3/3 nodes online|'prod nodes'=3 'prod nodes offline'=0;0 'prod nodes online'=3
 ```
 
 A node that is offline is a warning, a cluster without quorum is critical
@@ -181,12 +181,12 @@ A node that is offline is a warning, a cluster without quorum is critical
 
 ```
 check_proxmox
-WARNING: Proxmox VE 9.0.3 at https://127.0.0.1:39521: cluster prod quorate, 2/3 nodes online|'prod nodes'=3 'prod nodes offline'=1;0 'prod nodes online'=2
+WARNING: Proxmox VE 9.0.3 at https://127.0.0.1:41813: cluster prod quorate, 2/3 nodes online|'prod nodes'=3 'prod nodes offline'=1;0 'prod nodes online'=2
 ```
 
 ```
 check_proxmox
-CRITICAL: Proxmox VE 9.0.3 at https://127.0.0.1:39521: cluster prod NOT quorate, 2/3 nodes online|'prod nodes'=3 'prod nodes offline'=1;0 'prod nodes online'=2
+CRITICAL: Proxmox VE 9.0.3 at https://127.0.0.1:41813: cluster prod NOT quorate, 2/3 nodes online|'prod nodes'=3 'prod nodes offline'=1;0 'prod nodes online'=2
 ```
 
 ### Nodes: `check_proxmox_nodes`
@@ -232,10 +232,12 @@ reports as `error`:
 
 ```
 check_proxmox_vms
-CRITICAL: mail: stopped, legacy: unknown|'web01 cpu'=25.12% 'web01 memory'=4294967296B 'db01 cpu'=0% 'db01 memory'=0B 'files cpu'=3.11999% 'files memory'=1073741824B 'dns cpu'=0.20999% 'dns memory'=104857600B 'mail cpu'=0% 'mail memory'=0B 'legacy cpu'=0% 'legacy memory'=0B
+CRITICAL: mail: stopped, legacy: unknown|'web01 cpu'=25.12% 'web01 memory'=4294967296B 'db01 cpu'=0% 'db01 memory'=0B 'files cpu'=3.12% 'files memory'=1073741824B 'dns cpu'=0.20999% 'dns memory'=104857600B 'mail cpu'=0% 'mail memory'=0B
 ```
 
-`db01` is stopped too and not reported. A lock (a nightly backup locks every
+`db01` is stopped too and not reported. `legacy` has no performance data:
+its node is offline, so nothing was measured, and a stopped guest's real 0 is
+not faked for it. A lock (a nightly backup locks every
 guest) is not flagged either; `warning=lock != ''` adds it. The
 [reference](../reference/check/CheckProxmox.md) lists the defaults, every
 keyword and the reasoning behind them.
@@ -258,7 +260,7 @@ found:
 
 ```
 check_proxmox_vms vm=web01 vm=dns
-OK: All 2 guests are fine|'web01 cpu'=25.12% 'web01 memory'=4294967296B 'dns cpu'=0.20999% 'dns memory'=104857600B
+OK: All 2 guest(s) are ok|'web01 cpu'=25.12% 'web01 memory'=4294967296B 'dns cpu'=0.20999% 'dns memory'=104857600B
 ```
 
 A named guest that is not running is critical, and so is a name the API does
@@ -266,7 +268,7 @@ not return:
 
 ```
 check_proxmox_vms vm=web01 vm=ghost vm=db01
-CRITICAL: db01: stopped, ghost: missing|'web01 cpu'=25.12% 'web01 memory'=4294967296B 'db01 cpu'=0% 'db01 memory'=0B 'ghost cpu'=0% 'ghost memory'=0B
+CRITICAL: db01: stopped, ghost: missing|'web01 cpu'=25.12% 'web01 memory'=4294967296B 'db01 cpu'=0% 'db01 memory'=0B
 ```
 
 A guest the token may not see is not returned by the API at all, so it shows
@@ -284,7 +286,7 @@ Keep `required = 1` in the filter to let the named guests through:
 
 ```
 check_proxmox_vms vm=dns "filter=node = 'pve1' or required = 1"
-OK: All 1 guests are fine|'dns cpu'=0.20999% 'dns memory'=104857600B
+OK: All 1 guest(s) are ok|'dns cpu'=0.20999% 'dns memory'=104857600B
 ```
 
 ---
@@ -418,7 +420,7 @@ proxmox_guest_info{vmid="300",name="legacy",node="pve3",type="qemu",state="unkno
 proxmox_storage_used_bytes{storage="ceph-vm"} 4000000000000
 proxmox_storage_used_bytes{storage="local",node="pve2"} 85000000000
 proxmox_up 1
-proxmox_last_success_age_seconds 1
+proxmox_last_success_age_seconds 3
 ```
 
 `proxmox_up` says whether the last walk succeeded. When walks fail the last
@@ -464,7 +466,7 @@ token was removed or has expired:
 
 ```
 check_proxmox
-Proxmox VE API at 'https://127.0.0.1:39521' rejected the API token 'nscp@pve!monitoring' (HTTP 401 invalid token value! for GET /version): the token id or secret is wrong, or the token was removed or has expired - check `token id` and `token secret` under [/settings/proxmox]
+Proxmox VE API at 'https://127.0.0.1:41813' rejected the API token 'nscp@pve!monitoring' (HTTP 401 invalid token value! for GET /version): the token id or secret is wrong, or the token was removed or has expired - check `token id` and `token secret` under [/settings/proxmox]
 ```
 
 **HTTP 403: the token may not read this.** The token authenticated but lacks
@@ -472,7 +474,7 @@ the privilege; the message names the path and the role to grant:
 
 ```
 check_proxmox
-Proxmox VE API at 'https://127.0.0.1:39521' denied GET /cluster/status (HTTP 403 Permission check failed (/, Sys.Audit)): grant the API token 'nscp@pve!monitoring' read access, e.g. the PVEAuditor role on / (`pveum acl modify / --users nscp@pve --roles PVEAuditor`; a token created with privilege separation needs the role itself: `--tokens 'nscp@pve!monitoring'`)
+Proxmox VE API at 'https://127.0.0.1:41813' denied GET /cluster/status (HTTP 403 Permission check failed (/, Sys.Audit)): grant the API token 'nscp@pve!monitoring' read access, e.g. the PVEAuditor role on / (`pveum acl modify / --users nscp@pve --roles PVEAuditor`; a token created with privilege separation needs the role itself: `--tokens 'nscp@pve!monitoring'`)
 ```
 
 The reasons after the status code (`invalid token value!`,
@@ -485,18 +487,18 @@ certificate, so the token is never sent. Point `ca` at the cluster CA (step
 
 ```
 check_proxmox
-Failed to connect to the Proxmox VE API at 'https://127.0.0.1:39521': https://127.0.0.1:39521: Failed to connect to 127.0.0.1:39521: certificate verify failed (SSL routines) - if the node certificate is signed by the cluster's own CA, point `ca` under [/settings/proxmox] at it (/etc/pve/pve-root-ca.pem on any node)
+Failed to connect to the Proxmox VE API at 'https://127.0.0.1:41813': https://127.0.0.1:41813: Failed to connect to 127.0.0.1:41813: certificate verify failed (SSL routines) - if the node certificate is signed by the cluster's own CA, point `ca` under [/settings/proxmox] at it (/etc/pve/pve-root-ca.pem on any node)
 ```
 
 `verify mode = none` turns verification off and is honoured, but the token
 is then sent to whoever answers; the agent logs a warning naming those urls.
 
-**A node is down.** With `url = https://127.0.0.1:1, https://127.0.0.1:39521`
+**A node is down.** With `url = https://127.0.0.1:1, https://127.0.0.1:41813`
 the first node does not answer and the second does; the check is as usual:
 
 ```
 check_proxmox
-OK: Proxmox VE 9.0.3 at https://127.0.0.1:39521: cluster prod quorate, 3/3 nodes online|'prod nodes'=3 'prod nodes offline'=0;0 'prod nodes online'=3
+OK: Proxmox VE 9.0.3 at https://127.0.0.1:41813: cluster prod quorate, 3/3 nodes online|'prod nodes'=3 'prod nodes offline'=0;0 'prod nodes online'=3
 ```
 
 When none answers, each url is named with its reason:
@@ -511,12 +513,12 @@ request) is skipped the same way:
 
 ```
 check_proxmox
-The Proxmox VE API at 'https://127.0.0.1:39521' is unavailable: https://127.0.0.1:39521: HTTP 503 Service Unavailable
+The Proxmox VE API at 'https://127.0.0.1:41813' is unavailable: https://127.0.0.1:41813: HTTP 503 Service Unavailable
 ```
 
 ```
 check_proxmox
-No Proxmox VE API endpoint (2 tried) could serve the request: https://127.0.0.1:1: Failed to connect to 127.0.0.1:1: Connection refused; https://127.0.0.1:39521: HTTP 503 Service Unavailable
+No Proxmox VE API endpoint (2 tried) could serve the request: https://127.0.0.1:1: Failed to connect to 127.0.0.1:1: Connection refused; https://127.0.0.1:41813: HTTP 503 Service Unavailable
 ```
 
 **A typo in `node`.** A name the cluster does not know is refused rather than
@@ -531,7 +533,7 @@ Invalid `node` under [/settings/proxmox]: 'pve9' is not a node of this cluster (
 
 ```
 check_proxmox
-Invalid `url` under [/settings/proxmox]: 'http://127.0.0.1:39521' is not https: the Proxmox VE API is served over https only, and the API token must not be sent in cleartext
+Invalid `url` under [/settings/proxmox]: 'http://127.0.0.1:41813' is not https: the Proxmox VE API is served over https only, and the API token must not be sent in cleartext
 ```
 
 ---

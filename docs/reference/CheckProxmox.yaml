@@ -134,12 +134,13 @@ unix:
           default_value: 'false'
           description: 'Collect the `proxmox.vms` fact set: one record per QEMU virtual machine on the
             nodes in scope (the `node` setting), templates included - its name (the record id, the same
-            value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name),
-            VMID, node, vCPUs, memory and disk size, tags, pool, and whether it is a template or HA-managed.
-            Not its state, uptime, load, lock or HA state: that is monitoring, and it lives in check_proxmox_vms.
-            One GET /cluster/resources?type=vm per facts round (shared with `proxmox.containers`), plus
-            GET /cluster/status unless `node` is *. The inventory is sent to the fleet server when one
-            is configured. Nothing is collected while this is off.'
+            value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name,
+            and to a guest named exactly like such an id, until every id is unique), VMID, node, vCPUs,
+            memory and disk size, tags, pool, and whether it is a template or HA-managed. Not its state,
+            uptime, load, lock or HA state: that is monitoring, and it lives in check_proxmox_vms. One
+            GET /cluster/resources?type=vm per facts round (shared with `proxmox.containers`), plus GET
+            /cluster/status unless `node` is *. The inventory is sent to the fleet server when one is
+            configured. Nothing is collected while this is off.'
           sample: false
           title: PROXMOX VE VM FACTS
   queries:
@@ -289,7 +290,7 @@ unix:
         help-short: ''
         list-separator: ', '
         ok: ''
-        ok-syntax: '%(status): All %(count) nodes are fine'
+        ok-syntax: '%(status): All %(count) node(s) are ok'
         perf-config: ''
         perf-syntax: ${node}
         show-all: 'false'
@@ -302,7 +303,8 @@ unix:
         warning: memory_pct > 90 or disk_pct > 80
       fields:
       - generic: false
-        long_description: CPU in use, in % of all the node's logical CPUs (0 when the node is not online)
+        long_description: CPU in use, in % of all the node's logical CPUs (unknown when the node is not
+          online)
         name: cpu
         short_description: ''
       - generic: false
@@ -310,28 +312,30 @@ unix:
         name: cpus
         short_description: ''
       - generic: false
-        long_description: Root file system in use, in bytes (0 when not online; thresholds take units)
+        long_description: Root file system in use, in bytes (unknown when not online; thresholds take
+          units)
         name: disk
         short_description: ''
       - generic: false
-        long_description: Size of the root file system, in bytes (thresholds take units)
+        long_description: Size of the root file system, in bytes (unknown when not online; thresholds
+          take units)
         name: disk_max
         short_description: ''
       - generic: false
-        long_description: Root file system in use, in % of disk_max
+        long_description: Root file system in use, in % of disk_max (unknown when not online)
         name: disk_pct
         short_description: ''
       - generic: false
-        long_description: Memory in use, in bytes (0 when not online); thresholds take units, e.g. memory
-          > 48G
+        long_description: Memory in use, in bytes (unknown when not online); thresholds take units, e.g.
+          memory > 48G
         name: memory
         short_description: ''
       - generic: false
-        long_description: Memory of the node, in bytes (thresholds take units)
+        long_description: Memory of the node, in bytes (unknown when not online; thresholds take units)
         name: memory_max
         short_description: ''
       - generic: false
-        long_description: Memory in use, in % of memory_max
+        long_description: Memory in use, in % of memory_max (unknown when not online)
         name: memory_pct
         short_description: ''
       - generic: false
@@ -347,8 +351,8 @@ unix:
         name: state
         short_description: ''
       - generic: false
-        long_description: Seconds since the node booted (0 when not online); takes durations, e.g. uptime
-          < 10m
+        long_description: Seconds since the node booted (unknown when not online); takes durations, e.g.
+          uptime < 10m
         name: uptime
         short_description: ''
       info:
@@ -400,7 +404,7 @@ unix:
         help-short: ''
         list-separator: ', '
         ok: ''
-        ok-syntax: '%(status): All %(count) storages are fine'
+        ok-syntax: '%(status): All %(count) storage(s) are ok'
         perf-config: ''
         perf-syntax: ${label}
         show-all: 'false'
@@ -418,11 +422,13 @@ unix:
         name: content
         short_description: ''
       - generic: false
-        long_description: Free space, in bytes (thresholds take units)
+        long_description: Free space, in bytes (unknown when no node in scope has the storage available;
+          thresholds take units)
         name: free
         short_description: ''
       - generic: false
-        long_description: Free space, in % of the size (0 when the size is unknown)
+        long_description: Free space, in % of the size (unknown when no node in scope has the storage
+          available)
         name: free_pct
         short_description: ''
       - generic: false
@@ -444,7 +450,8 @@ unix:
         name: shared
         short_description: ''
       - generic: false
-        long_description: Size of the storage, in bytes (thresholds take units)
+        long_description: Size of the storage, in bytes (unknown when no node in scope has it available;
+          thresholds take units)
         name: size
         short_description: ''
       - generic: false
@@ -468,11 +475,13 @@ unix:
         name: unavailable_on
         short_description: ''
       - generic: false
-        long_description: Space in use, in bytes; thresholds take units, e.g. used > 500G
+        long_description: Space in use, in bytes (unknown when no node in scope has the storage available);
+          thresholds take units, e.g. used > 500G
         name: used
         short_description: ''
       - generic: false
-        long_description: Space in use, in % of the size (0 when the size is unknown)
+        long_description: Space in use, in % of the size (unknown when no node in scope has the storage
+          available)
         name: used_pct
         short_description: ''
       info:
@@ -524,7 +533,7 @@ unix:
         help-short: ''
         list-separator: ', '
         ok: ''
-        ok-syntax: '%(status): All %(count) guests are fine'
+        ok-syntax: '%(status): All %(count) guest(s) are ok'
         perf-config: ''
         perf-syntax: ${vm}
         show-all: 'false'
@@ -538,16 +547,17 @@ unix:
       fields:
       - generic: false
         long_description: CPU in use, in % of the guest's allocated vCPUs (100 = all of them busy; 0 when
-          stopped)
+          stopped; unknown when its node is offline)
         name: cpu
         short_description: ''
       - generic: false
         long_description: Root disk in use, in bytes - reported for containers; the API reports 0 for
-          a VM (thresholds take units)
+          a VM; unknown when its node is offline (thresholds take units)
         name: disk
         short_description: ''
       - generic: false
-        long_description: Size of the guest's root disk, in bytes (thresholds take units)
+        long_description: Size of the guest's root disk, in bytes (unknown when the API does not report
+          it; thresholds take units)
         name: disk_max
         short_description: ''
       - generic: false
@@ -565,16 +575,17 @@ unix:
         name: lock
         short_description: ''
       - generic: false
-        long_description: Memory in use, in bytes (0 when stopped); thresholds take units, e.g. memory
-          > 4G
+        long_description: Memory in use, in bytes (0 when stopped; unknown when its node is offline);
+          thresholds take units, e.g. memory > 4G
         name: memory
         short_description: ''
       - generic: false
-        long_description: Memory allocated to the guest, in bytes (thresholds take units)
+        long_description: Memory allocated to the guest, in bytes (unknown when the API does not report
+          it; thresholds take units)
         name: memory_max
         short_description: ''
       - generic: false
-        long_description: Memory in use, in % of memory_max
+        long_description: Memory in use, in % of memory_max (unknown when either is)
         name: memory_pct
         short_description: ''
       - generic: false
@@ -608,8 +619,8 @@ unix:
         name: type
         short_description: ''
       - generic: false
-        long_description: Seconds since the guest was started (0 when stopped); takes durations, e.g.
-          uptime < 10m
+        long_description: Seconds since the guest was started (0 when stopped; unknown when its node is
+          offline); takes durations, e.g. uptime < 10m
         name: uptime
         short_description: ''
       - generic: false

@@ -4,6 +4,7 @@
 #include "check_proxmox_storage.hpp"
 
 #include <boost/json.hpp>
+#include <boost/optional.hpp>
 #include <memory>
 #include <nscapi/nscapi_program_options.hpp>
 #include <parsers/filter/cli_helper.hpp>
@@ -23,6 +24,9 @@ namespace po = boost::program_options;
 namespace pve_checks {
 
 namespace {
+
+// What a usage keyword reads as when no node in scope reported the usage.
+const char *const kNoUsage = "unknown";
 
 // Owns its row outright: thresholds are evaluated after the payload it was
 // grouped from has been released.
@@ -68,22 +72,37 @@ struct storage_obj_handler : public storage_context {
         "state", [](auto o) { return o->s.state; },
         "available when every node in scope that reports the storage has it available; otherwise the status another node gave (unknown when that node "
         "is offline or the storage is not active there)");
-    registry_.add_int_var(
-                 "used", type_size, [](auto o) { return o->s.used; }, "Space in use, in bytes; thresholds take units, e.g. used > 500G")
-        .add_int_perf("B", "", " used");
-    registry_.add_int_var(
-                 "size", type_size, [](auto o) { return o->s.size; }, "Size of the storage, in bytes (thresholds take units)")
-        .add_int_perf("B", "", " size");
-    registry_.add_int_var("free", type_size, [](auto o) { return o->s.free(); }, "Free space, in bytes (thresholds take units)").add_int_perf("B", "", " free");
+    // Usage comes from a node that has the storage available. When none in
+    // scope does (every one offline, or the storage inactive everywhere), these
+    // keywords are `unknown`: no threshold on them matches (state is what
+    // flags the row) and they emit no performance data, rather than a 0 that
+    // was never measured.
+    typedef std::shared_ptr<storage_obj> obj;
+    const auto usage = [](double (storage_row::*f)() const) {
+      return [f](const obj &o) { return o->s.have_usage ? boost::optional<double>((o->s.*f)()) : boost::optional<double>(); };
+    };
     registry_
-        .add_numbers(
-            "used_pct", type_float, [](auto o) { return static_cast<long long>(o->s.used_pct()); }, [](auto o) { return o->s.used_pct(); },
-            "Space in use, in % of the size (0 when the size is unknown)")
+        .add_optional_int_var(
+            "used", type_size, [](const obj &o) { return o->s.have_usage ? boost::optional<long long>(o->s.used) : boost::optional<long long>(); },
+            kNoUsage, "Space in use, in bytes (unknown when no node in scope has the storage available); thresholds take units, e.g. used > 500G")
+        .add_int_perf("B", "", " used");
+    registry_
+        .add_optional_int_var(
+            "size", type_size, [](const obj &o) { return o->s.have_usage ? boost::optional<long long>(o->s.size) : boost::optional<long long>(); },
+            kNoUsage, "Size of the storage, in bytes (unknown when no node in scope has it available; thresholds take units)")
+        .add_int_perf("B", "", " size");
+    registry_
+        .add_optional_int_var(
+            "free", type_size, [](const obj &o) { return o->s.have_usage ? boost::optional<long long>(o->s.free()) : boost::optional<long long>(); },
+            kNoUsage, "Free space, in bytes (unknown when no node in scope has the storage available; thresholds take units)")
+        .add_int_perf("B", "", " free");
+    registry_
+        .add_optional_float_var("used_pct", usage(&storage_row::used_pct), nullptr, kNoUsage,
+                                "Space in use, in % of the size (unknown when no node in scope has the storage available)")
         .add_float_perf("%", "", " used pct");
     registry_
-        .add_numbers(
-            "free_pct", type_float, [](auto o) { return static_cast<long long>(o->s.free_pct()); }, [](auto o) { return o->s.free_pct(); },
-            "Free space, in % of the size (0 when the size is unknown)")
+        .add_optional_float_var("free_pct", usage(&storage_row::free_pct), nullptr, kNoUsage,
+                                "Free space, in % of the size (unknown when no node in scope has the storage available)")
         .add_float_perf("%", "", " free pct");
   }
 };
@@ -107,7 +126,7 @@ void check_proxmox_storage(const settings &defaults, const PB::Commands::QueryRe
   // see storage (it lacks Datastore.Audit) or the filter matched nothing.
   filter_helper.add_options("used_pct > 80 or state != 'available'", "used_pct > 90", "", filter.get_filter_syntax(), "unknown");
   filter_helper.add_syntax("${status}: ${problem_list}", "${label}: ${state}, ${used_pct}% used", "${label}", "%(status): No storage found",
-                           "%(status): All %(count) storages are fine");
+                           "%(status): All %(count) storage(s) are ok");
   // clang-format off
   filter_helper.get_desc().add_options()
     ("timeout", po::value<int>(&timeout)->default_value(timeout), "Timeout in seconds for each network step of an API request (connect, TLS handshake, each read), per endpoint tried. A positive number.")

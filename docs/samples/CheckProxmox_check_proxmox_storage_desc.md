@@ -31,7 +31,12 @@ filters (`filter=storage = 'local'`).
 A shared storage is `available` only when every node in scope that reports it
 has it available. When one does not - its node is offline, or the mount failed
 there - `state` is that node's status (`unknown`) and `unavailable_on` names
-the nodes, while the usage still comes from a node that has it.
+the nodes, while the usage still comes from a node that has it. When no node
+in scope has it available (a node-local storage of an offline node, or a
+storage inactive everywhere), there is no usage to report: `used`, `size`,
+`free`, `used_pct` and `free_pct` read `unknown` rather than 0, match no
+threshold, and emit no performance data. The `state != 'available'` in the
+default warning is what flags such a row.
 
 #### Default thresholds
 

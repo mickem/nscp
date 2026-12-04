@@ -255,7 +255,7 @@ TEST(PveMetricsPublish, GuestsAreKeyedByVmidAndLabelledWithNameNodeAndType) {
   ASSERT_NE(cpu, nullptr);
   EXPECT_EQ(cpu->alias(), "cpu");
   EXPECT_EQ(cpu->unit(), "percent");
-  EXPECT_NEAR(cpu->gauge_value().value(), 25.12, 0.001);
+  EXPECT_EQ(cpu->gauge_value().value(), 25.12) << "rounded to two decimals, not 25.119999999999997";
   EXPECT_EQ(published::labels(cpu), (std::map<std::string, std::string>{{"vmid", "100"}, {"name", "web01"}, {"node", "pve1"}, {"type", "qemu"}}));
   // The label order is the order a scraper sees, and it must not move.
   ASSERT_EQ(cpu->dims_size(), 4);

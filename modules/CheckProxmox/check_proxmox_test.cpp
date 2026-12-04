@@ -589,7 +589,7 @@ TEST(CheckProxmoxVms, OnANodeOnlyItsOwnGuestsAreChecked) {
   s.local_hostname = "pve1.example.com";
   response_t response;
   EXPECT_EQ(run_vms(api, {}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
-  EXPECT_EQ(join_lines(response), "OK: All 3 guests are fine") << "web01, db01 and files; not the template";
+  EXPECT_EQ(join_lines(response), "OK: All 3 guest(s) are ok") << "web01, db01 and files; not the template";
 }
 
 TEST(CheckProxmoxVms, AnExplicitNodeListAndStar) {
@@ -664,7 +664,7 @@ TEST(CheckProxmoxVms, CpuAndMemoryAlwaysGraphed) {
   s.node = "pve2";
   response_t response;
   EXPECT_EQ(run_vms(api, {"filter=vm = 'dns'"}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
-  EXPECT_EQ(join_lines(response), "OK: All 1 guests are fine");
+  EXPECT_EQ(join_lines(response), "OK: All 1 guest(s) are ok");
   EXPECT_EQ(perf_of(response), "dns cpu=0% dns memory=104857600B");
 }
 
@@ -674,7 +674,7 @@ TEST(CheckProxmoxVms, NamedGuestsMustExistAndRun) {
   s.local_hostname = "pve1";  // the scope would be pve1: vm= looks cluster-wide anyway
   response_t found;
   EXPECT_EQ(run_vms(api, {"vm=web01", "vm=200"}, found, s), PB::Common::ResultCode::OK) << join_lines(found);
-  EXPECT_EQ(join_lines(found), "OK: All 2 guests are fine") << "dns (by vmid) is on pve2 and still found";
+  EXPECT_EQ(join_lines(found), "OK: All 2 guest(s) are ok") << "dns (by vmid) is on pve2 and still found";
   EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /cluster/resources?type=vm"})) << "vm= needs no node list";
 
   response_t missing;
@@ -683,6 +683,23 @@ TEST(CheckProxmoxVms, NamedGuestsMustExistAndRun) {
       << join_lines(missing);
   EXPECT_EQ(join_lines(missing), "CRITICAL: db01=stopped required=1, ghost=missing required=1")
       << "a named guest must be running; one the API did not return is missing";
+  // A stopped guest uses nothing (a real 0); a missing one has no usage at all.
+  EXPECT_NE(perf_of(missing).find("db01 cpu=0%"), std::string::npos) << perf_of(missing);
+  EXPECT_EQ(perf_of(missing).find("ghost"), std::string::npos) << perf_of(missing);
+}
+
+TEST(CheckProxmoxVms, AGuestOnAnOfflineNodeHasNoUsage) {
+  fake_api api = fake_api::cluster();
+  response_t response;
+  EXPECT_EQ(run_vms(api, {"vm=legacy", "detail-syntax=%(vm) %(state) cpu=%(cpu) mem=%(memory) up=%(uptime) max=%(memory_max)"}, response),
+            PB::Common::ResultCode::CRITICAL)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "CRITICAL: legacy unknown cpu=unknown mem=unknown up=unknown max=unknown");
+  EXPECT_EQ(perf_of(response), "") << "its node is offline: nothing was measured, so nothing is graphed";
+  // Usage thresholds do not match it in either direction; state does.
+  response_t quiet;
+  EXPECT_EQ(run_vms(api, {"vm=legacy", "warning=cpu < 1 or memory < 1", "critical=uptime < 1d"}, quiet), PB::Common::ResultCode::OK)
+      << join_lines(quiet);
 }
 
 TEST(CheckProxmoxVms, ANamedTemplateIsCheckedDespiteTheDefaultFilter) {
@@ -736,7 +753,9 @@ TEST(CheckProxmoxNodes, FromOutsideTheClusterEveryNodeIsChecked) {
   response_t response;
   // pve3 is offline (critical); pve2 is at 92% memory (warning); pve1 is fine.
   EXPECT_EQ(run_nodes(api, {}, response), PB::Common::ResultCode::CRITICAL) << join_lines(response);
-  EXPECT_EQ(join_lines(response), "CRITICAL: pve2: online, memory 92.1875%, root fs 30%, pve3: offline, memory 0%, root fs 0%");
+  EXPECT_EQ(join_lines(response), "CRITICAL: pve2: online, memory 92.1875%, root fs 30%, pve3: offline, memory unknown%, root fs unknown%");
+  // An offline node keeps its row (online = 0 makes it critical) but has no usage to graph.
+  EXPECT_EQ(perf_of(response).find("pve3"), std::string::npos) << perf_of(response);
   EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /cluster/status", "pve1.example.com /cluster/resources?type=node"}));
 }
 
@@ -746,7 +765,7 @@ TEST(CheckProxmoxNodes, OnANodeOnlyThatNodeIsChecked) {
   s.local_hostname = "pve1.example.com";
   response_t response;
   EXPECT_EQ(run_nodes(api, {}, response, s), PB::Common::ResultCode::OK) << join_lines(response);
-  EXPECT_EQ(join_lines(response), "OK: All 1 nodes are fine");
+  EXPECT_EQ(join_lines(response), "OK: All 1 node(s) are ok");
   // cpu, memory and disk always; memory_pct and disk_pct because the default
   // thresholds name them.
   EXPECT_EQ(perf_of(response), "pve1 cpu=4% pve1 disk=12000000000B pve1 disk pct=12% pve1 memory=21474836480B pve1 memory pct=31%");
@@ -786,7 +805,12 @@ TEST(CheckProxmoxNodes, AnOfflineNodeHasNoUsage) {
   response_t response;
   EXPECT_EQ(run_nodes(api, {"detail-syntax=%(node) %(state) cpus=%(cpus) mem=%(memory_pct)"}, response, s), PB::Common::ResultCode::CRITICAL)
       << join_lines(response);
-  EXPECT_EQ(join_lines(response), "CRITICAL: pve3 offline cpus=8 mem=0");
+  EXPECT_EQ(join_lines(response), "CRITICAL: pve3 offline cpus=8 mem=unknown");
+  EXPECT_EQ(perf_of(response), "") << "no usage was measured, so none is graphed";
+  // A threshold on usage does not match an offline node in either direction.
+  response_t low;
+  EXPECT_EQ(run_nodes(api, {"warning=none", "critical=memory_pct < 50 or cpu < 1", "detail-syntax=%(node)"}, low, s), PB::Common::ResultCode::OK)
+      << join_lines(low);
 }
 
 TEST(CheckProxmoxNodes, ADeniedRequestIsUnknown) {
@@ -809,6 +833,23 @@ TEST(CheckProxmoxStorage, FromOutsideTheClusterASharedStorageIsOneRow) {
   EXPECT_EQ(run_storage(api, {"detail-syntax=%(label)"}, response), PB::Common::ResultCode::CRITICAL) << join_lines(response);
   EXPECT_EQ(join_lines(response), "CRITICAL: ceph-vm, nfs-backup, pve2/local, pve2/local-lvm, pve3/local, pve3/local-lvm");
   EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1.example.com /cluster/status", "pve1.example.com /cluster/resources?type=storage"}));
+  // pve3's own storage is reported by nobody who has it: no usage, no perfdata.
+  // A shared one another node has available keeps that node's usage.
+  const std::string perf = perf_of(response);
+  EXPECT_EQ(perf.find("pve3/"), std::string::npos) << perf;
+  EXPECT_NE(perf.find("ceph-vm used="), std::string::npos) << perf;
+}
+
+TEST(CheckProxmoxStorage, AStorageNoNodeHasAvailableHasNoUsage) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.node = "pve3";
+  response_t response;
+  EXPECT_EQ(run_storage(api, {"filter=label = 'pve3/local'", "detail-syntax=%(label) %(state) %(used_pct)% used=%(used) free=%(free)"}, response, s),
+            PB::Common::ResultCode::WARNING)
+      << join_lines(response);
+  EXPECT_EQ(join_lines(response), "WARNING: pve3/local unknown unknown% used=unknown free=unknown");
+  EXPECT_EQ(perf_of(response), "");
 }
 
 TEST(CheckProxmoxStorage, OnANodeItsOwnAndTheSharedStorage) {

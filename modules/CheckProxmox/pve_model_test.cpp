@@ -251,6 +251,31 @@ TEST(PveModel, NodesAreReadAndAnOfflineNodeHasNoUsage) {
   EXPECT_EQ(nodes[2].cpus, 8);
   EXPECT_EQ(nodes[2].memory_max, 0);
   EXPECT_EQ(nodes[2].memory_pct(), 0.0);
+  EXPECT_TRUE(nodes[0].reports_usage());
+  EXPECT_FALSE(nodes[2].reports_usage());
+}
+
+TEST(PveModel, CpuPercentIsRoundedToTwoDecimals) {
+  // 0.2512 * 100 is 25.119999999999997 in a double; the published value is
+  // the double nearest 25.12, which prints as 25.12.
+  EXPECT_EQ(pve_checks::cpu_percent(0.2512), 25.12);
+  EXPECT_EQ(pve_checks::cpu_percent(0.0312), 3.12);
+  EXPECT_EQ(pve_checks::cpu_percent(0.0021), 0.21);
+  EXPECT_EQ(pve_checks::cpu_percent(0.123456), 12.35);
+  EXPECT_EQ(pve_checks::cpu_percent(0.0), 0.0);
+  EXPECT_EQ(pve_checks::cpu_percent(1.0), 100.0);
+}
+
+TEST(PveModel, AGuestReportsUsageUnlessItsStateIsUnknownOrMissing) {
+  pve_checks::guest g;
+  for (const char *state : {"running", "stopped", "paused"}) {
+    g.state = state;
+    EXPECT_TRUE(g.reports_usage()) << state;
+  }
+  for (const char *state : {"unknown", "missing", ""}) {
+    g.state = state;
+    EXPECT_FALSE(g.reports_usage()) << state;
+  }
 }
 
 TEST(PveModel, NodeListSkipsOtherResourcesAndRefusesANonList) {
