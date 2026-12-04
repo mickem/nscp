@@ -41,7 +41,9 @@ opened like any other path:
     - **A pipe on another machine** (`\\host\…`). Windows ignores the flags
       on the open there, so what the server may do with the connection is
       not the client's to limit, and the logon itself goes to a machine the
-      caller chose. This case was not tested.
+      caller chose (see
+      [Remote hosts](#remote-hosts-which-servers-a-caller-may-name-in-a-unc-path)).
+      This case was not tested.
 
 The new `check_csv` (not yet in a release) reads through the same reader,
 so it ships with these protections.
@@ -106,3 +108,6 @@ a pipe's server its name and nothing else.
 **What to do:** upgrade. Until then, on Windows hosts where callers may pass
 arguments, set `file access = predefined` in `[/settings/logfile]` and
 `[/settings/disk]`, or do not let callers pass arguments to these checks.
+After upgrading, on those hosts, consider
+[`remote hosts`](#remote-hosts-which-servers-a-caller-may-name-in-a-unc-path)
+as well.

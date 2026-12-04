@@ -127,8 +127,14 @@ void *create_for_read(const std::string &path, unsigned long *error = nullptr);
 void *create_new_for_write(const std::string &path, unsigned long *error = nullptr);
 }  // namespace detail
 
+// True when `path` is on a drive letter mapped to a share, with the UNC name
+// it stands for in `unc` (empty when Windows will not say). A mapped drive
+// reaches a server as surely as `\\server\share` does, so it is held against
+// `remote hosts` by the name it stands for.
+bool network_drive(const std::string &path, std::string &unc);
 #else
 inline admission admit(const std::string &, std::string &) { return admission::open; }
+inline bool network_drive(const std::string &, std::string &) { return false; }
 #endif
 
 // Create `path` for writing, and only if nothing is there yet: a FILE* opened

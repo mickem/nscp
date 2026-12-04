@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <check/path_access_policy.hpp>
 #include <map>
 #include <nscapi/protobuf/command.hpp>
 #include <string>
@@ -20,6 +21,9 @@ struct check_drive {
   // collector: the keywords are then unknown.
   typedef used_history::change_map change_map;
 
+  // `remote` is the module's file access policy, consulted for one thing: a
+  // drive named as a share (`drive=\\server\share`) reaches that server, so
+  // it is held against `remote hosts`. Null holds nothing.
   static void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-                    const trend_map &trends, const change_map &changes);
+                    const trend_map &trends, const change_map &changes, const ::check::access::path_policy *remote = nullptr);
 };
