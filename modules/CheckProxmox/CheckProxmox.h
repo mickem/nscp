@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/plugin.hpp>
 #include <nscapi/protobuf/command.hpp>
@@ -51,6 +52,9 @@ class CheckProxmox : public nscapi::impl::simple_plugin {
 
   // Host facts
   void fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response);
+  // Discovery probes (module.json "discovery"): proxmox.vms and
+  // proxmox.storages, what the configured token sees on the nodes in scope.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
 
   // Check commands
   void check_proxmox(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);

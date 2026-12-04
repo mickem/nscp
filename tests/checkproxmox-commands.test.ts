@@ -564,6 +564,51 @@ describe("CheckProxmox commands", () => {
     );
   });
 
+  it("the discovery probes list the guests and the storage the token sees", async () => {
+    const vms = await request(REST_URL)
+      .post("/api/v2/discovery/proxmox.vms")
+      .set("Authorization", `Bearer ${key}`)
+      .trustLocalhost(true)
+      .expect(200);
+    expect(vms.body.module).toEqual("CheckProxmox");
+    const guests: Record<string, any>[] = vms.body.records;
+    expect(guests.map((g) => g.id)).toEqual([
+      "web01",
+      "db01",
+      "files",
+      "dns",
+      "mail",
+      "legacy",
+      "debian-13-tmpl",
+    ]);
+    expect(guests.find((g) => g.id === "dns")).toEqual({
+      id: "dns",
+      vmid: 200,
+      type: "lxc",
+      node: "pve2",
+      status: "running",
+      template: false,
+    });
+
+    const storages = await request(REST_URL)
+      .post("/api/v2/discovery/proxmox.storages")
+      .set("Authorization", `Bearer ${key}`)
+      .trustLocalhost(true)
+      .expect(200);
+    expect(storages.body.records.map((s: { id: string }) => s.id)).toEqual([
+      "ceph-vm",
+      "pve1/local",
+      "pve2/local",
+      "pve3/local",
+    ]);
+    expect(storages.body.records[0]).toMatchObject({
+      storage: "ceph-vm",
+      shared: true,
+      node: "pve1,pve2,pve3",
+    });
+    expect(JSON.stringify([vms.body, storages.body])).not.toContain(SECRET);
+  });
+
   it("a node that is down is skipped and the next url answers", async () => {
     const failover = await instanceWith({ url: `https://127.0.0.1:1, ${api.url}` });
     const { out, exitCode } = await query("check_proxmox", [], failover);

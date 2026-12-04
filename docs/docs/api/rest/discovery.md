@@ -213,6 +213,7 @@ recognise:
 | CheckMSSQL        | Services `MSSQLSERVER`, `MSSQL$<instance>`, `mssql-server`; package `mssql-server`    |
 | CheckMySQL        | Services `MySQL`, `MySQL5*`, `MySQL8*`, `MariaDB`, `mysql`, `mysqld`, `mariadb`; packages `mysql-server*`, `mariadb-server*`, `MySQL Server*`, `MariaDB 1*`, `MariaDB 2*` (the version after the name keeps the MariaDB client libraries out) |
 | CheckDocker       | Services `docker`, `com.docker.service`; packages `docker-ce`, `docker.io`, `docker-engine`, `moby-engine`, `Docker Desktop*`, `Rancher Desktop*`, `rancher-desktop` |
+| CheckProxmox      | Services `pveproxy`, `pvedaemon`, `pve-cluster`; package `pve-manager` (a Proxmox VE node; the module still needs an API token under `[/settings/proxmox]` before its checks answer) |
 | CheckWindowsApps  | Service `W3SVC` (IIS). `WAS` alone is not enough: it is also installed for WCF activation without a web server |
 | CheckHyperV       | Service `vmms`                                                                        |
 
@@ -246,6 +247,8 @@ them and `nscp discovery --enable-suggested` enables them.
 | `mssql.instances`  | detail | CheckMSSQL (Windows)          | The SQL Server instances installed on this machine, read from the registry; no login used. The id is the server to connect to: `localhost` or `localhost\NAME` | `instance`, `instance_id`, `version`, `edition` |
 | `mssql.databases`  | detail | CheckMSSQL (Windows)          | The databases the configured login sees on the configured server                              | `recovery_model`, `collation`, `read_only`, `compatibility_level` |
 | `mysql.databases`  | detail | CheckMySQL                    | The databases (schemas) the configured login sees on the configured server                    | `character_set`, `collation` |
+| `proxmox.vms`      | detail | CheckProxmox                  | The guests (QEMU VMs and LXC containers) the configured API token sees on the nodes in scope (the `node` setting), templates included, by VMID. The id is what `check_proxmox_vms` calls `vm`, with the VMID appended when two guests share a name | `vmid`, `type`, `node`, `status`, `template` |
+| `proxmox.storages` | detail | CheckProxmox                  | The storage the configured API token sees on the nodes in scope, one record per row of `check_proxmox_storage`: a node-local storage per node (`pve1/local`), a shared storage once | `storage`, `type`, `content`, `shared`, `node`, `status` |
 | `scripts.external` | detail | CheckExternalScripts          | The files under the configured script root                                                    | `script`, `name` |
 | `scripts.python`   | detail | PythonScript                  | The scripts under `<script root>/python`                                                      | `script`, `name` |
 | `scripts.lua`      | detail | LUAScript                     | The scripts under `<script root>/lua`                                                         | `script`, `name` |

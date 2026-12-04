@@ -17,6 +17,7 @@
 #include "check_proxmox_nodes.hpp"
 #include "check_proxmox_storage.hpp"
 #include "check_proxmox_vms.hpp"
+#include "pve_discovery.hpp"
 #include "pve_facts.hpp"
 
 namespace sh = nscapi::settings_helper;
@@ -208,6 +209,27 @@ void CheckProxmox::fetchFacts(const nscapi::facts::request &request, nscapi::fac
     // `ca` file, before any request carries the token.
     response.error(pve_facts::set_proxmox, pve_checks::redact(target, "Failed to set up the connection to the Proxmox VE API (" + target.addresses() +
                                                                           "): " + utf8::utf8_from_native(e.what())));
+  }
+}
+
+void CheckProxmox::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  const bool vms = request.probe() == pve_discovery::probe_vms;
+  if (!vms && request.probe() != pve_discovery::probe_storages) return;
+  // The configured urls, token and scope only: a probe takes no arguments,
+  // so it reads what the checks reach, and a failure is the checks' own
+  // (redacted) wording.
+  const std::shared_ptr<const pve_checks::settings> defaults = defaults_.get();
+  pve_checks::target target;
+  std::string error;
+  if (!pve_checks::resolve_target(*defaults, target, error)) return response.failed(error);
+  try {
+    pve_checks::api_client client(target, make_api_fetcher(target), failover());
+    const bool ok =
+        vms ? pve_discovery::describe_guests(client, *defaults, response, error) : pve_discovery::describe_storages(client, *defaults, response, error);
+    if (!ok) response.failed(error);
+  } catch (const std::exception &e) {
+    response.failed(
+        pve_checks::redact(target, "Failed to set up the connection to the Proxmox VE API (" + target.addresses() + "): " + utf8::utf8_from_native(e.what())));
   }
 }
 

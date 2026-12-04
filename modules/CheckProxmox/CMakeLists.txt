@@ -13,6 +13,7 @@ set(SRCS
     check_proxmox_nodes.cpp
     check_proxmox_storage.cpp
     check_proxmox_vms.cpp
+    pve_discovery.cpp
     pve_facts.cpp
     ${NSCP_DEF_PLUGIN_CPP}
     ${NSCP_FILTER_CPP}
@@ -44,6 +45,7 @@ if(WIN32)
         check_proxmox_storage.hpp
         check_proxmox_vms.hpp
         pve_client.hpp
+        pve_discovery.hpp
         pve_facts.hpp
         pve_model.hpp
         pve_query.hpp
@@ -90,11 +92,13 @@ NSCP_CREATE_TEST(
     check_proxmox_test
     SOURCES
         check_proxmox_test.cpp
+        pve_discovery_test.cpp
         pve_facts_test.cpp
         check_proxmox.cpp
         check_proxmox_nodes.cpp
         check_proxmox_storage.cpp
         check_proxmox_vms.cpp
+        pve_discovery.cpp
         pve_facts.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
@@ -132,6 +136,7 @@ NSCP_CREATE_TEST(
         check_proxmox_nodes.cpp
         check_proxmox_storage.cpp
         check_proxmox_vms.cpp
+        pve_discovery.cpp
         pve_facts.cpp
         ${NSCP_DEF_PLUGIN_CPP}
         ${NSCP_FILTER_CPP}

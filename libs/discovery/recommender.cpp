@@ -49,6 +49,15 @@ const std::vector<rule> &rules() {
        // Rancher Desktop serves the Docker API too (with its default moby
        // engine): "Rancher Desktop" on Windows, rancher-desktop on Linux.
        {"docker-ce", "docker.io", "docker-engine", "moby-engine", "Docker Desktop*", "Rancher Desktop*", "rancher-desktop"}},
+      {"CheckProxmox",
+       {"check_proxmox", "check_proxmox_nodes", "check_proxmox_storage", "check_proxmox_vms"},
+       "Proxmox VE",
+       // pveproxy serves the API the module talks to, pvedaemon is the
+       // privileged half behind it, pve-cluster the cluster file system
+       // (pmxcfs) every node runs, standalone or not. pve-manager is the
+       // package that carries them all.
+       {"pveproxy", "pvedaemon", "pve-cluster"},
+       {"pve-manager"}},
       {"CheckWindowsApps",
        {"check_iis_app_pools", "check_iis_sites", "check_iis_worker_processes", "check_iis_request_queues"},
        "IIS web server",

@@ -144,6 +144,34 @@ TEST(DiscoveryRecommender, RancherDesktopIsADockerHost) {
   }
 }
 
+TEST(DiscoveryRecommender, AProxmoxVeNodeIsRecognisedByItsServicesOrItsPackage) {
+  observed host;
+  host.services = {{"pveproxy", "running"}, {"pvedaemon", "running"}, {"pve-cluster", "running"}, {"ssh", "running"}};
+  host.software = {"pve-manager", "proxmox-ve"};
+  std::vector<recommendation> list = found(recommend(host, all_available, none_loaded));
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_EQ(list[0].module, "CheckProxmox");
+  EXPECT_EQ(list[0].evidence, "The Proxmox VE service is running (service pve-cluster).");
+  EXPECT_EQ(list[0].commands, (std::vector<std::string>{"check_proxmox", "check_proxmox_nodes", "check_proxmox_storage", "check_proxmox_vms"}));
+
+  host.services = {{"pveproxy", "stopped"}};
+  list = recommend(host, all_available, none_loaded);
+  const recommendation *r = find(list, "CheckProxmox");
+  ASSERT_NE(r, nullptr);
+  EXPECT_EQ(r->evidence, "Proxmox VE is installed (pve-manager).") << "the package says more than a stopped service";
+
+  host.software.clear();
+  list = recommend(host, all_available, none_loaded);
+  r = find(list, "CheckProxmox");
+  ASSERT_NE(r, nullptr);
+  EXPECT_EQ(r->evidence, "The Proxmox VE service is installed but not running (service pveproxy).");
+
+  // The client tools alone (proxmox-backup-client, a PBS host) are not a node.
+  observed other;
+  other.software = {"proxmox-backup-client", "proxmox-backup-server"};
+  EXPECT_EQ(find(recommend(other, all_available, none_loaded), "CheckProxmox"), nullptr);
+}
+
 TEST(DiscoveryRecommender, AnUnknownOrOtherStateIsNotCalledStopped) {
   observed host;
   host.services = {{"com.docker.service", ""}};
