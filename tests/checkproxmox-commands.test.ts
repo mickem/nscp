@@ -9,17 +9,19 @@
  * CheckProxmox --boot --query <cmd> k=v ...` - which passes k=v as single
  * tokens, the same shape REST uses. Its output is the raw Nagios
  * "message|perfdata" line (the status word in it is the checks' own
- * top-syntax). One case goes over
- * the REST API of a long-lived `nscp test`, which is where argument quoting
- * differs from the CLI. No CheckProxmox option is a boolean, so there is no
- * valued-boolean (`x=true`) case.
+ * top-syntax). Some cases go over the REST API of a long-lived `nscp test`,
+ * which is where argument quoting differs from the CLI, and where the
+ * `proxmox` fact set is read after a manual refresh. No CheckProxmox option
+ * is a boolean, so there is no valued-boolean (`x=true`) case.
  */
 import * as https from "https";
 import type { AddressInfo } from "net";
 import type { IncomingMessage, ServerResponse } from "http";
+import request from "supertest";
 
 import {
   NscpInstance,
+  REST_URL,
   WARNING,
   executeQuery,
   generateCertChain,
@@ -343,6 +345,11 @@ describe("CheckProxmox commands", () => {
         ca: caPath,
         node: "*",
       },
+      "/settings/proxmox/facts": {
+        proxmox: "true",
+        "proxmox.vms": "true",
+        "proxmox.containers": "true",
+      },
     });
   });
 
@@ -491,6 +498,70 @@ describe("CheckProxmox commands", () => {
     expect(q.result).toBe(WARNING);
     expect(messageOf(q)).toBe("WARNING: pve2/local free=15000000000");
     expect(perfOf(q)["pve2/local used"]?.value).toBe(85000000000);
+  });
+
+  it("the proxmox fact set lists the cluster and its guests by the name the check gives them", async () => {
+    // The startup round claims the set without reading it; a manual refresh
+    // collects it.
+    const response = await request(REST_URL)
+      .post("/api/v2/facts/commands/refresh")
+      .set("Authorization", `Bearer ${key}`)
+      .trustLocalhost(true)
+      .expect(200);
+    const document = response.body;
+    expect(document.enabled).toContain("proxmox");
+    expect(document.errors?.proxmox).toBeUndefined();
+    expect(JSON.stringify(document)).not.toContain(SECRET);
+    expect(api.requests.map((r) => r.path)).toEqual([
+      "/api2/json/version",
+      "/api2/json/cluster/status",
+      "/api2/json/cluster/resources?type=vm",
+    ]);
+
+    const proxmox = document.facts.proxmox;
+    expect(proxmox.version).toEqual("9.0.3");
+    expect(proxmox.release).toEqual("9.0");
+    expect(proxmox.cluster).toEqual("prod");
+    expect(proxmox.clustered).toBe(true);
+    expect(proxmox.nodes).toEqual(["pve1", "pve2", "pve3"]);
+
+    const vms: Record<string, any>[] = proxmox.vms;
+    const containers: Record<string, any>[] = proxmox.containers;
+    expect(vms.map((v) => v.id).sort()).toEqual([
+      "db01",
+      "debian-13-tmpl",
+      "files",
+      "legacy",
+      "web01",
+    ]);
+    expect(containers.map((c) => c.id).sort()).toEqual(["dns", "mail"]);
+    const web = vms.find((v) => v.id === "web01");
+    expect(web).toMatchObject({
+      vmid: 100,
+      node: "pve1",
+      vcpus: 4,
+      memory_bytes: 8589934592,
+      template: false,
+      tags: ["prod", "web"],
+      pool: "production",
+      ha_managed: true,
+    });
+    // Inventory, not monitoring.
+    for (const guest of [...vms, ...containers]) {
+      expect(Object.keys(guest).filter((k) => /state|status|uptime|cpu$|lock/.test(k))).toEqual([]);
+    }
+
+    // The record id is what check_proxmox_vms calls `vm`.
+    const check = await executeQuery(key, "check_proxmox_vms", {
+      filter: "vmid > 0",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "%(vm)",
+    });
+    expect(messageOf(check).split(", ").sort()).toEqual(
+      [...vms, ...containers].map((g) => g.id).sort(),
+    );
   });
 
   it("a node that is down is skipped and the next url answers", async () => {

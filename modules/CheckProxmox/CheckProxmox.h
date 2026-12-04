@@ -3,8 +3,10 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
+#include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/plugin.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/settings/snapshot.hpp>
@@ -26,6 +28,12 @@ class CheckProxmox : public nscapi::impl::simple_plugin {
   // warning is logged once per endpoint rather than once per check.
   std::mutex warned_mutex_;
   std::set<std::string> warned_targets_;
+  // Which parts of the `proxmox` fact set fetchFacts builds
+  // ([/settings/proxmox/facts]). Read by fetchFacts on the core's scheduler
+  // thread, written by loadModuleEx.
+  std::atomic<bool> facts_cluster_{false};
+  std::atomic<bool> facts_vms_{false};
+  std::atomic<bool> facts_containers_{false};
 
   pve_checks::fetcher make_api_fetcher(const pve_checks::target &target);
   pve_checks::fetcher_factory api_fetcher_factory() {
@@ -40,6 +48,9 @@ class CheckProxmox : public nscapi::impl::simple_plugin {
   // Module calls
   bool loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode);
   bool unloadModule();
+
+  // Host facts
+  void fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response);
 
   // Check commands
   void check_proxmox(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);

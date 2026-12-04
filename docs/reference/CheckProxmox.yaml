@@ -94,6 +94,44 @@ unix:
             and the host name; none disables verification and sends the API token to an unverified peer.'
           sample: false
           title: TLS PEER VERIFY MODE
+    /settings/proxmox/facts:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        proxmox:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the cluster record of the `proxmox` fact set: the Proxmox VE version and
+            release, whether the node is clustered, the cluster name and the nodes in scope (the `node`
+            setting). Not quorum or which nodes are online: that is monitoring, and it lives in check_proxmox.
+            One GET /version and one GET /cluster/status per facts round, to the configured urls with
+            the configured token. Nothing is collected while this is off.'
+          sample: false
+          title: PROXMOX VE FACTS
+        proxmox.containers:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `proxmox.containers` fact set: one record per LXC container on the
+            nodes in scope, with the same fields and record id as `proxmox.vms`. Nothing is collected
+            while this is off.'
+          sample: false
+          title: PROXMOX VE CONTAINER FACTS
+        proxmox.vms:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `proxmox.vms` fact set: one record per QEMU virtual machine on the
+            nodes in scope (the `node` setting), templates included - its name (the record id, the same
+            value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name),
+            VMID, node, vCPUs, memory and disk size, tags, pool, and whether it is a template or HA-managed.
+            Not its state, uptime, load, lock or HA state: that is monitoring, and it lives in check_proxmox_vms.
+            One GET /cluster/resources?type=vm per facts round (shared with `proxmox.containers`), plus
+            GET /cluster/status unless `node` is *. The inventory is sent to the fleet server when one
+            is configured. Nothing is collected while this is off.'
+          sample: false
+          title: PROXMOX VE VM FACTS
   queries:
     check_proxmox:
       common_fields:

@@ -10,12 +10,14 @@
 #include <gtest/gtest.h>
 
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/facts.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "CheckProxmox.h"
+#include "pve_facts.hpp"
 
 // Test binaries have no generated module glue, so the plugin singleton
 // (normally provided by NSC_WRAP_DLL()) must be defined here.
@@ -29,6 +31,21 @@ typedef PB::Commands::QueryRequestMessage::Request request_type;
 typedef PB::Commands::QueryResponseMessage::Response response_type;
 
 std::string message_of(const response_type &r) { return r.lines_size() > 0 ? r.lines(0).message() : std::string(); }
+
+nscapi::facts::request facts_request(const std::string &reason) {
+  PB::Facts::FactsQueryMessage message;
+  message.add_payload()->set_reason(reason);
+  return nscapi::facts::request(message.SerializeAsString());
+}
+
+// The proxmox set's error, or "" if the round produced none.
+std::string proxmox_error(const nscapi::facts::response &response) {
+  const PB::Facts::FactsMessage message = response.to_message();
+  for (const PB::Facts::FactSet &set : message.payload(0).sets()) {
+    if (set.id() == pve_facts::set_proxmox) return set.error();
+  }
+  return std::string();
+}
 
 class CheckProxmoxModule : public ::testing::Test {
  protected:
@@ -151,4 +168,51 @@ TEST_F(CheckProxmoxModule, ReloadPicksUpNewSettings) {
   for (const auto &r : run_all()) {
     EXPECT_EQ(r.second.find("Invalid `max response size`"), 0u) << r.first << ": " << r.second;
   }
+}
+
+// --- facts --------------------------------------------------------------------
+
+TEST_F(CheckProxmoxModule, NoFactsAreProducedByDefault) {
+  ASSERT_TRUE(load());
+  EXPECT_EQ(core().default_for(std::string(kRoot) + "/facts", "proxmox"), "false");
+  EXPECT_EQ(core().default_for(std::string(kRoot) + "/facts", "proxmox.vms"), "false");
+  EXPECT_EQ(core().default_for(std::string(kRoot) + "/facts", "proxmox.containers"), "false");
+
+  nscapi::facts::response response;
+  module_.fetchFacts(facts_request("scheduled"), response);
+  EXPECT_EQ(response.to_message().payload(0).sets_size(), 0);
+}
+
+// An API that is down must not hold the service start: the startup round
+// claims the set and says when it will be read.
+TEST_F(CheckProxmoxModule, FactsAreNotCollectedAtStartup) {
+  core().set_setting(std::string(kRoot) + "/facts", "proxmox.vms", "true");
+  ASSERT_TRUE(load());
+
+  nscapi::facts::response response;
+  module_.fetchFacts(facts_request("startup"), response);
+  EXPECT_EQ(proxmox_error(response).find("Not collected during startup"), 0u) << proxmox_error(response);
+}
+
+// A configuration the checks refuse is refused for the facts too, named
+// against the set so the core keeps what it holds.
+TEST_F(CheckProxmoxModule, FactsResolveTheTargetLikeTheChecks) {
+  core().set_setting(std::string(kRoot) + "/facts", "proxmox", "true");
+  ASSERT_TRUE(load());
+
+  nscapi::facts::response response;
+  module_.fetchFacts(facts_request("scheduled"), response);
+  EXPECT_EQ(proxmox_error(response).find("No API token configured for Proxmox VE"), 0u) << proxmox_error(response);
+  EXPECT_EQ(response.to_message().payload(0).sets(0).facts().fields_size(), 0);
+}
+
+TEST_F(CheckProxmoxModule, ReloadTurnsFactsOff) {
+  core().set_setting(std::string(kRoot) + "/facts", "proxmox.containers", "true");
+  ASSERT_TRUE(load());
+  core().set_setting(std::string(kRoot) + "/facts", "proxmox.containers", "false");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+
+  nscapi::facts::response response;
+  module_.fetchFacts(facts_request("startup"), response);
+  EXPECT_EQ(response.to_message().payload(0).sets_size(), 0);
 }

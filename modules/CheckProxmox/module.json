@@ -9,6 +9,8 @@
 		"experimental"	: true
 	},
 
+	"facts" : true,
+
 	"settings"		: {
 		"default_alias"	: "proxmox"
 	},

@@ -17,6 +17,7 @@
 #include "check_proxmox_nodes.hpp"
 #include "check_proxmox_storage.hpp"
 #include "check_proxmox_vms.hpp"
+#include "pve_facts.hpp"
 
 namespace sh = nscapi::settings_helper;
 
@@ -118,6 +119,32 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
+    bool facts_cluster = false;
+    bool facts_vms = false;
+    bool facts_containers = false;
+    // clang-format off
+    settings.alias().add_key_to_settings("facts")
+      .add_bool(pve_facts::id_cluster, sh::bool_key(&facts_cluster, false),
+        "PROXMOX VE FACTS",
+        "Collect the cluster record of the `proxmox` fact set: the Proxmox VE version and release, whether the node is clustered, the cluster "
+        "name and the nodes in scope (the `node` setting). Not quorum or which nodes are online: that is monitoring, and it lives in "
+        "check_proxmox. One GET /version and one GET /cluster/status per facts round, to the configured urls with the configured token. "
+        "Nothing is collected while this is off.")
+      .add_bool(pve_facts::id_vms, sh::bool_key(&facts_vms, false),
+        "PROXMOX VE VM FACTS",
+        "Collect the `proxmox.vms` fact set: one record per QEMU virtual machine on the nodes in scope (the `node` setting), templates included "
+        "- its name (the record id, the same value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name), "
+        "VMID, node, vCPUs, memory and disk size, tags, pool, and whether it is a template or HA-managed. Not its state, uptime, load, lock "
+        "or HA state: that is monitoring, and it lives in check_proxmox_vms. One GET /cluster/resources?type=vm per facts round (shared with "
+        "`proxmox.containers`), plus GET /cluster/status unless `node` is *. The inventory is sent to the fleet server when one is "
+        "configured. Nothing is collected while this is off.")
+      .add_bool(pve_facts::id_containers, sh::bool_key(&facts_containers, false),
+        "PROXMOX VE CONTAINER FACTS",
+        "Collect the `proxmox.containers` fact set: one record per LXC container on the nodes in scope, with the same fields and record id "
+        "as `proxmox.vms`. Nothing is collected while this is off.")
+      ;
+    // clang-format on
+
     settings.register_all();
     settings.notify();
     try {
@@ -126,6 +153,12 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       NSC_LOG_ERROR_EXR("Failed to read the host name (the `node` setting falls back to every node): ", e);
     }
     defaults_.set(fresh);
+    // Which parts of the set fetchFacts builds is configuration, so it is
+    // re-read on every load, a reload included: the core drops a set a
+    // producer stops returning, and that is what turning it off means.
+    facts_cluster_.store(facts_cluster);
+    facts_vms_.store(facts_vms);
+    facts_containers_.store(facts_containers);
     std::atomic_store(&failover_, std::make_shared<pve_checks::failover_memory>());
   } catch (const std::exception &e) {
     NSC_LOG_ERROR_EXR("loading: ", e);
@@ -138,6 +171,45 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
 }
 
 bool CheckProxmox::unloadModule() { return true; }
+
+void CheckProxmox::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {
+  pve_facts::selection what;
+  what.cluster = facts_cluster_.load();
+  what.vms = facts_vms_.load();
+  what.containers = facts_containers_.load();
+  if (!what.any()) return;
+
+  // The startup round runs on the boot thread, and every producer after this
+  // one in the round waits for it. An API that is down holds the service
+  // start for a timeout per configured url - so, as CheckDocker and
+  // CheckHyperV do, the set is claimed at startup and collected on the first
+  // scheduled, reload or manual round, which run on their own threads.
+  if (request.reason() == "startup") {
+    response.error(pve_facts::set_proxmox,
+                   "Not collected during startup: the Proxmox VE API is read on the first scheduled round, or now with a manual refresh");
+    return;
+  }
+
+  // The urls and the token are the configured ones - a facts round has no
+  // request to take them from - and every message is redacted the way the
+  // checks' are. Fetched whole before anything is published: on any failure
+  // the error is named against the set and the core keeps what it holds.
+  const std::shared_ptr<const pve_checks::settings> defaults = defaults_.get();
+  pve_checks::target target;
+  std::string error;
+  if (!pve_checks::resolve_target(*defaults, target, error)) return response.error(pve_facts::set_proxmox, error);
+  try {
+    pve_checks::api_client client(target, make_api_fetcher(target), failover());
+    pve_facts::snapshot snap;
+    if (!pve_facts::gather(what, client, *defaults, snap, error)) return response.error(pve_facts::set_proxmox, error);
+    pve_facts::publish(what, snap, std::time(nullptr), response);
+  } catch (const std::exception &e) {
+    // make_api_fetcher loads the CA bundle up front and throws on a missing
+    // `ca` file, before any request carries the token.
+    response.error(pve_facts::set_proxmox, pve_checks::redact(target, "Failed to set up the connection to the Proxmox VE API (" + target.addresses() +
+                                                                          "): " + utf8::utf8_from_native(e.what())));
+  }
+}
 
 void CheckProxmox::check_proxmox(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   const std::shared_ptr<const pve_checks::settings> defaults = defaults_.get();
