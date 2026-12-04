@@ -535,6 +535,22 @@ The contents of the allow list are deliberately left out — the caller has no
 business enumerating it. When a check you expected to work is refused, the
 agent log is where to look.
 
+Whatever the mode, a file a caller names is read only if it is a regular
+file. A FIFO, a character device, a named pipe, the console or a raw volume is
+refused, and on Windows a name in the device namespace (`\\.\pipe\x`,
+`\\host\pipe\x`, `\\host\IPC$\x`, `\\.\C:`, `CON`) is refused before anything
+is opened: a raw volume would be read whole, and a pipe is not something to
+connect to on a caller's say-so - its server can hold the check, and can act
+as the agent if the check writes to it:
+
+```
+Refusing file '\\.\pipe\x': it names a device or a pipe, not a file
+```
+
+A path on a share is read only once the share has been seen to be a file
+system, which the agent finds out from the root of the share before it opens
+anything on it.
+
 ## See also
 
 * [Securing NSClient++](../setup/securing.md) — where this fits among the other
