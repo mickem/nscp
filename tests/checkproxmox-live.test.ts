@@ -139,11 +139,6 @@ interface GuestRow {
 }
 
 /**
- * The record ids facts and the discovery probe give `rows`: the guest's
- * name as check_proxmox_vms prints it (`vm`), with " (<vmid>)" appended to
- * every guest whose name is shared within the list.
- */
-/**
  * The JSON document `nscp discovery --run <probe> --json` printed. The
  * console log shares stdout with it, so a warning logged while the module
  * loads (`verify mode = none` logs one) comes first: take the JSON line.
@@ -154,10 +149,31 @@ function probeJson<T>(stdout: string): T {
   return JSON.parse(line) as T;
 }
 
+/**
+ * The record ids facts and the discovery probe give `rows`, by the rule of
+ * pve_facts::record_ids(): the guest's name as check_proxmox_vms prints it
+ * (`vm`), with " (<vmid>)" appended to every guest whose name is shared
+ * within the list; a plain id that still collides with a suffixed one (a
+ * guest literally named "db01 (101)") takes its own VMID too, until every id
+ * is unique.
+ */
 function recordIds(rows: GuestRow[]): string[] {
   const seen = new Map<string, number>();
   for (const r of rows) seen.set(r.vm, (seen.get(r.vm) ?? 0) + 1);
-  return rows.map((r) => ((seen.get(r.vm) ?? 0) > 1 ? `${r.vm} (${r.vmid})` : r.vm));
+  const suffixed = rows.map((r) => (seen.get(r.vm) ?? 0) > 1);
+  const ids = rows.map((r, i) => (suffixed[i] ? `${r.vm} (${r.vmid})` : r.vm));
+  for (let changed = true; changed;) {
+    changed = false;
+    const count = new Map<string, number>();
+    for (const id of ids) count.set(id, (count.get(id) ?? 0) + 1);
+    ids.forEach((id, i) => {
+      if (suffixed[i] || (count.get(id) ?? 0) < 2) return;
+      ids[i] = `${id} (${rows[i].vmid})`;
+      suffixed[i] = true;
+      changed = true;
+    });
+  }
+  return ids;
 }
 
 maybeDescribe("CheckProxmox against a live Proxmox VE API", () => {
