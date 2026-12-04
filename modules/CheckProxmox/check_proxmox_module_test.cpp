@@ -365,3 +365,22 @@ TEST_F(CheckProxmoxModule, ProbesResolveTheTargetLikeTheChecks) {
   EXPECT_EQ(discovery_error(other), "");
   EXPECT_EQ(other.to_message("docker.containers").payload(0).result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
 }
+
+// The metrics walk builds the same client as the checks: a `ca` that cannot
+// be loaded is a failed walk (up 0), logged once, not a dead refresher.
+TEST_F(CheckProxmoxModule, AMetricsWalkWhoseClientCannotBeBuiltIsUpZeroAndLogged) {
+  configure_token(core());
+  core().set_setting(kRoot, "ca", "/nonexistent/nscp-test/pve-root-ca.pem");
+  ASSERT_TRUE(load());
+  nscapi::test_helpers::stdout_capture out;
+  const PB::Metrics::MetricsMessage::Response response = metrics_once_walked(module_);
+  ASSERT_EQ(response.bundles_size(), 1);
+  ASSERT_GE(response.bundles(0).value_size(), 1);
+  EXPECT_EQ(response.bundles(0).value(0).key(), "up");
+  EXPECT_EQ(response.bundles(0).value(0).gauge_value().value(), 0);
+  // Unloading joins the refresher, so its log line is complete before it is read.
+  ASSERT_TRUE(module_.unloadModule());
+  EXPECT_TRUE(out.contains("failed to read the Proxmox VE API for the metrics")) << out.str();
+  EXPECT_TRUE(out.contains("Failed to set up the connection to the Proxmox VE API (https://127.0.0.1:1)")) << out.str();
+  EXPECT_FALSE(out.contains("5f0c3a8e"));
+}

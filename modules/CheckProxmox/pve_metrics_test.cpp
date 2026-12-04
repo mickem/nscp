@@ -166,6 +166,36 @@ TEST(PveMetricsGather, AFailedRequestFailsTheWalkWithTheChecksWordingAndNoSecret
   EXPECT_EQ(error.find(SECRET), std::string::npos);
 }
 
+TEST(PveMetricsGather, AnUnexpectedAnswerFailsTheWalkWithTheChecksWording) {
+  const std::string at = "Unexpected answer from the Proxmox VE API at 'https://pve1.example.com:8006': ";
+  const std::pair<const char *, const char *> cases[] = {
+      {"/version", "/version: no version reported"},
+      {"/cluster/resources?type=node", "/cluster/resources: expected a list"},
+      {"/cluster/resources?type=vm", "/cluster/resources: expected a list"},
+      {"/cluster/resources?type=storage", "/cluster/resources: expected a list"},
+  };
+  for (const auto &c : cases) {
+    fake_cluster api;
+    api.routes[c.first] = std::string(c.first) == "/version" ? R"({"data":{"release":"9.0"}})" : R"({"data":{}})";
+    pve_metrics::snapshot snap;
+    std::string error;
+    EXPECT_FALSE(walk(api, configured("*"), snap, error)) << c.first;
+    EXPECT_EQ(error, at + c.second) << c.first;
+    EXPECT_EQ(api.requests.back(), c.first) << "the walk stops at the answer it cannot read";
+  }
+}
+
+TEST(PveMetricsGather, AFailedRequestAtEachStepFailsTheWalk) {
+  for (const char *path : {"/version", "/cluster/status", "/cluster/resources?type=node", "/cluster/resources?type=storage"}) {
+    fake_cluster api;
+    api.errors[path] = std::make_pair(403L, std::string("Permission check failed"));
+    pve_metrics::snapshot snap;
+    std::string error;
+    EXPECT_FALSE(walk(api, configured("*"), snap, error)) << path;
+    EXPECT_NE(error.find(std::string("denied GET ") + path), std::string::npos) << path << ": " << error;
+  }
+}
+
 TEST(PveMetricsGather, ANodeSettingThatIsNotANodeFailsTheWalk) {
   fake_cluster api;
   pve_metrics::snapshot snap;
@@ -540,4 +570,22 @@ TEST(PveMetricsRefresher, StopEndsAWalkInFlightAtItsNextCheck) {
   // The interrupted walk is not a result.
   EXPECT_FALSE(refresher->get().attempted);
   EXPECT_EQ(r.problems.load(), 0);
+}
+
+TEST(PveMetricsRefresher, ALoggerThatThrowsCostsTheLineNotTheThread) {
+  std::atomic<int> walks{0};
+  std::atomic<int> deaths{0};
+  auto refresher = std::make_shared<pve_metrics_refresher>(
+      std::chrono::seconds(1),
+      [&walks](pve_metrics::snapshot &, std::string &error, const std::function<bool()> &) {
+        ++walks;
+        error = "HTTP 503";
+        return false;
+      },
+      [&deaths](const std::string &) { ++deaths; }, [](const bool, const std::string &) { throw std::runtime_error("log sink gone"); });
+  refresher->ensure_started();
+  ASSERT_TRUE(eventually([&]() { return walks.load() >= 2; })) << "the walk after the throwing log line still ran";
+  EXPECT_EQ(deaths.load(), 0);
+  EXPECT_TRUE(refresher->running());
+  refresher->stop();
 }
