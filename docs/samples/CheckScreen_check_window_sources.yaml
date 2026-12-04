@@ -1,0 +1,8 @@
+windows:
+  - source: '`EnumWindows`, `GetWindowText`, `GetClassName`, `IsHungAppWindow`, `GetForegroundWindow`, `QueryFullProcessImageName`, run by `nscp-screen-helper.exe` inside the console session'
+    provides: title, process, class, pid, is_foreground, is_dialog, is_hung, is_topmost, is_fullscreen, monitor
+    privilege: elevated
+    note: The agent starts the helper in the console session with WTSQueryUserToken and CreateProcessAsUser, which needs LocalSystem (the default service account). The helper itself runs as the user logged in at the console, so `process` is empty for a window owned by a process that user may not query.
+    requires:
+      - A user logged in at the physical console (not a Remote Desktop session)
+    without: 'Nobody logged in: UNKNOWN "No interactive console session: nobody is logged in at the console" (state set by `no-session`)'

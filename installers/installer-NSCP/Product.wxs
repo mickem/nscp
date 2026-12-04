@@ -63,6 +63,11 @@
           <Component Id="CheckNRPE" Guid="798DE5B5-C876-436F-86A5-03CD93CDD5FB" Win64="$(var.Win64)">
             <File Id="CheckNRPEExe" Name="check_nrpe.exe" DiskId="1" Source="$(var.Source)/check_nrpe.exe" Vital="no" />
           </Component>
+          <!-- CheckScreen starts this helper inside the console session; the module
+               looks for it next to nscp.exe (${exe-path}), not under modules. -->
+          <Component Id="ScreenHelper" Guid="53F7CA7D-108F-432F-99B1-C74BDF252C91" Win64="$(var.Win64)">
+            <File Id="NscpScreenHelperExe" Name="nscp-screen-helper.exe" DiskId="1" Source="$(var.Source)/nscp-screen-helper.exe" Vital="no" />
+          </Component>
 
           <!-- Transitive, and conditioned on CURRENT_LAYOUT (set by ReadLayout
                from boot.ini before costing): on a modern-layout host the
@@ -222,6 +227,10 @@
                 <File Id="ModCheckMySQL.dll" Name="CheckMySQL.dll" DiskId="1" Source="$(var.Source)/modules/CheckMySQL.dll" Vital="no" />
               </Component>
             <?endif?>
+            <!-- Its own feature (ScreenPlugin), with the helper next to nscp.exe. -->
+            <Component Id="CheckScreen" Guid="05F0C291-F596-4549-A466-65181DC1EEA9" Win64="$(var.Win64)">
+              <File Id="ModCheckScreen.dll" Name="CheckScreen.dll" DiskId="1" Source="$(var.Source)/modules/CheckScreen.dll" Vital="no" />
+            </Component>
             <!--
             .NET plugin support: the native host module plus, when the build
             had a dotnet SDK (-dDotNet=true from CMake), the managed plugin API
@@ -356,6 +365,19 @@
       <Feature Id="Plugins" Title="Plugins" Description="Plugins" Level="1" Absent="allow">
         <Feature Id="CheckPlugins" Title="Check Plugins" Description="Various plugins to check your system. (Includes all check plugins)" Level="1">
           <ComponentRef Id="Plugins" />
+        </Feature>
+        <!--
+        Off by default: Level="1000" is above the default INSTALLLEVEL of 1, so a
+        plain install leaves it out and it has to be asked for, with
+        ADDLOCAL=...,ScreenPlugin on a silent install or in the feature tree.
+        ADDLOCAL=ALL still installs it. It reads the console's screen and
+        window titles, which only a kiosk or a wall screen wants monitored, and
+        it brings an executable that the agent starts in the logged-in user's
+        session; neither belongs on every server by default.
+        -->
+        <Feature Id="ScreenPlugin" Title="Screen validation" Description="Plugin to check what a kiosk or wall screen shows: compares parts of the console screen with references learned on the device and inspects its windows (experimental)" Level="1000" Absent="allow">
+          <ComponentRef Id="CheckScreen" />
+          <ComponentRef Id="ScreenHelper" />
         </Feature>
         <!--
         Level="1" so it is installed by default (and by ADDLOCAL=ALL), Absent="allow"

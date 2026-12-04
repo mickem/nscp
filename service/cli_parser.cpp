@@ -210,6 +210,7 @@ cli_parser::alias_map cli_parser::get_aliases() {
   aliases["syslog"] = "SyslogClient";
   aliases["sys"] = "CheckSystem";
   aliases["wmi"] = "CheckWMI";
+  aliases["screen"] = "CheckScreen";
   aliases["check_mk"] = "CheckMKClient";
   aliases["mk"] = "CheckMKClient";
   aliases["ext-scr"] = "CheckExternalScripts";

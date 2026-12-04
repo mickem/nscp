@@ -111,6 +111,9 @@ std::string installer_feature_hint(const std::string &module) {
       // Its own feature, not part of "Check Plugins": it is the one check
       // module that carries a third-party runtime library (libmariadb.dll).
       {"CheckMySQL", "MySQL Support"},
+      // Its own feature, and off by default: it reads the console's screen and
+      // starts a helper in the logged-in user's session.
+      {"CheckScreen", "Screen validation"},
       {"SimpleCache", "Check Plugins"},
       {"SimpleFileWriter", "Check Plugins"},
       {"CheckLogFile", "Check Plugins"},

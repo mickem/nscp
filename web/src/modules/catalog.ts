@@ -16,6 +16,7 @@ import BuildIcon from "@mui/icons-material/Build";
 import CachedIcon from "@mui/icons-material/Cached";
 import CodeIcon from "@mui/icons-material/Code";
 import ComputerIcon from "@mui/icons-material/Computer";
+import ConnectedTvIcon from "@mui/icons-material/ConnectedTv";
 import DatasetIcon from "@mui/icons-material/Dataset";
 import DesktopWindowsIcon from "@mui/icons-material/DesktopWindows";
 import DeveloperBoardIcon from "@mui/icons-material/DeveloperBoard";
@@ -79,6 +80,7 @@ const MODULE_ICONS: Record<string, SvgIconComponent> = {
   CheckNSCP: MonitorHeartIcon,
   CheckNet: LanIcon,
   CheckPowershell: TerminalIcon,
+  CheckScreen: ConnectedTvIcon,
   CheckSecurity: SecurityIcon,
   CheckSystem: ComputerIcon,
   CheckSystemUnix: ComputerIcon,
@@ -164,6 +166,9 @@ const CHECKS: Record<string, Entry> = {
   check_uncpath: ["disk", "network"],
   check_share: ["files", "network"],
   check_smb_client: ["network", "files"],
+  // CheckScreen
+  check_screen: { tags: ["system"], icon: ConnectedTvIcon },
+  check_window: { tags: ["process", "system"], icon: DesktopWindowsIcon },
   // CheckDocker, CheckKubernetes, CheckHyperV
   check_docker: ["container"],
   check_docker_info: ["container"],

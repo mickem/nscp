@@ -1,0 +1,45 @@
+# CheckScreen is its own installer feature (ScreenPlugin) and the only one that
+# is off by default (Level="1000", above the default INSTALLLEVEL of 1): it
+# reads the console's screen and starts a helper in the logged-in user's
+# session, which only a kiosk or wall screen wants. So an install that names
+# no features - no ADDLOCAL at all, just the defaults - must leave both the
+# module and the helper out. Every other case installs ADDLOCAL=ALL, which
+# takes every feature regardless of level, so this is the only case that would
+# notice the level being dropped back to 1.
+command_line: ["msiexec.exe", "/i", "$MSI-FILE", "/qn", "/l*", "log.txt" ]
+replace_password: true
+boot.ini: |
+  [settings]
+  1 = ini://${shared-path}/nsclient.ini
+
+nsclient.ini: |
+  [/modules]
+  checkdisk = enabled
+  checkeventlog = enabled
+  checkexternalscripts = enabled
+  checkhelpers = enabled
+  checknscp = enabled
+  checksystem = enabled
+  nrpeserver = enabled
+  webserver = enabled
+
+  [/settings/NRPE/server]
+  insecure = false
+  verify mode = peer-cert
+
+  [/settings/default]
+  allowed hosts = 127.0.0.1
+  password = $$PASSWORD$$
+
+forbidden_files:
+  screen:
+    - nscp-screen-helper.exe
+    - modules/CheckScreen.dll
+
+required_files:
+  # The agent itself and a neighbouring check module still have to be there:
+  # this proves the feature was left out, not that the install failed.
+  exe-files:
+    - nscp.exe
+  other-modules:
+    - modules/CheckDisk.dll
