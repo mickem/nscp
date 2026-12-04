@@ -23,9 +23,9 @@ namespace safe_file {
 namespace {
 HANDLE as_handle(void *h) { return h == nullptr ? INVALID_HANDLE_VALUE : static_cast<HANDLE>(h); }
 
-// Names reach a check as UTF-8, except that a path_policy in `allowed` mode
-// hands back the path it resolved through boost::filesystem, which spells
-// it in the ANSI code page. Text that is not UTF-8 is read as that.
+// Names reach a check as UTF-8, and path_policy hands them back as UTF-8.
+// Text that is not UTF-8 at all (a setting saved in the ANSI code page) is
+// read as that.
 std::wstring to_wide(const std::string &text) { return utf8::is_valid(text) ? utf8::cvt<std::wstring>(text) : utf8::to_unicode(text); }
 
 std::string ascii_lower(std::string text) {
