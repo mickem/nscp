@@ -16,6 +16,7 @@
 #include <vector>
 
 #pragma comment(lib, "netapi32.lib")
+#pragma comment(lib, "mpr.lib")
 
 namespace safe_file {
 
@@ -148,6 +149,20 @@ void *detail::create_new_for_write(const std::string &path, unsigned long *error
                                FILE_ATTRIBUTE_NORMAL | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
   if (error != nullptr) *error = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
   return h == INVALID_HANDLE_VALUE ? nullptr : h;
+}
+
+bool network_drive(const std::string &path, std::string &unc) {
+  unc.clear();
+  std::string p = detail::fold_separators(path);
+  if (p.compare(0, 4, "\\\\?\\") == 0) p = p.substr(4);
+  if (p.size() < 2 || p[1] != ':' || !((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z'))) return false;
+  const wchar_t root[] = {static_cast<wchar_t>(p[0]), L':', L'\\', 0};
+  if (GetDriveTypeW(root) != DRIVE_REMOTE) return false;
+  const wchar_t device[] = {static_cast<wchar_t>(p[0]), L':', 0};
+  wchar_t remote[1024];
+  DWORD size = sizeof(remote) / sizeof(remote[0]);
+  if (WNetGetConnectionW(device, remote, &size) == NO_ERROR) unc = utf8::cvt<std::string>(std::wstring(remote)) + p.substr(2);
+  return true;
 }
 
 bool remove(const std::string &path, std::string &error) {

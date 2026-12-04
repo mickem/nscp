@@ -579,6 +579,15 @@ TEST(SafeFileWin, CreateNewRefusesAPipeAndADevice) {
   }
 }
 
+TEST(SafeFileWin, ALocalDriveIsNotANetworkDrive) {
+  wchar_t windows_dir[MAX_PATH];
+  ASSERT_NE(0u, GetWindowsDirectoryW(windows_dir, MAX_PATH));
+  std::string unc = "untouched";
+  EXPECT_FALSE(safe_file::network_drive(utf8::cvt<std::string>(windows_dir), unc));
+  EXPECT_FALSE(safe_file::network_drive("\\\\fs01\\share\\x", unc));
+  EXPECT_FALSE(safe_file::network_drive("relative.log", unc));
+}
+
 TEST(SafeFileWin, PipeServerOnlyLearnsWhoConnected) {
   const granted g = impersonation_granted(pipe_name(L"reader"), [](const std::string &path) {
     handle_holder h(safe_file::detail::create_for_read(path));
