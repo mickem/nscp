@@ -395,13 +395,22 @@ class Redactor:
 
 # --- HTTP and TLS --------------------------------------------------------------
 
+def base_context(ca=None):
+    """A client context that refuses anything older than TLS 1.2, which is
+    also the module's own floor (`tls version = tlsv1.2+`): an old Python's
+    default context still allows TLS 1.0 and 1.1."""
+    ctx = ssl.create_default_context(cafile=ca or None)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 def tls_context(verify, ca):
     if verify == "none":
-        ctx = ssl.create_default_context()
+        ctx = base_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
-    return ssl.create_default_context(cafile=ca or None)
+    return base_context(ca)
 
 
 def decode_der(der):
@@ -440,7 +449,7 @@ def certificate(host, port, verify, ca, redactor):
     """Handshake twice, sending nothing: once to read the certificate whatever
     it is, once the way the requests will verify it."""
     info = {}
-    raw = ssl.create_default_context()
+    raw = base_context()
     raw.check_hostname = False
     raw.verify_mode = ssl.CERT_NONE
     with socket.create_connection((host, port), timeout=15) as s:
