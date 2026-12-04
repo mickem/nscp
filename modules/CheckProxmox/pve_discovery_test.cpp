@@ -101,3 +101,22 @@ TEST(PveDiscovery, AFailureIsTheChecksOwnWording) {
   probe_api typo;
   EXPECT_EQ(run(typo, &pve_discovery::describe_guests, "pve9").find("(failed) Invalid `node` under [/settings/proxmox]: 'pve9'"), 0u);
 }
+
+TEST(PveDiscovery, AnUnexpectedAnswerIsTheChecksWording) {
+  const std::string at = "(failed) Unexpected answer from the Proxmox VE API at 'https://pve1.example.com:8006': /cluster/resources: expected a list";
+  probe_api guests;
+  guests.routes["/cluster/resources?type=vm"] = R"({"data":{}})";
+  EXPECT_EQ(run(guests, &pve_discovery::describe_guests, "*"), at);
+  probe_api storage;
+  storage.routes["/cluster/resources?type=storage"] = R"({"data":{}})";
+  EXPECT_EQ(run(storage, &pve_discovery::describe_storages, "*"), at);
+}
+
+TEST(PveDiscovery, ADeniedListOrScopeFailsTheProbe) {
+  probe_api guests;
+  guests.routes.erase("/cluster/resources?type=vm");
+  EXPECT_EQ(run(guests, &pve_discovery::describe_guests, "*").find("(failed) Proxmox VE API at 'https://pve1.example.com:8006' denied GET /cluster/resources?type=vm"),
+            0u);
+  probe_api scope;
+  EXPECT_EQ(run(scope, &pve_discovery::describe_storages, "pve9").find("(failed) Invalid `node` under [/settings/proxmox]: 'pve9'"), 0u);
+}

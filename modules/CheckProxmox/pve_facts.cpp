@@ -104,9 +104,10 @@ bool gather(const selection &what, pve_checks::api_client &client, const pve_che
     std::sort(guests.begin(), guests.end(), [](const guest &a, const guest &b) { return a.vmid < b.vmid; });
     for (const guest &g : guests) {
       if (!scope.contains(g.node)) continue;
+      // parse_guests() keeps qemu and lxc entries only.
       if (g.type == "qemu") {
         out.vms.push_back(g);
-      } else if (g.type == "lxc") {
+      } else {
         out.containers.push_back(g);
       }
     }

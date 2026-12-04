@@ -266,3 +266,102 @@ TEST_F(CheckProxmoxModule, MetricsSurviveAReloadAndStopOnUnload) {
   module_.fetchMetrics(&after);
   EXPECT_EQ(after.bundles_size(), 0);
 }
+
+// --- the real transport, as far as it goes without a server -------------------
+
+namespace {
+
+void configure_token(nscapi::test_helpers::stub_core &core) {
+  // Port 1 on loopback refuses at once: nothing leaves the machine.
+  core.set_setting(kRoot, "url", "https://127.0.0.1:1");
+  core.set_setting(kRoot, "token id", "nscp@pve!monitoring");
+  core.set_setting(kRoot, "token secret", "5f0c3a8e-9d1b-4c7e-a2f6-1b8d0e4c9a77");
+  core.set_setting(kRoot, "timeout", "2");
+  // The stub core does not expand the ${ca-path} default; empty is OpenSSL's
+  // own trust store, which loads anywhere.
+  core.set_setting(kRoot, "ca", "");
+}
+
+nscapi::discovery::request discovery_request(const std::string &probe) {
+  PB::Discovery::DiscoveryRequestMessage message;
+  auto *p = message.add_payload();
+  p->set_command(PB::Discovery::DiscoveryRequestMessage::Request::RUN);
+  p->set_probe(probe);
+  return nscapi::discovery::request(message.SerializeAsString());
+}
+
+std::string discovery_error(const nscapi::discovery::response &response) { return response.to_message("probe").payload(0).result().message(); }
+
+std::size_t count_of(const std::string &haystack, const std::string &needle) {
+  std::size_t n = 0;
+  for (std::string::size_type at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + needle.size())) ++n;
+  return n;
+}
+
+}  // namespace
+
+// An unreachable API is the documented UNKNOWN from the real fetcher, not
+// only from the test double.
+TEST_F(CheckProxmoxModule, TheRealFetcherReportsARefusedConnection) {
+  configure_token(core());
+  ASSERT_TRUE(load());
+  request_type request;
+  response_type response;
+  module_.check_proxmox(request, &response);
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(message_of(response).find("Failed to connect to the Proxmox VE API at 'https://127.0.0.1:1'"), 0u) << message_of(response);
+  EXPECT_EQ(message_of(response).find("5f0c3a8e"), std::string::npos);
+}
+
+// verify mode = none sends the token unverified: worth a warning, but once
+// per endpoint list, not once per check.
+TEST_F(CheckProxmoxModule, AnUnverifiedTargetIsWarnedAboutOnce) {
+  configure_token(core());
+  core().set_setting(kRoot, "verify mode", "none");
+  ASSERT_TRUE(load());
+  nscapi::test_helpers::stdout_capture out;
+  for (int i = 0; i < 3; ++i) {
+    request_type request;
+    response_type response;
+    module_.check_proxmox(request, &response);
+    EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
+  }
+  EXPECT_EQ(count_of(out.str(), "without verifying the server certificate"), 1u) << out.str();
+  EXPECT_FALSE(out.contains("5f0c3a8e")) << "the warning names the token id, never the secret";
+}
+
+// A `ca` that cannot be loaded fails before any request carries the token,
+// in the checks, the facts and the probes alike.
+TEST_F(CheckProxmoxModule, ACaFileThatCannotBeLoadedFailsEverywhereBeforeAnyRequest) {
+  configure_token(core());
+  core().set_setting(kRoot, "ca", "/nonexistent/nscp-test/pve-root-ca.pem");
+  core().set_setting(std::string(kRoot) + "/facts", "proxmox", "true");
+  ASSERT_TRUE(load());
+  const std::string expected = "Failed to set up the connection to the Proxmox VE API (https://127.0.0.1:1)";
+
+  request_type request;
+  response_type check;
+  module_.check_proxmox_vms(request, &check);
+  EXPECT_EQ(message_of(check).find(expected), 0u) << message_of(check);
+
+  nscapi::facts::response facts;
+  module_.fetchFacts(facts_request("manual"), facts);
+  EXPECT_EQ(proxmox_error(facts).find(expected), 0u) << proxmox_error(facts);
+
+  nscapi::discovery::response probe;
+  module_.fetchDiscovery(discovery_request("proxmox.storages"), probe);
+  EXPECT_EQ(discovery_error(probe).find(expected), 0u) << discovery_error(probe);
+}
+
+TEST_F(CheckProxmoxModule, ProbesResolveTheTargetLikeTheChecks) {
+  ASSERT_TRUE(load());
+  nscapi::discovery::response vms;
+  module_.fetchDiscovery(discovery_request("proxmox.vms"), vms);
+  EXPECT_EQ(discovery_error(vms).find("No API token configured for Proxmox VE"), 0u) << discovery_error(vms);
+
+  // A probe this module does not answer is left alone.
+  nscapi::discovery::response other;
+  module_.fetchDiscovery(discovery_request("docker.containers"), other);
+  EXPECT_EQ(discovery_error(other), "");
+  EXPECT_EQ(other.to_message("docker.containers").payload(0).result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
+}

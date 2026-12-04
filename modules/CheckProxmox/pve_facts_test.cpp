@@ -253,3 +253,93 @@ TEST(PveFacts, AListIsCappedAndTheSetSaysHowManyThereWere) {
   EXPECT_EQ(error_of(r.out, "proxmox"),
             "The nodes in scope have 2600 containers; only the first 2500 are reported, to keep the facts document inside its size budget");
 }
+
+TEST(PveFacts, NothingSelectedRequestsAndPublishesNothing) {
+  fake_cluster api;
+  pve_checks::target t;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_target(configured("pve1"), t, error)) << error;
+  pve_checks::api_client client(t, api.fetcher());
+  pve_facts::snapshot snap;
+  EXPECT_TRUE(pve_facts::gather(pve_facts::selection(), client, configured("pve1"), snap, error));
+  EXPECT_TRUE(api.requests.empty());
+  nscapi::facts::response out;
+  pve_facts::publish(pve_facts::selection(), snap, 1767225600, out);
+  EXPECT_NE(json_of(out, "proxmox").find("(no"), std::string::npos) << json_of(out, "proxmox");
+}
+
+TEST(PveFacts, AnUnexpectedAnswerFailsTheRoundWithTheChecksWording) {
+  const std::string at = "Unexpected answer from the Proxmox VE API at 'https://pve1.example.com:8006': ";
+  fake_cluster version;
+  version.routes["/version"] = R"({"data":{"release":"9.0"}})";
+  const facts_round v = run(version, everything(), configured("*"));
+  EXPECT_FALSE(v.ok);
+  EXPECT_EQ(v.error, at + "/version: no version reported");
+
+  fake_cluster status;
+  status.routes["/cluster/status"] = R"({"data":{}})";
+  const facts_round s = run(status, everything(), configured("*"));
+  EXPECT_FALSE(s.ok);
+  EXPECT_EQ(s.error, at + "/cluster/status: expected a list");
+
+  fake_cluster guests;
+  guests.routes["/cluster/resources?type=vm"] = R"({"data":"nope"})";
+  const facts_round g = run(guests, everything(), configured("*"));
+  EXPECT_FALSE(g.ok);
+  EXPECT_EQ(g.error, at + "/cluster/resources: expected a list");
+}
+
+TEST(PveFacts, ADeniedVersionOrStatusFailsTheRound) {
+  fake_cluster version;
+  version.errors["/version"] = std::make_pair(401, "invalid token value!");
+  const facts_round v = run(version, everything(), configured("*"));
+  EXPECT_FALSE(v.ok);
+  EXPECT_EQ(v.error.find("Proxmox VE API at 'https://pve1.example.com:8006' rejected the API token"), 0u) << v.error;
+  EXPECT_EQ(version.requests, std::vector<std::string>{"/version"});
+
+  fake_cluster status;
+  status.errors["/cluster/status"] = std::make_pair(403, "Permission check failed");
+  pve_facts::selection vms;
+  vms.vms = true;
+  const facts_round s = run(status, vms, configured(""));
+  EXPECT_FALSE(s.ok);
+  EXPECT_EQ(s.error.find("Proxmox VE API at 'https://pve1.example.com:8006' denied GET /cluster/status"), 0u) << s.error;
+}
+
+TEST(PveFacts, BothListsCutShortShareOneError) {
+  fake_cluster api;
+  std::string body = R"({"data":[)";
+  const std::size_t each = pve_facts::max_records + 1;
+  for (std::size_t i = 0; i < 2 * each; ++i) {
+    if (i) body += ",";
+    const char *type = i < each ? "qemu" : "lxc";
+    body += std::string(R"({"type":")") + type + R"(","node":"pve1","status":"running","vmid":)" + std::to_string(1000 + i) + "}";
+  }
+  body += "]}";
+  api.routes["/cluster/resources?type=vm"] = body;
+  pve_facts::selection both;
+  both.vms = both.containers = true;
+  const facts_round r = run(api, both, configured("*"));
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(error_of(r.out, "proxmox"),
+            "The nodes in scope have 2501 virtual machines; only the first 2500 are reported; The nodes in scope have 2501 containers; only the first 2500 "
+            "are reported, to keep the facts document inside its size budget");
+}
+
+TEST(PveFacts, OnlyTheContainersCutShortStillSaysSo) {
+  fake_cluster api;
+  std::string body = R"({"data":[{"type":"qemu","node":"pve1","vmid":1})";
+  for (std::size_t i = 0; i < pve_facts::max_records + 1; ++i) body += R"(,{"type":"lxc","node":"pve1","vmid":)" + std::to_string(1000 + i) + "}";
+  body += "]}";
+  api.routes["/cluster/resources?type=vm"] = body;
+  pve_facts::selection both;
+  both.vms = both.containers = true;
+  const facts_round r = run(api, both, configured("*"));
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(error_of(r.out, "proxmox").find("The nodes in scope have 2501 containers"), 0u) << error_of(r.out, "proxmox");
+}
+
+TEST(PveFacts, TagsWithOnlySeparatorsAreNoTags) {
+  EXPECT_TRUE(pve_facts::split_tags(";;; ;").empty());
+  EXPECT_EQ(pve_facts::split_tags("one"), std::vector<std::string>{"one"});
+}

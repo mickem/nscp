@@ -350,3 +350,168 @@ TEST(PveModel, StorageAvailableOnALaterNodeTakesItsUsage) {
   EXPECT_EQ(rows[0].size, 40);
   EXPECT_EQ(pve_checks::join_names(rows[0].nodes), "a,b");
 }
+
+// --- tolerant field reading -------------------------------------------------------
+
+TEST(PveModel, FlagsInEveryJsonEncodingAndAnythingElseIsFalse) {
+  const boost::json::object o = boost::json::parse(R"({"b":true,"i":1,"i0":0,"u":18446744073709551615,"d":1.0,"d0":0.0,
+      "s1":"1","st":"true","s0":"0","sy":"yes","n":null,"a":[1]})")
+                                    .as_object();
+  EXPECT_TRUE(pve_checks::get_flag(o, "b"));
+  EXPECT_TRUE(pve_checks::get_flag(o, "i"));
+  EXPECT_FALSE(pve_checks::get_flag(o, "i0"));
+  EXPECT_TRUE(pve_checks::get_flag(o, "u")) << "a value only uint64 can hold";
+  EXPECT_TRUE(pve_checks::get_flag(o, "d"));
+  EXPECT_FALSE(pve_checks::get_flag(o, "d0"));
+  EXPECT_TRUE(pve_checks::get_flag(o, "s1"));
+  EXPECT_TRUE(pve_checks::get_flag(o, "st"));
+  EXPECT_FALSE(pve_checks::get_flag(o, "s0"));
+  EXPECT_FALSE(pve_checks::get_flag(o, "sy")) << "only the spellings PVE uses";
+  EXPECT_FALSE(pve_checks::get_flag(o, "n"));
+  EXPECT_FALSE(pve_checks::get_flag(o, "a"));
+  EXPECT_FALSE(pve_checks::get_flag(o, "absent"));
+}
+
+TEST(PveModel, NumbersInEveryJsonEncoding) {
+  const boost::json::object o = boost::json::parse(R"({"d":0.25,"i":-3,"u":18446744073709551615,"s":"7","bad":"seven","n":null})").as_object();
+  EXPECT_DOUBLE_EQ(pve_checks::get_double(o, "d"), 0.25);
+  EXPECT_DOUBLE_EQ(pve_checks::get_double(o, "i"), -3.0);
+  EXPECT_DOUBLE_EQ(pve_checks::get_double(o, "u"), 18446744073709551615.0);
+  EXPECT_DOUBLE_EQ(pve_checks::get_double(o, "n"), 0.0);
+  EXPECT_DOUBLE_EQ(pve_checks::get_double(o, "absent"), 0.0);
+  EXPECT_EQ(pve_checks::get_int_or_string(o, "s"), 7);
+  EXPECT_EQ(pve_checks::get_int_or_string(o, "bad"), 0) << "a vmid that is not a number reads as 0, not an exception";
+  EXPECT_EQ(pve_checks::get_int_or_string(o, "i"), -3);
+}
+
+TEST(PveModel, VersionThatIsNotAnObjectIsRefused) {
+  pve_checks::version_info v;
+  std::string error;
+  EXPECT_FALSE(pve_checks::parse_version(boost::json::parse("\"9.0.3\""), v, error));
+  EXPECT_EQ(error, "/version: expected an object");
+}
+
+TEST(PveModel, ClusterStatusSkipsJunkAndNamelessNodes) {
+  pve_checks::cluster_status s;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_cluster_status(boost::json::parse(R"([
+      "junk", 7,
+      {"type":"node","online":1},
+      {"type":"qdevice","name":"qd"},
+      {"type":"node","name":"pve1","online":1}])"),
+                                               s, error))
+      << error;
+  ASSERT_EQ(s.nodes.size(), 1u) << "a node entry without a name, a non-node type and non-objects are skipped";
+  EXPECT_EQ(s.nodes[0].name, "pve1");
+  EXPECT_EQ(s.local_node(), "") << "no entry is marked local: the agent asked from outside";
+  EXPECT_EQ(pve_checks::join_names(s.names()), "pve1");
+  EXPECT_EQ(pve_checks::join_names({}), "");
+  EXPECT_EQ(pve_checks::join_names({"a", "b"}), "a,b");
+}
+
+TEST(PveModel, GuestListSkipsNonObjectsAndRefusesANonList) {
+  std::vector<pve_checks::guest> guests;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_guests(boost::json::parse(R"([1,"x",null,{"type":"lxc","vmid":200,"status":"running"}])"), guests, error)) << error;
+  ASSERT_EQ(guests.size(), 1u);
+  EXPECT_EQ(guests[0].id, "lxc/200");
+  EXPECT_FALSE(pve_checks::parse_guests(boost::json::parse("{}"), guests, error));
+  EXPECT_EQ(error, "/cluster/resources: expected a list");
+  EXPECT_TRUE(guests.empty()) << "a refused answer leaves no stale guests";
+}
+
+TEST(PveModel, GuestPercentagesWithNothingAllocated) {
+  pve_checks::guest g;
+  g.cpu = 0.5;
+  g.memory = 100;
+  EXPECT_DOUBLE_EQ(g.cpu_pct(), 50.0);
+  EXPECT_DOUBLE_EQ(g.memory_pct(), 0.0) << "no memory_max: 0, not a division by zero";
+  g.memory_max = 400;
+  EXPECT_DOUBLE_EQ(g.memory_pct(), 25.0);
+}
+
+TEST(PveModel, NodeListSkipsJunkAndANodeWithoutAStatusIsUnknown) {
+  std::vector<pve_checks::node_resource> nodes;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_nodes(boost::json::parse(R"([
+      "junk",
+      {"type":"node","status":"online"},
+      {"type":"node","node":"pve1","maxcpu":4,"mem":5,"maxmem":10}])"),
+                                      nodes, error))
+      << error;
+  ASSERT_EQ(nodes.size(), 1u) << "a node entry without a node name is skipped";
+  EXPECT_EQ(nodes[0].state, "unknown");
+  EXPECT_FALSE(nodes[0].online());
+  EXPECT_EQ(nodes[0].cpus, 4);
+  EXPECT_EQ(nodes[0].memory, 0) << "usage is only read for an online node";
+  EXPECT_DOUBLE_EQ(nodes[0].memory_pct(), 0.0);
+  EXPECT_DOUBLE_EQ(nodes[0].disk_pct(), 0.0);
+}
+
+TEST(PveModel, StorageListSkipsJunkRefusesANonListAndDefaultsTheState) {
+  std::vector<pve_checks::storage_entry> out;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_storages(boost::json::parse(R"([
+      "junk",
+      {"type":"node","node":"pve1"},
+      {"type":"storage","node":"pve1"},
+      {"type":"storage","storage":"local","node":"pve1","shared":"1"}])"),
+                                         out, error))
+      << error;
+  ASSERT_EQ(out.size(), 1u) << "non-objects, other types and a storage without a name are skipped";
+  EXPECT_EQ(out[0].state, "unknown");
+  EXPECT_TRUE(out[0].shared);
+  EXPECT_FALSE(out[0].available());
+  EXPECT_FALSE(pve_checks::parse_storages(boost::json::parse("{}"), out, error));
+  EXPECT_EQ(error, "/cluster/resources: expected a list");
+}
+
+TEST(PveModel, StorageUsageNeverGoesNegativeOrDividesByZero) {
+  pve_checks::storage_row row;
+  EXPECT_EQ(row.free(), 0);
+  EXPECT_DOUBLE_EQ(row.used_pct(), 0.0);
+  EXPECT_DOUBLE_EQ(row.free_pct(), 0.0);
+  row.used = 150;
+  row.size = 100;  // a thin pool can report more used than its size
+  EXPECT_EQ(row.free(), 0);
+  EXPECT_DOUBLE_EQ(row.free_pct(), 0.0);
+  EXPECT_DOUBLE_EQ(row.used_pct(), 150.0);
+  row.used = 25;
+  EXPECT_EQ(row.free(), 75);
+  EXPECT_DOUBLE_EQ(row.free_pct(), 75.0);
+}
+
+TEST(PveModel, ASharedStorageUnavailableEverywhereKeepsTheFirstState) {
+  std::vector<pve_checks::storage_entry> entries;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_storages(boost::json::parse(R"([
+      {"type":"storage","storage":"nfs","node":"pve1","shared":1,"status":"unknown"},
+      {"type":"storage","storage":"nfs","node":"pve2","shared":1,"status":"disabled"}])"),
+                                         entries, error))
+      << error;
+  const auto rows = pve_checks::group_storages(entries, [](const std::string &) { return true; });
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].state, "unknown") << "the first status that is not available is the row's";
+  EXPECT_EQ(rows[0].unavailable, (std::vector<std::string>{"pve1", "pve2"}));
+  EXPECT_FALSE(rows[0].have_usage);
+}
+
+// --- node scope ---------------------------------------------------------------------
+
+TEST(PveScope, ASettingOfOnlySeparatorsIsEveryNode) {
+  pve_checks::node_scope scope;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_node_scope(" , ,", "pve2", kNodes, scope, error)) << error;
+  EXPECT_TRUE(scope.all);
+  EXPECT_EQ(scope.how, "all nodes");
+}
+
+TEST(PveScope, OneExplicitNodeAndTheShortHostName) {
+  pve_checks::node_scope scope;
+  std::string error;
+  ASSERT_TRUE(pve_checks::resolve_node_scope("PVE2", "monitor01", kNodes, scope, error)) << error;
+  EXPECT_EQ(scope.how, "node pve2");
+  EXPECT_TRUE(scope.contains("Pve2")) << "contains() is case-insensitive too";
+  EXPECT_EQ(pve_checks::short_host_name("PVE1.Example.COM"), "pve1");
+  EXPECT_EQ(pve_checks::short_host_name("pve1"), "pve1");
+}
