@@ -227,8 +227,12 @@ function storageResources(pve3Online: number) {
 
 interface FakePve {
   url: string;
-  /** Every request seen: the path and the Authorization header. */
+  /** Every request seen: the path and the Authorization header. The metrics
+   * walk's requests (its own User-Agent) are kept apart, in
+   * `metricsRequests`: it runs in the background on its own interval, and
+   * would otherwise land in whichever test happens to be running. */
   requests: { path: string; authorization: string | undefined }[];
+  metricsRequests: string[];
   /** Flipped by a test. */
   state: { pve3Online: number; quorate: number; forbidStatus: boolean };
   close: () => Promise<void>;
@@ -247,10 +251,15 @@ function refuse(res: ServerResponse, code: number, reason: string): void {
 
 function startFakePve(cert: { keyPem: string; certPem: string }): Promise<FakePve> {
   const requests: FakePve["requests"] = [];
+  const metricsRequests: string[] = [];
   const state = { pve3Online: 1, quorate: 1, forbidStatus: false };
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "https://localhost");
-    requests.push({ path: url.pathname + url.search, authorization: req.headers.authorization });
+    if (req.headers["user-agent"] === "NSClient++ CheckProxmox metrics") {
+      metricsRequests.push(url.pathname + url.search);
+    } else {
+      requests.push({ path: url.pathname + url.search, authorization: req.headers.authorization });
+    }
     if (req.headers.authorization !== `PVEAPIToken=${TOKEN_ID}=${SECRET}`)
       return refuse(res, 401, "invalid token value!");
     switch (url.pathname) {
@@ -281,6 +290,7 @@ function startFakePve(cert: { keyPem: string; certPem: string }): Promise<FakePv
       resolve({
         url: `https://127.0.0.1:${port}`,
         requests,
+        metricsRequests,
         state,
         close: () => new Promise<void>((r) => srv.close(() => r())),
       });
@@ -350,6 +360,9 @@ describe("CheckProxmox commands", () => {
         "proxmox.vms": "true",
         "proxmox.containers": "true",
       },
+      // The core asks every producer for metrics this often; the module's own
+      // walk keeps its `metrics interval` (60s) and walks once at the start.
+      "/settings/core": { "metrics interval": "1s" },
     });
   });
 
@@ -607,6 +620,64 @@ describe("CheckProxmox commands", () => {
       node: "pve1,pve2,pve3",
     });
     expect(JSON.stringify([vms.body, storages.body])).not.toContain(SECRET);
+  });
+
+  it("publishes the cluster, nodes, guests and storage on /api/v2/openmetrics", async () => {
+    const scrape = async (): Promise<string> => {
+      const res = await request(REST_URL)
+        .get("/api/v2/openmetrics")
+        .set("Authorization", `Bearer ${key}`)
+        .set("Accept", "application/openmetrics-text;version=1.0.0")
+        .trustLocalhost(true)
+        .buffer(true)
+        .parse((r, callback) => {
+          let data = "";
+          r.on("data", (chunk: Buffer) => (data += chunk.toString()));
+          r.on("end", () => callback(null, data));
+        })
+        .expect(200);
+      return res.body as string;
+    };
+    // The first collection starts the walk; a later one publishes it.
+    let text = "";
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline;) {
+      text = await scrape();
+      if (/^proxmox_up 1$/m.test(text)) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    expect(text).toMatch(/^proxmox_up 1$/m);
+    expect(text).toMatch(/^# UNIT proxmox_last_success_age_seconds seconds$/m);
+    expect(text).toMatch(/^proxmox_cluster_quorate 1$/m);
+    expect(text).toMatch(/^proxmox_cluster_nodes 3$/m);
+    expect(text).toMatch(/^proxmox_cluster_guests\{type="lxc"\} 2$/m);
+    expect(text).toMatch(
+      /^proxmox_cluster_info\{version="9\.0\.3",release="9\.0",cluster="prod"\} 1$/m,
+    );
+    expect(text).toMatch(/^# TYPE proxmox_node_cpu_percent gauge$/m);
+    expect(text).toMatch(/^proxmox_node_memory_total_bytes\{node="pve1"\} 68719476736$/m);
+    // One family for every guest, told apart by labels; templates left out.
+    expect(text).toMatch(
+      /^proxmox_guest_memory_max_bytes\{vmid="100",name="web01",node="pve1",type="qemu"\} 8589934592$/m,
+    );
+    expect(text).toMatch(
+      /^proxmox_guest_running\{vmid="200",name="dns",node="pve2",type="lxc"\} 1$/m,
+    );
+    expect(text).toMatch(
+      /^proxmox_guest_info\{vmid="100",name="web01",node="pve1",type="qemu",state="running"\} 1$/m,
+    );
+    expect(text).not.toMatch(/vmid="9000"/);
+    // A shared storage once, without a node; a node-local one per node.
+    expect(text).toMatch(/^proxmox_storage_used_bytes\{storage="ceph-vm"\} 4000000000000$/m);
+    expect(text).toMatch(/^proxmox_storage_available\{storage="local",node="pve2"\} 1$/m);
+    expect(text).not.toContain(SECRET);
+    // The walk is the five reads, with its own User-Agent.
+    expect(api.metricsRequests.slice(0, 5)).toEqual([
+      "/api2/json/version",
+      "/api2/json/cluster/status",
+      "/api2/json/cluster/resources?type=node",
+      "/api2/json/cluster/resources?type=vm",
+      "/api2/json/cluster/resources?type=storage",
+    ]);
   });
 
   it("a node that is down is skipped and the next url answers", async () => {

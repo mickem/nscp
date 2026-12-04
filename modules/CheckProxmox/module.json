@@ -11,6 +11,8 @@
 
 	"facts" : true,
 
+	"metrics" : "produce",
+
 	"discovery" : {
 		"proxmox.vms"		: { "kind": "detail", "description": "The guests (QEMU VMs and LXC containers) the configured API token sees on the nodes in scope" },
 		"proxmox.storages"	: { "kind": "detail", "description": "The storage the configured API token sees on the nodes in scope, a shared storage once" }

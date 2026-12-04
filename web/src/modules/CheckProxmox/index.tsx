@@ -23,6 +23,7 @@ const TABLE: KeyTable = {
     "tls version": { builtIn: fixed("tlsv1.2+") },
     timeout: { builtIn: fixed("10") },
     "max response size": { builtIn: fixed("16") },
+    "metrics interval": { builtIn: fixed("60") },
   },
   [FACTS]: {
     proxmox: { builtIn: fixed("false") },
@@ -96,6 +97,12 @@ const ADVANCED: FieldSpec[] = [
   { key: "tls version", label: "TLS version", kind: "text" },
   { key: "timeout", label: "Timeout (seconds)", kind: "number" },
   { key: "max response size", label: "Largest response (MiB)", kind: "number" },
+  {
+    key: "metrics interval",
+    label: "Metrics interval (seconds)",
+    kind: "number",
+    help: "How often the proxmox metrics read the API (at least 10). Only while something collects them.",
+  },
 ];
 
 function ProxmoxPage() {

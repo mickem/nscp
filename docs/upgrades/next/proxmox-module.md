@@ -20,7 +20,11 @@ that must exist and run). The API and the token are configured once under
 page for them; no check accepts a `url=`, `host=` or `token=` argument, so a
 REST caller cannot redirect the token to another server. The module also
 produces the `proxmox`, `proxmox.vms` and `proxmox.containers` fact sets,
-off until switched on under `[/settings/proxmox/facts]`, answers the
+off until switched on under `[/settings/proxmox/facts]`, publishes `proxmox`
+metrics (quorum, and each node's, guest's and storage's state and usage, on
+`/api/v2/metrics` and `/api/v2/openmetrics`) from a walk of the API every
+`metrics interval` seconds, started only once something collects the
+metrics, answers the
 `proxmox.vms` and `proxmox.storages` discovery probes, and is suggested by
 discovery on a host running `pveproxy`, `pvedaemon` or `pve-cluster`. Every
 command is marked experimental until the keywords and output have settled

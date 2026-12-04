@@ -5,6 +5,8 @@
 
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/asio/ip/host_name.hpp>
+#include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <net/http/client.hpp>
@@ -12,6 +14,7 @@
 #include <nscapi/macros.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
+#include <stdexcept>
 
 #include "check_proxmox.hpp"
 #include "check_proxmox_nodes.hpp"
@@ -22,6 +25,13 @@
 
 namespace sh = nscapi::settings_helper;
 
+namespace {
+const int kDefaultMetricsInterval = 60;
+const int kMinMetricsInterval = 10;
+// The last good walk is published for this many intervals after it.
+const int kStaleAfterIntervals = 3;
+}  // namespace
+
 // The real transport: HTTPS to whichever endpoint the failover client asks
 // for, with the API token. Everything about where the request goes and what
 // it carries comes from the resolved target, never from the check request.
@@ -29,7 +39,7 @@ namespace sh = nscapi::settings_helper;
 // One client serves every request of a check invocation: the TLS context
 // (the CA bundle) is built once, and each request - to the same node or, on
 // failover, to the next - reconnects through it.
-pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &target) {
+pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &target, const std::string &user_agent) {
   if (socket_helpers::client_verify_mode_disables_verification(target.verify_mode) && first_warning_for(target.addresses())) {
     NSC_LOG_WARNING("CheckProxmox: `verify mode = " + target.verify_mode + "` under [/settings/proxmox] sends the API token '" + target.token_id + "' to " +
                     target.addresses() +
@@ -51,10 +61,10 @@ pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &tar
     throw;
   }
   const std::string authorization = target.authorization();
-  return [client, authorization](const pve_checks::endpoint &where, const std::string &api_path) -> std::string {
+  return [client, authorization, user_agent](const pve_checks::endpoint &where, const std::string &api_path) -> std::string {
     http::request rq("GET", where.host_header(), where.request_path(api_path));
     rq.add_header("Accept", "application/json");
-    rq.add_header("User-Agent", "NSClient++ CheckProxmox");
+    rq.add_header("User-Agent", user_agent);
     rq.add_header("Authorization", authorization);
     // fetch(), not execute(): execute() throws on any non-2xx, folding a 403
     // into the same failure as an unreachable node. fetch() hands back the
@@ -95,6 +105,7 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     // current snapshot on their own threads while this runs, and it is
     // swapped in whole once notify() has filled it.
     pve_checks::settings fresh;
+    int metrics_interval = kDefaultMetricsInterval;
     // clang-format off
     settings.alias().add_key_to_settings()
       .add_string("url", sh::string_key(&fresh.url, "https://localhost:8006"),
@@ -117,6 +128,8 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
         "TIMEOUT", "Timeout in seconds for each network step of an API request: the connect, the TLS handshake and each read. A node that is down costs up to this much before the next url is tried. Must be positive: the checks refuse 0 or less rather than wait forever.", true)
       .add_int("max response size", sh::int_key(&fresh.max_response_mb, 16),
         "MAX RESPONSE SIZE", "Largest API response the agent will buffer, in megabytes; 0 removes the cap.", true)
+      .add_int("metrics interval", sh::int_key(&metrics_interval, kDefaultMetricsInterval),
+        "METRICS INTERVAL", "Seconds between two walks of the API for the `proxmox` metrics (five GETs: /version, /cluster/status and /cluster/resources for the nodes, guests and storage), on a thread of the module's own, started the first time the metrics are collected: an agent whose metrics nobody reads never polls. At least 10. The metrics publish the last walk; when walks fail they keep publishing it for up to three intervals, then only `proxmox.up` (0) and `proxmox.last_success_age`.", true)
       ;
     // clang-format on
 
@@ -161,6 +174,35 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     facts_vms_.store(facts_vms);
     facts_containers_.store(facts_containers);
     std::atomic_store(&failover_, std::make_shared<pve_checks::failover_memory>());
+
+    if (metrics_interval < kMinMetricsInterval) {
+      NSC_LOG_ERROR("CheckProxmox: `metrics interval` under [/settings/proxmox] is " + std::to_string(metrics_interval) + "s; using the minimum, " +
+                    std::to_string(kMinMetricsInterval) + "s");
+      metrics_interval = kMinMetricsInterval;
+    }
+    // A reload replaces the refresher rather than re-tuning it: the new one
+    // starts on the next fetchMetrics with the new interval, and nothing the
+    // old one read (another url, another scope) is published after this.
+    // The old one is stopped outside the lock: fetchMetrics only ever holds
+    // it for a pointer copy.
+    auto next = std::make_shared<pve_metrics_refresher>(
+        std::chrono::seconds(metrics_interval),
+        [this](pve_metrics::snapshot &out, std::string &error, const std::function<bool()> &stopping) { return walk_for_metrics(out, error, stopping); },
+        NSC_THREAD_REPORTER,
+        [](const bool problem, const std::string &message) {
+          if (problem) {
+            NSC_LOG_ERROR(message);
+          } else {
+            NSC_LOG_MESSAGE(message);
+          }
+        });
+    std::shared_ptr<pve_metrics_refresher> old;
+    {
+      std::lock_guard<std::mutex> guard(metrics_mutex_);
+      old.swap(metrics_);
+      metrics_ = next;
+    }
+    if (old) old->stop();
   } catch (const std::exception &e) {
     NSC_LOG_ERROR_EXR("loading: ", e);
     return false;
@@ -171,7 +213,63 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
   return true;
 }
 
-bool CheckProxmox::unloadModule() { return true; }
+bool CheckProxmox::unloadModule() {
+  stop_metrics();
+  return true;
+}
+
+std::shared_ptr<pve_metrics_refresher> CheckProxmox::metrics_refresher() {
+  std::lock_guard<std::mutex> guard(metrics_mutex_);
+  return metrics_;
+}
+
+void CheckProxmox::stop_metrics() {
+  std::shared_ptr<pve_metrics_refresher> old;
+  {
+    std::lock_guard<std::mutex> guard(metrics_mutex_);
+    old.swap(metrics_);
+  }
+  if (old) old->stop();
+}
+
+// One walk, on the refresher's thread. The configured urls, token and scope,
+// read afresh every walk; every message is redacted the way the checks' are.
+bool CheckProxmox::walk_for_metrics(pve_metrics::snapshot &out, std::string &error, const std::function<bool()> &stopping) {
+  const std::shared_ptr<const pve_checks::settings> defaults = defaults_.get();
+  pve_checks::target target;
+  if (!pve_checks::resolve_target(*defaults, target, error)) return false;
+  try {
+    const pve_checks::fetcher inner = make_api_fetcher(target, "NSClient++ CheckProxmox metrics");
+    // Checked before every request, and before every url a request fails
+    // over to: a stop waits for the request in progress, not for the walk.
+    const pve_checks::fetcher fetch = [inner, stopping](const pve_checks::endpoint &where, const std::string &api_path) -> std::string {
+      if (stopping()) throw std::runtime_error("stopping");
+      return inner(where, api_path);
+    };
+    pve_checks::api_client client(target, fetch, failover());
+    return pve_metrics::gather(client, *defaults, out, error);
+  } catch (const std::exception &e) {
+    error = pve_checks::redact(target, "Failed to set up the connection to the Proxmox VE API (" + target.addresses() + "): " + utf8::utf8_from_native(e.what()));
+    return false;
+  }
+}
+
+// The core's one metrics thread calls this for every module: it takes the
+// last snapshot and never waits on the API. The first call starts the
+// refresher, so before its first walk has finished nothing is published (not
+// even `up`, which would claim a failure that has not happened).
+void CheckProxmox::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
+  const std::shared_ptr<pve_metrics_refresher> refresher = metrics_refresher();
+  if (!refresher) return;
+  refresher->ensure_started();
+  const pve_metrics_refresher::status status = refresher->get();
+  if (!status.attempted) return;
+  // Two failed walks in a row are tolerated without a gap in the series; a
+  // third means the numbers no longer describe the cluster, so they go and
+  // only `up` and the age remain.
+  const std::chrono::seconds stale_after = refresher->interval() * kStaleAfterIntervals;
+  pve_metrics::publish(pve_metrics_refresher::publication_of(status, std::chrono::steady_clock::now(), stale_after), response);
+}
 
 void CheckProxmox::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {
   pve_facts::selection what;

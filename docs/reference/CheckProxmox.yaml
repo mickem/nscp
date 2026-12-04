@@ -31,6 +31,16 @@ unix:
           description: Largest API response the agent will buffer, in megabytes; 0 removes the cap.
           sample: false
           title: MAX RESPONSE SIZE
+        metrics interval:
+          advanced: true
+          default_value: '60'
+          description: 'Seconds between two walks of the API for the `proxmox` metrics (five GETs: /version,
+            /cluster/status and /cluster/resources for the nodes, guests and storage), on a thread of
+            the module''s own, started the first time the metrics are collected: an agent whose metrics
+            nobody reads never polls. At least 10. The metrics publish the last walk; when walks fail
+            they keep publishing it for up to three intervals, then only `proxmox.up` (0) and `proxmox.last_success_age`.'
+          sample: false
+          title: METRICS INTERVAL
         node:
           advanced: false
           default_value: ''

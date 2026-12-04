@@ -48,6 +48,16 @@ where the operator put it:
   `facts.get` and the agent sends to the fleet server when one is
   configured. The token, the urls and the guests' state are never in it.
 
+- **The metrics carry guest names.** While something collects metrics (the
+  web server's `/api/v2/metrics` and `/api/v2/openmetrics`, or a metrics
+  client such as Graphite), the module walks the API in the background with
+  the configured settings, and publishes the cluster name, the node names,
+  the storage names and, for each guest on the nodes in scope, its VMID,
+  name and node as label values, with its state and usage. Whoever may read
+  the metrics (`metrics.list`, `openmetrics.list`, or the bundled `metrics`
+  role a Prometheus scrape uses) sees that inventory. The token, the urls and tags or pools are never
+  in them.
+
 **What to do:** nothing unless you enable the module. When you do, give it a
 dedicated, read-only token (PVEAuditor), prefer `token file` with permissions
 limited to the agent's account, and keep `verify mode = peer` with `ca`

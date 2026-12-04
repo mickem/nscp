@@ -9,10 +9,12 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/facts.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -96,6 +98,7 @@ TEST_F(CheckProxmoxModule, LoadRegistersItsKeysWithTheDocumentedDefaults) {
   EXPECT_EQ(core().default_for(kRoot, "node"), "");
   EXPECT_EQ(core().default_for(kRoot, "timeout"), "10");
   EXPECT_EQ(core().default_for(kRoot, "max response size"), "16");
+  EXPECT_EQ(core().default_for(kRoot, "metrics interval"), "60");
 }
 
 TEST_F(CheckProxmoxModule, TlsDefaultsVerifyTheServer) {
@@ -215,4 +218,51 @@ TEST_F(CheckProxmoxModule, ReloadTurnsFactsOff) {
   nscapi::facts::response response;
   module_.fetchFacts(facts_request("startup"), response);
   EXPECT_EQ(response.to_message().payload(0).sets_size(), 0);
+}
+
+// --- metrics ------------------------------------------------------------------
+
+namespace {
+
+// fetchMetrics until it publishes something (the refresher's first walk has
+// finished), for up to five seconds.
+PB::Metrics::MetricsMessage::Response metrics_once_walked(CheckProxmox &module) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (true) {
+    PB::Metrics::MetricsMessage::Response response;
+    module.fetchMetrics(&response);
+    if (response.bundles_size() > 0 || std::chrono::steady_clock::now() >= deadline) return response;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+}
+
+}  // namespace
+
+// Without a token the walk fails before any connection: the module still
+// says so, as proxmox.up 0, and publishes nothing it does not know.
+TEST_F(CheckProxmoxModule, MetricsSayTheApiIsNotReadWhenTheWalkFails) {
+  ASSERT_TRUE(load());
+  const PB::Metrics::MetricsMessage::Response response = metrics_once_walked(module_);
+  ASSERT_EQ(response.bundles_size(), 1);
+  const PB::Metrics::MetricsBundle &proxmox = response.bundles(0);
+  EXPECT_EQ(proxmox.key(), "proxmox");
+  EXPECT_EQ(proxmox.children_size(), 0);
+  ASSERT_EQ(proxmox.value_size(), 1);  // no last_success_age: nothing ever succeeded
+  EXPECT_EQ(proxmox.value(0).key(), "up");
+  EXPECT_EQ(proxmox.value(0).gauge_value().value(), 0);
+}
+
+// A reload replaces the refresher; unloading stops it for good.
+TEST_F(CheckProxmoxModule, MetricsSurviveAReloadAndStopOnUnload) {
+  ASSERT_TRUE(load());
+  ASSERT_EQ(metrics_once_walked(module_).bundles_size(), 1);
+  core().set_setting(kRoot, "metrics interval", "5");  // below the minimum: clamped, not refused
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  ASSERT_EQ(metrics_once_walked(module_).bundles_size(), 1);
+
+  ASSERT_TRUE(module_.unloadModule());
+  PB::Metrics::MetricsMessage::Response after;
+  module_.fetchMetrics(&after);
+  EXPECT_EQ(after.bundles_size(), 0);
 }
