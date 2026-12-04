@@ -18,6 +18,6 @@ that must exist and run). The API and the token are configured once under
 server. Both commands are marked experimental until the keywords and output
 have settled against real clusters. Building from source needs Boost 1.77 or
 later for this module; with an older Boost it is skipped and the rest of the
-agent builds as before. The Windows installer does not ship the module yet.
-See the
+agent builds as before. The Windows installer ships the module with the other
+check plugins (the "Check Plugins" feature). See the
 [security notice](../security/notices.md#checkproxmox-stores-a-proxmox-ve-api-token-and-sends-it-to-the-configured-urls).
