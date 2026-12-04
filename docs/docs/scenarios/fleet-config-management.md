@@ -192,7 +192,11 @@ use:
 
     ```
     nscp enroll --server https://fleet.example.internal:8443 --token <bootstrap-token> --ca C:\path\to\fleet-ca.pem
+    net stop nscp
+    net start nscp
     ```
+
+    The restart matters: the sync starts when the service does.
 
 ### Operator tags and host-reported tags
 
@@ -398,7 +402,7 @@ hardware=true
 os=true
 ```
 
-Four bundles from three layers, merged into one file. The agent reads it
+Three bundles, one from each layer, merged into one file. The agent reads it
 through the include like any other configuration:
 
 ```
@@ -425,11 +429,22 @@ That gives you a staged rollout for free:
 1. Create `baseline@1.1`.
 2. Create a group `canary` (operator tag `ring` = `canary`), tag a few hosts,
    and assign `baseline@1.1` to it at priority **11**, just above the
-   baseline's 10, so on those hosts 1.1 wins wherever the two differ.
+   baseline's 10, so on those hosts 1.1 wins for every key both versions set.
 3. Watch the canary hosts go back to **in sync** and check what they report to
    your monitoring.
 4. On `all-hosts`, assign `baseline@1.1` and remove the `baseline@1.0` chip.
    Remove the canary assignment.
+
+<!-- @formatter:off -->
+!!! warning "The canary shows additions and changes, not removals"
+    A canary host still receives `baseline@1.0` underneath 1.1, and bundles
+    are merged, so a key, module or script that 1.1 *drops* is still supplied
+    by 1.0 there. The canary hosts only run 1.1 on its own after step 4, at
+    the same moment as everyone else. When a new version removes something,
+    check that removal on one host first, with a
+    [host override](#step-8-make-an-exception-for-one-host) that sets the
+    value the host would fall back to.
+<!-- @formatter:on -->
 
 **To roll back**, assign the older version to the group again and remove the
 newer one. Because the old version is still stored and still signed, agents
