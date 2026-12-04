@@ -64,10 +64,19 @@ struct failover_memory {
   std::atomic<std::size_t> preferred{0};
 };
 
-// Every endpoint failed to answer.
+// No endpoint served the request. `answered` counts the endpoints that were
+// reached but declined with a failover status (502/503/504): when that is
+// every one of them, the nodes are up and saying they cannot serve, and
+// "failed to connect" would send the reader to the network.
 class pve_unreachable : public std::runtime_error {
+  std::size_t tried_;
+  std::size_t answered_;
+
  public:
-  explicit pve_unreachable(const std::string &message) : std::runtime_error(message) {}
+  explicit pve_unreachable(const std::string &message, const std::size_t tried = 0, const std::size_t answered = 0)
+      : std::runtime_error(message), tried_(tried), answered_(answered) {}
+  std::size_t tried() const { return tried_; }
+  std::size_t answered() const { return answered_; }
 };
 
 // A status that says "this node cannot serve you right now" rather than
@@ -99,6 +108,7 @@ class api_client {
     const std::size_t n = target_.endpoints.size();
     if (n == 0) throw pve_unreachable("no API url configured");
     std::string failures;
+    std::size_t answered = 0;
     for (std::size_t attempt = 0; attempt < n; ++attempt) {
       const std::size_t idx = (current_ + attempt) % n;
       const endpoint &e = target_.endpoints.at(idx);
@@ -111,12 +121,13 @@ class api_client {
           remember(idx);
           throw;
         }
+        ++answered;
         failures += (failures.empty() ? "" : "; ") + e.address() + ": " + err.what();
       } catch (const std::exception &err) {
         failures += (failures.empty() ? "" : "; ") + e.address() + ": " + utf8::utf8_from_native(err.what());
       }
     }
-    throw pve_unreachable(failures);
+    throw pve_unreachable(failures, n, answered);
   }
 
  private:
@@ -184,8 +195,16 @@ inline std::string tls_hint(const std::string &failures) {
 
 inline std::string describe_unreachable(const target &t, const pve_unreachable &e) {
   const std::string failures = e.what();
-  const std::string which = t.endpoints.size() == 1 ? "the Proxmox VE API at '" + t.endpoints.front().address() + "'"
-                                                    : "any Proxmox VE API endpoint (" + std::to_string(t.endpoints.size()) + " tried)";
+  const bool one = t.endpoints.size() == 1;
+  const std::string tried = std::to_string(t.endpoints.size()) + " tried";
+  if (e.tried() > 0 && e.answered() == e.tried()) {
+    // Reached, and every node said it cannot serve right now.
+    return (one ? "The Proxmox VE API at '" + t.endpoints.front().address() + "' is unavailable"
+                : "Every Proxmox VE API endpoint (" + tried + ") is unavailable") +
+           ": " + failures;
+  }
+  if (e.answered() > 0) return "No Proxmox VE API endpoint (" + tried + ") could serve the request: " + failures + tls_hint(failures);
+  const std::string which = one ? "the Proxmox VE API at '" + t.endpoints.front().address() + "'" : "any Proxmox VE API endpoint (" + tried + ")";
   return "Failed to connect to " + which + ": " + failures + tls_hint(failures);
 }
 

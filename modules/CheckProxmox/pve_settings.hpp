@@ -14,6 +14,7 @@
 // at a server of their choosing. The same rule, for the same reason, as
 // CheckKubernetes' kube_settings.hpp.
 
+#include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <cstddef>
 #include <file_helpers.hpp>
@@ -131,7 +132,8 @@ inline bool parse_url(const std::string &url_in, endpoint &out, std::string &err
   std::string rest = url;
   const auto scheme_end = url.find("://");
   if (scheme_end != std::string::npos) {
-    const std::string scheme = url.substr(0, scheme_end);
+    // Schemes are case-insensitive (RFC 3986 3.1): HTTPS:// is https.
+    const std::string scheme = boost::algorithm::to_lower_copy(url.substr(0, scheme_end));
     if (scheme != "https") {
       error = "'" + url + "' is not https: the Proxmox VE API is served over https only, and the API token must not be sent in cleartext";
       return false;
@@ -192,6 +194,11 @@ inline bool parse_url(const std::string &url_in, endpoint &out, std::string &err
       error = "'" + url + "' has an invalid port '" + out.port + "'";
       return false;
     }
+  }
+  // Digits only, so the length bounds the value before it is converted.
+  if (out.port.size() > 5 || std::stoi(out.port) < 1 || std::stoi(out.port) > 65535) {
+    error = "'" + url + "' has an invalid port '" + out.port + "': a port is 1-65535";
+    return false;
   }
   if (detail::has_control_or_space(out.host) || detail::has_control_or_space(out.base_path)) {
     error = "'" + url + "' contains whitespace or control characters";

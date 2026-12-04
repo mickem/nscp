@@ -28,10 +28,30 @@ std::vector<std::string> record_ids(const std::vector<guest> &guests) {
   for (const guest &g : guests) seen[g.label()] += 1;
   std::vector<std::string> ids;
   ids.reserve(guests.size());
+  std::vector<bool> suffixed;
+  suffixed.reserve(guests.size());
   for (const guest &g : guests) {
     const std::string base = g.label();
-    // VMIDs are unique across a cluster, so appending one always settles it.
-    ids.push_back(seen[base] > 1 ? base + " (" + std::to_string(g.vmid) + ")" : base);
+    // VMIDs are unique across a cluster, so appending one settles a shared name.
+    const bool dup = seen[base] > 1;
+    ids.push_back(dup ? base + " (" + std::to_string(g.vmid) + ")" : base);
+    suffixed.push_back(dup);
+  }
+  // A guest literally named like a suffixed id ("db01 (101)" next to two
+  // "db01") still collides. Two suffixed ids cannot (the VMID is the tail),
+  // so it is always a plain one that has to give way: it takes its VMID as
+  // well. That can collide with yet another plain name, hence the loop; each
+  // round suffixes at least one id, so it ends.
+  for (bool changed = true; changed;) {
+    changed = false;
+    std::map<std::string, int> count;
+    for (const std::string &id : ids) count[id] += 1;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      if (suffixed[i] || count[ids[i]] < 2) continue;
+      ids[i] += " (" + std::to_string(guests[i].vmid) + ")";
+      suffixed[i] = true;
+      changed = true;
+    }
   }
   return ids;
 }

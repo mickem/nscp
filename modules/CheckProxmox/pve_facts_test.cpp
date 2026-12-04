@@ -123,6 +123,15 @@ TEST(PveFacts, RecordIdIsTheCheckVmKeywordAndTheVmidSettlesADuplicate) {
   EXPECT_EQ(pve_facts::record_ids(guests)[3], guests[3].label());
 }
 
+TEST(PveFacts, ANameThatLooksLikeASuffixedIdStillGetsAUniqueId) {
+  // Two db01 become "db01 (101)" and "db01 (102)"; a guest literally named
+  // "db01 (101)" must not take the first one's id. And one named after that
+  // fallback must give way in turn.
+  const std::vector<pve_checks::guest> guests = {named("db01", 101), named("db01", 102), named("db01 (101)", 107), named("db01 (101) (107)", 108)};
+  const std::vector<std::string> ids = pve_facts::record_ids(guests);
+  EXPECT_EQ(ids, (std::vector<std::string>{"db01 (101)", "db01 (102)", "db01 (101) (107)", "db01 (101) (107) (108)"}));
+}
+
 TEST(PveFacts, TagsAreAListSortedWithoutBlanks) {
   EXPECT_EQ(pve_facts::split_tags("web;prod; prod;;"), (std::vector<std::string>{"prod", "web"}));
   EXPECT_TRUE(pve_facts::split_tags("").empty());

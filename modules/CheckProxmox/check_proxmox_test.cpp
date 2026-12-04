@@ -200,6 +200,21 @@ TEST(PveSettings, PlainHttpAndUserInfoAreRefused) {
   EXPECT_FALSE(pve_checks::parse_url("https://:8006", e, error));
 }
 
+TEST(PveSettings, TheSchemeIsCaseInsensitiveAndThePortInRange) {
+  pve_checks::endpoint e;
+  std::string error;
+  ASSERT_TRUE(pve_checks::parse_url("HTTPS://pve1:8006", e, error)) << error;
+  EXPECT_EQ(e.address(), "https://pve1:8006");
+  EXPECT_FALSE(pve_checks::parse_url("HTTP://pve1:8006", e, error));
+  EXPECT_NE(error.find("is not https"), std::string::npos) << error;
+
+  ASSERT_TRUE(pve_checks::parse_url("https://pve1:65535", e, error)) << error;
+  for (const char *bad : {"https://pve1:65536", "https://pve1:0", "https://pve1:99999999999999999999", "https://[fd00::11]:70000"}) {
+    EXPECT_FALSE(pve_checks::parse_url(bad, e, error)) << bad;
+    EXPECT_NE(error.find("a port is 1-65535"), std::string::npos) << bad << ": " << error;
+  }
+}
+
 TEST(PveSettings, SeveralUrlsAreKeptInOrderAndEveryOneMustParse) {
   pve_checks::settings s = configured();
   s.url = "https://pve1:8006, pve2 ,https://pve3.example.com:8006,";
@@ -374,6 +389,31 @@ TEST(PveFailover, AnUnavailableAnswerFailsOverButARejectionDoesNot) {
   response_t rejected;
   EXPECT_EQ(run_cluster(api, {}, rejected, s), PB::Common::ResultCode::UNKNOWN) << join_lines(rejected);
   EXPECT_EQ(api.requests, std::vector<std::string>{"pve1 /version"});
+}
+
+TEST(PveFailover, EveryNodeUnavailableIsNotAConnectionFailure) {
+  fake_api api = fake_api::cluster();
+  api.endpoint_errors["pve1"] = std::make_pair(503, "Service Unavailable");
+  api.endpoint_errors["pve2"] = std::make_pair(502, "Bad Gateway");
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006";
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
+  EXPECT_EQ(join_lines(response),
+            "Every Proxmox VE API endpoint (2 tried) is unavailable: https://pve1:8006: HTTP 503 Service Unavailable; https://pve2:8006: HTTP 502 Bad Gateway");
+
+  s.url = "https://pve1:8006";
+  response_t one;
+  EXPECT_EQ(run_cluster(api, {}, one, s), PB::Common::ResultCode::UNKNOWN) << join_lines(one);
+  EXPECT_EQ(join_lines(one), "The Proxmox VE API at 'https://pve1:8006' is unavailable: https://pve1:8006: HTTP 503 Service Unavailable");
+
+  // One down, one unavailable: neither wording alone is true.
+  api.endpoint_errors.erase("pve2");
+  api.down.insert("pve2");
+  s.url = "https://pve1:8006,https://pve2:8006";
+  response_t mixed;
+  EXPECT_EQ(run_cluster(api, {}, mixed, s), PB::Common::ResultCode::UNKNOWN) << join_lines(mixed);
+  EXPECT_EQ(join_lines(mixed).find("No Proxmox VE API endpoint (2 tried) could serve the request: https://pve1:8006: HTTP 503"), 0u) << join_lines(mixed);
 }
 
 TEST(PveFailover, AnUntrustedCertificateSaysWhereTheClusterCaIs) {

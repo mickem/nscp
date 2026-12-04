@@ -16,8 +16,11 @@ whether the cluster is quorate and how many of its nodes are online.
 Losing quorum is critical because a non-quorate cluster stops every write: no
 guest can be started or changed. The answer comes from whichever node the
 agent reached, so on an isolated node it is that node's view - which is the
-problem worth knowing about. `nodes`, `nodes_online` and `nodes_offline` are
-always emitted as performance data.
+problem worth knowing about. `nodes` and `nodes_online` are always emitted as
+performance data; `nodes_offline` is emitted while a `warning` or `critical`
+expression names it - which the default `warning` does, so replacing that
+threshold with one that does not mention it drops `nodes_offline` from the
+performance data.
 
 #### Connecting: one-time setup on the Proxmox VE side
 
@@ -82,5 +85,7 @@ error text or the log.
 |-----------------------------------|---------|----------------------------------------------------------------------------------------|
 | No token configured               | UNKNOWN | `No API token configured for Proxmox VE: set `token id` ...`                          |
 | Every `url` unreachable           | UNKNOWN | `Failed to connect to ...`, each url with its reason; a certificate failure adds where the cluster CA is |
+| Every `url` answers 502, 503 or 504 | UNKNOWN | `The Proxmox VE API at '...' is unavailable: ...` (one url) or `Every Proxmox VE API endpoint (<n> tried) is unavailable: ...` |
+| Some unreachable, the rest 502/503/504 | UNKNOWN | `No Proxmox VE API endpoint (<n> tried) could serve the request: ...` |
 | HTTP 401                          | UNKNOWN | `Proxmox VE API at '...' rejected the API token '<id>' ...`, naming the setting holding the secret |
 | HTTP 403                          | UNKNOWN | `Proxmox VE API at '...' denied GET <path> (HTTP 403 <reason>): grant ...`            |
