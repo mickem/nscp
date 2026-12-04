@@ -423,6 +423,40 @@ TEST(PveMetricsStaleness, TheLastGoodWalkStandsForThreeIntervalsThenOnlyUpAndAge
   EXPECT_EQ(p.data, nullptr);
 }
 
+// A walk that hangs, or a thread that died, produces no failure: the last
+// walk stays "ok". up must still drop with the data, or an alert on up == 0
+// never fires.
+TEST(PveMetricsStaleness, ASuccessTooOldToStandForTheClusterIsNotUp) {
+  pve_metrics_refresher::status s;
+  const auto now = std::chrono::steady_clock::now();
+  s.good = std::make_shared<pve_metrics::snapshot>();
+  s.attempted = true;
+  s.last_ok = true;
+  s.good_at = now - std::chrono::seconds(181);
+  const auto p = pve_metrics_refresher::publication_of(s, now, std::chrono::seconds(180));
+  EXPECT_FALSE(p.silent);
+  EXPECT_FALSE(p.up);
+  EXPECT_EQ(p.last_success_age, 181);
+  EXPECT_EQ(p.data, nullptr);
+}
+
+TEST(PveMetricsStaleness, AFirstWalkThatNeverFinishesIsReportedDownAfterTheWindow) {
+  pve_metrics_refresher::status s;
+  const auto now = std::chrono::steady_clock::now();
+  EXPECT_TRUE(pve_metrics_refresher::publication_of(s, now, std::chrono::seconds(180)).silent) << "not started: nothing to say";
+
+  s.started = true;
+  s.started_at = now - std::chrono::seconds(30);
+  EXPECT_TRUE(pve_metrics_refresher::publication_of(s, now, std::chrono::seconds(180)).silent) << "the first walk may still be running";
+
+  s.started_at = now - std::chrono::seconds(181);
+  const auto p = pve_metrics_refresher::publication_of(s, now, std::chrono::seconds(180));
+  EXPECT_FALSE(p.silent);
+  EXPECT_FALSE(p.up);
+  EXPECT_LT(p.last_success_age, 0) << "no success, so no age";
+  EXPECT_EQ(p.data, nullptr);
+}
+
 // --- the refresher thread ------------------------------------------------------------
 
 namespace {
@@ -588,4 +622,35 @@ TEST(PveMetricsRefresher, ALoggerThatThrowsCostsTheLineNotTheThread) {
   EXPECT_EQ(deaths.load(), 0);
   EXPECT_TRUE(refresher->running());
   refresher->stop();
+}
+
+// A body that dies (anything but a std::exception escapes the walk) is
+// reported by the guard and started again by the next ensure_started, at
+// most once per interval.
+TEST(PveMetricsRefresher, ADeadThreadIsStartedAgain) {
+  recorder r;
+  std::atomic<bool> die{true};
+  auto refresher = make_refresher(
+      r,
+      [&](pve_metrics::snapshot &out, std::string &, const std::function<bool()> &) -> bool {
+        ++r.walks;
+        if (die.exchange(false)) throw 42;
+        out.version.version = "9.0.3";
+        return true;
+      },
+      1);
+  refresher->ensure_started();
+  ASSERT_TRUE(eventually([&]() { return r.deaths.load() == 1; }));
+  ASSERT_TRUE(eventually([&]() { return !refresher->running(); }));
+  refresher->ensure_started();
+  EXPECT_EQ(refresher->get().restarts, 0) << "not within the interval of the last start";
+  ASSERT_TRUE(eventually([&]() {
+    refresher->ensure_started();
+    return refresher->get().last_ok;
+  }));
+  EXPECT_EQ(refresher->get().restarts, 1);
+  EXPECT_TRUE(refresher->running());
+  EXPECT_GE(r.walks.load(), 2);
+  refresher->stop();
+  EXPECT_FALSE(refresher->running());
 }

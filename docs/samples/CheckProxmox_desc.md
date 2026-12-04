@@ -53,11 +53,18 @@ checks.
 #### When the API cannot be read
 
 Nothing is published before the first walk has finished. After that,
-`proxmox_up` says whether the latest walk succeeded and
-`proxmox_last_success_age_seconds` how long ago the last one that did
-finished. The values of the last successful walk are published for up to
-three intervals after it, so one or two failed walks leave no gap; after
+`proxmox_up` is 1 while the latest walk succeeded and finished at most three
+intervals ago, and `proxmox_last_success_age_seconds` says how long ago the
+last successful walk finished. The values of that walk are published for up
+to three intervals after it, so one or two failed walks leave no gap; after
 that only `proxmox_up` (0) and the age remain, until a walk succeeds again.
+`proxmox_up` drops with the values even when no walk fails: a walk that
+hangs (name resolution has no timeout) produces no failure, only silence,
+and so does a first walk that never finishes (`proxmox_up` 0 three
+intervals after the walks started). Should the walking thread itself die,
+its death is logged and the next metrics collection starts it again, at most
+once per interval. An alert on `proxmox_up == 0` therefore covers all of
+these.
 A dashboard tells "API unreachable" (`proxmox_up == 0`) from "no guests"
 (`proxmox_cluster_guests == 0` with `proxmox_up == 1`) that way. A walk
 failing is logged once, and its recovery once, not every interval.

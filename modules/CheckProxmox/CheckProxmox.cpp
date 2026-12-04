@@ -257,18 +257,19 @@ bool CheckProxmox::walk_for_metrics(pve_metrics::snapshot &out, std::string &err
 // The core's one metrics thread calls this for every module: it takes the
 // last snapshot and never waits on the API. The first call starts the
 // refresher, so before its first walk has finished nothing is published (not
-// even `up`, which would claim a failure that has not happened).
+// even `up`, which would claim a failure that has not happened) - unless that
+// walk is still not done after the stale window, which is a failure.
 void CheckProxmox::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
   const std::shared_ptr<pve_metrics_refresher> refresher = metrics_refresher();
   if (!refresher) return;
   refresher->ensure_started();
-  const pve_metrics_refresher::status status = refresher->get();
-  if (!status.attempted) return;
   // Two failed walks in a row are tolerated without a gap in the series; a
   // third means the numbers no longer describe the cluster, so they go and
-  // only `up` and the age remain.
+  // only `up` (0) and the age remain. The same window turns `up` to 0 when
+  // walks stop finishing at all (a hung walk, a dead thread).
   const std::chrono::seconds stale_after = refresher->interval() * kStaleAfterIntervals;
-  pve_metrics::publish(pve_metrics_refresher::publication_of(status, std::chrono::steady_clock::now(), stale_after), response);
+  const pve_metrics::publication what = pve_metrics_refresher::publication_of(refresher->get(), std::chrono::steady_clock::now(), stale_after);
+  if (!what.silent) pve_metrics::publish(what, response);
 }
 
 void CheckProxmox::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {

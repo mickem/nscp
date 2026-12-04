@@ -5,6 +5,7 @@
 
 #include <boost/thread/condition_variable.hpp>
 #include <boost/thread/mutex.hpp>
+#include <atomic>
 #include <boost/thread/thread.hpp>
 #include <chrono>
 #include <functional>
@@ -46,6 +47,12 @@ class pve_metrics_refresher {
     bool attempted = false;
     bool last_ok = false;
     long long walks = 0;
+    // When the thread was (last) started; the epoch before it ever was. A
+    // first walk that never finishes is measured from here.
+    std::chrono::steady_clock::time_point started_at;
+    bool started = false;
+    // Threads started after one died (see ensure_started).
+    long long restarts = 0;
   };
 
   // `thread_reporter` is handed a thread's death (NSC_THREAD_REPORTER in the
@@ -56,7 +63,9 @@ class pve_metrics_refresher {
   pve_metrics_refresher &operator=(const pve_metrics_refresher &) = delete;
 
   // Start the thread unless it runs, or this refresher was stopped. Cheap
-  // enough to call on every metrics interval.
+  // enough to call on every metrics interval. A thread that ended without
+  // being stopped died (the guard has reported it): it is started again, at
+  // most once per interval, so a body that dies at once cannot spin.
   void ensure_started();
   // Stop and join; final. The wait between walks ends at once. A walk in
   // flight stops before its next request (and before failing over to the
@@ -72,8 +81,14 @@ class pve_metrics_refresher {
   std::chrono::seconds interval() const { return interval_; }
 
   // What fetchMetrics publishes at `now` from `s`: the values of the last
-  // good walk while it is at most `stale_after` old, `up` and the age always
-  // (once a walk has finished).
+  // good walk while it is at most `stale_after` old, and `up` and the age
+  // once a walk has finished. `up` is 1 only while the latest walk succeeded
+  // AND that is at most `stale_after` ago: a walk that hangs (name
+  // resolution has no deadline) or a thread that died stops producing walks
+  // without producing a failure, and `up` must not stand at 1 through that.
+  // For the same reason a first walk that has not finished `stale_after`
+  // after the thread started publishes `up` 0. Otherwise, before any walk
+  // has finished, `silent` is set and nothing is published.
   static pve_metrics::publication publication_of(const status &s, std::chrono::steady_clock::time_point now, std::chrono::seconds stale_after);
 
  private:
@@ -89,4 +104,7 @@ class pve_metrics_refresher {
   std::shared_ptr<boost::thread> thread_;
   bool stop_requested_ = false;
   status status_;
+  // Set by the thread's body as it ends, whichever way: an end that was not
+  // asked for (stop_requested_ false) is a death.
+  std::shared_ptr<std::atomic<bool>> exited_;
 };

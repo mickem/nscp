@@ -423,10 +423,11 @@ proxmox_up 1
 proxmox_last_success_age_seconds 3
 ```
 
-`proxmox_up` says whether the last walk succeeded. When walks fail the last
-good one is published for at most three intervals, then only `proxmox_up`
-(0) and `proxmox_last_success_age_seconds`, so a dashboard goes blank rather
-than flat. A guest on an offline node (`legacy` above) keeps its state but
+`proxmox_up` says whether the last walk succeeded within the last three
+intervals. When walks fail, or stop finishing at all, the last good one is
+published for at most three intervals, then only `proxmox_up` (0) and
+`proxmox_last_success_age_seconds`, so a dashboard goes blank rather than
+flat and an alert on `proxmox_up == 0` fires. A guest on an offline node (`legacy` above) keeps its state but
 gets no usage series. The
 [reference](../reference/check/CheckProxmox.md#metrics) lists every metric
 and its labels; [Prometheus Scraping](prometheus.md) sets up the scrape user

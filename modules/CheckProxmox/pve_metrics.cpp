@@ -169,7 +169,7 @@ void publish(const publication &what, PB::Metrics::MetricsMessage::Response *res
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("proxmox");
   describe(bundle, "Proxmox VE, read through its API");
-  metric(bundle, "up").help("1 when the last walk of the Proxmox VE API succeeded, 0 when it failed").gauge(what.up ? 1 : 0);
+  metric(bundle, "up").help("1 when the last walk of the Proxmox VE API succeeded and is at most three metrics intervals old, else 0").gauge(what.up ? 1 : 0);
   if (what.last_success_age >= 0) {
     metric(bundle, "last_success_age").help("Seconds since the last walk of the Proxmox VE API that succeeded").unit("seconds").gauge(what.last_success_age);
   }

@@ -12,10 +12,33 @@ pve_metrics_refresher::pve_metrics_refresher(const std::chrono::seconds interval
 
 void pve_metrics_refresher::ensure_started() {
   const boost::lock_guard<boost::mutex> lock(mutex_);
-  if (thread_ || stop_requested_) return;
+  if (stop_requested_) return;
+  const auto now = std::chrono::steady_clock::now();
+  if (thread_) {
+    if (!exited_->load()) return;
+    // Died: the guard reported it. Once per interval at most.
+    if (now - status_.started_at < interval_) return;
+    thread_->join();  // its body has ended: only the guard's report is left
+    thread_.reset();
+    ++status_.restarts;
+  }
   const log_fn reporter = thread_reporter_;
+  const std::shared_ptr<std::atomic<bool>> exited = std::make_shared<std::atomic<bool>>(false);
+  exited_ = exited;
+  status_.started = true;
+  status_.started_at = now;
   thread_ = threads::start_guarded_thread(
-      "checkproxmox metrics", [this]() { this->thread_proc(); }, [reporter](const std::string &message) { reporter(message); });
+      "checkproxmox metrics",
+      [this, exited]() {
+        // Marked on the way out, an exception included: the destructor runs
+        // before the guard catches it.
+        struct mark_exited {
+          std::atomic<bool> &flag;
+          ~mark_exited() { flag.store(true); }
+        } mark{*exited};
+        this->thread_proc();
+      },
+      [reporter](const std::string &message) { reporter(message); });
 }
 
 void pve_metrics_refresher::stop() {
@@ -31,7 +54,7 @@ void pve_metrics_refresher::stop() {
 
 bool pve_metrics_refresher::running() {
   const boost::lock_guard<boost::mutex> lock(mutex_);
-  return static_cast<bool>(thread_);
+  return thread_ && !exited_->load();
 }
 
 bool pve_metrics_refresher::should_stop() {
@@ -91,10 +114,17 @@ void pve_metrics_refresher::thread_proc() {
 pve_metrics::publication pve_metrics_refresher::publication_of(const status &s, const std::chrono::steady_clock::time_point now,
                                                                const std::chrono::seconds stale_after) {
   pve_metrics::publication out;
-  out.up = s.attempted && s.last_ok;
+  if (!s.attempted) {
+    // No walk has finished. Before the window that is just a start; past it
+    // the first walk is stuck, which is a failure to report.
+    out.silent = !s.started || now - s.started_at <= stale_after;
+    return out;
+  }
   if (!s.good) return out;
   const long long age = static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(now - s.good_at).count());
   out.last_success_age = age < 0 ? 0 : age;
-  if (out.last_success_age <= static_cast<long long>(stale_after.count())) out.data = s.good.get();
+  const bool fresh = out.last_success_age <= static_cast<long long>(stale_after.count());
+  if (fresh) out.data = s.good.get();
+  out.up = s.last_ok && fresh;
   return out;
 }

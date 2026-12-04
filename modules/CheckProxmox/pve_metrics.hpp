@@ -65,8 +65,11 @@ struct publication {
   // storage values at all (no walk has succeeded, or the last success is too
   // old to stand for the cluster now).
   const snapshot *data = nullptr;
-  // Whether the most recent walk succeeded.
+  // Whether the most recent walk succeeded and is recent enough to stand for
+  // the cluster now (see pve_metrics_refresher::publication_of).
   bool up = false;
+  // Publish nothing at all: the walks have only just started.
+  bool silent = false;
   // Seconds since the most recent walk that succeeded; negative when none has.
   long long last_success_age = -1;
 };
