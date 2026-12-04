@@ -548,7 +548,7 @@ container.
 
 | Field          | Example              | Meaning |
 |----------------|----------------------|---------|
-| `id`           | `web01`              | the guest name: the value `check_proxmox_vms` calls `vm`, with the VMID appended (`web01 (100)`) when two guests in the list share a name; the VMID for a guest without a name |
+| `id`           | `web01`              | the guest name (the VMID for a guest without one): the value `check_proxmox_vms` calls `vm`. When two guests in the list share it, each gets its VMID appended (`web01 (100)`); a guest whose own name then equals one of those ids takes its VMID too (`web01 (100) (107)`), repeated until every id in the list is unique |
 | `vmid`         | `100`                | the guest id, unique in the cluster |
 | `name`         | `web01`              | absent when the guest has none |
 | `node`         | `pve1`               | the node it is on (it changes when the guest is migrated) |
@@ -598,7 +598,8 @@ its `FROM`, and `mssql.databases[].id` is the `name` of
 `check_mssql_databases`. `proxmox.vms[].id` and `proxmox.containers[].id` are
 the `vm` of `check_proxmox_vms` (the guest name, or the VMID for a guest
 without one), with the VMID appended when two guests in the list share a
-name. The ids are stable across
+name - and, should a guest be named exactly like such an id, appended to
+that guest as well, until every id in the list is unique. The ids are stable across
 rounds, so a consumer can diff two documents record by record.
 
 ---

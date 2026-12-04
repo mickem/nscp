@@ -76,7 +76,8 @@ struct snapshot {
 // not require names to be unique and an id has to be unique in its list, so a
 // name (or bare VMID) shared by several guests has the VMID appended on every
 // one of them: `web01 (100)`. A guest whose name is itself such an id
-// ("web01 (100)" next to two web01) takes its own VMID too: `web01 (100) (107)`.
+// ("web01 (100)" next to two web01) takes its own VMID too: `web01 (100) (107)`,
+// and so on until every id in the list is unique.
 std::vector<std::string> record_ids(const std::vector<pve_checks::guest> &guests);
 
 // The tags as a list: the API joins them with ';'. Sorted, so a reorder in
