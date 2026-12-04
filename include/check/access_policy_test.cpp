@@ -959,6 +959,18 @@ TEST(path_policy_remote_hosts, resolve_holds_a_unc_path_against_it_on_windows) {
 #endif
 }
 
+// A name is UTF-8 on the way in and has to be UTF-8 on the way out: what
+// resolve() hands back is what the check opens. On Windows the resolver used
+// to return it in the ANSI code page, which the reader then had to guess at.
+TEST_F(path_escape_test, a_name_outside_ascii_comes_back_as_the_utf8_it_went_in_as) {
+  const check::access::path_policy p = restricted();
+  const std::string name = "\xd0\xb6\xd1\x83\xd1\x80\xd0\xbd\xd0\xb0\xd0\xbb-\xe6\x97\xa5\xe6\x9c\xac.log";  // журнал-日本.log
+  const decision d = p.resolve(at("logs/" + name));
+  ASSERT_TRUE(d.allowed) << d.error;
+  ASSERT_GE(d.value.size(), name.size());
+  EXPECT_EQ(name, d.value.substr(d.value.size() - name.size())) << d.value;
+}
+
 // A device-namespace name is refused before the resolver touches it, even
 // under an allow list that covers the whole drive: resolving a named pipe
 // opens it, and the open is what hands its server the agent's token.
