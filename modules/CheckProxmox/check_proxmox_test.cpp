@@ -626,6 +626,18 @@ TEST(PveErrors, ATransportErrorEchoingTheSecretIsRedacted) {
   EXPECT_NE(msg.find("PVEAPIToken=nscp@pve!monitoring=<redacted>"), std::string::npos) << msg;
 }
 
+// The log-only detail of a transport failure is logged through this one
+// function (CheckProxmox.cpp, at the client's construction and at every
+// request); whatever the TLS stack or a proxy put in it, the secret goes.
+TEST(PveErrors, TheTransportLogLineIsRedacted) {
+  pve_checks::target t;
+  t.token_id = TOKEN_ID;
+  t.token_secret = SECRET;
+  const std::string line = pve_checks::transport_log_line(t, "TLS handshake with pve1:8006 failed: proxy echoed " + t.authorization());
+  EXPECT_EQ(line, "CheckProxmox: TLS handshake with pve1:8006 failed: proxy echoed PVEAPIToken=nscp@pve!monitoring=<redacted>");
+  EXPECT_EQ(line.find(SECRET), std::string::npos);
+}
+
 TEST(PveErrors, AnAnswerWithoutTheDataEnvelopeIsUnknown) {
   fake_api api = fake_api::cluster();
   api.serve("/version", R"({"errors":{"x":"y"}})");

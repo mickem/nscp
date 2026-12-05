@@ -41,10 +41,11 @@ const int kStaleAfterIntervals = 3;
 // failover, to the next - reconnects through it.
 pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &target, const std::string &user_agent) {
   if (socket_helpers::client_verify_mode_disables_verification(target.verify_mode) && first_warning_for(target.addresses())) {
-    NSC_LOG_WARNING("CheckProxmox: `verify mode = " + target.verify_mode + "` under [/settings/proxmox] sends the API token '" + target.token_id + "' to " +
-                    target.addresses() +
-                    " without verifying the server certificate: anyone on the path can collect it. Point `ca` at the cluster CA "
-                    "(/etc/pve/pve-root-ca.pem) instead. This is logged once per endpoint list while the service runs.");
+    NSC_LOG_WARNING(pve_checks::redact(target, "CheckProxmox: `verify mode = " + target.verify_mode + "` under [/settings/proxmox] sends the API token '" +
+                                                   target.token_id + "' to " + target.addresses() +
+                                                   " without verifying the server certificate: anyone on the path can collect it. Point `ca` at the "
+                                                   "cluster CA (/etc/pve/pve-root-ca.pem) instead. This is logged once per endpoint list while the "
+                                                   "service runs."));
   }
   http::http_client_options options("https", target.tls_version, target.verify_mode, target.ca);
   // resolve_target and the checks refuse a non-positive timeout: 0 here
@@ -57,11 +58,12 @@ pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &tar
   } catch (const socket_helpers::socket_exception &e) {
     // what() is the caller-safe half; the OpenSSL reason is only in the
     // detail, so it has to be logged here or it is lost.
-    if (e.has_detail()) NSC_LOG_ERROR_STD(e.detail());
+    if (e.has_detail()) NSC_LOG_ERROR_STD(pve_checks::transport_log_line(target, e.detail()));
     throw;
   }
   const std::string authorization = target.authorization();
-  return [client, authorization, user_agent](const pve_checks::endpoint &where, const std::string &api_path) -> std::string {
+  const pve_checks::target redact_with = target;
+  return [client, authorization, user_agent, redact_with](const pve_checks::endpoint &where, const std::string &api_path) -> std::string {
     http::request rq("GET", where.host_header(), where.request_path(api_path));
     rq.add_header("Accept", "application/json");
     rq.add_header("User-Agent", user_agent);
@@ -81,7 +83,7 @@ pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &tar
     } catch (const http::response_too_large &e) {
       throw pve_checks::pve_response_too_large(e.reason());
     } catch (const socket_helpers::socket_exception &e) {
-      if (e.has_detail()) NSC_LOG_ERROR_STD(e.detail());
+      if (e.has_detail()) NSC_LOG_ERROR_STD(pve_checks::transport_log_line(redact_with, e.detail()));
       throw;
     }
     if (!resp.is_2xx()) {

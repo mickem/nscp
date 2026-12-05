@@ -189,6 +189,14 @@ inline std::string redact(const target &t, std::string message) {
   return message;
 }
 
+// The line logged for a transport failure's log-only detail
+// (socket_exception::detail(): the OpenSSL reason, the path a CA bundle
+// failed to load from). It is kept out of what() because a caller must not
+// see it, but the log is read by more people than the configuration, so it
+// is redacted like every message: an operator who pasted the secret into
+// `ca` (or a TLS stack that echoes a header) must not find it there.
+inline std::string transport_log_line(const target &t, const std::string &detail) { return redact(t, "CheckProxmox: " + detail); }
+
 // set_response_bad appends, so a failure raised after post_process() has
 // already written the result line would produce a garbled two-line UNKNOWN.
 // Drop anything already rendered so the error is the only thing reported.
@@ -300,7 +308,7 @@ inline bool fetch_data(api_client &client, const std::string &api_path, boost::j
     error = redact(t, describe_unreachable(t, e));
     return false;
   } catch (const pve_response_too_large &) {
-    error = describe_too_large(t, client.current(), api_path);
+    error = redact(t, describe_too_large(t, client.current(), api_path));
     return false;
   } catch (const std::exception &e) {
     error = redact(t, "Failed to query the Proxmox VE API: " + utf8::utf8_from_native(e.what()));
@@ -316,7 +324,7 @@ inline bool fetch_data(api_client &client, const std::string &api_path, boost::j
   }
   const boost::json::value *d = root.is_object() ? root.as_object().if_contains("data") : nullptr;
   if (!d) {
-    error = "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "' to GET " + api_path + ": no \"data\" member";
+    error = redact(t, "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "' to GET " + api_path + ": no \"data\" member");
     return false;
   }
   data = *d;

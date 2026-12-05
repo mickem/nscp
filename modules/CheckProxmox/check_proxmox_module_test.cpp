@@ -390,6 +390,26 @@ TEST_F(CheckProxmoxModule, ACaFileThatCannotBeLoadedFailsEverywhereBeforeAnyRequ
   EXPECT_EQ(discovery_error(probe).find(expected), 0u) << discovery_error(probe);
 }
 
+// The HTTP client keeps the reason a connection could not be set up (the
+// OpenSSL error, the file it could not load) out of what() and in a log-only
+// detail, which the module logs. That line is redacted like every message:
+// here the secret is in the `ca` path the detail names, and must reach
+// neither the check's answer nor the log.
+TEST_F(CheckProxmoxModule, TheTransportDetailIsLoggedWithoutTheSecret) {
+  configure_token(core());
+  core().set_setting(kRoot, "ca", "/nonexistent/5f0c3a8e-9d1b-4c7e-a2f6-1b8d0e4c9a77/pve-root-ca.pem");
+  ASSERT_TRUE(load());
+  nscapi::test_helpers::stdout_capture out;
+  request_type request;
+  response_type response;
+  module_.check_proxmox(request, &response);
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(message_of(response).find("5f0c3a8e"), std::string::npos) << message_of(response);
+  EXPECT_TRUE(core().has_logged("Failed to load CA /nonexistent/<redacted>/pve-root-ca.pem"));
+  EXPECT_FALSE(core().has_logged("5f0c3a8e"));
+  EXPECT_FALSE(out.contains("5f0c3a8e")) << out.str();
+}
+
 TEST_F(CheckProxmoxModule, ProbesResolveTheTargetLikeTheChecks) {
   ASSERT_TRUE(load());
   nscapi::discovery::response vms;
