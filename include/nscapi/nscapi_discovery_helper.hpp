@@ -78,6 +78,18 @@ class response {
   // elsewhere - a counter path, a database name - and is required.
   facts::section record(const std::string &id) { return facts::record_list(records_).record(id); }
 
+  // One check this module proposes for this host: the answer of a probe of
+  // the kind `suggest`, which the setup wizard reads (discovery/setup.hpp).
+  // `id` is the alias or schedule entry the check becomes - lower case
+  // letters, digits and underscores, and never the name of a command.
+  // `arguments` is what is typed after the command, `why` one sentence of
+  // evidence, `tier` recommended, optional or noisy (only the first is
+  // preselected) and `interval` a schedule for passive targets, e.g. 5m.
+  void propose(const std::string &id, const std::string &command, const std::string &arguments, const std::string &why, const std::string &tier,
+               const std::string &interval = "5m") {
+    record(id).value("command", command).value("arguments", arguments).value("why", why).value("tier", tier).value("interval", interval);
+  }
+
   // LIST: one probe this module answers. The generated glue calls this from
   // module.json; a module does not.
   void probe(const std::string &name, const std::string &kind, const std::string &description) {

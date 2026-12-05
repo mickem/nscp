@@ -17,7 +17,8 @@
 	"discovery"	: {
 		"pdh.counters"	: { "kind": "detail", "description": "The performance (PDH) counters on this host, for the counter picker. The first listing after the agent starts can take 30 seconds or more while Windows loads its counter providers." },
 		"host.software"	: { "kind": "presence", "description": "The software installed on this host, by name (the Uninstall registry hives), for recommending modules" },
-		"host.services"	: { "kind": "presence", "description": "The services on this host with their state, for recommending modules" }
+		"host.services"	: { "kind": "presence", "description": "The services on this host with their state, for recommending modules" },
+		"system.checks"	: { "kind": "suggest", "description": "The system checks worth adding on this host: CPU, memory, services, uptime, for the setup wizard" }
 	},
 
 	"commands" : {
