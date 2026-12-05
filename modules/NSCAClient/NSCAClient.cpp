@@ -3,6 +3,7 @@
 
 #include "NSCAClient.h"
 
+#include <discovery/target_settings.hpp>
 #include <memory>
 #include <net/socket/socket_helpers.hpp>
 #include <nscapi/macros.hpp>
@@ -327,12 +328,15 @@ bool NSCAClient::install_client(const install_args &in, PB::Commands::ExecuteRes
 
   std::stringstream result;
   pf::settings_query s(get_id());
-  s.set("/modules", "NSCAClient", "enabled");
-  s.set(target_path, "address", args.host);
-  if (!args.port.empty()) s.set(target_path, "port", args.port);
-  s.set(target_path, "encryption", args.encryption);
-  s.set(target_path, "password", args.password);
-  if (!args.hostname.empty()) s.set(client_path, "hostname", args.hostname);
+  // What is written is worked out by the code `nscp setup` shares
+  // (discovery/target_settings.hpp), so the two set NSCA up the same way.
+  target_settings::nsca_client wanted;
+  wanted.address = args.host;
+  wanted.port = args.port;
+  wanted.password = args.password;
+  wanted.encryption = args.encryption;
+  wanted.hostname = args.hostname;
+  for (const target_settings::setting &v : target_settings::nsca_client_settings(wanted)) s.set(v.path, v.key, v.value);
   s.save();
   get_core()->settings_query(s.request(), s.response());
   if (!s.validate_response()) {
