@@ -71,8 +71,11 @@ On a PVE node the defaults already point at the node itself
 to that node. An agent elsewhere lists every node it can use in `url`: they
 are tried in order until one answers, and the next check starts at the node
 that answered last, so a node that is down costs one `timeout`, not one per
-check. Only a node that cannot be reached (or answers 502/503/504) is skipped;
-a 401 or 403 is the cluster's answer and is reported, not retried elsewhere.
+check. Only a node that cannot be reached, answers 502/503/504, or stops part
+way through its answer (nothing for `timeout` seconds, or the connection
+closed before the whole body arrived) is skipped; a 401 or 403 is the
+cluster's answer and is reported, not retried elsewhere, and so is a complete
+answer that is not the JSON expected.
 
 The server and the token are chosen by the operator, once, in the settings.
 No command in this module takes a `url=`, `host=` or `token=` argument: a
@@ -86,6 +89,8 @@ error text or the log.
 | No token configured               | UNKNOWN | `No API token configured for Proxmox VE: set `token id` ...`                          |
 | Every `url` unreachable           | UNKNOWN | `Failed to connect to ...`, each url with its reason; a certificate failure adds where the cluster CA is |
 | Every `url` answers 502, 503 or 504 | UNKNOWN | `The Proxmox VE API at '...' is unavailable: ...` (one url) or `Every Proxmox VE API endpoint (<n> tried) is unavailable: ...` |
-| Some unreachable, the rest 502/503/504 | UNKNOWN | `No Proxmox VE API endpoint (<n> tried) could serve the request: ...` |
+| Every `url` stops part way through its answer | UNKNOWN | `The Proxmox VE API at '...' did not answer in full: ...` (one url) or `No Proxmox VE API endpoint (<n> tried) answered in full: ...`, each url with how far it got (`HTTP response read timed out after 10s, 20 of 1000 body bytes received`, `Incomplete HTTP response: the connection closed after ...`) |
+| Some unreachable, the rest 502/503/504 or cut short | UNKNOWN | `No Proxmox VE API endpoint (<n> tried) could serve the request: ...` |
+| A complete answer that is not JSON | UNKNOWN | `Failed to parse the answer of the Proxmox VE API at '...' to GET <path>: ...` (the next url is not asked) |
 | HTTP 401                          | UNKNOWN | `Proxmox VE API at '...' rejected the API token '<id>' ...`, naming the setting holding the secret |
 | HTTP 403                          | UNKNOWN | `Proxmox VE API at '...' denied GET <path> (HTTP 403 <reason>): grant ...`            |

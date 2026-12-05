@@ -46,9 +46,22 @@ class pve_http_error : public std::runtime_error {
   const std::string &body() const { return body_; }
 };
 
+// The endpoint was reached but its answer did not arrive in full: it stopped
+// sending for longer than `timeout`, or closed the connection before the
+// declared length or the last chunk. A partial body is never handed on as the
+// node's answer (it would be parsed and reported as invalid JSON, and the
+// node remembered as the one that answers); another node may answer in full,
+// so it fails over like an endpoint that cannot be reached. what() says how
+// far the answer got.
+class pve_incomplete_answer : public std::runtime_error {
+ public:
+  explicit pve_incomplete_answer(const std::string &message) : std::runtime_error(message) {}
+};
+
 // GET `api_path` (below /api2/json, with its query string: "/cluster/resources?type=vm")
-// from one endpoint and return the body. Throws pve_http_error on a non-2xx
-// status and some other exception on a transport failure.
+// from one endpoint and return the complete body. Throws pve_http_error on a
+// non-2xx status, pve_incomplete_answer on an answer cut short and some
+// other exception on any other transport failure.
 typedef std::function<std::string(const endpoint &where, const std::string &api_path)> fetcher;
 
 // Creates the fetcher for a resolved target. Injectable so the checks (and
@@ -67,16 +80,19 @@ struct failover_memory {
 // No endpoint served the request. `answered` counts the endpoints that were
 // reached but declined with a failover status (502/503/504): when that is
 // every one of them, the nodes are up and saying they cannot serve, and
-// "failed to connect" would send the reader to the network.
+// "failed to connect" would send the reader to the network. `incomplete`
+// counts those that were reached but whose answer was cut short.
 class pve_unreachable : public std::runtime_error {
   std::size_t tried_;
   std::size_t answered_;
+  std::size_t incomplete_;
 
  public:
-  explicit pve_unreachable(const std::string &message, const std::size_t tried = 0, const std::size_t answered = 0)
-      : std::runtime_error(message), tried_(tried), answered_(answered) {}
+  explicit pve_unreachable(const std::string &message, const std::size_t tried = 0, const std::size_t answered = 0, const std::size_t incomplete = 0)
+      : std::runtime_error(message), tried_(tried), answered_(answered), incomplete_(incomplete) {}
   std::size_t tried() const { return tried_; }
   std::size_t answered() const { return answered_; }
+  std::size_t incomplete() const { return incomplete_; }
 };
 
 // A status that says "this node cannot serve you right now" rather than
@@ -85,8 +101,12 @@ inline bool is_failover_status(const long status) { return status == 502 || stat
 
 // The client one check invocation uses: tries the endpoints in order,
 // starting with the one that answered last, and moves on when one cannot be
-// reached. A node that answers - with data or with an error such as 401 or
-// 403 - has answered: another node of the same cluster would say the same.
+// reached or its answer is cut short. A node that answers in full - with data
+// or with an error such as 401 or 403 - has answered: another node of the
+// same cluster would say the same. That includes a complete 200 whose body
+// is not the JSON expected: every node runs the same pveproxy, so asking the
+// next one would only repeat the request, and the parse error is reported
+// against the node that sent it.
 class api_client {
   const target &target_;
   fetcher fetch_;
@@ -109,6 +129,7 @@ class api_client {
     if (n == 0) throw pve_unreachable("no API url configured");
     std::string failures;
     std::size_t answered = 0;
+    std::size_t incomplete = 0;
     for (std::size_t attempt = 0; attempt < n; ++attempt) {
       const std::size_t idx = (current_ + attempt) % n;
       const endpoint &e = target_.endpoints.at(idx);
@@ -123,11 +144,14 @@ class api_client {
         }
         ++answered;
         failures += (failures.empty() ? "" : "; ") + e.address() + ": " + err.what();
+      } catch (const pve_incomplete_answer &err) {
+        ++incomplete;
+        failures += (failures.empty() ? "" : "; ") + e.address() + ": " + utf8::utf8_from_native(err.what());
       } catch (const std::exception &err) {
         failures += (failures.empty() ? "" : "; ") + e.address() + ": " + utf8::utf8_from_native(err.what());
       }
     }
-    throw pve_unreachable(failures, n, answered);
+    throw pve_unreachable(failures, n, answered, incomplete);
   }
 
  private:
@@ -203,7 +227,14 @@ inline std::string describe_unreachable(const target &t, const pve_unreachable &
                 : "Every Proxmox VE API endpoint (" + tried + ") is unavailable") +
            ": " + failures;
   }
-  if (e.answered() > 0) return "No Proxmox VE API endpoint (" + tried + ") could serve the request: " + failures + tls_hint(failures);
+  if (e.tried() > 0 && e.incomplete() == e.tried()) {
+    // Reached, and every answer stopped part way: the node or the path to it
+    // is the problem, not the connection.
+    return (one ? "The Proxmox VE API at '" + t.endpoints.front().address() + "' did not answer in full"
+                : "No Proxmox VE API endpoint (" + tried + ") answered in full") +
+           ": " + failures;
+  }
+  if (e.answered() > 0 || e.incomplete() > 0) return "No Proxmox VE API endpoint (" + tried + ") could serve the request: " + failures + tls_hint(failures);
   const std::string which = one ? "the Proxmox VE API at '" + t.endpoints.front().address() + "'" : "any Proxmox VE API endpoint (" + tried + ")";
   return "Failed to connect to " + which + ": " + failures + tls_hint(failures);
 }

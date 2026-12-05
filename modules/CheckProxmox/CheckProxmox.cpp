@@ -66,12 +66,18 @@ pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &tar
     rq.add_header("Accept", "application/json");
     rq.add_header("User-Agent", user_agent);
     rq.add_header("Authorization", authorization);
-    // fetch(), not execute(): execute() throws on any non-2xx, folding a 403
-    // into the same failure as an unreachable node. fetch() hands back the
-    // status so the check can say what to fix.
+    // fetch_strict(), not execute(): execute() throws on any non-2xx, folding
+    // a 403 into the same failure as an unreachable node; fetch_strict()
+    // hands back the status so the check can say what to fix. Not fetch()
+    // either: it returns a body cut short by a stall or a dropped connection
+    // as if it were the whole answer. fetch_strict() checks the framing
+    // (Content-Length, the last chunk) and throws incomplete_response, which
+    // fails over to the next url.
     http::response resp;
     try {
-      resp = client->fetch(where.host, where.port, rq);
+      resp = client->fetch_strict(where.host, where.port, rq);
+    } catch (const http::incomplete_response &e) {
+      throw pve_checks::pve_incomplete_answer(e.reason());
     } catch (const socket_helpers::socket_exception &e) {
       if (e.has_detail()) NSC_LOG_ERROR_STD(e.detail());
       throw;

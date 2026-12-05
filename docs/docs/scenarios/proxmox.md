@@ -120,9 +120,10 @@ ca = /etc/nsclient/pve-root-ca.pem
 Every node serves the whole cluster's API, so the urls are tried in order
 until one answers, and the next check starts at the node that answered last:
 a node that is down costs one `timeout` (default 10 seconds per network step),
-not one per check. Only a node that cannot be reached, or answers 502, 503 or
-504, is skipped; a 401 or 403 is the cluster's answer and is reported, not
-retried on the next node. Use the node names the certificates were issued
+not one per check. Only a node that cannot be reached, answers 502, 503 or
+504, or stops part way through an answer (silent for `timeout` seconds, or
+the connection dropped before the whole body arrived) is skipped; a 401 or
+403 is the cluster's answer and is reported, not retried on the next node. Use the node names the certificates were issued
 for, not addresses they do not carry. `url` must be `https://`; the port
 defaults to 8006.
 

@@ -70,6 +70,7 @@ struct fake_api {
   std::map<std::string, std::pair<long, std::string>> errors;           // api path -> (status, reason)
   std::map<std::string, std::pair<long, std::string>> endpoint_errors;  // host -> (status, reason) for every path
   std::set<std::string> down;                                           // hosts that cannot be reached
+  std::set<std::string> cut_short;                                      // hosts whose answer stops part way
   std::vector<std::string> requests;                                    // "host path"
   std::map<std::string, std::string> host_routes;                       // "host path" -> body, ahead of routes
   std::function<void(const std::string &)> on_request;                  // handed "host path" before it is answered
@@ -86,6 +87,7 @@ struct fake_api {
         requests.push_back(where.host + " " + path);
         if (on_request) on_request(requests.back());
         if (down.count(where.host)) throw std::runtime_error("Failed to connect to " + where.host + ":" + where.port + ": Connection refused");
+        if (cut_short.count(where.host)) throw pve_checks::pve_incomplete_answer("HTTP response read timed out after 10s, 20 of 1000 body bytes received");
         const auto ee = endpoint_errors.find(where.host);
         if (ee != endpoint_errors.end()) throw pve_checks::pve_http_error(ee->second.first, ee->second.second);
         const auto err = errors.find(path);
@@ -460,6 +462,71 @@ TEST(PveFailover, EveryNodeUnavailableIsNotAConnectionFailure) {
   response_t mixed;
   EXPECT_EQ(run_cluster(api, {}, mixed, s), PB::Common::ResultCode::UNKNOWN) << join_lines(mixed);
   EXPECT_EQ(join_lines(mixed).find("No Proxmox VE API endpoint (2 tried) could serve the request: https://pve1:8006: HTTP 503"), 0u) << join_lines(mixed);
+}
+
+// A node that stops part way through its answer (a stall past `timeout`, a
+// dropped connection) has not answered: the next url is asked, and the node
+// is not remembered as the one to start at.
+TEST(PveFailover, AnAnswerCutShortFailsOverAndIsNotRemembered) {
+  fake_api api = fake_api::cluster();
+  api.cut_short.insert("pve1");
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006";
+  auto memory = std::make_shared<pve_checks::failover_memory>();
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s, memory), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_EQ(join_lines(response), "OK: Proxmox VE 9.0.3 at https://pve2:8006: cluster prod quorate, 3/3 nodes online");
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve1 /version", "pve2 /version", "pve2 /cluster/status"}));
+  EXPECT_EQ(memory->preferred.load(), 1u);
+
+  api.requests.clear();
+  response_t again;
+  EXPECT_EQ(run_cluster(api, {}, again, s, memory), PB::Common::ResultCode::OK) << join_lines(again);
+  EXPECT_EQ(api.requests, (std::vector<std::string>{"pve2 /version", "pve2 /cluster/status"}));
+}
+
+// Every answer cut short says so - not "failed to connect", and never a
+// parse error about a body that was never complete.
+TEST(PveFailover, EveryAnswerCutShortSaysHowFarItGot) {
+  fake_api api = fake_api::cluster();
+  api.cut_short = {"pve1", "pve2"};
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006";
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
+  EXPECT_EQ(join_lines(response),
+            "No Proxmox VE API endpoint (2 tried) answered in full: https://pve1:8006: HTTP response read timed out after 10s, 20 of 1000 body bytes "
+            "received; https://pve2:8006: HTTP response read timed out after 10s, 20 of 1000 body bytes received");
+
+  s.url = "https://pve1:8006";
+  response_t one;
+  EXPECT_EQ(run_cluster(api, {}, one, s), PB::Common::ResultCode::UNKNOWN) << join_lines(one);
+  EXPECT_EQ(join_lines(one),
+            "The Proxmox VE API at 'https://pve1:8006' did not answer in full: https://pve1:8006: HTTP response read timed out after 10s, 20 of 1000 "
+            "body bytes received");
+
+  // One down, one cut short: reached and not reached, so neither wording.
+  api.cut_short.erase("pve2");
+  api.down.insert("pve2");
+  s.url = "https://pve1:8006,https://pve2:8006";
+  response_t mixed;
+  EXPECT_EQ(run_cluster(api, {}, mixed, s), PB::Common::ResultCode::UNKNOWN) << join_lines(mixed);
+  EXPECT_EQ(join_lines(mixed).find("No Proxmox VE API endpoint (2 tried) could serve the request: https://pve1:8006: HTTP response read timed out"), 0u)
+      << join_lines(mixed);
+}
+
+// A complete answer that is not JSON is the node's answer: it is reported
+// against that node, and the next url is not asked - every node runs the
+// same pveproxy.
+TEST(PveFailover, ACompleteAnswerThatIsNotJsonDoesNotFailOver) {
+  fake_api api = fake_api::cluster();
+  api.host_routes["pve1 /version"] = "<html>not json</html>";
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006";
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
+  EXPECT_EQ(join_lines(response).find("Failed to parse the answer of the Proxmox VE API at 'https://pve1:8006' to GET /version"), 0u) << join_lines(response);
+  EXPECT_EQ(api.requests, std::vector<std::string>{"pve1 /version"});
 }
 
 TEST(PveFailover, AnUntrustedCertificateSaysWhereTheClusterCaIs) {

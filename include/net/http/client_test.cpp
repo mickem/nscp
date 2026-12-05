@@ -16,10 +16,13 @@ namespace {
 
 class loopback_http_server {
  public:
-  explicit loopback_http_server(std::string response) : response_(std::move(response)), port_(0) {
+  // `hold`: how long the connection stays open after the response is
+  // written, for a peer that stops mid-answer without closing.
+  explicit loopback_http_server(std::string response, std::chrono::milliseconds hold = std::chrono::milliseconds(0))
+      : response_(std::move(response)), port_(0) {
     std::promise<unsigned short> port_promise;
     std::future<unsigned short> port_future = port_promise.get_future();
-    thread_ = std::thread([this, p = std::move(port_promise)]() mutable {
+    thread_ = std::thread([this, hold, p = std::move(port_promise)]() mutable {
       try {
         boost::asio::io_context io;
         boost::asio::ip::tcp::acceptor acceptor(io, {boost::asio::ip::tcp::v4(), 0});
@@ -33,6 +36,7 @@ class loopback_http_server {
         captured_request_.assign(std::istreambuf_iterator<char>(&request), std::istreambuf_iterator<char>());
 
         boost::asio::write(socket, boost::asio::buffer(response_));
+        if (hold.count() > 0) std::this_thread::sleep_for(hold);
       } catch (...) {
         try {
           p.set_exception(std::current_exception());
@@ -1291,6 +1295,52 @@ TEST(simple_client, strict_fetch_rejects_incomplete_and_malformed_messages) {
     http::simple_client client(options);
     EXPECT_THROW(client.fetch_strict("127.0.0.1", std::to_string(server.port()), http::request("GET", "localhost", "/")), std::exception) << raw;
   }
+}
+
+// A peer that was reached but stopped answering part way is an
+// incomplete_response (still a socket_exception), saying how far it got - so
+// a caller with a failover list can ask the next server rather than parse a
+// partial body.
+std::string incomplete_message_of(const std::string &raw, const std::chrono::milliseconds hold = std::chrono::milliseconds(0)) {
+  loopback_http_server server(raw, hold);
+  http::http_client_options options("http", "", "none", "");
+  options.timeout_seconds_ = 1;
+  http::simple_client client(options);
+  try {
+    client.fetch_strict("127.0.0.1", std::to_string(server.port()), http::request("GET", "localhost", "/"));
+  } catch (const http::incomplete_response &e) {
+    return e.what();
+  } catch (const std::exception &e) {
+    return std::string("not an incomplete_response: ") + e.what();
+  }
+  return "no exception";
+}
+
+TEST(simple_client, strict_fetch_says_how_far_an_incomplete_answer_got) {
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello"),
+            "Incomplete HTTP response: the connection closed after 5 of 10 body bytes");
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"),
+            "Incomplete HTTP response: the connection closed after 5 body bytes, before the last chunk");
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nContent-Len"),
+            "Incomplete HTTP response: the connection closed before the response headers were complete");
+}
+
+TEST(simple_client, strict_fetch_says_how_far_a_stalled_answer_got) {
+  const std::chrono::milliseconds hold(2500);
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{\"data\":{\"release\":\"", hold),
+            "HTTP response read timed out after 1s, 20 of 1000 body bytes received");
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\n", hold), "HTTP response read timed out after 1s before the response headers were complete");
+}
+
+// fetch() (the lenient path) is unchanged: a body cut short is returned as
+// far as it got, without an error. Callers that must not accept that use
+// fetch_strict().
+TEST(simple_client, lenient_fetch_still_returns_a_body_cut_short) {
+  loopback_http_server server("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello");
+  http::http_client_options options("http", "", "none", "");
+  options.timeout_seconds_ = 1;
+  http::simple_client client(options);
+  EXPECT_EQ(client.fetch("127.0.0.1", std::to_string(server.port()), http::request("GET", "localhost", "/")).payload_, "hello");
 }
 
 TEST(simple_client, strict_fetch_handles_bodyless_responses_and_status_errors) {

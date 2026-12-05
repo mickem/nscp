@@ -33,6 +33,18 @@ using boost::asio::ip::tcp;
 
 namespace http {
 
+// fetch_strict(): the server was reached and the request sent, but the answer
+// did not arrive in full - the read deadline passed, or the connection closed
+// before the declared length or the last chunk. A socket_exception like every
+// other transport failure, so existing callers are unaffected; a caller that
+// can ask another server (a failover list) catches it to tell a node that
+// stopped mid-answer from one that could not be reached. what() says how far
+// the answer got.
+class incomplete_response : public socket_helpers::socket_exception {
+ public:
+  explicit incomplete_response(std::string error) noexcept : socket_helpers::socket_exception(std::move(error)) {}
+};
+
 // Decode an HTTP/1.1 chunked-transfer-encoded body. Each chunk is preceded by
 // a hex chunk-size line ("6f\r\n"), optionally followed by a chunk-extension
 // after a ';' which is ignored, then the chunk data and a CRLF. The body ends
@@ -1072,6 +1084,17 @@ class simple_client {
       parser.skip(req.verb_ == "HEAD");
       parser.header_limit(16384);
       parser.body_limit(options_.max_response_bytes_ == 0 ? (std::numeric_limits<std::uint64_t>::max)() : options_.max_response_bytes_);
+      // How far the answer got, for an incomplete_response: the body bytes
+      // received against the declared Content-Length (read from the header
+      // rather than through content_length(), whose meaning changed across
+      // Boost releases), or the chunked framing that never ended.
+      const auto progress = [&parser](const std::string &lead, const std::string &tail) -> std::string {
+        if (!parser.is_header_done()) return " before the response headers were complete";
+        std::string count = str::xtos(parser.get().body().size());
+        const auto declared = parser.get().find(wire::field::content_length);
+        if (!parser.chunked() && declared != parser.get().end()) count += " of " + std::string(declared->value());
+        return lead + count + " body bytes" + tail + (parser.chunked() ? ", before the last chunk" : "");
+      };
       while (!parser.is_done()) {
         boost::system::error_code error;
         if (buffer.size() > 0) {
@@ -1085,18 +1108,25 @@ class simple_client {
         }
         if (eof) {
           parser.put_eof(error);
-          if (error || !parser.is_done()) throw socket_helpers::socket_exception("Incomplete HTTP response");
+          if (error || !parser.is_done()) throw incomplete_response("Incomplete HTTP response: the connection closed" + progress(" after ", ""));
           break;
         }
         const auto bytes = socket_->read_some(buffer, error);
         if (error == boost::asio::error::eof) {
           eof = true;
         } else if (error == boost::asio::error::timed_out) {
-          throw socket_helpers::socket_exception("HTTP response read timed out");
+          throw incomplete_response("HTTP response read timed out after " + str::xtos(options_.timeout_seconds_) + "s" + progress(", ", " received"));
+#ifdef USE_SSL
+        } else if (error == boost::asio::ssl::error::stream_truncated) {
+          // Closed without a TLS close_notify. Never taken as the end of a
+          // close-delimited body (that is the truncation close_notify exists
+          // to expose), and the parser is not done, so it is incomplete.
+          throw incomplete_response("Incomplete HTTP response: the connection closed" + progress(" after ", ""));
+#endif
         } else if (error) {
-          throw socket_helpers::socket_exception("Failed to read HTTP response: " + error.message());
+          throw incomplete_response("Failed to read HTTP response" + progress(" after ", "") + ": " + error.message());
         } else if (bytes == 0) {
-          throw socket_helpers::socket_exception("Incomplete HTTP response: read made no progress");
+          throw incomplete_response("Incomplete HTTP response: read made no progress" + progress(" after ", ""));
         }
       }
       auto message = parser.release();

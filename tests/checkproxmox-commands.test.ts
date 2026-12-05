@@ -298,6 +298,50 @@ function startFakePve(cert: { keyPem: string; certPem: string }): Promise<FakePv
   });
 }
 
+/**
+ * A node that accepts the request and starts the answer, then stops: every
+ * request gets a 200 declaring a 1000-byte body, of which `PARTIAL` (20
+ * bytes, the start of a JSON document) is sent. `stall` then holds the
+ * connection open without another byte; `truncate` drops it.
+ */
+const PARTIAL = '{"data":{"release":"';
+
+function startBrokenNode(
+  cert: { keyPem: string; certPem: string },
+  mode: "stall" | "truncate",
+): Promise<{ url: string; hits: () => number; close: () => Promise<void> }> {
+  let hits = 0;
+  const sockets = new Set<import("net").Socket>();
+  const srv = https.createServer({ key: cert.keyPem, cert: cert.certPem }, (_req, res) => {
+    hits++;
+    res.writeHead(200, {
+      "Content-Type": "application/json;charset=UTF-8",
+      "Content-Length": "1000",
+    });
+    res.write(PARTIAL, () => {
+      if (mode === "truncate") res.socket?.destroy();
+    });
+  });
+  srv.on("secureConnection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  return new Promise((resolve) => {
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as AddressInfo).port;
+      resolve({
+        url: `https://127.0.0.1:${port}`,
+        hits: () => hits,
+        close: () =>
+          new Promise<void>((r) => {
+            for (const socket of sockets) socket.destroy();
+            srv.close(() => r());
+          }),
+      });
+    });
+  });
+}
+
 // --- the suite ----------------------------------------------------------------
 
 describe("CheckProxmox commands", () => {
@@ -305,6 +349,7 @@ describe("CheckProxmox commands", () => {
   let api: FakePve;
   let key: string;
   let caPath: string;
+  let serverCert: { keyPem: string; certPem: string };
 
   /** Run a CheckProxmox query through the one-shot client and return its output. */
   async function query(
@@ -346,6 +391,7 @@ describe("CheckProxmox commands", () => {
       signed: { server: { commonName: "localhost", isServer: true } },
     });
     caPath = bundle.ca.certPath;
+    serverCert = bundle.signed.server;
     api = await startFakePve(bundle.signed.server);
     key = await setupQueryNscp(nscp, "CheckProxmox", {
       "/settings/proxmox": {
@@ -725,6 +771,58 @@ describe("CheckProxmox commands", () => {
     );
     expect(out).not.toContain(SECRET);
     expect(exitCode).toBe(3);
+  });
+
+  // A node that stops halfway through an answer did not answer: the next url
+  // is asked, and the partial body is never parsed as the node's answer.
+  it("a node that stalls mid-answer is skipped and the next url answers", async () => {
+    const stalled = await startBrokenNode(serverCert, "stall");
+    try {
+      const other = await instanceWith({ url: `${stalled.url}, ${api.url}`, timeout: "2" });
+      const { out, exitCode } = await query("check_proxmox", [], other);
+      expect(out).toMatch(`Proxmox VE 9.0.3 at ${api.url}: cluster prod quorate`);
+      expect(exitCode).toBe(0);
+      // /version went to the stalled node first; /cluster/status went straight
+      // to the node that answered, not back to the one that stalled.
+      expect(stalled.hits()).toBe(1);
+    } finally {
+      await stalled.close();
+    }
+  });
+
+  it("a node that drops the connection mid-answer is skipped and the next url answers", async () => {
+    const truncated = await startBrokenNode(serverCert, "truncate");
+    try {
+      const other = await instanceWith({ url: `${truncated.url}, ${api.url}` });
+      const { out, exitCode } = await query("check_proxmox", [], other);
+      expect(out).toMatch(`Proxmox VE 9.0.3 at ${api.url}: cluster prod quorate`);
+      expect(exitCode).toBe(0);
+      expect(truncated.hits()).toBe(1);
+    } finally {
+      await truncated.close();
+    }
+  });
+
+  it("every url answering only in part is UNKNOWN saying how far each got", async () => {
+    const stalled = await startBrokenNode(serverCert, "stall");
+    const truncated = await startBrokenNode(serverCert, "truncate");
+    try {
+      const other = await instanceWith({ url: `${stalled.url}, ${truncated.url}`, timeout: "2" });
+      const { out, exitCode } = await query("check_proxmox", [], other);
+      expect(out).toContain("No Proxmox VE API endpoint (2 tried) answered in full: ");
+      expect(out).toContain(
+        `${stalled.url}: HTTP response read timed out after 2s, 20 of 1000 body bytes received`,
+      );
+      expect(out).toContain(
+        `${truncated.url}: Incomplete HTTP response: the connection closed after 20 of 1000 body bytes`,
+      );
+      expect(out).not.toMatch(/parse|JSON/i);
+      expect(out).not.toContain(SECRET);
+      expect(exitCode).toBe(3);
+    } finally {
+      await stalled.close();
+      await truncated.close();
+    }
   });
 
   it("an untrusted server certificate is refused before the token is sent", async () => {
