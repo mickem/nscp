@@ -6,6 +6,12 @@
 # else, where the module itself is not built - which puts it in front of the
 # Linux and sanitizer jobs too. Included, not add_subdirectory'd, so paths are
 # relative to this file.
+# vm_refresher pulls in threads/stop_signal.hpp, which formats Win32 errors.
+set(check_hyperv_test_PLATFORM_SRCS)
+if(WIN32)
+    set(check_hyperv_test_PLATFORM_SRCS ${NSCP_INCLUDEDIR}/error/error_w32.cpp)
+endif()
+
 NSCP_CREATE_TEST(
     check_hyperv_test
     SOURCES
@@ -14,6 +20,7 @@ NSCP_CREATE_TEST(
         ${CMAKE_CURRENT_LIST_DIR}/hyperv_facts.cpp
         ${CMAKE_CURRENT_LIST_DIR}/vm_refresher_test.cpp
         ${CMAKE_CURRENT_LIST_DIR}/vm_refresher.cpp
+        ${check_hyperv_test_PLATFORM_SRCS}
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
     LIBRARIES
