@@ -1089,7 +1089,11 @@ class simple_client {
     // Bound informational responses so a peer cannot send them indefinitely.
     for (int interim = 0; interim < 8; ++interim) {
       wire::response_parser<wire::string_body> parser;
-      parser.eager(true);
+      // Not eager until the header is in: Beast before Boost 1.77 drops the
+      // body_limit a Content-Length over the cap raises when an eager put()
+      // carries on into the body, and then reads the whole answer. Stopping
+      // at the header hands that error back on every Boost release.
+      parser.eager(false);
       parser.skip(req.verb_ == "HEAD");
       parser.header_limit(16384);
       parser.body_limit(options_.max_response_bytes_ == 0 ? (std::numeric_limits<std::uint64_t>::max)() : options_.max_response_bytes_);
@@ -1114,6 +1118,7 @@ class simple_client {
                                      " bytes");
           if (error && error != wire::error::need_more) throw socket_helpers::socket_exception("Invalid HTTP response: " + error.message());
           if (parser.is_done()) break;
+          if (parser.is_header_done()) parser.eager(true);
         }
         if (eof) {
           parser.put_eof(error);
