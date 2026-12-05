@@ -15,6 +15,7 @@
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
 #include <parsers/where/node.hpp>
+#include <set>
 #include <str/format.hpp>
 #include <str/xtos.hpp>
 #include <utility>
@@ -515,8 +516,9 @@ void check_network(const PB::Commands::QueryRequestMessage::Request &request, PB
     ("total", po::value<std::string>(&total)->implicit_value("true")->default_value("false"),
      "Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. "
      "Rates and error counters are sums; the total has no link speed, so its usage_* are 0. "
-     "With mode=both the total counts each interface once (its 'interface' record). With mode=adapter a NIC team and its members are all "
-     "counted unless the filter leaves one of them out, e.g. filter=team = ''.")
+     "A total of no interfaces is not reported: the check then answers with its empty state. "
+     "With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC "
+     "team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''.")
     ;
   // clang-format on
 
@@ -535,15 +537,21 @@ void check_network(const PB::Commands::QueryRequestMessage::Request &request, PB
   std::string total_error;
   if (!totals.build(filter, data.debug, total_error)) return nscapi::protobuf::functions::set_response_bad(*response, total_error);
   network_interface sum = make_total();
+  std::set<std::string> counted;
   for (const nics_type::value_type v : nicdata) {
     if (mode != "both" && v.get_source() != mode) continue;
     const std::shared_ptr<filter_obj> record(new filter_obj(v));
-    // mode=both lists every interface under both sources: count it once.
-    const bool counted_once = mode != "both" || v.get_source() == "interface";
-    if (totals.adds_up() && counted_once && totals.selects(filter, record)) sum.add(v);
+    // mode=both lists an interface under both sources, by the same name:
+    // count it once, from whichever of its records the filter keeps. A record
+    // only one source has (a NIC team in "adapter") is counted as it is with
+    // that source alone.
+    if (totals.adds_up() && counted.count(v.get_name()) == 0 && totals.selects(filter, record)) {
+      counted.insert(v.get_name());
+      sum.add(v);
+    }
     if (totals.reports_records()) filter.match(record);
   }
-  if (totals.adds_up()) filter.match(std::make_shared<filter_obj>(sum));
+  if (totals.has_total()) filter.match(std::make_shared<filter_obj>(sum));
   filter_helper.post_process(filter);
 }
 }  // namespace check

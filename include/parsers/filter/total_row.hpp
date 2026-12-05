@@ -27,8 +27,13 @@
 //   for each record:
 //     if (totals.adds_up() && totals.selects(filter, record)) ...add it to the sum...
 //     if (totals.reports_records()) filter.match(record);
-//   if (totals.adds_up()) filter.match(the sum);
+//   if (totals.has_total()) filter.match(the sum);
+//
+// A total of no records is not reported: the check then has nothing to say,
+// and its empty state says so, as it does without a total. A zero that reads
+// OK would hide a collector with no data and an interface that went away.
 
+#include <cstddef>
 #include <memory>
 #include <parsers/where/engine.hpp>
 #include <string>
@@ -91,6 +96,9 @@ class selector {
 
   bool adds_up() const { return mode_ != off; }
   bool reports_records() const { return mode_ != only; }
+  // Whether there is a total to report: one was asked for, and at least one
+  // record was added to it.
+  bool has_total() const { return mode_ != off && selected_ > 0; }
 
   // Call after build_filter(). False, with `error` set, when the filter as
   // written is not valid.
@@ -106,16 +114,19 @@ class selector {
   }
 
   // Whether the filter as written keeps this record, and so whether it counts
-  // towards the total.
+  // towards the total. Call it once for each record that is added up. A filter
+  // that fails on the record is reported by the check like any other
+  // evaluation error (modern_filters::keeps).
   template <class TRecord>
   bool selects(TFilter &filter, const TRecord &record) {
-    if (!engine_) return true;
-    filter.context->set_object(record);
-    return engine_->match(filter.context, true);
+    if (engine_ && !filter.keeps(engine_, record)) return false;
+    ++selected_;
+    return true;
   }
 
  private:
   mode mode_;
+  std::size_t selected_ = 0;
   std::vector<std::string> written_;
   std::shared_ptr<parsers::where::engine> engine_;
 };

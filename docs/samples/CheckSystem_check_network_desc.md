@@ -169,6 +169,13 @@ which ones are added up. It is not applied to the total itself:
 `total=only "filter=name != 'lo'"` reports a total of every interface but the
 loopback.
 
+A total needs at least one interface to add up. When the filter keeps none, or
+the collector has no interfaces to offer, there is no `total` record and the
+check answers with its empty state (`empty-state`, critical by default), as it
+does without `total`: a monitored interface that goes away must not turn into a
+healthy zero. A filter that cannot be evaluated on an interface makes the check
+UNKNOWN, with `total=only` as well.
+
 On the total, the byte and packet rates and the error counters are sums.
 A sum has no adapter behind it, so `MAC` is empty and there is no link speed:
 `usage_in`, `usage_out` and `usage_total` read 0, as for any interface whose
@@ -185,8 +192,8 @@ saturated link behind the others. Keep per-interface thresholds for that.
 
 On Windows:
 
-* with `mode=both`, where every interface is listed under both sources, the
-  total counts each one once (its `interface` record);
-* with `mode=adapter`, a NIC team and its members are separate records and are
-  all counted. Leave one of them out with the filter, for instance
-  `filter=team = ''` to count the team and not its members.
+* with `mode=both`, where an interface is listed under both sources, the total
+  counts it once, from whichever of its two records the filter keeps;
+* with `mode=adapter` or `mode=both`, a NIC team and its members are separate
+  records and are all counted. Leave one of them out with the filter, for
+  instance `filter=team = ''` to count the team and not its members.

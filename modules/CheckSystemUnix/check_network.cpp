@@ -100,7 +100,8 @@ void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::Qu
   filter_helper.get_desc().add_options()
     ("total", po::value<std::string>(&total)->implicit_value("true")->default_value("false"),
      "Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. "
-     "Rates and error counters are sums; the total has no link speed, so its usage_* are 0.")
+     "Rates and error counters are sums; the total has no link speed, so its usage_* are 0. "
+     "A total of no interfaces is not reported: the check then answers with its empty state.")
     ;
   // clang-format on
 
@@ -125,7 +126,7 @@ void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::Qu
     if (totals.adds_up() && totals.selects(filter, record)) sum.add(v);
     if (totals.reports_records()) filter.match(record);
   }
-  if (totals.adds_up()) filter.match(std::make_shared<filter_obj>(sum));
+  if (totals.has_total()) filter.match(std::make_shared<filter_obj>(sum));
   filter_helper.post_process(filter);
 }
 
