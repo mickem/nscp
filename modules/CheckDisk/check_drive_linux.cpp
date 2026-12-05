@@ -722,7 +722,7 @@ void do_fetch_only(PB::Commands::QueryResponseMessage::Response *response) {
 }  // namespace
 
 void check_drive::check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-                        const trend_map &trends, const change_map &changes) {
+                        const trend_map &trends, const change_map &changes, const ::check::access::path_policy *) {
   for (int i = 0; i < request.arguments_size(); i++) {
     const std::string &a = request.arguments(i);
     if (a == "fetch-only" || a == "--fetch-only") {

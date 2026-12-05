@@ -3,6 +3,7 @@
 
 #include "check_single_file.hpp"
 
+#include <files/safe_file.hpp>
 #include <memory>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
@@ -68,6 +69,15 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
     const check::access::decision decision = access.resolve(file_path);
     if (!decision.allowed) return nscapi::protobuf::functions::set_response_bad(*response, decision.error);
     file_path = decision.value;
+  }
+
+  // A device, a pipe or a share that is not a file system is refused by name,
+  // and before ignore-missing gets to call it a missing file.
+  {
+    std::string why;
+    if (safe_file::refused_before_open(file_path, why)) {
+      return nscapi::protobuf::functions::set_response_bad(*response, "Refusing " + file_path + ": " + why);
+    }
   }
 
   if (!filter_helper.build_filter(filter)) return;

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <check/path_access_policy.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <parsers/where/node.hpp>
 #include <string>
@@ -42,7 +43,11 @@ struct unc_obj {
 unc_obj query(const std::string &path, const std::string &user, const std::string &password);
 
 namespace check {
-void check_uncpath(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+// `remote` is the module's file access policy, consulted for `remote hosts`
+// only: this check exists to reach a server, so which servers a caller may
+// name is the one thing there is to hold it to. Null holds nothing.
+void check_uncpath(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
+                   const ::check::access::path_policy *remote = nullptr);
 }  // namespace check
 
 }  // namespace uncpath_check

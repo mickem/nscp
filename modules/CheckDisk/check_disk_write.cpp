@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <files/safe_file.hpp>
 #include <memory>
 #include <nscapi/nscapi_program_options.hpp>
 #include <parsers/filter/cli_helper.hpp>
@@ -87,25 +88,6 @@ std::string last_error() {
   const char *msg = strerror(errno);
   return msg ? msg : "unknown error";
 }
-
-// Race-free exclusive create: a leftover (or unrelated) file at the target
-// path must fail the open (EEXIST) instead of being overwritten, with no
-// window between an existence check and the create. POSIX uses fopen's C11
-// "x" modifier; on Windows the "x" is UCRT-only — the CRT linked by the
-// legacy XP-targeting build treats it as an invalid mode character and
-// fail-fasts the whole process (0xc0000409) — so use _sopen_s with _O_EXCL,
-// which every supported CRT provides.
-FILE *open_exclusive(const std::string &path) {
-#ifdef WIN32
-  int fd = -1;
-  if (_sopen_s(&fd, path.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _SH_DENYNO, _S_IREAD | _S_IWRITE) != 0) return nullptr;
-  FILE *file = _fdopen(fd, "wb");
-  if (file == nullptr) _close(fd);
-  return file;
-#else
-  return fopen(path.c_str(), "wbx");
-#endif
-}
 }  // namespace
 
 write_result perform_write_test(const std::string &path, const long long size) {
@@ -126,12 +108,19 @@ write_result perform_write_test(const std::string &path, const long long size) {
   // Never touch a file we did not create: the exclusive create reports a
   // leftover (or unrelated) file at the target path instead of overwriting
   // and deleting it.
-  FILE *file = open_exclusive(path);
+  //
+  // Created through safe_file: this is the one check that writes, and a
+  // client which writes is the one a pipe's server may act as unless the open
+  // says otherwise. The read back and the delete go the same way, so all
+  // three read the name alike.
+  std::string create_error;
+  bool exists = false;
+  FILE *file = safe_file::create_new(path, create_error, exists);
   if (file == nullptr) {
-    if (errno == EEXIST) {
+    if (exists) {
       issues.push_back("file already exists (refusing to overwrite it)");
     } else {
-      issues.push_back("failed to create file: " + last_error());
+      issues.push_back("failed to create file: " + create_error);
     }
   } else {
     created = true;
@@ -163,23 +152,36 @@ write_result perform_write_test(const std::string &path, const long long size) {
 
   if (created && issues.empty()) {
     const std::chrono::steady_clock::time_point read_start = std::chrono::steady_clock::now();
-    file = fopen(path.c_str(), "rb");
-    if (file == nullptr) {
-      issues.push_back("failed to read file back: " + last_error());
+    safe_file::file reader;
+    std::string open_error;
+    if (!reader.open(path, open_error)) {
+      issues.push_back("failed to read file back: " + open_error);
     } else {
-      // Mirror the write loop chunk for chunk so the verify buffer lines up.
+      // Fill `count` bytes, or say why not: a read may return fewer than it
+      // was asked for without being at the end.
       std::vector<char> read_buffer(chunk.size());
+      const auto read_exact = [&reader, &read_buffer](const std::size_t count, std::size_t &filled) {
+        filled = 0;
+        while (filled < count) {
+          std::size_t got = 0;
+          if (!reader.read(read_buffer.data() + filled, count - filled, got)) return false;
+          if (got == 0) break;
+          filled += got;
+        }
+        return true;
+      };
+      // Mirror the write loop chunk for chunk so the verify buffer lines up.
       for (long long remaining = size; remaining > 0 && issues.empty();) {
         const std::size_t count = remaining < static_cast<long long>(chunk.size()) ? static_cast<std::size_t>(remaining) : chunk.size();
-        if (fread(read_buffer.data(), 1, count, file) != count) {
-          // A short read is not necessarily a short file: a mid-read I/O error
-          // also returns a short count, and flaky disks are what we are here
-          // to catch.
-          if (ferror(file)) {
-            issues.push_back("failed to read file back: " + last_error());
-          } else {
-            issues.push_back("failed to read file back: file is shorter than what was written");
-          }
+        std::size_t filled = 0;
+        // A short read is not necessarily a short file: a mid-read I/O error
+        // also ends it early, and flaky disks are what we are here to catch.
+        if (!read_exact(count, filled)) {
+          issues.push_back("failed to read file back: " + reader.read_error());
+          break;
+        }
+        if (filled != count) {
+          issues.push_back("failed to read file back: file is shorter than what was written");
           break;
         }
         if (memcmp(read_buffer.data(), chunk.data(), count) != 0) {
@@ -189,19 +191,21 @@ write_result perform_write_test(const std::string &path, const long long size) {
         remaining -= count;
       }
       if (issues.empty()) {
-        if (fread(read_buffer.data(), 1, 1, file) != 0) {
+        std::size_t extra = 0;
+        if (!read_exact(1, extra)) {
+          issues.push_back("failed to read file back: " + reader.read_error());
+        } else if (extra != 0) {
           issues.push_back("failed to read file back: file is larger than what was written");
-        } else if (ferror(file)) {
-          issues.push_back("failed to read file back: " + last_error());
         }
       }
-      fclose(file);
+      reader.close();
     }
     result.read_time = elapsed_ms(read_start);
   }
 
-  if (created && std::remove(path.c_str()) != 0) {
-    issues.push_back("failed to delete file: " + last_error());
+  std::string remove_error;
+  if (created && !safe_file::remove(path, remove_error)) {
+    issues.push_back("failed to delete file: " + remove_error);
   }
   result.total_time = elapsed_ms(start);
   result.issues = boost::algorithm::join(issues, ", ");
@@ -244,6 +248,16 @@ void check_with(const PB::Commands::QueryRequestMessage::Request &request, PB::C
     const check::access::decision decision = access.resolve(file_path);
     if (!decision.allowed) return nscapi::protobuf::functions::set_response_bad(*response, decision.error);
     file_path = decision.value;
+  }
+
+  // A write to `\\.\pipe\x` or `\\.\PhysicalDrive0` is not a disk write
+  // test, and a client that writes to a pipe is one its server may act as.
+  // Refused here, before the tester is reached, as well as by the create.
+  {
+    std::string why;
+    if (safe_file::refused_before_open(file_path, why)) {
+      return nscapi::protobuf::functions::set_response_bad(*response, "Refusing " + file_path + ": " + why);
+    }
   }
 
   long long size = 0;
