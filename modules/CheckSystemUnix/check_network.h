@@ -66,7 +66,8 @@ struct network_interface {
   long long get_is_total() const { return is_total ? 1 : 0; }
 
   // Add another interface's traffic to this one (a total). The link is up
-  // when any of them is; a sum has no MAC and no link speed, so the usage_*
+  // when any of them is, down when all of them are and unknown otherwise; a
+  // sum has no MAC and no link speed, so the usage_*
   // percentages of a total read 0, as for any interface of unknown speed.
   void add(const network_interface &other) {
     rx_bytes_per_sec += other.rx_bytes_per_sec;
@@ -75,7 +76,12 @@ struct network_interface {
     tx_packets_per_sec += other.tx_packets_per_sec;
     rx_errors += other.rx_errors;
     tx_errors += other.tx_errors;
-    if (other.status == "up") status = "up";
+    if (other.status == "up") {
+      status = "up";
+    } else if (status != "up" && other.status != "down") {
+      // The loopback and most virtual links do not say: not a link that is down.
+      status = "unknown";
+    }
   }
 
   // Best-effort percent-of-link-speed. Reads as 0 when the link speed is

@@ -816,6 +816,20 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(messageOf(withRows)).toMatch(/:0, total:1$/);
   });
 
+  // show-query prints a query that runs as the same check: the filter as it
+  // was written, not the one the total is let through with.
+  it("check_network show-query keeps the written filter beside total", async () => {
+    const q = await executeQuery(key, "check_network", {
+      total: "only",
+      filter: "name != 'no-such-interface'",
+      "show-query": "true",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toContain(`"filter=name != 'no-such-interface'"`);
+    expect(messageOf(q)).toContain(`"total=only"`);
+    expect(messageOf(q)).not.toContain("is_total");
+  });
+
   // A total of nothing is not a healthy zero: an interface that went away, or
   // a collector with no data, has to read as it does without `total`.
   it("check_network reports no total when the filter keeps no interface", async () => {

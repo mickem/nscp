@@ -110,8 +110,8 @@ void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::Qu
   if (!modern_filter::total_row::parse_mode(total, total_mode)) {
     return nscapi::protobuf::functions::set_response_bad(*response, "Invalid total '" + total + "': expected true, false or only");
   }
-  modern_filter::total_row::selector<filter_type> totals(total_mode, data.filter_string, "is_total = 1");
   if (!filter_helper.build_filter(filter)) return;
+  modern_filter::total_row::selector<filter_type> totals(total_mode, data.filter_string, "is_total = 1");
   std::string total_error;
   if (!totals.build(filter, data.debug, total_error)) return nscapi::protobuf::functions::set_response_bad(*response, total_error);
 

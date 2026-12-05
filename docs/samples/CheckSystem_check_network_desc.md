@@ -180,11 +180,18 @@ On the total, the byte and packet rates and the error counters are sums.
 A sum has no adapter behind it, so `MAC` is empty and there is no link speed:
 `usage_in`, `usage_out` and `usage_total` read 0, as for any interface whose
 speed is unknown. On Linux and macOS its `link_status` is `up` when at least
-one of the interfaces is. The `is_total` keyword is 1 on the total and 0 on an
-interface, for a threshold that should treat the two differently:
+one of the interfaces is, `down` when all of them are and `unknown` otherwise.
+The `is_total` keyword is 1 on the total and 0 on an interface, for a threshold
+that should treat the two differently. On Linux and macOS:
 
 ```
 check_network total=true "critical=(is_total = 1 and throughput > 100000000) or rx_errors > 0"
+```
+
+On Windows, where the error keywords are `errors_in` and `errors_out`:
+
+```
+check_network total=true "critical=(is_total = 1 and throughput > 100000000) or errors_in > 0"
 ```
 
 A total hides which interface the traffic is on, and a single failed or

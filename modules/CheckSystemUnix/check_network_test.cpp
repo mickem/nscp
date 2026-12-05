@@ -131,6 +131,16 @@ TEST(CheckNetworkInterface, ATotalAddsUpInterfaces) {
   EXPECT_EQ("up", total.get_status());
   total.add(idle);
   EXPECT_EQ("up", total.get_status());
+  // A link that does not say (the loopback) is not a link that is down.
+  network_interface silent = idle;
+  silent.status = "unknown";
+  network_interface quiet = network_check::make_total();
+  quiet.add(idle);
+  quiet.add(silent);
+  quiet.add(idle);
+  EXPECT_EQ("unknown", quiet.get_status());
+  quiet.add(make_nic());
+  EXPECT_EQ("up", quiet.get_status());
   // A sum has no link speed and no MAC: usage reads 0, as for any interface
   // whose speed is unknown.
   EXPECT_EQ(0, total.get_speed_bps());
