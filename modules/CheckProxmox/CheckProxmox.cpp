@@ -106,6 +106,7 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     // swapped in whole once notify() has filled it.
     pve_checks::settings fresh;
     int metrics_interval = kDefaultMetricsInterval;
+    bool metrics_enabled = false;
     // clang-format off
     settings.alias().add_key_to_settings()
       .add_string("url", sh::string_key(&fresh.url, "https://localhost:8006"),
@@ -128,8 +129,10 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
         "TIMEOUT", "Timeout in seconds for each network step of an API request: the connect, the TLS handshake and each read. A node that is down costs up to this much before the next url is tried. Must be positive: the checks refuse 0 or less rather than wait forever.", true)
       .add_int("max response size", sh::int_key(&fresh.max_response_mb, 16),
         "MAX RESPONSE SIZE", "Largest API response the agent will buffer, in megabytes; 0 removes the cap.", true)
+      .add_bool("metrics", sh::bool_key(&metrics_enabled, false),
+        "PUBLISH METRICS", "Publish the `proxmox` metrics (cluster quorum, and the state and usage of every node, guest and storage in scope) to the agent's metrics consumers: /api/v2/metrics, /api/v2/openmetrics, the web UI and any metrics submitter. The core collects every module's metrics on every `metrics interval` under [/settings/core] whether or not anything reads them, so while this is on the module walks the API every `metrics interval` below, on a thread of its own, for as long as the agent runs. Nothing is polled while this is off.")
       .add_int("metrics interval", sh::int_key(&metrics_interval, kDefaultMetricsInterval),
-        "METRICS INTERVAL", "Seconds between two walks of the API for the `proxmox` metrics (five GETs: /version, /cluster/status and /cluster/resources for the nodes, guests and storage), on a thread of the module's own, started the first time the metrics are collected: an agent whose metrics nobody reads never polls. At least 10. The metrics publish the last walk; when walks fail they keep publishing it for up to three intervals, then only `proxmox.up` (0) and `proxmox.last_success_age`.", true)
+        "METRICS INTERVAL", "Seconds between two walks of the API for the `proxmox` metrics (five GETs: /version, /cluster/status and /cluster/resources for the nodes, guests and storage), while `metrics` is on. At least 10. The metrics publish the last walk; when walks fail they keep publishing it for up to three intervals, then only `proxmox.up` (0) and `proxmox.last_success_age`.", true)
       ;
     // clang-format on
 
@@ -175,6 +178,13 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     facts_containers_.store(facts_containers);
     std::atomic_store(&failover_, std::make_shared<pve_checks::failover_memory>());
 
+    // Off (the default) or turned off by this reload: the old refresher, if
+    // any, is stopped and none replaces it, so fetchMetrics publishes nothing
+    // and no thread polls the API.
+    if (!metrics_enabled) {
+      stop_metrics();
+      return true;
+    }
     if (metrics_interval < kMinMetricsInterval) {
       NSC_LOG_ERROR("CheckProxmox: `metrics interval` under [/settings/proxmox] is " + std::to_string(metrics_interval) + "s; using the minimum, " +
                     std::to_string(kMinMetricsInterval) + "s");
@@ -254,9 +264,11 @@ bool CheckProxmox::walk_for_metrics(pve_metrics::snapshot &out, std::string &err
   }
 }
 
-// The core's one metrics thread calls this for every module: it takes the
-// last snapshot and never waits on the API. The first call starts the
-// refresher, so before its first walk has finished nothing is published (not
+// The core's one metrics thread calls this for every module on every
+// metrics interval, whether or not anything reads the result: it takes the
+// last snapshot and never waits on the API. With `metrics` off there is no
+// refresher and nothing is published. The first call starts the refresher,
+// so before its first walk has finished nothing is published (not
 // even `up`, which would claim a failure that has not happened) - unless that
 // walk is still not done after the stale window, which is a failure.
 void CheckProxmox::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {

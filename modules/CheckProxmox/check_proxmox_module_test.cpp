@@ -236,11 +236,47 @@ PB::Metrics::MetricsMessage::Response metrics_once_walked(CheckProxmox &module) 
   }
 }
 
+void enable_metrics(nscapi::test_helpers::stub_core &core) { core.set_setting(kRoot, "metrics", "true"); }
+
 }  // namespace
+
+// The core asks every module for its metrics on every metrics interval,
+// whether or not anything reads them, so a walk started by fetchMetrics would
+// poll the API on every agent the module is enabled on. Off by default, like
+// the facts: no walk, no thread, nothing published, nothing logged.
+TEST_F(CheckProxmoxModule, NoMetricsAreWalkedByDefault) {
+  ASSERT_TRUE(load());
+  EXPECT_EQ(core().default_for(kRoot, "metrics"), "false");
+  nscapi::test_helpers::stdout_capture out;
+  // Without a token a walk fails before any connection, at once: had one
+  // started, it would have published up 0 and logged within this window.
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+  while (std::chrono::steady_clock::now() < until) {
+    PB::Metrics::MetricsMessage::Response response;
+    module_.fetchMetrics(&response);
+    EXPECT_EQ(response.bundles_size(), 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_TRUE(module_.unloadModule());
+  EXPECT_FALSE(out.contains("for the metrics")) << out.str();
+}
+
+// Turning it off on a reload stops the walk and the publishing.
+TEST_F(CheckProxmoxModule, ReloadTurnsMetricsOff) {
+  enable_metrics(core());
+  ASSERT_TRUE(load());
+  ASSERT_EQ(metrics_once_walked(module_).bundles_size(), 1);
+  core().set_setting(kRoot, "metrics", "false");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  PB::Metrics::MetricsMessage::Response after;
+  module_.fetchMetrics(&after);
+  EXPECT_EQ(after.bundles_size(), 0);
+}
 
 // Without a token the walk fails before any connection: the module still
 // says so, as proxmox.up 0, and publishes nothing it does not know.
 TEST_F(CheckProxmoxModule, MetricsSayTheApiIsNotReadWhenTheWalkFails) {
+  enable_metrics(core());
   ASSERT_TRUE(load());
   const PB::Metrics::MetricsMessage::Response response = metrics_once_walked(module_);
   ASSERT_EQ(response.bundles_size(), 1);
@@ -254,6 +290,7 @@ TEST_F(CheckProxmoxModule, MetricsSayTheApiIsNotReadWhenTheWalkFails) {
 
 // A reload replaces the refresher; unloading stops it for good.
 TEST_F(CheckProxmoxModule, MetricsSurviveAReloadAndStopOnUnload) {
+  enable_metrics(core());
   ASSERT_TRUE(load());
   ASSERT_EQ(metrics_once_walked(module_).bundles_size(), 1);
   core().set_setting(kRoot, "metrics interval", "5");  // below the minimum: clamped, not refused
@@ -371,6 +408,7 @@ TEST_F(CheckProxmoxModule, ProbesResolveTheTargetLikeTheChecks) {
 TEST_F(CheckProxmoxModule, AMetricsWalkWhoseClientCannotBeBuiltIsUpZeroAndLogged) {
   configure_token(core());
   core().set_setting(kRoot, "ca", "/nonexistent/nscp-test/pve-root-ca.pem");
+  enable_metrics(core());
   ASSERT_TRUE(load());
   nscapi::test_helpers::stdout_capture out;
   const PB::Metrics::MetricsMessage::Response response = metrics_once_walked(module_);

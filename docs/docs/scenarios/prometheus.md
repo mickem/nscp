@@ -235,7 +235,8 @@ IOPS, queue length, busy time) labelled by `disk`, and `disk_free_*`
 `CheckProxmox` (experimental) adds `proxmox_*` for a Proxmox VE cluster: quorum
 and node counts, each node's CPU, memory and root file system, each guest's
 state, CPU and memory labelled by `vmid`, `name`, `node` and `type`, and each
-storage's fill level. `proxmox_up` says whether the API was read; the
+storage's fill level, once `metrics = true` is set under
+`[/settings/proxmox]`. `proxmox_up` says whether the API was read; the
 [CheckProxmox reference](../reference/check/CheckProxmox.md#metrics) lists
 every family.
 

@@ -354,6 +354,8 @@ describe("CheckProxmox commands", () => {
         "token secret": SECRET,
         ca: caPath,
         node: "*",
+        // Off by default: nothing would walk the API for the metrics.
+        metrics: "true",
       },
       "/settings/proxmox/facts": {
         proxmox: "true",

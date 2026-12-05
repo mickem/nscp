@@ -23,6 +23,7 @@ const TABLE: KeyTable = {
     "tls version": { builtIn: fixed("tlsv1.2+") },
     timeout: { builtIn: fixed("10") },
     "max response size": { builtIn: fixed("16") },
+    metrics: { builtIn: fixed("false") },
     "metrics interval": { builtIn: fixed("60") },
   },
   [FACTS]: {
@@ -93,6 +94,15 @@ const FACT_FIELDS: FieldSpec[] = [
   },
 ];
 
+const METRIC_FIELDS: FieldSpec[] = [
+  {
+    key: "metrics",
+    label: "Publish metrics",
+    kind: "bool",
+    help: "Quorum and the state and usage of every node, guest and storage in scope, as the proxmox metrics. While on, the agent reads the API every metrics interval for as long as it runs.",
+  },
+];
+
 const ADVANCED: FieldSpec[] = [
   { key: "tls version", label: "TLS version", kind: "text" },
   { key: "timeout", label: "Timeout (seconds)", kind: "number" },
@@ -101,7 +111,7 @@ const ADVANCED: FieldSpec[] = [
     key: "metrics interval",
     label: "Metrics interval (seconds)",
     kind: "number",
-    help: "How often the proxmox metrics read the API (at least 10). Only while something collects them.",
+    help: "How often the proxmox metrics read the API (at least 10), while Publish metrics is on.",
   },
 ];
 
@@ -127,6 +137,7 @@ function ProxmoxPage() {
     >
       <PanelSection title="API">{API.map(f(PATH))}</PanelSection>
       <PanelSection title="Facts">{FACT_FIELDS.map(f(FACTS))}</PanelSection>
+      <PanelSection title="Metrics">{METRIC_FIELDS.map(f(PATH))}</PanelSection>
       <AdvancedSection count={advancedSet}>{ADVANCED.map(f(PATH))}</AdvancedSection>
     </PanelShell>
   );

@@ -31,14 +31,24 @@ unix:
           description: Largest API response the agent will buffer, in megabytes; 0 removes the cap.
           sample: false
           title: MAX RESPONSE SIZE
+        metrics:
+          advanced: false
+          default_value: 'false'
+          description: 'Publish the `proxmox` metrics (cluster quorum, and the state and usage of every
+            node, guest and storage in scope) to the agent''s metrics consumers: /api/v2/metrics, /api/v2/openmetrics,
+            the web UI and any metrics submitter. The core collects every module''s metrics on every `metrics
+            interval` under [/settings/core] whether or not anything reads them, so while this is on the
+            module walks the API every `metrics interval` below, on a thread of its own, for as long as
+            the agent runs. Nothing is polled while this is off.'
+          sample: false
+          title: PUBLISH METRICS
         metrics interval:
           advanced: true
           default_value: '60'
           description: 'Seconds between two walks of the API for the `proxmox` metrics (five GETs: /version,
-            /cluster/status and /cluster/resources for the nodes, guests and storage), on a thread of
-            the module''s own, started the first time the metrics are collected: an agent whose metrics
-            nobody reads never polls. At least 10. The metrics publish the last walk; when walks fail
-            they keep publishing it for up to three intervals, then only `proxmox.up` (0) and `proxmox.last_success_age`.'
+            /cluster/status and /cluster/resources for the nodes, guests and storage), while `metrics`
+            is on. At least 10. The metrics publish the last walk; when walks fail they keep publishing
+            it for up to three intervals, then only `proxmox.up` (0) and `proxmox.last_success_age`.'
           sample: false
           title: METRICS INTERVAL
         node:
@@ -358,9 +368,9 @@ unix:
         name: uptime
         short_description: ''
       - generic: false
-        long_description: 'Memory and root fs in use as text, e.g. ''memory 45.5%, root fs 30%'' (''memory
-          unknown'' for a share the node does not report; ''no usage reported'' when the node is not online).
-          For the detail line; compare memory_pct and disk_pct instead'
+        long_description: Memory and root fs in use as text, e.g. 'memory 45.5%, root fs 30%' ('memory
+          unknown' for a share the node does not report; 'no usage reported' when the node is not online).
+          For the detail line; compare memory_pct and disk_pct instead
         name: usage
         short_description: ''
       info:

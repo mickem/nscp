@@ -22,8 +22,10 @@
 // once per `metrics interval`, and fetchMetrics only takes the last result,
 // which costs a lock and a shared_ptr copy.
 //
-// Started by the first fetchMetrics rather than by loadModuleEx, so a module
-// whose metrics nobody collects never polls the API. stop() is final: a
+// Created by loadModuleEx only while `metrics` is on, and started by the
+// first fetchMetrics after it - the core calls fetchMetrics on every metrics
+// interval whether or not anything reads the result, so the setting, not
+// the call, is what decides whether the API is polled. stop() is final: a
 // settings reload replaces the refresher with a new one (new interval, new
 // urls) and stops the old, so nothing a reload races with can restart a
 // refresher that is on its way out.

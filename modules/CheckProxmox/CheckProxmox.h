@@ -38,7 +38,7 @@ class CheckProxmox : public nscapi::impl::simple_plugin {
   std::atomic<bool> facts_vms_{false};
   std::atomic<bool> facts_containers_{false};
   // The thread that walks the API for fetchMetrics, started by the first
-  // fetchMetrics. Replaced (the old one stopped) on every load, so a reload's
+  // fetchMetrics; null while `metrics` is off. Replaced (the old one stopped) on every load, so a reload's
   // interval, urls and scope take effect and no stale snapshot outlives it.
   std::mutex metrics_mutex_;
   std::shared_ptr<pve_metrics_refresher> metrics_;

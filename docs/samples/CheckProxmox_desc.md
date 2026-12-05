@@ -1,15 +1,17 @@
 ## Metrics
 
+With `metrics = true` under `[/settings/proxmox]` (off by default),
 CheckProxmox publishes the cluster, and the nodes, guests and storage on the
 nodes in scope (the `node` setting, as for the checks), under `proxmox` on
 `/api/v2/metrics` and `/api/v2/openmetrics`. A thread of the module's own
 walks the API every `metrics interval` seconds (default 60, at least 10):
 one GET each of `/version`, `/cluster/status` and
 `/cluster/resources?type=node|vm|storage`, to the configured urls with the
-configured token. The thread starts the first time the metrics are
-collected, so an agent whose metrics nobody reads never polls. The core's
-metrics collection only ever reads the last walk, and never waits on the
-API.
+configured token. The core gathers every module's metrics on every
+`metrics interval` under `[/settings/core]` whether or not anything reads
+them, so while `metrics` is on the walk runs for as long as the agent does;
+while it is off nothing polls. The core's metrics collection only ever
+reads the last walk, and never waits on the API.
 
 | Key (`/api/v2/metrics`)               | OpenMetrics family                          | Labels                         | Unit    |
 |---------------------------------------|---------------------------------------------|--------------------------------|---------|

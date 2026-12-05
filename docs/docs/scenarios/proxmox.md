@@ -400,12 +400,20 @@ The same probes are on the REST API and in the web UI; see
 
 ## Metrics
 
-While something collects the agent's metrics - the web server's
-`/api/v2/metrics` and `/api/v2/openmetrics`, or a metrics client such as
-Graphite - the module walks the API in the background every
-`metrics interval` seconds (default 60, at least 10) and publishes the
-cluster, each node, each guest and each storage. An agent whose metrics
-nobody reads never polls. An excerpt of `/api/v2/openmetrics` (the `# HELP`,
+The metrics are off until you switch them on:
+
+```ini
+[/settings/proxmox]
+metrics = true
+```
+
+The module then walks the API in the background every `metrics interval`
+seconds (default 60, at least 10), for as long as the agent runs, and
+publishes the cluster, each node, each guest and each storage to the
+agent's metrics consumers: the web server's `/api/v2/metrics` and
+`/api/v2/openmetrics`, the web UI, or a metrics client such as Graphite.
+The agent gathers every module's metrics whether or not anything reads
+them, so leave `metrics` off on an agent nobody scrapes. An excerpt of `/api/v2/openmetrics` (the `# HELP`,
 `# TYPE` and `# UNIT` lines and most series left out):
 
 ```

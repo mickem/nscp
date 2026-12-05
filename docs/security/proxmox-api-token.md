@@ -48,11 +48,12 @@ where the operator put it:
   `facts.get` and the agent sends to the fleet server when one is
   configured. The token, the urls and the guests' state are never in it.
 
-- **The metrics carry guest names.** While something collects metrics (the
-  web server's `/api/v2/metrics` and `/api/v2/openmetrics`, or a metrics
-  client such as Graphite), the module walks the API in the background with
-  the configured settings, and publishes the cluster name, the node names,
-  the storage names and, for each guest on the nodes in scope, its VMID,
+- **The metrics carry guest names.** With `metrics = true` under
+  `[/settings/proxmox]` (off by default), the module walks the API in the
+  background with the configured settings for as long as the agent runs,
+  and publishes, to the web server's `/api/v2/metrics` and
+  `/api/v2/openmetrics` and to any metrics client such as Graphite, the
+  cluster name, the node names, the storage names and, for each guest on the nodes in scope, its VMID,
   name and node as label values, with its state and usage. Whoever may read
   the metrics (`metrics.list`, `openmetrics.list`, or the bundled `metrics`
   role a Prometheus scrape uses) sees that inventory. The token, the urls and tags or pools are never
