@@ -78,6 +78,8 @@ pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &tar
       resp = client->fetch_strict(where.host, where.port, rq);
     } catch (const http::incomplete_response &e) {
       throw pve_checks::pve_incomplete_answer(e.reason());
+    } catch (const http::response_too_large &e) {
+      throw pve_checks::pve_response_too_large(e.reason());
     } catch (const socket_helpers::socket_exception &e) {
       if (e.has_detail()) NSC_LOG_ERROR_STD(e.detail());
       throw;
@@ -134,7 +136,7 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       .add_int("timeout", sh::int_key(&fresh.timeout, 10),
         "TIMEOUT", "Timeout in seconds for each network step of an API request: the connect, the TLS handshake and each read. A node that is down costs up to this much before the next url is tried. Must be positive: the checks refuse 0 or less rather than wait forever.", true)
       .add_int("max response size", sh::int_key(&fresh.max_response_mb, 16),
-        "MAX RESPONSE SIZE", "Largest API response the agent will buffer, in megabytes; 0 removes the cap.", true)
+        "MAX RESPONSE SIZE", "Largest API response the agent will buffer, in megabytes; 0 removes the cap. A larger answer is reported as UNKNOWN naming this setting, and the next url is not tried: every node would send the same.", true)
       .add_bool("metrics", sh::bool_key(&metrics_enabled, false),
         "PUBLISH METRICS", "Publish the `proxmox` metrics (cluster quorum, and the state and usage of every node, guest and storage in scope) to the agent's metrics consumers: /api/v2/metrics, /api/v2/openmetrics, the web UI and any metrics submitter. The core collects every module's metrics on every `metrics interval` under [/settings/core] whether or not anything reads them, so while this is on the module walks the API every `metrics interval` below, on a thread of its own, for as long as the agent runs. Nothing is polled while this is off.")
       .add_int("metrics interval", sh::int_key(&metrics_interval, kDefaultMetricsInterval),

@@ -1332,6 +1332,29 @@ TEST(simple_client, strict_fetch_says_how_far_a_stalled_answer_got) {
   EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\n", hold), "HTTP response read timed out after 1s before the response headers were complete");
 }
 
+// An answer over max_response_bytes_ is a response_too_large from both
+// fetches, with the message it always had.
+TEST(simple_client, an_answer_over_the_cap_is_response_too_large) {
+  for (const bool strict : {false, true}) {
+    loopback_http_server server("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789");
+    http::http_client_options options("http", "", "none", "");
+    options.timeout_seconds_ = 1;
+    options.max_response_bytes_ = 4;
+    http::simple_client client(options);
+    const std::string port = std::to_string(server.port());
+    try {
+      if (strict) {
+        client.fetch_strict("127.0.0.1", port, http::request("GET", "localhost", "/"));
+      } else {
+        client.fetch("127.0.0.1", port, http::request("GET", "localhost", "/"));
+      }
+      ADD_FAILURE() << "no exception, strict=" << strict;
+    } catch (const http::response_too_large &e) {
+      EXPECT_EQ(std::string(e.what()), "Response from 127.0.0.1:" + port + " exceeds the maximum size of 4 bytes") << strict;
+    }
+  }
+}
+
 // fetch() (the lenient path) is unchanged: a body cut short is returned as
 // far as it got, without an error. Callers that must not accept that use
 // fetch_strict().

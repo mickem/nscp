@@ -71,6 +71,7 @@ struct fake_api {
   std::map<std::string, std::pair<long, std::string>> endpoint_errors;  // host -> (status, reason) for every path
   std::set<std::string> down;                                           // hosts that cannot be reached
   std::set<std::string> cut_short;                                      // hosts whose answer stops part way
+  std::set<std::string> too_large;                                      // hosts whose answer is over the cap
   std::vector<std::string> requests;                                    // "host path"
   std::map<std::string, std::string> host_routes;                       // "host path" -> body, ahead of routes
   std::function<void(const std::string &)> on_request;                  // handed "host path" before it is answered
@@ -87,6 +88,7 @@ struct fake_api {
         requests.push_back(where.host + " " + path);
         if (on_request) on_request(requests.back());
         if (down.count(where.host)) throw std::runtime_error("Failed to connect to " + where.host + ":" + where.port + ": Connection refused");
+        if (too_large.count(where.host)) throw pve_checks::pve_response_too_large("Response from " + where.host + ":8006 exceeds the maximum size of 16777216 bytes");
         if (cut_short.count(where.host)) throw pve_checks::pve_incomplete_answer("HTTP response read timed out after 10s, 20 of 1000 body bytes received");
         const auto ee = endpoint_errors.find(where.host);
         if (ee != endpoint_errors.end()) throw pve_checks::pve_http_error(ee->second.first, ee->second.second);
@@ -527,6 +529,25 @@ TEST(PveFailover, ACompleteAnswerThatIsNotJsonDoesNotFailOver) {
   EXPECT_EQ(run_cluster(api, {}, response, s), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
   EXPECT_EQ(join_lines(response).find("Failed to parse the answer of the Proxmox VE API at 'https://pve1:8006' to GET /version"), 0u) << join_lines(response);
   EXPECT_EQ(api.requests, std::vector<std::string>{"pve1 /version"});
+}
+
+// An answer over `max response size` is the node's answer, and every node
+// would send the same: no failover, and the message is the setting to raise,
+// not a connection failure.
+TEST(PveFailover, AnAnswerOverTheCapDoesNotFailOverAndNamesTheSetting) {
+  fake_api api = fake_api::cluster();
+  pve_checks::settings s = configured();
+  s.url = "https://pve1:8006,https://pve2:8006";
+  auto memory = std::make_shared<pve_checks::failover_memory>();
+  memory->preferred.store(1);  // and it is remembered as the node that answered
+  api.too_large.insert("pve2");
+  response_t response;
+  EXPECT_EQ(run_cluster(api, {}, response, s, memory), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
+  EXPECT_EQ(join_lines(response),
+            "The answer of the Proxmox VE API at 'https://pve2:8006' to GET /version is larger than `max response size` under [/settings/proxmox] "
+            "(16 MB): raise it, or set 0 to remove the cap");
+  EXPECT_EQ(api.requests, std::vector<std::string>{"pve2 /version"});
+  EXPECT_EQ(memory->preferred.load(), 1u);
 }
 
 TEST(PveFailover, AnUntrustedCertificateSaysWhereTheClusterCaIs) {

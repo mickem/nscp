@@ -91,6 +91,7 @@ error text or the log.
 | Every `url` answers 502, 503 or 504 | UNKNOWN | `The Proxmox VE API at '...' is unavailable: ...` (one url) or `Every Proxmox VE API endpoint (<n> tried) is unavailable: ...` |
 | Every `url` stops part way through its answer | UNKNOWN | `The Proxmox VE API at '...' did not answer in full: ...` (one url) or `No Proxmox VE API endpoint (<n> tried) answered in full: ...`, each url with how far it got (`HTTP response read timed out after 10s, 20 of 1000 body bytes received`, `Incomplete HTTP response: the connection closed after ...`) |
 | Some unreachable, the rest 502/503/504 or cut short | UNKNOWN | `No Proxmox VE API endpoint (<n> tried) could serve the request: ...` |
+| An answer larger than `max response size` | UNKNOWN | `The answer of the Proxmox VE API at '...' to GET <path> is larger than `max response size` under [/settings/proxmox] (<n> MB): raise it, ...` (the next url is not asked) |
 | A complete answer that is not JSON | UNKNOWN | `Failed to parse the answer of the Proxmox VE API at '...' to GET <path>: ...` (the next url is not asked) |
 | HTTP 401                          | UNKNOWN | `Proxmox VE API at '...' rejected the API token '<id>' ...`, naming the setting holding the secret |
 | HTTP 403                          | UNKNOWN | `Proxmox VE API at '...' denied GET <path> (HTTP 403 <reason>): grant ...`            |

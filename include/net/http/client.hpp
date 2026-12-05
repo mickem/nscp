@@ -45,6 +45,15 @@ class incomplete_response : public socket_helpers::socket_exception {
   explicit incomplete_response(std::string error) noexcept : socket_helpers::socket_exception(std::move(error)) {}
 };
 
+// fetch() and fetch_strict(): the answer is larger than
+// http_client_options::max_response_bytes_. Also a socket_exception, with the
+// same message as before; a caller that can say which setting holds the cap,
+// or that must not treat it as an unreachable server, catches it by type.
+class response_too_large : public socket_helpers::socket_exception {
+ public:
+  explicit response_too_large(std::string error) noexcept : socket_helpers::socket_exception(std::move(error)) {}
+};
+
 // Decode an HTTP/1.1 chunked-transfer-encoded body. Each chunk is preceded by
 // a hex chunk-size line ("6f\r\n"), optionally followed by a chunk-extension
 // after a ';' which is ignored, then the chunk data and a CRLF. The body ends
@@ -1030,7 +1039,7 @@ class simple_client {
     const std::size_t limit = options_.max_response_bytes_;
     const auto check_limit = [&limit, &server, &port](const std::size_t size) {
       if (limit != 0 && size > limit) {
-        throw socket_helpers::socket_exception("Response from " + server + ":" + port + " exceeds the maximum size of " + str::xtos(limit) + " bytes");
+        throw response_too_large("Response from " + server + ":" + port + " exceeds the maximum size of " + str::xtos(limit) + " bytes");
       }
     };
 
@@ -1101,8 +1110,8 @@ class simple_client {
           const auto consumed = parser.put(buffer.data(), error);
           buffer.consume(consumed);
           if (error == wire::error::body_limit)
-            throw socket_helpers::socket_exception("Response from " + server + ":" + port + " exceeds the maximum size of " +
-                                                   str::xtos(options_.max_response_bytes_) + " bytes");
+            throw response_too_large("Response from " + server + ":" + port + " exceeds the maximum size of " + str::xtos(options_.max_response_bytes_) +
+                                     " bytes");
           if (error && error != wire::error::need_more) throw socket_helpers::socket_exception("Invalid HTTP response: " + error.message());
           if (parser.is_done()) break;
         }

@@ -302,18 +302,28 @@ function startFakePve(cert: { keyPem: string; certPem: string }): Promise<FakePv
  * A node that accepts the request and starts the answer, then stops: every
  * request gets a 200 declaring a 1000-byte body, of which `PARTIAL` (20
  * bytes, the start of a JSON document) is sent. `stall` then holds the
- * connection open without another byte; `truncate` drops it.
+ * connection open without another byte; `truncate` drops it. `oversized`
+ * instead answers in full, with a valid 2 MiB document.
  */
 const PARTIAL = '{"data":{"release":"';
 
 function startBrokenNode(
   cert: { keyPem: string; certPem: string },
-  mode: "stall" | "truncate",
+  mode: "stall" | "truncate" | "oversized",
 ): Promise<{ url: string; hits: () => number; close: () => Promise<void> }> {
   let hits = 0;
   const sockets = new Set<import("net").Socket>();
   const srv = https.createServer({ key: cert.keyPem, cert: cert.certPem }, (_req, res) => {
     hits++;
+    if (mode === "oversized") {
+      const body = JSON.stringify({ data: "x".repeat(2 * 1024 * 1024) });
+      res.writeHead(200, {
+        "Content-Type": "application/json;charset=UTF-8",
+        "Content-Length": String(body.length),
+      });
+      res.end(body);
+      return;
+    }
     res.writeHead(200, {
       "Content-Type": "application/json;charset=UTF-8",
       "Content-Length": "1000",
@@ -822,6 +832,27 @@ describe("CheckProxmox commands", () => {
     } finally {
       await stalled.close();
       await truncated.close();
+    }
+  });
+
+  // An answer over the cap is the node's answer, too big to read: every node
+  // would send the same, so it is not a reason to ask the next one, and the
+  // message names the setting to raise.
+  it("an answer over max response size is UNKNOWN naming the setting, without failing over", async () => {
+    const big = await startBrokenNode(serverCert, "oversized");
+    try {
+      const other = await instanceWith({ url: `${big.url}, ${api.url}`, "max response size": "1" });
+      const { out, exitCode } = await query("check_proxmox", [], other);
+      expect(out).toContain(
+        `The answer of the Proxmox VE API at '${big.url}' to GET /version is larger than \`max response size\` under [/settings/proxmox] (1 MB)`,
+      );
+      expect(out).toMatch(/raise it, or set 0 to remove the cap/);
+      expect(out).not.toMatch(/Failed to connect/);
+      expect(exitCode).toBe(3);
+      expect(big.hits()).toBe(1);
+      expect(api.requests).toEqual([]);
+    } finally {
+      await big.close();
     }
   });
 

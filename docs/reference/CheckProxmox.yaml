@@ -28,7 +28,9 @@ unix:
         max response size:
           advanced: true
           default_value: '16'
-          description: Largest API response the agent will buffer, in megabytes; 0 removes the cap.
+          description: 'Largest API response the agent will buffer, in megabytes; 0 removes the cap. A
+            larger answer is reported as UNKNOWN naming this setting, and the next url is not tried: every
+            node would send the same.'
           sample: false
           title: MAX RESPONSE SIZE
         metrics:

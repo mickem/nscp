@@ -58,10 +58,19 @@ class pve_incomplete_answer : public std::runtime_error {
   explicit pve_incomplete_answer(const std::string &message) : std::runtime_error(message) {}
 };
 
+// The endpoint answered with more than `max response size`. The node did
+// answer, and every node of the cluster would send the same: it does not fail
+// over, and the message names the setting rather than the network.
+class pve_response_too_large : public std::runtime_error {
+ public:
+  explicit pve_response_too_large(const std::string &message) : std::runtime_error(message) {}
+};
+
 // GET `api_path` (below /api2/json, with its query string: "/cluster/resources?type=vm")
 // from one endpoint and return the complete body. Throws pve_http_error on a
-// non-2xx status, pve_incomplete_answer on an answer cut short and some
-// other exception on any other transport failure.
+// non-2xx status, pve_incomplete_answer on an answer cut short,
+// pve_response_too_large on one over the cap and some other exception on
+// any other transport failure.
 typedef std::function<std::string(const endpoint &where, const std::string &api_path)> fetcher;
 
 // Creates the fetcher for a resolved target. Injectable so the checks (and
@@ -144,6 +153,9 @@ class api_client {
         }
         ++answered;
         failures += (failures.empty() ? "" : "; ") + e.address() + ": " + err.what();
+      } catch (const pve_response_too_large &) {
+        remember(idx);
+        throw;
       } catch (const pve_incomplete_answer &err) {
         ++incomplete;
         failures += (failures.empty() ? "" : "; ") + e.address() + ": " + utf8::utf8_from_native(err.what());
@@ -217,6 +229,13 @@ inline std::string tls_hint(const std::string &failures) {
          " at it (/etc/pve/pve-root-ca.pem on any node)";
 }
 
+// The cap is the operator's: say which setting it is and how to lift it.
+inline std::string describe_too_large(const target &t, const endpoint &where, const std::string &api_path) {
+  const std::size_t mb = t.max_response_bytes / (1024u * 1024u);
+  return "The answer of the Proxmox VE API at '" + where.address() + "' to GET " + api_path + " is larger than `max response size` under " +
+         settings_path() + " (" + std::to_string(mb) + " MB): raise it, or set 0 to remove the cap";
+}
+
 inline std::string describe_unreachable(const target &t, const pve_unreachable &e) {
   const std::string failures = e.what();
   const bool one = t.endpoints.size() == 1;
@@ -279,6 +298,9 @@ inline bool fetch_data(api_client &client, const std::string &api_path, boost::j
     return false;
   } catch (const pve_unreachable &e) {
     error = redact(t, describe_unreachable(t, e));
+    return false;
+  } catch (const pve_response_too_large &) {
+    error = describe_too_large(t, client.current(), api_path);
     return false;
   } catch (const std::exception &e) {
     error = redact(t, "Failed to query the Proxmox VE API: " + utf8::utf8_from_native(e.what()));
