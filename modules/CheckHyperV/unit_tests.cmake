@@ -1,6 +1,7 @@
-# The unit test covers check_hyperv_internal.hpp and hyperv_facts.cpp, which
-# are platform-neutral: the record building, the state decoding and the facts
-# records carry no WMI or PDH. So it is registered on every platform - from
+# The unit test covers check_hyperv_internal.hpp, hyperv_facts.cpp and
+# vm_refresher.cpp, which are platform-neutral: the record building, the state
+# decoding, the facts records and the metrics thread's life cycle (its walk is
+# passed in) carry no WMI or PDH. So it is registered on every platform - from
 # CMakeLists.txt with the module on Windows, and from module.cmake everywhere
 # else, where the module itself is not built - which puts it in front of the
 # Linux and sanitizer jobs too. Included, not add_subdirectory'd, so paths are
@@ -11,6 +12,8 @@ NSCP_CREATE_TEST(
         ${CMAKE_CURRENT_LIST_DIR}/check_hyperv_test.cpp
         ${CMAKE_CURRENT_LIST_DIR}/hyperv_facts_test.cpp
         ${CMAKE_CURRENT_LIST_DIR}/hyperv_facts.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/vm_refresher_test.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/vm_refresher.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
     LIBRARIES
