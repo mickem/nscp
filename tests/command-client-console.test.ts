@@ -439,9 +439,50 @@ describe("nscp test console", () => {
     expect(out).toMatch(/no facts collected/);
   });
 
+  // Both read CheckDisk's `storage.volumes` switch, and CheckDisk has no data
+  // source on macOS yet, so it is not built there.
+  itWithModules("CheckDisk")("lists the fact sets the loaded modules can produce, all off by default", async () => {
+    await nscp.configure({ "/modules": { CheckHelpers: "enabled", CheckDisk: "enabled" } });
+    const out = await runConsole("facts list\nexit\n");
+    expect(out).toMatch(/SET\s+STATE\s+PRODUCER\s+SECTION/);
+    // CheckDisk registers its switch in its own settings, and the core
+    // registers `agent` in [/settings/facts]; neither is on until an operator
+    // turns it on.
+    expect(out).toMatch(/storage\.volumes\s+disabled\s+CheckDisk\s+\/settings\/disk\/facts/);
+    expect(out).toMatch(/agent\s+disabled\s+core\s+\/settings\/facts/);
+    // The core's pacing keys sit in the same section but are not sets.
+    expect(out).not.toMatch(/^interval\s/m);
+  });
+
+  itWithModules("CheckDisk")("reads a switch turned on in the configuration", async () => {
+    await nscp.configure({
+      "/modules": { CheckHelpers: "enabled", CheckDisk: "enabled" },
+      "/settings/disk/facts": { "storage.volumes": "true" },
+    });
+    // A typed command can run before the startup round has completed. That
+    // is "not collected yet", never a switch waiting on a reload: nothing
+    // here needs one.
+    const early = await runConsole("facts list\nexit\n");
+    expect(early).toMatch(/storage\.volumes\s+enabled( \(not collected yet\))?\s+CheckDisk/);
+    expect(early).not.toMatch(/reload/);
+    // A manual round settles it either way.
+    const out = await runConsole("facts refresh\nfacts list\nexit\n");
+    expect(out).toMatch(/storage\.volumes\s+enabled\s+CheckDisk/);
+    expect(out).toMatch(/agent\s+disabled\s+core/);
+  });
+
+  it("reads a path named like a facts verb through `facts get`", async () => {
+    // `facts list` is the table, so a fact set called `list` needs another
+    // way in. Nothing produces one here, which the path form says outright
+    // instead of printing the table.
+    const out = await runConsole("facts get list\nexit\n");
+    expect(out).toMatch(/No facts at: list/);
+    expect(out).not.toMatch(/SET\s+STATE\s+PRODUCER/);
+  });
+
   it("offers facts in the built-in help", async () => {
     const out = await runConsole("help\nexit\n");
-    expect(out).toMatch(/facts \[path\|refresh\]/);
+    expect(out).toMatch(/facts \[path\|refresh\|list\|get <path>\]/);
   });
 
   // Discovery: the probes the loaded modules answer, or one run now. Which
