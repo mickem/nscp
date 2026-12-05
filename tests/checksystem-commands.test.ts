@@ -791,6 +791,169 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(Object.keys(perfOf(q)).length).toBeGreaterThan(0);
   });
 
+  // `total` adds one record that sums the interfaces the filter keeps. It is a
+  // valued option over REST (`total=true`, `total=only`), on both platforms.
+  it("check_network total=true adds a total record that is the sum of the interfaces", async () => {
+    const args = {
+      total: "true",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}=${throughput}",
+    };
+    const q = await pollQuery(
+      key,
+      "check_network",
+      args,
+      (r) => r.result !== UNKNOWN && /total=\d+/.test(messageOf(r)),
+    );
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q)
+      .split(", ")
+      .map((row) => {
+        const at = row.lastIndexOf("=");
+        return { name: row.slice(0, at), throughput: Number(row.slice(at + 1)) };
+      });
+    const total = rows.filter((r) => r.name === "total");
+    const interfaces = rows.filter((r) => r.name !== "total");
+    // One total, after the interfaces it adds up, and at least one of those.
+    expect(total).toHaveLength(1);
+    expect(rows[rows.length - 1].name).toBe("total");
+    expect(interfaces.length).toBeGreaterThan(0);
+    // One snapshot rendered the whole list, so the sum is exact.
+    expect(total[0].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+  });
+
+  it("check_network total=only reports the total alone, of the interfaces the filter keeps", async () => {
+    const base = {
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}:${is_total}",
+    };
+    const only = await pollQuery(
+      key,
+      "check_network",
+      { ...base, total: "only" },
+      (r) => r.result !== UNKNOWN,
+    );
+    expect(only.result).toBe(OK);
+    expect(messageOf(only)).toBe("total:1");
+
+    // The filter is written for interfaces: this one does not keep a record
+    // named "total". It still says what is added up, and the total is reported.
+    const filtered = await executeQuery(key, "check_network", {
+      ...base,
+      total: "only",
+      filter: "name != 'total'",
+    });
+    expect(filtered.result).toBe(OK);
+    expect(messageOf(filtered)).toBe("total:1");
+
+    // With the interfaces listed too, the same filter leaves the total alone.
+    const withRows = await executeQuery(key, "check_network", {
+      ...base,
+      total: "true",
+      filter: "name != 'total'",
+    });
+    expect(messageOf(withRows)).toMatch(/:0, total:1$/);
+  });
+
+  // show-query prints a query that runs as the same check: the filter as it
+  // was written, not the one the total is let through with.
+  it("check_network show-query keeps the written filter beside total", async () => {
+    const q = await executeQuery(key, "check_network", {
+      total: "only",
+      filter: "name != 'no-such-interface'",
+      "show-query": "true",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toContain(`"filter=name != 'no-such-interface'"`);
+    expect(messageOf(q)).toContain(`"total=only"`);
+    expect(messageOf(q)).not.toContain("is_total");
+  });
+
+  // A total of nothing is not a healthy zero: an interface that went away, or
+  // a collector with no data, has to read as it does without `total`.
+  it("check_network reports no total when the filter keeps no interface", async () => {
+    for (const total of ["true", "only"]) {
+      const none = await executeQuery(key, "check_network", {
+        total,
+        warning: "none",
+        critical: "none",
+        filter: "name = 'no-such-interface'",
+        "top-syntax": "${list}",
+        "detail-syntax": "${name}:${is_total}",
+      });
+      expect(none.result).toBe(CRITICAL);
+      expect(messageOf(none)).not.toContain("total:1");
+
+      const allowed = await executeQuery(key, "check_network", {
+        total,
+        warning: "none",
+        critical: "none",
+        filter: "name = 'no-such-interface'",
+        "empty-state": "ok",
+        "top-syntax": "${list}",
+        "detail-syntax": "${name}:${is_total}",
+      });
+      expect(allowed.result).toBe(OK);
+      expect(messageOf(allowed)).not.toContain("total:1");
+    }
+  });
+
+  // A filter that reads no keyword of the interface lets the total through
+  // like any other, so it has to add up what it lists.
+  it("check_network total adds up the interfaces a constant filter lists", async () => {
+    const q = await executeQuery(key, "check_network", {
+      total: "true",
+      warning: "none",
+      critical: "none",
+      filter: "1 = 1",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}=${throughput}",
+    });
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q)
+      .split(", ")
+      .map((row) => {
+        const at = row.lastIndexOf("=");
+        return { name: row.slice(0, at), throughput: Number(row.slice(at + 1)) };
+      });
+    const interfaces = rows.filter((r) => r.name !== "total");
+    expect(interfaces.length).toBeGreaterThan(0);
+    expect(rows[rows.length - 1].name).toBe("total");
+    expect(rows[rows.length - 1].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+  });
+
+  it("check_network thresholds apply to the total, and total=false is the check as it was", async () => {
+    const alerting = await executeQuery(key, "check_network", {
+      total: "only",
+      warning: "none",
+      critical: "throughput >= 0",
+      "top-syntax": "${status}: ${list}",
+      "detail-syntax": "${name}",
+    });
+    expect(alerting.result).toBe(CRITICAL);
+    expect(messageOf(alerting)).toContain("total");
+    // Perfdata for the total is labelled by its name.
+    expect(Object.keys(perfOf(alerting)).some((k) => k.startsWith("total"))).toBe(true);
+
+    const plain = await executeQuery(key, "check_network", {
+      total: "false",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}:${is_total}",
+    });
+    expect(messageOf(plain)).not.toContain("total:1");
+    expect(messageOf(plain)).toMatch(/:0/);
+
+    const refused = await executeQuery(key, "check_network", { total: "sometimes" });
+    expect(refused.result).toBe(UNKNOWN);
+    expect(messageOf(refused)).toContain("expected true, false or only");
+  });
+
   // --- check_service summary (Windows) ---------------------------------------
 
   // `summary` is a new opt-in boolean (§4.6). Like every REST boolean it must be

@@ -35,6 +35,9 @@ struct network_interface {
   // Cumulative error counters (since boot), as reported by /proc/net/dev.
   long long rx_errors;
   long long tx_errors;
+  // The record `total=true` adds: the sum of the interfaces the filter keeps,
+  // not an interface. See total_of().
+  bool is_total = false;
 
   network_interface()
       : speed_bps(0),
@@ -60,6 +63,26 @@ struct network_interface {
   long long get_sent_packets() const { return tx_packets_per_sec; }
   long long get_rx_errors() const { return rx_errors; }
   long long get_tx_errors() const { return tx_errors; }
+  long long get_is_total() const { return is_total ? 1 : 0; }
+
+  // Add another interface's traffic to this one (a total). The link is up
+  // when any of them is, down when all of them are and unknown otherwise; a
+  // sum has no MAC and no link speed, so the usage_*
+  // percentages of a total read 0, as for any interface of unknown speed.
+  void add(const network_interface &other) {
+    rx_bytes_per_sec += other.rx_bytes_per_sec;
+    tx_bytes_per_sec += other.tx_bytes_per_sec;
+    rx_packets_per_sec += other.rx_packets_per_sec;
+    tx_packets_per_sec += other.tx_packets_per_sec;
+    rx_errors += other.rx_errors;
+    tx_errors += other.tx_errors;
+    if (other.status == "up") {
+      status = "up";
+    } else if (status != "up" && other.status != "down") {
+      // The loopback and most virtual links do not say: not a link that is down.
+      status = "unknown";
+    }
+  }
 
   // Best-effort percent-of-link-speed. Reads as 0 when the link speed is
   // unknown so dashboards / `<`-style alerts behave naturally; filter on
@@ -76,6 +99,16 @@ struct network_interface {
 };
 
 typedef std::list<network_interface> nics_type;
+
+// An empty total: named "total", link down until an interface that is up is
+// added to it.
+inline network_interface make_total() {
+  network_interface total;
+  total.name = "total";
+  total.status = "down";
+  total.is_total = true;
+  return total;
+}
 
 void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::QueryRequestMessage::Request &request,
                    PB::Commands::QueryResponseMessage::Response *response);
