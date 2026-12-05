@@ -1560,6 +1560,13 @@ void CheckSystem::fetchDiscovery(const nscapi::discovery::request &request, nsca
         response.record("\\" + obj.name + "\\" + counter).value("object", obj.name).value("counter", counter);
       }
     }
+  } else if (request.probe() == "system.checks") {
+    response.propose("cpu", "check_cpu", "", "CPU load: worth watching on every host.", "recommended");
+    response.propose("memory", "check_memory", "", "Physical and committed memory: worth watching on every host.", "recommended");
+    response.propose("services", "check_service", "", "The services set to start automatically: tells when one of them is not running.", "recommended");
+    response.propose("uptime", "check_uptime", "", "Tells a reboot nobody planned.", "optional");
+    response.propose("pagefile", "check_pagefile", "", "How full the page files are.", "optional");
+    response.propose("os_updates", "check_os_updates", "", "Pending Windows updates. Asks Windows Update, so it is scheduled rarely.", "optional", "6h");
   }
 }
 

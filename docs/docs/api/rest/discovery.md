@@ -61,7 +61,7 @@ GET /api/v2/discovery
 | Field         | Meaning                                                                                                  |
 |---------------|----------------------------------------------------------------------------------------------------------|
 | `name`        | The probe, dotted and lower case.                                                                        |
-| `kind`        | `presence` (what is installed and running on the host) or `detail` (what a loaded module sees).         |
+| `kind`        | `presence` (what is installed and running on the host), `detail` (what a loaded module sees) or `suggest` (the [checks a module proposes](#proposed-checks) for this host). |
 | `description` | What the probe answers, from the module's `module.json`.                                                 |
 | `module`      | The module that answers it.                                                                              |
 | `instance`    | The alias that module was loaded under, or its name when it has none. A module loaded twice lists each probe once per instance. |
@@ -243,6 +243,8 @@ them and `nscp discovery --enable-suggested` enables them.
 |--------------------|--------|-------------------------------|---------------------------------------------------------------------------------------------|---------------|
 | `host.services`    | presence | CheckSystem                 | The services on this host and whether they run: the service manager on Windows, systemd on Linux, launchd on macOS | `display_name`, `start_type`, `state` |
 | `host.software`    | presence | CheckSystem                 | The installed software by name: the uninstall registry on Windows, dpkg, rpm or pacman on Linux | `version`, `publisher`, `source` |
+| `system.checks`    | suggest | CheckSystem                  | The system checks worth adding on this host: CPU, memory, the services (where there is a service manager to ask), uptime, pending updates | `command`, `arguments`, `why`, `tier`, `interval` |
+| `disk.checks`      | suggest | CheckDisk                    | A free-space check per volume worth watching: fixed volumes as `recommended`, removable and remote ones as `optional` | `command`, `arguments`, `why`, `tier`, `interval` |
 | `pdh.counters`     | detail | CheckSystem (Windows)         | Every counter of every PDH object, as `\object\counter`, without instances                  | `object`, `counter` |
 | `mssql.instances`  | detail | CheckMSSQL (Windows)          | The SQL Server instances installed on this machine, read from the registry; no login used. The id is the server to connect to: `localhost` or `localhost\NAME` | `instance`, `instance_id`, `version`, `edition` |
 | `mssql.databases`  | detail | CheckMSSQL (Windows)          | The databases the configured login sees on the configured server                              | `recovery_model`, `collation`, `read_only`, `compatibility_level` |
@@ -274,6 +276,25 @@ The same probes are reachable from the `nscp test` console: `discover` lists
 them, `discover <probe>` runs one and `discover <probe> <module>` runs it on
 the named module.
 
+## Proposed checks
+
+A probe of the kind `suggest` answers the checks its module proposes for
+this host. Each record is a whole check, not a command name:
+
+| Field       | Meaning                                                                                   |
+|-------------|-------------------------------------------------------------------------------------------|
+| `id`        | A stable, plain name (`cpu`, `disk_c`): the alias or schedule entry the check becomes. Never the name of a command. |
+| `command`   | The check command.                                                                        |
+| `arguments` | What is typed after it, e.g. `drive=C:`. Empty for a check that runs on its defaults.     |
+| `why`       | One sentence of evidence.                                                                 |
+| `tier`      | `recommended`, `optional` or `noisy`. Only the first is preselected by the [setup wizard](../../setup/setup-wizard.md). |
+| `interval`  | A suggested schedule for a monitoring system the results are submitted to, e.g. `5m`.     |
+
+The setup wizard asks every `suggest` probe the loaded modules answer, and
+`nscp discovery --suggest-checks` prints the same list. A suggested module
+that answers no such probe yet has its checks proposed by name, as
+`optional` and without arguments.
+
 ## From the command line
 
 `nscp discovery` answers the same questions without the web server, a login
@@ -286,10 +307,12 @@ modules the configuration enables, asks, and exits.
 | `nscp discovery --run <probe>`                      | Runs one probe and prints its records. Nothing is kept.              |
 | `nscp discovery --run <probe> --module <module>`    | The same, on the named module (its alias, or its name) when several answer the probe. |
 | `nscp discovery --suggest`                          | Shows the [suggested modules](#suggested-modules), why, and whether each is enabled. |
+| `nscp discovery --suggest-checks`                   | Shows the [checks the modules propose](#proposed-checks) for this host, with reason and tier. Writes nothing. |
 | `nscp discovery --enable-suggested`                 | Enables every suggested module that is not enabled yet, and saves the configuration. |
 
 `--json` prints what the REST API answers instead of text (a listed probe has
-no `url`), for `--list`, `--run` and `--suggest`. The exit code is 0, or 1
+no `url`), for `--list`, `--run` and `--suggest`; for `--suggest-checks` it
+prints `{"checks": [...], "notes": [...]}`, which has no REST endpoint yet. The exit code is 0, or 1
 when the command could not be answered. For `--run` that is a probe nothing
 answers, one that failed, or one that several modules answer and no
 `--module` picked; with `--json` the refusal goes to stderr, so stdout is

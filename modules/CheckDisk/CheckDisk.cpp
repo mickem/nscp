@@ -42,6 +42,7 @@
 #include "file_finder.hpp"
 #include "filter.hpp"
 #include "storage_facts.hpp"
+#include "suggest_checks.hpp"
 
 namespace sh = nscapi::settings_helper;
 namespace po = boost::program_options;
@@ -260,6 +261,16 @@ bool CheckDisk::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   }
   std::atomic_store(&growth_spots_, walker);
   return true;
+}
+
+void CheckDisk::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "disk.checks") {
+    // The volumes the `storage` fact set lists: the selection check_drivesize
+    // drive=* makes, so every proposal names a drive the check accepts.
+    for (const suggest_checks::check &c : suggest_checks::for_volumes(storage_facts::gather())) {
+      response.propose(c.id, c.command, c.arguments, c.why, c.tier, c.interval);
+    }
+  }
 }
 
 void CheckDisk::fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response) {

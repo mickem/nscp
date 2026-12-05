@@ -361,7 +361,7 @@ export interface MetadataOption {
 // One probe a loaded module answers (GET /api/v2/discovery).
 export interface DiscoveryProbe {
   name: string;
-  /** "presence": what is installed and running; "detail": what a loaded module sees. */
+  /** "presence": what is installed and running; "detail": what a loaded module sees; "suggest": the checks a module proposes. */
   kind: string;
   description: string;
   module: string;

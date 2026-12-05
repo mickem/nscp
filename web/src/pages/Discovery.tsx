@@ -120,7 +120,9 @@ function ProbeCard({ probe }: { probe: DiscoveryProbe }) {
             title={
               probe.kind === "presence"
                 ? "What is installed and running on this host"
-                : "What this module sees through its own settings"
+                : probe.kind === "suggest"
+                  ? "The checks this module proposes for this host"
+                  : "What this module sees through its own settings"
             }
           >
             <Chip size="small" variant="outlined" label={probe.kind} />

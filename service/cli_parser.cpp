@@ -12,6 +12,7 @@
 #include "discovery_client.hpp"
 #include "service_manager.hpp"
 #include "settings_client.hpp"
+#include "setup_client.hpp"
 #ifndef WIN32
 #include <pid_file.hpp>
 #endif
@@ -22,7 +23,13 @@
 #endif
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
+#include <cstdio>
 #include <fstream>
+#ifdef WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <settings/settings_core.hpp>
 #include <str/format.hpp>
 
@@ -188,6 +195,7 @@ cli_parser::handler_map cli_parser::get_handlers() {
   handlers["unit"] = [this](const int argc, char **argv) { return this->parse_unittest(argc, argv); };
   handlers["enroll"] = [this](const int argc, char **argv) { return this->parse_enroll(argc, argv); };
   handlers["discovery"] = [this](const int argc, char **argv) { return this->parse_discovery(argc, argv); };
+  handlers["setup"] = [this](const int argc, char **argv) { return this->parse_setup(argc, argv); };
   return handlers;
 }
 
@@ -794,9 +802,12 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
       ("module", po::value<std::string>()->default_value(""),
        "With --run: the module that answers (its alias, or its name), when several loaded modules answer the probe.")
       ("suggest", "Show the modules worth enabling on this host, from what is installed and running on it, and whether each is enabled.")
+      ("suggest-checks", "Show the checks the modules propose for this host, each with its reason and tier. Writes nothing: "
+                         "`nscp setup` adds them.")
       ("enable-suggested", "Enable every suggested module that is not enabled yet and save the configuration. "
                            "A running service loads them when it is restarted.")
-      ("json", "Print the answer as the JSON the REST API gives (/api/v2/discovery) instead of text. Not used by --enable-suggested.")
+      ("json", "Print the answer as JSON (what /api/v2/discovery gives, where it has the question) instead of text. "
+               "Not used by --enable-suggested.")
     ;
     // clang-format on
     po::options_description all("Allowed options (discovery)");
@@ -808,7 +819,8 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
 
     if (process_common_options("discovery", all)) return 1;
 
-    const int actions = static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("enable-suggested"));
+    const int actions =
+        static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("suggest-checks") + vm.count("enable-suggested"));
     // Anything left over is a stray token: refused rather than ignored, since
     // one beside --enable-suggested is most likely a misread option.
     if (actions != 1 || !unknown_options.empty()) {
@@ -816,9 +828,9 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
       if (!unknown_options.empty()) {
         std::cerr << "Unrecognised argument: " << utf8::cvt<std::string>(unknown_options.front()) << std::endl;
       } else if (actions == 0) {
-        std::cerr << "Say what to do: --list, --run <probe>, --suggest or --enable-suggested" << std::endl;
+        std::cerr << "Say what to do: --list, --run <probe>, --suggest, --suggest-checks or --enable-suggested" << std::endl;
       } else {
-        std::cerr << "Only one of --list, --run, --suggest and --enable-suggested can be given" << std::endl;
+        std::cerr << "Only one of --list, --run, --suggest, --suggest-checks and --enable-suggested can be given" << std::endl;
       }
       return 1;
     }
@@ -829,12 +841,83 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
     if (vm.count("list")) return discovery_cli.list(json);
     if (vm.count("run")) return discovery_cli.run(vm["run"].as<std::string>(), vm["module"].as<std::string>(), json);
     if (vm.count("suggest")) return discovery_cli.suggest(json);
+    if (vm.count("suggest-checks")) return discovery_cli.suggest_checks(json);
     return discovery_cli.enable_suggested();
   } catch (const std::exception &e) {
     std::cerr << "Unable to parse command line (discovery): " << utf8::utf8_from_native(e.what()) << std::endl;
     return 1;
   } catch (...) {
     std::cerr << "Unable to parse command line (discovery): UNKNOWN" << std::endl;
+    return 1;
+  }
+}
+
+int cli_parser::parse_setup(int argc, char *argv[]) {
+  try {
+    nsclient_core::setup_options options;
+    po::options_description setup("Setup options");
+    // clang-format off
+    setup.add_options()
+      ("target", po::value<std::string>(&options.target),
+       "The monitoring system to set up, e.g. nrpe, nsca, checkmk (see --list-targets). Asked for at a terminal when left out.")
+      ("set", po::value<std::vector<std::string> >(&options.set),
+       "A setting of the target, as key=value, e.g. --set address=mon.example.com. Repeat it for each; --list-targets names them. "
+       "One left out keeps the value the configuration has.")
+      ("modules", po::value<std::string>(&options.modules)->default_value(options.modules),
+       "The check modules to enable: suggested (what `nscp discovery --suggest` shows), none, or names separated by commas.")
+      ("checks", po::value<std::string>(&options.checks)->default_value(options.checks),
+       "The proposed checks to add: recommended, all, none, or names separated by commas (see: nscp discovery --suggest-checks).")
+      ("dry-run", "Show the settings changes and write nothing, whatever else is given.")
+      ("yes", "Write the changes without asking. Without it the changes are shown and, away from a terminal, nothing is written.")
+      ("json", "Print the plan as JSON instead of text.")
+      ("interactive", "Ask for what was not given, reading the answers from standard input. The default at a terminal.")
+      ("list-targets", "List the monitoring systems that can be set up, with the settings each takes.")
+      ("export", "Print what the monitoring server needs for the checks the configuration delivers to --target: "
+                 "service definitions or a scrape job, as text to paste. Writes nothing.")
+    ;
+    // clang-format on
+    po::options_description all("Allowed options (setup)");
+    all.add(common_light).add(common).add(setup);
+
+    po::variables_map vm;
+    po::store(do_parse(argc, argv, all), vm);
+    po::notify(vm);
+
+    if (process_common_options("setup", all)) return 1;
+
+    // A stray token beside a command that writes the configuration is most
+    // likely a misread option: refused rather than ignored.
+    if (!unknown_options.empty()) {
+      std::cout << all << std::endl;
+      std::cerr << "Unrecognised argument: " << utf8::cvt<std::string>(unknown_options.front()) << std::endl;
+      return 1;
+    }
+    options.dry_run = vm.count("dry-run") == 1;
+    options.yes = vm.count("yes") == 1;
+    options.json = vm.count("json") == 1;
+    // At a terminal the wizard asks; a script gets exactly what it named.
+    // --json and --yes are a script's options, so they do not prompt either.
+#ifdef WIN32
+    const bool terminal = _isatty(_fileno(stdin)) != 0;
+#else
+    const bool terminal = isatty(fileno(stdin)) != 0;
+#endif
+    options.interactive = vm.count("interactive") == 1 || (terminal && !options.json && !options.yes && !options.dry_run);
+
+    if (vm.count("list-targets")) {
+      // No agent is needed to read a table.
+      return nsclient_core::setup_client::list_targets(options.json);
+    }
+    nsclient_core::discovery_client discovery_cli(core_);
+    if (!discovery_cli.started()) return 1;
+    nsclient_core::setup_client setup_cli(discovery_cli);
+    if (vm.count("export")) return setup_cli.export_definitions(options.target);
+    return setup_cli.run(options);
+  } catch (const std::exception &e) {
+    std::cerr << "Unable to parse command line (setup): " << utf8::utf8_from_native(e.what()) << std::endl;
+    return 1;
+  } catch (...) {
+    std::cerr << "Unable to parse command line (setup): UNKNOWN" << std::endl;
     return 1;
   }
 }
@@ -1212,6 +1295,8 @@ std::string cli_parser::get_description(const std::string &key) {
     return "Enroll (onboard) this host with a fleet server using a one-time bootstrap token.";
   } else if (key == "discovery") {
     return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
+  } else if (key == "setup") {
+    return "Set this host up for a monitoring system in one pass: the system's settings, the modules that fit the host and the checks they propose.";
   } else if (key == "nrpe") {
     return "Use a NRPE client to request information from other systems via NRPE similar to standard NRPE check_nrpe command.";
   } else if (key == "nscp") {

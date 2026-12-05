@@ -48,6 +48,7 @@
 
 	"discovery" : {
 		"host.software"	: { "kind": "presence", "description": "The software installed on this host, by package name (the system package manager), for recommending modules" },
-		"host.services"	: { "kind": "presence", "description": "The services on this host with their state (systemd; launchd on macOS, without a state), for recommending modules" }
+		"host.services"	: { "kind": "presence", "description": "The services on this host with their state (systemd; launchd on macOS, without a state), for recommending modules" },
+		"system.checks"	: { "kind": "suggest", "description": "The system checks worth adding on this host: CPU, memory, services, uptime, for the setup wizard" }
 	}
 }

@@ -31,6 +31,7 @@ set(SRCS
     ntfs_mft.cpp
     smart_data.cpp
     storage_facts.cpp
+    suggest_checks.cpp
     ${NSCP_DEF_PLUGIN_CPP}
     ${NSCP_FILTER_CPP}
     ${NSCP_ERROR_CPP}
@@ -83,6 +84,7 @@ if(WIN32)
         ntfs_mft.hpp
         smart_data.hpp
         storage_facts.hpp
+        suggest_checks.hpp
         ${NSCP_DEF_PLUGIN_HPP}
         ${NSCP_FILTER_HPP}
         ${NSCP_ERROR_HPP}
@@ -209,6 +211,8 @@ if(WIN32)
             growth_spots.cpp
             growth_spots_win.cpp
             storage_facts.cpp
+            suggest_checks.cpp
+            suggest_checks_test.cpp
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
@@ -315,6 +319,8 @@ else()
             filter.cpp
             filter_unix.cpp
             storage_facts.cpp
+            suggest_checks.cpp
+            suggest_checks_test.cpp
             storage_facts_test.cpp
             ${NSCP_FILTER_CPP}
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
