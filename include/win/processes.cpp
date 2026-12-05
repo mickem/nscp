@@ -119,15 +119,19 @@ void read_query_counters(const HANDLE handle, process_info &entry, const bool re
     entry.has_handles = true;
   }
   // GetGuiResources returns 0 both on failure and for a process that owns no
-  // GUI objects (every service), so only the last error tells them apart: a 0
-  // with any error set is unread, not a count. Microsoft does not document
-  // whether a limited handle is enough, so this is simply tried.
+  // GUI objects (every service), so only the last error tells them apart.
+  // Only a refused handle makes the count unread: a process that never
+  // attached to the window manager (smss.exe, Registry and other native
+  // processes) can answer 0 with another error set, and it really does own no
+  // GUI objects - calling that unknown would also turn a total=true row
+  // unknown on every host. Microsoft does not document whether a limited
+  // handle is enough, so this is simply tried.
   SetLastError(ERROR_SUCCESS);
   const DWORD gdi = GetGuiResources(handle, GR_GDIOBJECTS);
-  const bool gdi_failed = gdi == 0 && GetLastError() != ERROR_SUCCESS;
+  const bool gdi_failed = gdi == 0 && GetLastError() == ERROR_ACCESS_DENIED;
   SetLastError(ERROR_SUCCESS);
   const DWORD user = GetGuiResources(handle, GR_USEROBJECTS);
-  const bool user_failed = user == 0 && GetLastError() != ERROR_SUCCESS;
+  const bool user_failed = user == 0 && GetLastError() == ERROR_ACCESS_DENIED;
   if (!gdi_failed && !user_failed) {
     entry.gdiHandleCount = gdi;
     entry.userHandleCount = user;
@@ -644,7 +648,10 @@ process_list enumerate_processes_delta(bool ignore_unreadable, error_reporter *e
     // its PID was handed to a brand new process, the two snapshots describe
     // different programs and any delta between them is meaningless. The
     // creation time uniquely identifies the incarnation.
-    if (v2->second.get_creation_time() != v1.second.get_creation_time()) {
+    // A snapshot whose times could not be read has no creation time to compare
+    // (it reads 0), so it says nothing about reuse: make_cpu_delta() keeps
+    // that process with its CPU usage unknown instead.
+    if (v1.second.has_times && v2->second.has_times && v2->second.get_creation_time() != v1.second.get_creation_time()) {
       if (error_interface != nullptr) error_interface->report_debug("pid reused, skipping: " + str::xtos(v1.first));
       continue;
     }
