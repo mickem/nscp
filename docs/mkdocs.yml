@@ -41,6 +41,7 @@ nav:
       - Permissions: concepts/permissions.md
   - Setup:
       - Installation: setup/installing.md
+      - Setup wizard: setup/setup-wizard.md
       - Upgrading: setup/upgrading.md
       - Securing NSClient++: setup/securing.md
       - Web Interface: setup/web-interface.md

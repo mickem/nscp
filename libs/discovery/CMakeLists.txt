@@ -7,9 +7,11 @@ set(TARGET nscp_discovery)
 # The rules that turn what is on a host into modules worth enabling
 # (recommender), and around them the gathering - the two presence probes and
 # the module list, asked through an `agent` each caller fills in its own way -
-# and the JSON and text both answer with.
+# and the JSON and text both answer with. And the setup wizard (setup): the
+# monitoring systems it can set up, the checks the modules propose, and the
+# plan that turns a choice of both into settings changes.
 #
-# Static: it is two small translation units, and a module and the service
+# Static: it is a few small translation units, and a module and the service
 # executable cannot share a DLL boundary's worth of std::function anyway.
 
 include_directories(${BOOST_INCLUDE_DIRS})
@@ -19,12 +21,15 @@ add_definitions(${NSCP_GLOBAL_DEFINES})
 set(discovery_SRCS
     recommender.cpp
     discovery_api.cpp
+    setup.cpp
 )
 if(WIN32)
     set(discovery_SRCS
         ${discovery_SRCS}
         ${NSCP_INCLUDEDIR}/discovery/recommender.hpp
         ${NSCP_INCLUDEDIR}/discovery/discovery_api.hpp
+        ${NSCP_INCLUDEDIR}/discovery/setup.hpp
+        ${NSCP_INCLUDEDIR}/discovery/target_settings.hpp
     )
 endif(WIN32)
 
@@ -55,6 +60,7 @@ NSCP_CREATE_TEST(
     SOURCES
         recommender_test.cpp
         discovery_api_test.cpp
+        setup_test.cpp
         # The discovery record builder the tests answer with reuses the facts
         # key rules.
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_facts_helper.cpp
