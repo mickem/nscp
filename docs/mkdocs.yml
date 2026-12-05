@@ -58,6 +58,7 @@ nav:
       - Performance Counters (PDH): scenarios/counters.md
       - SQL Server Monitoring: scenarios/sql-server.md
       - Kubernetes Cluster Monitoring: scenarios/kubernetes.md
+      - Proxmox VE Monitoring: scenarios/proxmox.md
       - Network Checks: scenarios/network-checks.md
       - Host Security Posture: scenarios/security-posture.md
       - Active Directory & Identity: scenarios/active-directory.md
@@ -87,6 +88,7 @@ nav:
         - CheckMySQL: reference/check/CheckMySQL.md
         - CheckNet: reference/check/CheckNet.md
         - CheckNSCP: reference/check/CheckNSCP.md
+        - CheckProxmox: reference/check/CheckProxmox.md
         - CheckSecurity: reference/check/CheckSecurity.md
         - CheckSystem: reference/check/CheckSystem.md
         - CheckActiveDirectory (Windows): reference/windows/CheckActiveDirectory.md

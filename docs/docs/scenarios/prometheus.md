@@ -232,6 +232,14 @@ Add `CheckDisk` (either platform) and you also get `disk_io_*` (throughput,
 IOPS, queue length, busy time) labelled by `disk`, and `disk_free_*`
 (total/free/used and percentages) labelled by `drive`.
 
+`CheckProxmox` (experimental) adds `proxmox_*` for a Proxmox VE cluster: quorum
+and node counts, each node's CPU, memory and root file system, each guest's
+state, CPU and memory labelled by `vmid`, `name`, `node` and `type`, and each
+storage's fill level, once `metrics = true` is set under
+`[/settings/proxmox]`. `proxmox_up` says whether the API was read; the
+[CheckProxmox reference](../reference/check/CheckProxmox.md#metrics) lists
+every family.
+
 The instance is a label, so one family covers every core, NIC, drive or
 process on the host. That is what makes a Grafana variable and an aggregation
 work:

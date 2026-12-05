@@ -18,6 +18,7 @@ import SimpleCache from "./SimpleCache/index.ts";
 import SimpleFileWriter from "./SimpleFileWriter/index.ts";
 import CheckEventLog from "./CheckEventLog/index.ts";
 import CheckKubernetes from "./CheckKubernetes/index.ts";
+import CheckProxmox from "./CheckProxmox/index.tsx";
 import CheckDocker from "./CheckDocker/index.tsx";
 import CheckWMI from "./CheckWMI/index.ts";
 import CheckMySQL from "./CheckMySQL/index.ts";
@@ -68,6 +69,7 @@ export const MODULE_PAGES: ReadonlyArray<ModulePage> = [
   CheckMSSQL,
   CheckMySQL,
   CheckNSCP,
+  CheckProxmox,
   CheckSystem,
   CheckSystemUnix,
   CheckTaskSched,

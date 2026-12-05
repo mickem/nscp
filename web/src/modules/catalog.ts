@@ -75,6 +75,7 @@ const MODULE_ICONS: Record<string, SvgIconComponent> = {
   CheckHelpers: BuildIcon,
   CheckHyperV: LayersIcon,
   CheckKubernetes: HubIcon,
+  CheckProxmox: LayersIcon,
   CheckLogFile: ArticleIcon,
   CheckNSCP: MonitorHeartIcon,
   CheckNet: LanIcon,
@@ -164,7 +165,7 @@ const CHECKS: Record<string, Entry> = {
   check_uncpath: ["disk", "network"],
   check_share: ["files", "network"],
   check_smb_client: ["network", "files"],
-  // CheckDocker, CheckKubernetes, CheckHyperV
+  // CheckDocker, CheckKubernetes, CheckHyperV, CheckProxmox
   check_docker: ["container"],
   check_docker_info: ["container"],
   check_docker_stats: ["container"],
@@ -178,6 +179,10 @@ const CHECKS: Record<string, Entry> = {
   check_hyperv_cpu: ["virtualization", "cpu"],
   check_hyperv_vms: ["virtualization"],
   check_hyperv_switches: ["virtualization", "network"],
+  check_proxmox: ["virtualization", "cluster"],
+  check_proxmox_vms: ["virtualization"],
+  check_proxmox_nodes: ["virtualization", "cluster"],
+  check_proxmox_storage: ["virtualization", "disk"],
   // CheckEventLog, CheckLogFile
   check_eventlog: { tags: ["logs"], icon: EventNoteIcon },
   check_logfile: ["logs", "files"],
