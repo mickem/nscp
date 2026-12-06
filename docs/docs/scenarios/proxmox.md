@@ -84,11 +84,6 @@ scp root@pve1:/etc/pve/pve-root-ca.pem /etc/nsclient/
 Leave `ca` out only if the nodes carry a publicly trusted (ACME)
 certificate.
 
-> These commands and paths follow the Proxmox VE documentation and have not
-> yet been run against a real PVE 9 host as part of this module's tests:
-> verify them on yours (in particular the role, the privilege separation
-> default and the names in the node certificates).
-
 Keep the secret in a file only the agent can read. The packaged service runs
 as the `nsclient` user:
 
