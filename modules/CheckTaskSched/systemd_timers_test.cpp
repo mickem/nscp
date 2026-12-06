@@ -246,3 +246,27 @@ TEST(systemd_timers, a_timer_without_a_loaded_service_has_no_service_fields) {
   EXPECT_EQ(timers[0].application, "");
   EXPECT_EQ(status_name(status_of(timers[0])), "ready");
 }
+
+TEST(systemd_timers, an_aliased_timer_is_listed_once) {
+  // list-unit-files names both logrotate.timer and its Alias=rotate.timer;
+  // show answers each name with the same unit.
+  const std::string block =
+      "Id=logrotate.timer\nLoadState=loaded\nActiveState=active\nUnitFileState=enabled\nUnit=logrotate.service\n"
+      "NextElapseUSecRealtime=Sun 2026-12-06 23:00:00 UTC\nNextElapseUSecMonotonic=0\nLastTriggerUSec=\n";
+  const auto timers = parse_timers(block + "\n" + block, NOW, MONO_NOW);
+  ASSERT_EQ(timers.size(), 1u);
+  EXPECT_EQ(timers[0].unit, "logrotate.timer");
+}
+
+TEST(systemd_timers, a_service_that_failed_before_its_main_process_ran) {
+  // An ExecStartPre= that failed: the main process never ran, so the exit
+  // status reads 0, and only the failed state says the run did not succeed.
+  auto timers = parse_timers("Id=b.timer\nLoadState=loaded\nActiveState=active\nUnit=b.service\n", NOW, MONO_NOW);
+  attach_services(timers,
+                  "Id=b.service\nLoadState=loaded\nActiveState=failed\nResult=exit-code\nExecMainCode=0\nExecMainStatus=0\n"
+                  "ExecMainStartTimestamp=\nExecMainExitTimestamp=\n");
+  ASSERT_EQ(timers.size(), 1u);
+  EXPECT_EQ(exit_code_of(timers[0]), 0);
+  EXPECT_EQ(timers[0].service_result, "exit-code");
+  EXPECT_EQ(status_name(status_of(timers[0])), "failed");
+}

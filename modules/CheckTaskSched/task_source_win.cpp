@@ -174,6 +174,8 @@ void task_source::visit(const options &opts, const visitor &consume) {
 // exit_code (lasttaskresult) is emitted anyway: it drives the default
 // thresholds.
 std::string task_source::default_perf_config() { return "extra(task_status;number_of_missed_runs)"; }
+std::string task_source::default_warning() { return "exit_code != 0"; }
+std::string task_source::default_detail_syntax() { return "${folder}/${title}: ${exit_code} != 0"; }
 
 std::vector<task_facts::task> task_facts::gather() {
   const com_helper::mta_scope com;

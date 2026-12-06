@@ -5,6 +5,7 @@
 
 #include <cctype>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <systemd/show_parser.hpp>
@@ -159,12 +160,16 @@ void parse_exec_start(const std::string &value, std::string &application, std::s
 
 std::vector<timer> parse_timers(const std::string &output, const long long now, const long long monotonic_now) {
   std::vector<timer> timers;
+  std::set<std::string> seen;
   for (const auto &block : systemd::parse_show(output)) {
     timer t;
     t.unit = get(block, "Id");
     t.load_state = get(block, "LoadState");
     if (t.unit.empty()) throw std::runtime_error("systemctl show returned a timer without an Id");
     if (t.load_state == "not-found") continue;
+    // A timer with an Alias= is listed under each of its names, and show
+    // answers every one of them with the same unit (and Id).
+    if (!seen.insert(t.unit).second) continue;
     t.description = get(block, "Description");
     t.active_state = get(block, "ActiveState");
     t.unit_file_state = get(block, "UnitFileState");

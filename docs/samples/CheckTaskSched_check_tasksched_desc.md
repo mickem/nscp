@@ -9,8 +9,14 @@ Checks that scheduled jobs ran, and that they succeeded.
 #### Linux: what the keywords hold
 
 A configuration written for one platform keeps working on the other where the
-meaning is the same: the default `exit_code != 0` warning and `enabled = 1`
-filter, `task_status`, `last_run_age`, `next_run_time`.
+meaning is the same: the `exit_code != 0` warning and `enabled = 1` filter,
+`task_status`, `last_run_age`, `next_run_time`.
+
+The default warning on Linux is `exit_code != 0 or task_status = 'failed'`.
+`exit_code` is the main process's exit status, and a service can fail without
+one: an `ExecStartPre=` that failed, a start limit hit, a timeout. Those runs
+read `exit_code` 0, and the failed state is what flags them. The default detail
+line says which: `system/backup: failed (exit-code, exit_code 0)`.
 
 | Keyword | On Linux |
 |---------|----------|

@@ -51,7 +51,7 @@ unix:
         debug: 'false'
         decimal-separator: ''
         decimals: '-1'
-        detail-syntax: '${folder}/${title}: ${exit_code} != 0'
+        detail-syntax: '${folder}/${title}: ${task_status} (${result}, exit_code ${exit_code})'
         empty-state: warning
         empty-syntax: '%(status): No tasks found'
         escape-html: 'false'
@@ -71,7 +71,7 @@ unix:
         top-syntax: '${status}: ${problem_list}'
         w: ''
         warn: ''
-        warning: exit_code != 0
+        warning: exit_code != 0 or task_status = 'failed'
       fields:
       - generic: false
         long_description: 'The program the task runs. Windows: legacy ITask API only. Linux: the ExecStart

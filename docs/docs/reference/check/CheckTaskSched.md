@@ -63,8 +63,14 @@ Checks that scheduled jobs ran, and that they succeeded.
 #### Linux: what the keywords hold
 
 A configuration written for one platform keeps working on the other where the
-meaning is the same: the default `exit_code != 0` warning and `enabled = 1`
-filter, `task_status`, `last_run_age`, `next_run_time`.
+meaning is the same: the `exit_code != 0` warning and `enabled = 1` filter,
+`task_status`, `last_run_age`, `next_run_time`.
+
+The default warning on Linux is `exit_code != 0 or task_status = 'failed'`.
+`exit_code` is the main process's exit status, and a service can fail without
+one: an `ExecStartPre=` that failed, a start limit hit, a timeout. Those runs
+read `exit_code` 0, and the failed state is what flags them. The default detail
+line says which: `system/backup: failed (exit-code, exit_code 0)`.
 
 | Keyword | On Linux |
 |---------|----------|
@@ -177,14 +183,14 @@ timer:
 
 ```
 check_tasksched
-OK: All tasks are ok|'apport-autoreport_exit_code'=0;0;0 'apport-autoreport_task_status'=1 'apt-daily-upgrade_exit_code'=0;0;0 'apt-daily-upgrade_task_status'=3 ...
+OK: All tasks are ok|'apport-autoreport_exit_code'=0;0;0 'apport-autoreport_task_status'=1;5 'apt-daily-upgrade_exit_code'=0;0;0 'apt-daily-upgrade_task_status'=3;5 ...
 ```
 
 When a job last ran, how it ended and when it runs next:
 
 ```
 check_tasksched "filter=title = 'logrotate'" show-all "detail-syntax=${title}: ran ${most_recent_run_time} (${result}, ${duration}s), next ${next_run_time}"
-OK: logrotate: ran 2026-12-05 23:00:12 (success, 0s), next 2026-12-06 23:00:00|'logrotate_exit_code'=0;0;0 'logrotate_task_status'=3
+OK: logrotate: ran 2026-12-05 23:00:12 (success, 0s), next 2026-12-06 23:00:00|'logrotate_exit_code'=0;0;0 'logrotate_task_status'=3;5
 ```
 
 Timers that are enabled but stopped, so they will not fire:
@@ -198,7 +204,7 @@ What a timer runs:
 
 ```
 check_tasksched "filter=title = 'apt-daily'" show-all "detail-syntax=${uri}: ${application} ${parameters}"
-OK: apt-daily.timer: /usr/lib/apt/apt.systemd.daily update|'apt-daily_exit_code'=0;0;0 'apt-daily_task_status'=3
+OK: apt-daily.timer: /usr/lib/apt/apt.systemd.daily update|'apt-daily_exit_code'=0;0;0 'apt-daily_task_status'=3;5
 ```
 
 The installed timers that are not enabled (excluded by the default filter):
@@ -336,32 +342,32 @@ systemd-sysupdate-reboot, systemd-sysupdate|'systemd-sysupdate-reboot_task_statu
     These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
 
 
-    | Option                                                                                                          | Default Value                         |
-    |-----------------------------------------------------------------------------------------------------------------|---------------------------------------|
-    | <a id="check_tasksched_filter"></a>[filter](../common-options.md#filter)                                        | enabled = 1                           |
-    | <a id="check_tasksched_warning"></a>[warning](../common-options.md#warning)                                     | exit_code != 0                        |
-    | <a id="check_tasksched_warn"></a>[warn](../common-options.md#warn)                                              |                                       |
-    | <a id="check_tasksched_critical"></a>[critical](../common-options.md#critical)                                  | exit_code < 0                         |
-    | <a id="check_tasksched_crit"></a>[crit](../common-options.md#crit)                                              |                                       |
-    | <a id="check_tasksched_ok"></a>[ok](../common-options.md#ok)                                                    |                                       |
-    | <a id="check_tasksched_debug"></a>[debug](../common-options.md#debug)                                           | false                                 |
-    | <a id="check_tasksched_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                 |
-    | <a id="check_tasksched_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | warning                               |
-    | <a id="check_tasksched_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                       |
-    | <a id="check_tasksched_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                 |
-    | <a id="check_tasksched_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                     |
-    | <a id="check_tasksched_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${problem_list}            |
-    | <a id="check_tasksched_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): All tasks are ok           |
-    | <a id="check_tasksched_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No tasks found             |
-    | <a id="check_tasksched_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${folder}/${title}: ${exit_code} != 0 |
-    | <a id="check_tasksched_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${title}                              |
-    | <a id="check_tasksched_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                 |
-    | <a id="check_tasksched_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                       |
-    | <a id="check_tasksched_c"></a>[c](../common-options.md#c)                                                       |                                       |
-    | <a id="check_tasksched_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                       |
-    | <a id="check_tasksched_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                    |
-    | <a id="check_tasksched_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                       |
-    | <a id="check_tasksched_w"></a>[w](../common-options.md#w)                                                       |                                       |
+    | Option                                                                                                          | Default Value                                                          |
+    |-----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------|
+    | <a id="check_tasksched_filter"></a>[filter](../common-options.md#filter)                                        | enabled = 1                                                            |
+    | <a id="check_tasksched_warning"></a>[warning](../common-options.md#warning)                                     | exit_code != 0 or task_status = 'failed'                               |
+    | <a id="check_tasksched_warn"></a>[warn](../common-options.md#warn)                                              |                                                                        |
+    | <a id="check_tasksched_critical"></a>[critical](../common-options.md#critical)                                  | exit_code < 0                                                          |
+    | <a id="check_tasksched_crit"></a>[crit](../common-options.md#crit)                                              |                                                                        |
+    | <a id="check_tasksched_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                        |
+    | <a id="check_tasksched_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                  |
+    | <a id="check_tasksched_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                  |
+    | <a id="check_tasksched_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | warning                                                                |
+    | <a id="check_tasksched_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                        |
+    | <a id="check_tasksched_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                  |
+    | <a id="check_tasksched_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                      |
+    | <a id="check_tasksched_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${problem_list}                                             |
+    | <a id="check_tasksched_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): All tasks are ok                                            |
+    | <a id="check_tasksched_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No tasks found                                              |
+    | <a id="check_tasksched_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${folder}/${title}: ${task_status} (${result}, exit_code ${exit_code}) |
+    | <a id="check_tasksched_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${title}                                                               |
+    | <a id="check_tasksched_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                  |
+    | <a id="check_tasksched_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                        |
+    | <a id="check_tasksched_c"></a>[c](../common-options.md#c)                                                       |                                                                        |
+    | <a id="check_tasksched_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                        |
+    | <a id="check_tasksched_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                     |
+    | <a id="check_tasksched_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                        |
+    | <a id="check_tasksched_w"></a>[w](../common-options.md#w)                                                       |                                                                        |
 
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.

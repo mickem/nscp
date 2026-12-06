@@ -65,7 +65,9 @@ void parse_exec_start(const std::string &value, std::string &application, std::s
 // The timers of a `systemctl show --property=<timer_properties()>` response.
 // `now` and `monotonic_now` (CLOCK_REALTIME and CLOCK_MONOTONIC, seconds)
 // place a monotonic next elapse on the wall clock. Throws on a timestamp it
-// cannot read. Units systemd does not know (LoadState=not-found) are dropped.
+// cannot read. Units systemd does not know (LoadState=not-found) are dropped,
+// and so is every block after the first with the same Id (an aliased timer is
+// asked for under each of its names).
 std::vector<timer> parse_timers(const std::string &output, long long now, long long monotonic_now);
 
 // Fills the service fields of `timers` from a `systemctl show

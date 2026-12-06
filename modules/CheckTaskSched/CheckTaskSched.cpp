@@ -123,8 +123,8 @@ void CheckTaskSched::check_tasksched(const PB::Commands::QueryRequestMessage::Re
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
 
   filter_type filter;
-  filter_helper.add_options("exit_code != 0", "exit_code < 0", "enabled = 1", filter.get_filter_syntax(), "warning");
-  filter_helper.add_syntax("${status}: ${problem_list}", "${folder}/${title}: ${exit_code} != 0", "${title}", "%(status): No tasks found",
+  filter_helper.add_options(task_source::default_warning(), "exit_code < 0", "enabled = 1", filter.get_filter_syntax(), "warning");
+  filter_helper.add_syntax("${status}: ${problem_list}", task_source::default_detail_syntax(), "${title}", "%(status): No tasks found",
                            "%(status): All tasks are ok");
   // Per-task state (and, on Windows, missed-run counters) as perfdata by
   // default.
