@@ -11,7 +11,7 @@ import type {
   ModulePage,
 } from "./types.ts";
 import CheckDisk from "./CheckDisk/index.ts";
-import CheckHyperV from "./CheckHyperV/index.ts";
+import CheckHyperV from "./CheckHyperV/index.tsx";
 import CheckTaskSched from "./CheckTaskSched/index.ts";
 import CommandClient from "./CommandClient/index.ts";
 import SimpleCache from "./SimpleCache/index.ts";
