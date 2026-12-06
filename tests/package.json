@@ -21,7 +21,7 @@
     "execa": "^5.1.1",
     "jest": "^30.5.2",
     "node-forge": "^1.4.4",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "supertest": "^7.3.2",
     "testcontainers": "^10.13.2",
     "ts-jest": "^29.4.15",
