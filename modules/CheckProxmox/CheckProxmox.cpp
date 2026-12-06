@@ -290,7 +290,11 @@ void CheckProxmox::fetchMetrics(PB::Metrics::MetricsMessage::Response *response)
   // only `up` (0) and the age remain. The same window turns `up` to 0 when
   // walks stop finishing at all (a hung walk, a dead thread).
   const std::chrono::seconds stale_after = refresher->interval() * kStaleAfterIntervals;
-  const pve_metrics::publication what = pve_metrics_refresher::publication_of(refresher->get(), std::chrono::steady_clock::now(), stale_after);
+  // Held until publish() is done: the publication points into the status's
+  // snapshot, and this copy is what keeps that snapshot alive when the
+  // refresher finishes its next walk and replaces its own.
+  const pve_metrics_refresher::status status = refresher->get();
+  const pve_metrics::publication what = pve_metrics_refresher::publication_of(status, std::chrono::steady_clock::now(), stale_after);
   if (!what.silent) pve_metrics::publish(what, response);
 }
 
