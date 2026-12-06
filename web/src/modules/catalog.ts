@@ -294,6 +294,8 @@ const CHECKS: Record<string, Entry> = {
   check_nps_auth: ["network", "security"],
   check_nps_accounting: ["network", "security"],
   check_nps_counters: ["network", "security"],
+  check_dhcp_scopes: ["network"],
+  check_dhcp_server: ["network"],
   check_cluster_groups: ["cluster"],
   check_cluster_resources: ["cluster"],
   check_cluster_nodes: ["cluster"],
