@@ -61,11 +61,6 @@ Verification stays on (`verify mode = peer`) because the token crosses the
 network; use the node names in `url` - a certificate is only valid for the
 names and addresses it was issued for.
 
-> These commands and paths follow the Proxmox VE documentation and have not
-> yet been run against a real PVE 9 host as part of this module's tests:
-> verify them on yours (in particular the role, the privilege separation
-> default and the names in the node certificates).
-
 On a PVE node the defaults already point at the node itself
 (`url = https://localhost:8006`), and an empty `node` scopes the guest checks
 to that node. An agent elsewhere lists every node it can use in `url`: they
