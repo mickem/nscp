@@ -132,7 +132,8 @@ filter_obj_handler::filter_obj_handler() {
   parsers::where::format_functions::register_format_functions(registry_);
 }
 
-void check_uncpath(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+void check_uncpath(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
+                   const ::check::access::path_policy *remote) {
   modern_filter::data_container mdata;
   modern_filter::cli_helper<filter_type> filter_helper(request, response, mdata);
   std::vector<std::string> paths;
@@ -155,6 +156,20 @@ void check_uncpath(const PB::Commands::QueryRequestMessage::Request &request, PB
   if (!filter_helper.parse_options()) return;
   if (paths.empty()) return nscapi::protobuf::functions::set_response_bad(*response, "No path specified (use path=\\\\server\\share)");
   if (!filter_helper.build_filter(filter)) return;
+
+#ifdef WIN32
+  // Before anything connects: every path, not only the first to fail.
+  if (remote != nullptr) {
+    for (const std::string &p : paths) {
+      std::string why;
+      if (remote->refuses_remote_target(p, why)) {
+        return nscapi::protobuf::functions::set_response_bad(*response, "Refusing path '" + p + "': " + why + " (see [/settings/disk] in the configuration)");
+      }
+    }
+  }
+#else
+  (void)remote;
+#endif
 
   for (const std::string &p : paths) {
     unc_obj o = query(p, user, password);
