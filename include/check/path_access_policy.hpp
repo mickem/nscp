@@ -323,6 +323,42 @@ class path_policy {
     return matches_allow_list_unlocked(resolved_path);
   }
 
+  // True when the allow list covers everything beneath `resolved_path` and
+  // not only the path itself. A check that lists a directory or walks into it
+  // holds just the root against the list and relies on "everything found is
+  // beneath a root which passed" - which is what a directory entry means, and
+  // not what a wildcard means: `/srv/*` accepts `/srv/app` and nothing inside
+  // it, since `*` does not cross a separator.
+  //
+  // A directory entry at or above the path covers it. So does a wildcard
+  // entry ending in `**` which matches a child of the path: `**` matches
+  // across separators, so whatever such an entry accepts it accepts with any
+  // tail. The child tried is a name no entry spells out, so only a wildcard
+  // can account for the match. Any other wildcard entry is taken not to cover
+  // the tree, which errs on the side of refusing.
+  bool covers_tree(const std::string &resolved_path) const {
+    std::string child = resolved_path;
+    if (child.empty() || child[child.size() - 1] != '/') child += '/';
+    child += '\x01';
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const entry &e : entries_) {
+      if (e.is_directory) {
+        if (is_under(e.text, resolved_path)) return true;
+      } else if (e.text.size() >= 2 && e.text.compare(e.text.size() - 2, 2, "**") == 0 && boost::regex_match(child, e.pattern)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // What a check answers when it was asked to look inside a path which
+  // resolve() accepted with whole_tree unset.
+  std::string tree_refusal(const std::string &token) const {
+    return "Refusing to look inside '" + token +
+           "': 'allowed files' allows it through a wildcard which does not cover what is beneath it - allow the directory itself, or end the entry in ** (see [" +
+           base_.get_settings_path() + "] in the configuration)";
+  }
+
   // --- resolution ----------------------------------------------------------
 
   // Resolve one caller-supplied file argument. On success `value` holds the
@@ -344,7 +380,11 @@ class path_policy {
         if (!resolve_physical(token, resolved, why)) {
           return decision::refuse("Refusing file '" + token + "': " + why + " (see [" + base_.get_settings_path() + "] in the configuration)");
         }
-        if (matches_allow_list(resolved)) return decision::accept(resolved);
+        if (matches_allow_list(resolved)) {
+          decision accepted = decision::accept(resolved);
+          accepted.whole_tree = covers_tree(resolved);
+          return accepted;
+        }
         return decision::refuse("Refusing file '" + token + "': it is not in 'allowed files' (see [" + base_.get_settings_path() + "] in the configuration)");
       }
       case mode::predefined:

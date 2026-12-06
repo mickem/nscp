@@ -1,17 +1,18 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
-// Unit tests for the CheckSecurity module class: that it loads with no
-// settings of its own and that every dispatch method reaches its check.
+// Unit tests for the CheckSecurity module class: that it loads with the file
+// access settings and nothing else, and that every dispatch method reaches
+// its check.
 //
 // The checks are covered by their own tests; what the module shell adds is
 // the dispatch. It is shown with answers that do not depend on the host: on
 // POSIX the Windows-only checks answer that they are not supported (the
 // documented contract there), check_certificate is pointed at a file that
 // does not exist, and the checks that do read this host (check_users,
-// check_firewall, and on Linux check_secureboot, check_local_accounts and
-// check_group_members) are given an option they reject before reading
-// anything.
+// check_firewall, check_file_security, and on Linux check_secureboot,
+// check_local_accounts and check_group_members) are given an option they
+// reject before reading anything.
 
 #include "CheckSecurity.h"
 
@@ -62,9 +63,38 @@ class CheckSecurityModule : public ::testing::Test {
 
 }  // namespace
 
-TEST_F(CheckSecurityModule, LoadRegistersNoSettings) {
-  EXPECT_TRUE(core().registered_keys().empty());
+TEST_F(CheckSecurityModule, LoadRegistersTheFileAccessSettings) {
+  // The key/default matrix: the default has to stay `any`, or an upgrade
+  // starts refusing paths that every existing configuration relies on.
+  std::vector<std::string> keys;
+  for (const nscapi::test_helpers::registered_key &k : core().registered_keys()) keys.push_back(k.path + "|" + k.key + "|" + k.default_value);
+  EXPECT_EQ((std::vector<std::string>{"/settings/security|file access|any", "/settings/security|allowed files|"}), keys);
   EXPECT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+}
+
+TEST_F(CheckSecurityModule, FileAccessSettingGatesCheckFileSecurity) {
+  // Unrestricted as loaded: a path that is not there is a finding.
+  const response_type open = run(&CheckSecurity::check_file_security, "check_file_security", {"path=/nonexistent-nscp-test/file"});
+  EXPECT_EQ(open.result(), PB::Common::ResultCode::CRITICAL) << message_of(open);
+
+  core().set_setting("file access", "allowed");
+  core().set_setting("allowed files", "/nonexistent-nscp-test/allowed");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  const response_type refused = run(&CheckSecurity::check_file_security, "check_file_security", {"path=/nonexistent-nscp-test/file"});
+  EXPECT_EQ(refused.result(), PB::Common::ResultCode::UNKNOWN) << message_of(refused);
+  EXPECT_NE(message_of(refused).find("Refusing file"), std::string::npos) << message_of(refused);
+  const response_type inside = run(&CheckSecurity::check_file_security, "check_file_security", {"path=/nonexistent-nscp-test/allowed/file"});
+  EXPECT_EQ(inside.result(), PB::Common::ResultCode::CRITICAL) << message_of(inside);
+
+  // A mode the agent does not know fails closed rather than open.
+  core().set_setting("file access", "no-such-mode");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  const response_type closed = run(&CheckSecurity::check_file_security, "check_file_security", {"path=/nonexistent-nscp-test/allowed/file"});
+  EXPECT_EQ(closed.result(), PB::Common::ResultCode::UNKNOWN) << message_of(closed);
+
+  // check_certificate is not behind the gate.
+  const response_type cert = run(&CheckSecurity::check_certificate, "check_certificate", {"file=/nonexistent-nscp-test/cert.pem"});
+  EXPECT_NE(message_of(cert).find("/nonexistent-nscp-test/cert.pem"), std::string::npos) << message_of(cert);
 }
 
 TEST_F(CheckSecurityModule, CheckCertificateReportsAMissingFile) {
@@ -74,7 +104,8 @@ TEST_F(CheckSecurityModule, CheckCertificateReportsAMissingFile) {
 }
 
 TEST_F(CheckSecurityModule, ChecksThatReadTheHostAreDispatched) {
-  std::vector<std::pair<check_fn, std::string> > checks = {{&CheckSecurity::check_users, "check_users"}, {&CheckSecurity::check_firewall, "check_firewall"}};
+  std::vector<std::pair<check_fn, std::string> > checks = {{&CheckSecurity::check_users, "check_users"}, {&CheckSecurity::check_firewall, "check_firewall"},
+                                                            {&CheckSecurity::check_file_security, "check_file_security"}};
 #if defined(WIN32) || defined(__linux__)
   // Secure Boot has a reader on Windows and on Linux (efivarfs), local
   // accounts and group members on Windows and on Linux (passwd, shadow, group).
@@ -113,11 +144,5 @@ TEST_F(CheckSecurityModule, WindowsOnlyChecksSayTheyAreNotSupported) {
     EXPECT_EQ(r.result(), PB::Common::ResultCode::UNKNOWN) << c.second;
     EXPECT_EQ(message_of(r).find(c.second + " is not supported on this platform"), 0u) << c.second << ": " << message_of(r);
   }
-}
-
-TEST_F(CheckSecurityModule, CheckFileSecurityIsNotSupported) {
-  const response_type r = run(&CheckSecurity::check_file_security, "check_file_security", {"path=/tmp"});
-  EXPECT_NE(r.result(), PB::Common::ResultCode::OK);
-  EXPECT_NE(message_of(r).find("check_file_security is not supported on this platform"), std::string::npos) << message_of(r);
 }
 #endif
