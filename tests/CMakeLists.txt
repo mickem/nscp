@@ -500,6 +500,7 @@ NSCP_CREATE_TEST(
     SOURCES
         ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper_test.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/threshold_shorthand_test.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/total_row_test.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
