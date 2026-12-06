@@ -27,7 +27,6 @@ const onWindows = process.platform === "win32" ? describe : describe.skip;
 // itself.
 const ARGUMENT_ERROR =
   /Failed to validate filter|expression is not valid|Failed to parse|unrecognised option|does not take any arguments|Invalid command line/i;
-/does not take any arguments|unknown option|invalid expression|error parsing/i;
 
 onWindows("CheckWindowsApps DHCP", () => {
   let nscp: NscpInstance;
@@ -62,8 +61,8 @@ onWindows("CheckWindowsApps DHCP", () => {
   it("check_dhcp_scopes reports scope utilisation or the no-DHCP-server contract", async () => {
     const out = await query("check_dhcp_scopes", []);
     // DHCP server: "all N scopes are below their thresholds", a problem list
-    // of "<subnet>/<prefix> (<name>): N% used", or "No enabled DHCP scopes
-    // found". Anything else: the service is not there to ask.
+    // of "<subnet>/<prefix> (<name>): N% used", or "No DHCP scopes matched
+    // the filter". Anything else: the service is not there to ask.
     expect(out).toMatch(
       /scopes are below their thresholds|\d+\.\d+\.\d+\.\d+\/\d+ \(.*\): ([\d.]+% used|no statistics)|No DHCP scopes matched the filter|DHCP Server service is not running or not installed on this host|dhcpsapi\.dll\) is not available/,
     );

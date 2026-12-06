@@ -46,7 +46,9 @@ void check_dhcp_server(const PB::Commands::QueryRequestMessage::Request &request
 
   dhcp_filter::server_filter filter;
   // A DHCPDECLINE means a client found the address it was offered already in
-  // use on the wire: an address conflict, worth a look whenever it happens.
+  // use on the wire: an address conflict, worth a look when the check sees
+  // one - which, sampling one second per run, it only does for a sustained
+  // rate (the docs say so).
   // NAKs are routine in small numbers (a roaming laptop asking for its old
   // address) and only a sustained rate means a misconfigured scope or relay.
   // The active queue is the overload signal: packets the server has not got

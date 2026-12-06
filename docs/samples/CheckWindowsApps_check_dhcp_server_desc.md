@@ -14,7 +14,7 @@ Defaults: **WARNING** when `active_queue > 50 or declines > 0 or nacks > 10`,
 - A **DHCPDECLINE** is a client reporting that the address it was offered is
   already in use on the network — an address conflict: a static address inside
   a scope's range, or a second DHCP server handing out the same range. Worth a
-  look whenever it happens.
+  look whenever the check sees one.
 - A few **NAKs** are routine (a laptop asking for the address it had on another
   network); only a sustained rate points at a misconfigured scope or relay.
 - The **active queue** is the overload signal: packets the server has not got
@@ -23,8 +23,13 @@ Defaults: **WARNING** when `active_queue > 50 or declines > 0 or nacks > 10`,
 `-w`/`-c` bound `active_queue` and keep the `declines` and `nacks` conditions
 of the default warning.
 
-The rates are the average over that one-second sample, so a quiet server reads
-0 most of the time and a short burst can be missed. For trends, graph the
+**What one second can see:** the rates are the average over that one-second
+sample and nothing else. A check scheduled every five minutes watches the
+server for a third of a percent of the time, so the `declines > 0` and
+`nacks > 10` conditions only fire on a rate that is sustained - conflicts or
+refusals arriving every second or so. A handful of declines an hour will read 0
+on almost every run and the check stays OK; it does not replace the DHCP
+server's own event log for the occasional conflict. For trends, graph the
 perfdata; for alerting on scope exhaustion use `check_dhcp_scopes`.
 
 **No-DHCP-server contract:** on a host without the DHCP Server role the counter

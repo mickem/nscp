@@ -1,4 +1,4 @@
-**Default check (warns on any decline, more than 10 NAKs a second or 50 queued packets; critical at 200 queued):**
+**Default check (warns on a decline or more than 10 NAKs a second during the one-second sample, or 50 queued packets; critical at 200 queued):**
 
 ```
 check_dhcp_server
