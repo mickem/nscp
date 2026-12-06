@@ -9,12 +9,12 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#include <process/exec_command.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "diagnostics_thread.hpp"
-#include "exec_command.h"
 
 namespace systemd_diagnostics {
 namespace source {
