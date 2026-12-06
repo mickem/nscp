@@ -88,7 +88,7 @@ void TaskSched::visit(const visitor &consume, std::string computer, std::string 
   _variant_t vDomain;
   if (!domain.empty()) vDomain = utf8::cvt<std::wstring>(domain).c_str();
   _variant_t vPassword;
-  if (password.empty()) vPassword = utf8::cvt<std::wstring>(password).c_str();
+  if (!password.empty()) vPassword = utf8::cvt<std::wstring>(password).c_str();
   hr = taskSched->Connect(vComputer, vUser, vDomain, vPassword);
 
   if (FAILED(hr)) {

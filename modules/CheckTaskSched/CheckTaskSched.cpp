@@ -136,14 +136,14 @@ void CheckTaskSched::check_tasksched(const PB::Commands::QueryRequestMessage::Re
   filter_helper.set_default_perf_config("extra(task_status;number_of_missed_runs)");
   // clang-format off
 	filter_helper.get_desc().add_options()
-		("force-old", po::value<bool>(&old)->implicit_value(true)->default_value(false), "The name of the computer that you want to connect to.")
+		("force-old", po::value<bool>(&old)->implicit_value(true)->default_value(false), "Use the legacy ITask API (Windows XP and 2003).")
 		("computer", po::value<std::string>(&computer), "The name of the computer that you want to connect to.")
 		("user", po::value<std::string>(&user), "The user name that is used during the connection to the computer.")
 		("domain", po::value<std::string>(&domain), "The domain of the user specified in the user parameter.")
 		("password", po::value<std::string>(&password), "The password that is used to connect to the computer. If the user name and password are not specified, then the current token is used.")
 		("folder", po::value<std::string>(&folder), "The folder in which the tasks to check reside.")
 		("recursive", po::value<bool>(&recursive), "Recurse sub folder (defaults to true).")
-		("hidden", po::value<bool>(&hidden), "Look for hidden tasks.")
+		("hidden", po::value<bool>(&hidden)->implicit_value(true), "Look for hidden tasks.")
 		;
   // clang-format on
 

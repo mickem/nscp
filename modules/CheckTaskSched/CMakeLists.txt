@@ -25,6 +25,7 @@ if(WIN32)
         "${TARGET}.h"
         TaskSched.h
         filter.hpp
+        task_duration.hpp
         ${NSCP_DEF_PLUGIN_HPP}
         ${NSCP_FILTER_HPP}
         ${NSCP_ERROR_HPP}
@@ -52,6 +53,7 @@ NSCP_CREATE_TEST(
     check_tasksched_test
     SOURCES
         task_facts_win_test.cpp
+        task_duration_test.cpp
         TaskSched.cpp
         filter.cpp
         task_facts.cpp

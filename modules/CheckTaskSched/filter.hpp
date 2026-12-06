@@ -22,6 +22,8 @@
 #include <str/utils.hpp>
 #include <string>
 
+#include "task_duration.hpp"
+
 namespace tasksched_filter {
 namespace helpers {
 struct task_sched_date {
@@ -88,10 +90,15 @@ struct date_traits : public fetch_traits<TRawType, task_sched_date, TObject> {
   static void cleanup(TRawType) {}
   static bool has_failed(HRESULT hr) { return FAILED(hr) && hr != SCHED_S_TASK_HAS_NOT_RUN; }
 
+  // Task Scheduler hands out local wall-clock times. Convert with the UTC
+  // offset in force on that date (TzSpecificLocalTimeToSystemTime), not with
+  // today's (LocalFileTimeToFileTime): otherwise a run on the far side of a
+  // daylight-saving change reads an hour off.
   static unsigned long long convert_time(const SYSTEMTIME &time) {
-    FILETIME localFileTime, fileTime;
-    SystemTimeToFileTime(&time, &localFileTime);
-    LocalFileTimeToFileTime(&localFileTime, &fileTime);
+    SYSTEMTIME utc;
+    FILETIME fileTime;
+    if (!TzSpecificLocalTimeToSystemTime(nullptr, &time, &utc)) utc = time;
+    SystemTimeToFileTime(&utc, &fileTime);
     return ((fileTime.dwHighDateTime * ((unsigned long long)MAXDWORD + 1)) + (unsigned long long)fileTime.dwLowDateTime);
   }
   static unsigned long long convert_time(const DATE &date) {
@@ -246,7 +253,12 @@ struct old_filter_obj : public filter_obj {
 
   long long get_exit_code() { return exit_code(task, title); }
   long long get_flags() { return flags(task, title); }
-  long long get_max_run_time() { return max_run_time(task, title); }
+  // GetMaxRunTime is in milliseconds, INFINITE for no limit; the keyword is
+  // seconds with 0 for no limit on both APIs.
+  long long get_max_run_time() {
+    const long long ms = max_run_time(task, title);
+    return ms == INFINITE ? 0 : ms / 1000;
+  }
   long long get_priority() { return priority(task, title); }
 
   long long get_status() { return status(task, title); }
@@ -363,7 +375,12 @@ struct new_filter_obj : public filter_obj {
   long long get_most_recent_run_time() { return most_recent_run_time(task, get_title()); }
   std::string get_most_recent_run_time_s() { return str::format::format_date(get_most_recent_run_time()); }
   bool get_has_run() { return most_recent_run_time(task, get_title()).has_run(); }
-  long long get_next_run_time() { return next_run_time(task, get_title()); }
+  // A disabled task keeps reporting the time its trigger would next fire;
+  // it will not run then, so it has no next run.
+  long long get_next_run_time() {
+    if (!is_enabled()) return 0;
+    return next_run_time(task, get_title());
+  }
   std::string get_next_run_time_s() {
     const long long t = get_next_run_time();
     return t == 0 ? "none" : str::format::format_date(t);
@@ -381,7 +398,9 @@ struct new_filter_obj : public filter_obj {
   std::string get_uri() { return uri(task, get_title()); }
   bool get_hidden() { return hidden(get_settings(), get_title()); }
 
-  long long convert_runtime(const std::string &) { return 0; }
+  // ExecutionTimeLimit is an XML duration; PT0S (and an unset limit) mean
+  // no limit, which reads 0 like the legacy INFINITE.
+  long long convert_runtime(const std::string &limit) { return limit.empty() ? 0 : parse_task_duration(limit); }
 };
 
 typedef parsers::where::filter_handler_impl<std::shared_ptr<filter_obj> > native_context;
