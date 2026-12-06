@@ -150,8 +150,15 @@ struct decision {
   bool allowed;
   std::string value;
   std::string error;
+  // For a path: whether what was accepted covers everything beneath it as
+  // well. False only when a path got through a wildcard entry that says
+  // nothing about its contents (`/srv/*` accepts `/srv/app` and not
+  // `/srv/app/key`); a check that goes on to list or walk the path has to
+  // refuse then (path_policy::tree_refusal). True for everything else, so a
+  // policy which is not about paths never has to think about it.
+  bool whole_tree;
 
-  decision() : allowed(false) {}
+  decision() : allowed(false), whole_tree(true) {}
 
   static decision accept(std::string value) {
     decision d;

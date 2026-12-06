@@ -13,6 +13,8 @@ import {
 import DiskPage from "./CheckDisk/DiskPage";
 import DiskFiles from "./CheckDisk/DiskFiles";
 import { accessRisk, disabledCollectors, disableValue, fileAccessOf } from "./CheckDisk/disk";
+import SecurityPage from "./CheckSecurity/SecurityPage";
+import SecurityFiles from "./CheckSecurity/SecurityFiles";
 import { getModulePage } from "./registry";
 import ModuleSettings from "../components/ModuleSettings";
 
@@ -115,6 +117,50 @@ describe("CheckDisk", () => {
     await userEvent.click(within(table).getByRole("button", { name: "Run" }));
     expect(await screen.findByText(/OK: app\.log: 12 KB/)).toBeInTheDocument();
     expect(file).toBe("applog");
+  });
+});
+
+describe("CheckSecurity", () => {
+  const S = "/settings/security";
+
+  it("warns that any path may be named, and asks for paths once restricted", async () => {
+    const writes = render(SecurityPage, []);
+    expect(await screen.findByText("Callers can describe any path")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Allowed paths")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: /Paths under the ones listed/ }));
+    expect(screen.getByText("No path is allowed")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Allowed paths"), "/etc/myapp");
+    expect(screen.queryByText("No path is allowed")).not.toBeInTheDocument();
+    await save();
+    await waitFor(() =>
+      expect(writes).toEqual([
+        `[${S}] file access=allowed`,
+        `[${S}] allowed files=/etc/myapp`,
+        "[/modules] CheckSecurity=enabled",
+      ]),
+    );
+  });
+
+  it("shows what is stored, and no warning once only named paths are accepted", async () => {
+    render(SecurityPage, [
+      { path: S, key: "file access", value: "predefined" },
+    ] as Settings[]);
+    // The page renders before the stored settings arrive.
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Only the named paths below" })).toBeChecked());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("lists the named paths", async () => {
+    render(SecurityFiles, [{ path: `${S}/files`, key: "appconf", value: "/etc/myapp/app.conf" }] as Settings[]);
+    const table = await screen.findByRole("table", { name: "Named paths" });
+    expect(within(table).getByText("appconf")).toBeInTheDocument();
+    expect(within(table).getByText("/etc/myapp/app.conf")).toBeInTheDocument();
+  });
+
+  it("is the page of the module, with the named paths as its collection", () => {
+    const page = getModulePage("CheckSecurity");
+    expect(page?.Panel).toBe(SecurityPage);
+    expect(Object.keys(page?.collections ?? {})).toEqual([`${S}/files`]);
   });
 });
 

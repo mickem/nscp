@@ -6,7 +6,14 @@
     and output may change in a future release. Please try it and report
     anything that does not behave the way you expect.
 
-CheckSecurity checks host security posture: certificate expiry and (on Windows) the firewall profile state.
+=== "Windows"
+
+    CheckSecurity checks host security posture: certificate expiry and (on Windows) the firewall profile state.
+
+=== "Linux"
+
+    CheckSecurity checks host security posture: certificate expiry, logged-on sessions, file ownership and permissions and (on Windows) the firewall profile state.
+
 
 ## Enable module
 
@@ -1004,54 +1011,295 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 *Available on Windows only.*
 
-Check the owner and DACL of files, folders or service binaries; alerts on world-writable paths and unexpected owners. Windows only.
+=== "Windows"
 
-#### About `check_file_security`
+    Check the owner and DACL of files, folders or service binaries; alerts on world-writable paths and unexpected owners. Windows only.
 
-`check_file_security` inspects the owner and the access control list of files,
-folders and service binaries, and alerts when something can be written by
-someone who should not be able to: a world-writable data directory, a service
-binary whose owner has changed, a folder that inherits `Everyone: Modify` from
-its parent.
+    #### About `check_file_security`
 
-Owner and DACL are read with `GetNamedSecurityInfo`; the ACL is then walked entry
-by entry (`GetAce`) so that **inherited** entries are judged exactly like the
-ones set on the object itself — inheritance is how most of these problems arrive.
-Trustees are resolved with `LookupAccountSid`. With `service=` the image path is
-first read from the service control manager, so the check follows the binary the
-service actually runs.
+    `check_file_security` inspects the owner, the group and the permissions of
+    files, folders and service binaries, and alerts when something can be written by
+    someone who should not be able to: a world-writable data directory, a service
+    binary whose owner has changed, a folder that inherits `Everyone: Modify` from
+    its parent, a configuration file somebody left at mode `0666`.
 
-A trustee counts as having write access when its allow entry carries any of
-`FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `DELETE`, `FILE_DELETE_CHILD`,
-`WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE` or `GENERIC_ALL`. The harmless
-`FILE_WRITE_EA`/`FILE_WRITE_ATTRIBUTES` bits, which Windows hands out widely, do
-not count on their own. A deny entry covering the same bits cancels the grant.
+    It works on Windows and on Unix. What is read differs — a security descriptor
+    on one, mode bits and a POSIX ACL on the other — but both are turned into the
+    same list of access entries and judged by the same rules, so the keywords, the
+    options and the default thresholds are the same on every platform.
 
-These trustees are always allowed to write: `NT AUTHORITY\SYSTEM`,
-`BUILTIN\Administrators`, `NT SERVICE\TrustedInstaller` and `CREATOR OWNER`.
-Write access held by `Everyone`, `Authenticated Users`, `BUILTIN\Users`,
-`BUILTIN\Guests`, `BUILTIN\Power Users` or `ANONYMOUS LOGON` makes the path
-**world writable**; any other trustee outside the allow-list is simply
-unexpected. All matching is done on the SID first, so it works on a localized
-Windows where these groups have translated names.
+    Options:
 
-Options:
+    | Option | Repeatable | Meaning |
+    |---|---|---|
+    | `path` (or `file`) | yes | File or directory to inspect. |
+    | `service` | yes | Service whose binary is inspected: a Windows service, or a systemd unit. |
+    | `expected-owner` | yes | An acceptable owner. When omitted the owner is only reported. |
+    | `expected-group` | yes | An acceptable group. When omitted the group is only reported. |
+    | `allow-write` | yes | A trustee allowed to hold write access, in addition to the always-allowed ones. |
+    | `max-depth` | no | Also inspect what is inside a directory, this many levels down. Default `0`: only the paths given. |
 
-| Option | Repeatable | Meaning |
-|---|---|---|
-| `path` (or `file`) | yes | File or directory to inspect. |
-| `service` | yes | Service whose binary is inspected. |
-| `expected-owner` | yes | An acceptable owner, matched by SID, `DOMAIN\name` or bare name. When omitted the owner is only reported. |
-| `allow-write` | yes | A trustee allowed to hold write access, in addition to the four always-allowed ones. |
+    Which paths a caller may name is decided by `file access` in
+    `[/settings/security]`: any path by default, or only those the configuration
+    allows — see [Restricting what a check may read](../../concepts/check-access.md#check_file_security).
 
-At least one `path` or `service` is required; without either the check reports
-UNKNOWN rather than a silent OK.
+    At least one `path` or `service` is required; without either the check reports
+    UNKNOWN rather than a silent OK.
 
-Default thresholds: **critical** when
-`exists = 0 or readable = 0 or owner_expected = 0 or world_writable = 1` and
-**warning** when `unexpected_write = 1`. Reading a security descriptor requires
-the agent to have permission to do so, which is why an unreadable descriptor is
-treated as a finding instead of a pass. **Windows only.**
+    Default thresholds: **critical** when
+    `exists = 0 or readable = 0 or owner_expected = 0 or group_expected = 0 or world_writable = 1`
+    and **warning** when `unexpected_write = 1`. Reading permissions requires the
+    agent to be allowed to, which is why an unreadable path is treated as a finding
+    instead of a pass.
+
+    #### On Windows
+
+    Owner, group and DACL are read with `GetNamedSecurityInfo`; the ACL is then
+    walked entry by entry (`GetAce`) so that **inherited** entries are judged exactly
+    like the ones set on the object itself — inheritance is how most of these
+    problems arrive. Trustees are resolved with `LookupAccountSid`. With `service=`
+    the image path is first read from the service control manager, so the check
+    follows the binary the service actually runs.
+
+    A trustee counts as having write access when its allow entry carries any of
+    `FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `DELETE`, `FILE_DELETE_CHILD`,
+    `WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE` or `GENERIC_ALL`. The harmless
+    `FILE_WRITE_EA`/`FILE_WRITE_ATTRIBUTES` bits, which Windows hands out widely, do
+    not count on their own. A deny entry covering the same bits cancels the grant.
+    Audit entries (the SACL) say nothing about who may write and are not read.
+
+    These trustees are always allowed to write: `NT AUTHORITY\SYSTEM`,
+    `BUILTIN\Administrators`, `NT SERVICE\TrustedInstaller` and `CREATOR OWNER`.
+    Write access held by `Everyone`, `Authenticated Users`, `BUILTIN\Users`,
+    `BUILTIN\Guests`, `BUILTIN\Power Users` or `ANONYMOUS LOGON` makes the path
+    **world writable**; any other trustee outside the allow-list is simply
+    unexpected. All matching is done on the SID first, so it works on a localized
+    Windows where these groups have translated names. `expected-owner`,
+    `expected-group` and `allow-write` take a SID, `DOMAIN\name` or the bare name.
+
+    `dacl` summarises each entry's rights as letters. `sddl` is the raw form: the
+    owner, the group and every entry with its exact access mask, in the notation
+    `icacls` and `Get-Acl` use — the keyword to compare against when a path must
+    carry one specific descriptor and nothing else.
+
+    #### On Unix
+
+    Owner, group, mode bits, size and timestamps come from `stat(2)`; a symbolic
+    link you name is followed, so the verdict is about what it leads to. The three
+    permission classes become three entries — `user:<owner>`, `group:<group>` and
+    `other` — and the write bit of each is what counts as write access.
+
+    On Linux a **POSIX ACL** is read as well (`setfacl`/`getfacl`), because mode
+    bits alone can understate who has access: a file at `0640` can still grant a
+    named user write. Named users and groups are added as entries of their own with
+    the ACL mask already applied, so what is shown is what the kernel grants, and
+    `has_acl` is true for such a path. On a directory the *default* ACL — what
+    every file created inside starts out with — is reported as `default:user:…`,
+    `default:group:…` and `default:other` entries and judged like the rest. Other
+    Unix systems report the mode bits only.
+
+    `root` (uid 0) and the `root` group (gid 0) are always allowed to write. A
+    write bit on `other` makes the path **world writable**. Any other user or group
+    with write access is unexpected until it is allowed:
+
+    Names are compared exactly as written: `deploy` and `Deploy` are two accounts
+    on Unix (Windows names are matched without regard to case).
+
+    - `expected-owner` takes a user name or a numeric uid, `expected-group` a group
+      name or a gid. Naming the owner as expected also accepts the owner's own write
+      bit — whoever owns a file can change its mode anyway — but nobody else's.
+    - `allow-write` takes a name (`www-data`, matching a user or a group of that
+      name), `user:www-data` or `group:www-data` to say which, `uid:33` or `gid:33`,
+      or `other` for a path that is meant to be open to everyone, such as a spool
+      directory.
+
+    A world-writable directory with the sticky bit (`/tmp`, mode `1777`) is still
+    world writable and CRITICAL by default; `sticky` is there to tell the two
+    apart, e.g. `critical=world_writable = 1 and sticky = 0`.
+
+    `mode` holds the permission bits as four octal digits (`0644`, `4755`), for
+    when "nobody unexpected can write" is not strict enough and a path must have
+    one exact mode: `critical=mode != '0600'`. `setuid`, `setgid` and `sticky`
+    expose the special bits on their own.
+
+    With `service=` the check looks the unit up the way systemd does (`/etc`, then
+    `/run`, then `/usr/local/lib`, `/usr/lib` and `/lib`, drop-ins included, an
+    instance such as `getty@tty1` through its template) and inspects the program
+    of **every** `ExecStart=` — a oneshot unit may run several, and each becomes a
+    row of its own. `.service` is implied unless the name already ends in a unit
+    type, so `snap.lxd.daemon` is found as `snap.lxd.daemon.service`.
+
+    A program named without a path (`ExecStart=python3 app.py`) is looked up where
+    systemd looks: `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`, `/usr/bin`,
+    `/sbin`, `/bin`. Three things are reported as an error on the service, and are
+    CRITICAL by default, instead of being guessed at: a program that holds a
+    specifier or a variable only systemd can expand (`%h/bin/app`, `${BIN}`), a
+    unit that is **masked** (the vendor copy it hides is not inspected in its
+    place), and a unit with no `ExecStart=` at all. For the first, name the real
+    binary with `path=`.
+
+    #### File metadata and directory trees
+
+    `size`, `written`, `access`, `creation` and `age` report the size and the
+    timestamps of each path next to its permissions. `creation` is the creation time
+    on Windows and the last inode change (owner, mode or link count) on Unix, the
+    same meaning it has in `check_files`. Dates compare like they do there:
+    `warning=written > -1d` is "changed within the last day".
+
+    `max-depth=1` adds the direct children of a directory to the paths inspected,
+    `max-depth=2` their children too, and so on. Every entry is judged on its own
+    and counted in `${count}`; symbolic links inside the tree are not followed. A
+    directory that cannot be listed is reported as unreadable rather than skipped.
+    One call inspects at most 10000 paths; a tree larger than that is refused with
+    an UNKNOWN that says so, rather than judged on the part that fit. Name a
+    narrower path or a lower depth.
+    The default top syntax lists every path, which a deep tree makes long — use
+    `${problem_list}` to show only what is wrong.
+
+=== "Linux"
+
+    Check owner, group and permissions of files, folders or service binaries (Windows DACLs; Unix mode bits and POSIX ACLs); alerts on world-writable paths and unexpected owners.
+
+    #### About `check_file_security`
+
+    `check_file_security` inspects the owner, the group and the permissions of
+    files, folders and service binaries, and alerts when something can be written by
+    someone who should not be able to: a world-writable data directory, a service
+    binary whose owner has changed, a folder that inherits `Everyone: Modify` from
+    its parent, a configuration file somebody left at mode `0666`.
+
+    It works on Windows and on Unix. What is read differs — a security descriptor
+    on one, mode bits and a POSIX ACL on the other — but both are turned into the
+    same list of access entries and judged by the same rules, so the keywords, the
+    options and the default thresholds are the same on every platform.
+
+    Options:
+
+    | Option | Repeatable | Meaning |
+    |---|---|---|
+    | `path` (or `file`) | yes | File or directory to inspect. |
+    | `service` | yes | Service whose binary is inspected: a Windows service, or a systemd unit. |
+    | `expected-owner` | yes | An acceptable owner. When omitted the owner is only reported. |
+    | `expected-group` | yes | An acceptable group. When omitted the group is only reported. |
+    | `allow-write` | yes | A trustee allowed to hold write access, in addition to the always-allowed ones. |
+    | `max-depth` | no | Also inspect what is inside a directory, this many levels down. Default `0`: only the paths given. |
+
+    Which paths a caller may name is decided by `file access` in
+    `[/settings/security]`: any path by default, or only those the configuration
+    allows — see [Restricting what a check may read](../../concepts/check-access.md#check_file_security).
+
+    At least one `path` or `service` is required; without either the check reports
+    UNKNOWN rather than a silent OK.
+
+    Default thresholds: **critical** when
+    `exists = 0 or readable = 0 or owner_expected = 0 or group_expected = 0 or world_writable = 1`
+    and **warning** when `unexpected_write = 1`. Reading permissions requires the
+    agent to be allowed to, which is why an unreadable path is treated as a finding
+    instead of a pass.
+
+    #### On Windows
+
+    Owner, group and DACL are read with `GetNamedSecurityInfo`; the ACL is then
+    walked entry by entry (`GetAce`) so that **inherited** entries are judged exactly
+    like the ones set on the object itself — inheritance is how most of these
+    problems arrive. Trustees are resolved with `LookupAccountSid`. With `service=`
+    the image path is first read from the service control manager, so the check
+    follows the binary the service actually runs.
+
+    A trustee counts as having write access when its allow entry carries any of
+    `FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `DELETE`, `FILE_DELETE_CHILD`,
+    `WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE` or `GENERIC_ALL`. The harmless
+    `FILE_WRITE_EA`/`FILE_WRITE_ATTRIBUTES` bits, which Windows hands out widely, do
+    not count on their own. A deny entry covering the same bits cancels the grant.
+    Audit entries (the SACL) say nothing about who may write and are not read.
+
+    These trustees are always allowed to write: `NT AUTHORITY\SYSTEM`,
+    `BUILTIN\Administrators`, `NT SERVICE\TrustedInstaller` and `CREATOR OWNER`.
+    Write access held by `Everyone`, `Authenticated Users`, `BUILTIN\Users`,
+    `BUILTIN\Guests`, `BUILTIN\Power Users` or `ANONYMOUS LOGON` makes the path
+    **world writable**; any other trustee outside the allow-list is simply
+    unexpected. All matching is done on the SID first, so it works on a localized
+    Windows where these groups have translated names. `expected-owner`,
+    `expected-group` and `allow-write` take a SID, `DOMAIN\name` or the bare name.
+
+    `dacl` summarises each entry's rights as letters. `sddl` is the raw form: the
+    owner, the group and every entry with its exact access mask, in the notation
+    `icacls` and `Get-Acl` use — the keyword to compare against when a path must
+    carry one specific descriptor and nothing else.
+
+    #### On Unix
+
+    Owner, group, mode bits, size and timestamps come from `stat(2)`; a symbolic
+    link you name is followed, so the verdict is about what it leads to. The three
+    permission classes become three entries — `user:<owner>`, `group:<group>` and
+    `other` — and the write bit of each is what counts as write access.
+
+    On Linux a **POSIX ACL** is read as well (`setfacl`/`getfacl`), because mode
+    bits alone can understate who has access: a file at `0640` can still grant a
+    named user write. Named users and groups are added as entries of their own with
+    the ACL mask already applied, so what is shown is what the kernel grants, and
+    `has_acl` is true for such a path. On a directory the *default* ACL — what
+    every file created inside starts out with — is reported as `default:user:…`,
+    `default:group:…` and `default:other` entries and judged like the rest. Other
+    Unix systems report the mode bits only.
+
+    `root` (uid 0) and the `root` group (gid 0) are always allowed to write. A
+    write bit on `other` makes the path **world writable**. Any other user or group
+    with write access is unexpected until it is allowed:
+
+    Names are compared exactly as written: `deploy` and `Deploy` are two accounts
+    on Unix (Windows names are matched without regard to case).
+
+    - `expected-owner` takes a user name or a numeric uid, `expected-group` a group
+      name or a gid. Naming the owner as expected also accepts the owner's own write
+      bit — whoever owns a file can change its mode anyway — but nobody else's.
+    - `allow-write` takes a name (`www-data`, matching a user or a group of that
+      name), `user:www-data` or `group:www-data` to say which, `uid:33` or `gid:33`,
+      or `other` for a path that is meant to be open to everyone, such as a spool
+      directory.
+
+    A world-writable directory with the sticky bit (`/tmp`, mode `1777`) is still
+    world writable and CRITICAL by default; `sticky` is there to tell the two
+    apart, e.g. `critical=world_writable = 1 and sticky = 0`.
+
+    `mode` holds the permission bits as four octal digits (`0644`, `4755`), for
+    when "nobody unexpected can write" is not strict enough and a path must have
+    one exact mode: `critical=mode != '0600'`. `setuid`, `setgid` and `sticky`
+    expose the special bits on their own.
+
+    With `service=` the check looks the unit up the way systemd does (`/etc`, then
+    `/run`, then `/usr/local/lib`, `/usr/lib` and `/lib`, drop-ins included, an
+    instance such as `getty@tty1` through its template) and inspects the program
+    of **every** `ExecStart=` — a oneshot unit may run several, and each becomes a
+    row of its own. `.service` is implied unless the name already ends in a unit
+    type, so `snap.lxd.daemon` is found as `snap.lxd.daemon.service`.
+
+    A program named without a path (`ExecStart=python3 app.py`) is looked up where
+    systemd looks: `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`, `/usr/bin`,
+    `/sbin`, `/bin`. Three things are reported as an error on the service, and are
+    CRITICAL by default, instead of being guessed at: a program that holds a
+    specifier or a variable only systemd can expand (`%h/bin/app`, `${BIN}`), a
+    unit that is **masked** (the vendor copy it hides is not inspected in its
+    place), and a unit with no `ExecStart=` at all. For the first, name the real
+    binary with `path=`.
+
+    #### File metadata and directory trees
+
+    `size`, `written`, `access`, `creation` and `age` report the size and the
+    timestamps of each path next to its permissions. `creation` is the creation time
+    on Windows and the last inode change (owner, mode or link count) on Unix, the
+    same meaning it has in `check_files`. Dates compare like they do there:
+    `warning=written > -1d` is "changed within the last day".
+
+    `max-depth=1` adds the direct children of a directory to the paths inspected,
+    `max-depth=2` their children too, and so on. Every entry is judged on its own
+    and counted in `${count}`; symbolic links inside the tree are not followed. A
+    directory that cannot be listed is reported as unreadable rather than skipped.
+    One call inspects at most 10000 paths; a tree larger than that is refused with
+    an UNKNOWN that says so, rather than judged on the part that fit. Name a
+    narrower path or a lower depth.
+    The default top syntax lists every path, which a deep tree makes long — use
+    `${problem_list}` to show only what is wrong.
 
 **Jump to section:**
 
@@ -1153,11 +1401,123 @@ check_file_security "path=C:\Windows\System32" warning=none critical=none "top-s
 L        cli OK: owner=NT SERVICE\TrustedInstaller writable=NT SERVICE\TrustedInstaller, NT AUTHORITY\SYSTEM, BUILTIN\Administrators, CREATOR OWNER aces=13
 ```
 
-**On non-Windows platforms**
+**Check owner, group and permissions (Unix)**
+
+A path is summed up the way `ls -l` shows it. `root` and the `root` group may
+write; anybody else holding a write bit is a finding.
 
 ```
-check_file_security "path=/etc/nsclient"
-L        cli UNKNOWN: check_file_security is not supported on this platform (Windows security descriptors only)
+check_file_security path=/etc/passwd
+L        cli OK: /etc/passwd: owner root:root mode 0644, no unexpected write access
+```
+
+```
+check_file_security path=/etc/myapp/conf.d/extra.conf
+L        cli CRITICAL: /etc/myapp/conf.d/extra.conf: world writable by other
+```
+
+**Require a specific owner and group (Unix)**
+
+Names and numeric ids both work.
+
+```
+check_file_security path=/etc/shadow expected-owner=root expected-group=shadow
+L        cli OK: /etc/shadow: owner root:shadow mode 0640, no unexpected write access
+```
+
+```
+check_file_security path=/etc/shadow expected-group=root
+L        cli CRITICAL: /etc/shadow: unexpected group shadow
+```
+
+A directory owned by a service account is writable by that account, which is
+only a warning until the account is named as the expected owner:
+
+```
+check_file_security path=/var/lib/myapp
+L        cli WARNING: /var/lib/myapp: writable by user:www-data
+```
+
+```
+check_file_security path=/var/lib/myapp expected-owner=www-data
+L        cli OK: /var/lib/myapp: owner www-data:www-data mode 0750, no unexpected write access
+```
+
+**Require an exact mode (Unix)**
+
+```
+check_file_security path=/etc/myapp/app.key "critical=mode != '0600'"
+L        cli OK: /etc/myapp/app.key: owner root:root mode 0600, no unexpected write access
+```
+
+```
+check_file_security path=/etc/myapp/app.conf "critical=mode != '0600'" "detail-syntax=${path}: mode ${mode}"
+L        cli CRITICAL: /etc/myapp/app.conf: mode 0644
+```
+
+**Find set-user-ID programs among a list of paths (Unix)**
+
+```
+check_file_security path=/usr/bin/passwd path=/usr/bin/ls warning=none "critical=setuid = 1" "detail-syntax=${path} (${mode})" "top-syntax=${status}: ${problem_list}"
+L        cli CRITICAL: /usr/bin/passwd (4755)
+```
+
+**Find what a POSIX ACL grants behind the mode bits (Linux)**
+
+After `setfacl -m u:ubuntu:rw` the mode only shows a group write bit; the entry
+list names who actually got it.
+
+```
+check_file_security path=/etc/myapp/acl.conf "detail-syntax=${path}: ${state} [${dacl}]"
+L        cli WARNING: /etc/myapp/acl.conf: writable by user:ubuntu [user:root(rw-), user:ubuntu(rw-), group:root(r--), other(---)]
+```
+
+```
+check_file_security path=/etc/myapp/acl.conf allow-write=uid:1000
+L        cli OK: /etc/myapp/acl.conf: owner root:root mode 0660, no unexpected write access
+```
+
+**Accept a directory that is meant to be open**
+
+```
+check_file_security path=/tmp
+L        cli CRITICAL: /tmp: world writable by other
+```
+
+```
+check_file_security path=/tmp allow-write=other
+L        cli OK: /tmp: owner root:root mode 1777, no unexpected write access
+```
+
+**Check everything inside a directory**
+
+`max-depth` adds the contents of a directory, that many levels down. Listing
+only the problems keeps the line short however large the tree is.
+
+```
+check_file_security path=/etc/myapp max-depth=2 expected-owner=root "top-syntax=${status}: ${problem_count} of ${count} path(s) have a problem: ${problem_list}"
+L        cli CRITICAL: 1 of 5 path(s) have a problem: /etc/myapp/conf.d/extra.conf: world writable by other
+```
+
+**Check the program a systemd unit runs**
+
+```
+check_file_security service=apt-daily "detail-syntax=${service} (${path}): ${state}"
+L        cli OK: apt-daily (/usr/lib/apt/apt.systemd.daily): owner root:root mode 0755, no unexpected write access
+```
+
+**Report size and timestamps next to the permissions**
+
+```
+check_file_security path=/etc/passwd warning=none critical=none "detail-syntax=${owner}:${group} ${mode} ${size} bytes, written ${written} [${dacl}]" "top-syntax=${status}: ${list}"
+L        cli OK: root:root 0644 3333 bytes, written 2026-11-16 18:50:16 [user:root(rw-), group:root(r--), other(r--)]
+```
+
+Alert when a file that should never change was written recently:
+
+```
+check_file_security path=/etc/passwd "warning=written > -30d" "detail-syntax=${path} written ${written}"
+L        cli WARNING: /etc/passwd written 2026-11-16 18:50:16
 ```
 
 
@@ -1165,15 +1525,33 @@ L        cli UNKNOWN: check_file_security is not supported on this platform (Win
 <a id="check_file_security_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                                      | Provides                                                                  | Privilege        | Notes  |
-|----------|---------------------------------------------------------------------------------------------|---------------------------------------------------------------------------|------------------|--------|
-| Windows  | `GetNamedSecurityInfoW` (owner and DACL), walked entry by entry with `GetAce`               | exists, is_dir, readable, owner, owner_sid and every write-access keyword | conditional      | note 1 |
-| Windows  | `LookupAccountSidW`                                                                         | owner and trustee names                                                   | *not determined* | note 2 |
-| Windows  | Service Control Manager (`OpenServiceW` with `SERVICE_QUERY_CONFIG`, `QueryServiceConfigW`) | the image path inspected for `service=`                                   | *not determined* | note 3 |
+| Platform | Source                                                                                                                                                                                                                                             | Provides                                                                                                                                                                                   | Privilege        | Notes   |
+|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------|---------|
+| Windows  | `GetFileAttributesExW`                                                                                                                                                                                                                             | exists, is_dir, size, written, access, creation, age                                                                                                                                       | *not determined* | note 1  |
+| Windows  | `GetNamedSecurityInfoW` (owner, primary group and DACL), walked entry by entry with `GetAce`; `ConvertSecurityDescriptorToStringSecurityDescriptorW` for the SDDL                                                                                  | readable, owner, owner_sid, group, group_sid, sddl and every write-access keyword                                                                                                          | conditional      | note 2  |
+| Windows  | `LookupAccountSidW`                                                                                                                                                                                                                                | owner, group and trustee names                                                                                                                                                             | *not determined* | note 3  |
+| Windows  | Service Control Manager (`OpenServiceW` with `SERVICE_QUERY_CONFIG`, `QueryServiceConfigW`)                                                                                                                                                        | the image path inspected for `service=`                                                                                                                                                    | *not determined* | note 4  |
+| Windows  | Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` &gt; 0                                                                                                                                                          | the paths inside a directory that are inspected as rows of their own                                                                                                                       | conditional      | note 5  |
+| Linux    | `stat(2)` on the path (follows a symbolic link the caller names)                                                                                                                                                                                   | exists, is_dir, owner_sid (uid), group_sid (gid), mode, setuid, setgid, sticky, size, written, access, creation (inode change time), age, and the owner / group / other permission classes | conditional      | note 6  |
+| Linux    | `getxattr(2)` on the `system.posix_acl_access` attribute, and on `system.posix_acl_default` for a directory (read directly, not through libacl)                                                                                                    | has_acl, and the named user / named group / default ACL entries (mask applied) judged by the write-access keywords and rendered in dacl                                                    | conditional      | note 7  |
+| Linux    | `getpwuid_r` / `getgrgid_r` (the passwd and group databases through NSS)                                                                                                                                                                           | owner, group and the user / group names in dacl                                                                                                                                            | none             | note 8  |
+| Linux    | systemd unit files: `<unit>` and its `<unit>.d/*.conf` drop-ins in `/etc/systemd/system`, `/run/systemd/system`, `/usr/local/lib/systemd/system`, `/usr/lib/systemd/system` and `/lib/systemd/system` (a template `name@.service` for an instance) | the program of every `ExecStart=`, each inspected as a row of its own for `service=`                                                                                                       | *not determined* | note 9  |
+| Linux    | Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` &gt; 0                                                                                                                                                          | the paths inside a directory that are inspected as rows of their own                                                                                                                       | conditional      | note 10 |
+| macOS    | `stat(2)` on the path (follows a symbolic link the caller names)                                                                                                                                                                                   | exists, is_dir, owner_sid (uid), group_sid (gid), mode, setuid, setgid, sticky, size, written, access, creation (inode change time), age, and the owner / group / other permission classes | conditional      | note 11 |
+| macOS    | `getpwuid_r` / `getgrgid_r` (the user and group databases)                                                                                                                                                                                         | owner, group and the user / group names in dacl                                                                                                                                            | none             | note 8  |
+| macOS    | Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` &gt; 0                                                                                                                                                          | the paths inside a directory that are inspected as rows of their own                                                                                                                       | conditional      | note 10 |
 
-1. The agent account must be allowed to read each path's security descriptor (and reach the path); LocalSystem can on local system paths, but a DACL or share that excludes the agent account makes the path unreadable. *Without it:* The row gets readable = 0 (or exists = 0) with the system error in `error`, which the default critical threshold reports
-2. *Without it:* The SID string is used instead (orphaned or unresolvable SID)
-3. *Without it:* The row is kept with the error ("Service not found: &lt;name&gt;", "Failed to open service ...") instead of being dropped
+1. *Without it:* A path that is not found gets exists = 0; any other failure (a denied parent directory, a dead network path) also gets exists = 0 and readable = 0 with the system error in `error`
+2. The agent account must be allowed to read each path's security descriptor (and reach the path); LocalSystem can on local system paths, but a DACL or share that excludes the agent account makes the path unreadable. *Without it:* The row gets readable = 0 (or exists = 0) with the system error in `error`, which the default critical threshold reports
+3. *Without it:* The SID string is used instead (orphaned or unresolvable SID)
+4. *Without it:* The row is kept with the error ("Service not found: &lt;name&gt;", "Failed to open service ...") instead of being dropped
+5. The agent account must be allowed to list each directory in the tree. Symbolic links inside the tree are skipped. One call inspects at most 10000 paths; a larger tree is refused (UNKNOWN) rather than cut short. *Without it:* The directory that could not be listed gets readable = 0 with "cannot list directory: ..." in `error`, so what went unchecked is reported rather than passed
+6. The agent account must be able to search (execute permission on) every directory leading to the path; read permission on the path itself is not needed. The packaged agent runs as the unprivileged nsclient user, so a path below a directory such as a 0700 root-owned one cannot be inspected. *Without it:* A missing path gets exists = 0; any other failure (EACCES on a parent directory, a stale mount) also gets exists = 0 and readable = 0 with the system error (e.g. "Permission denied") in `error`, which the default critical threshold reports
+7. Reached through the same path lookup as `stat(2)`, so the same condition applies. No libacl is needed at build or run time. *Without it:* No ACL on the path, or a file system without POSIX ACL support (ENODATA, ENOTSUP, ENOSYS), leaves the mode bits as the whole answer. Any other failure, or a value that is not a version 2 ACL, gets readable = 0 with "Failed to read the POSIX ACL: ..." in `error` rather than a verdict on the mode bits alone
+8. *Without it:* The numeric uid or gid is used instead
+9. The files are parsed directly; systemctl and a running systemd are not needed. User units are not searched. A program named without a path is looked up in `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`, the list systemd itself uses. *Without it:* The row is kept with the error ("Service not found: &lt;name&gt;", "Service &lt;name&gt; is masked", "Service &lt;name&gt; has no ExecStart command", or a program that is not on the search path or holds a specifier or variable only systemd can expand) instead of being dropped
+10. The agent account needs read and search permission on each directory in the tree. Symbolic links inside the tree are skipped. One call inspects at most 10000 paths; a larger tree is refused (UNKNOWN) rather than cut short. *Without it:* The directory that could not be listed gets readable = 0 with "cannot list directory: ..." in `error`, so what went unchecked is reported rather than passed
+11. The agent account must be able to search (execute permission on) every directory leading to the path; read permission on the path itself is not needed. Extended (NFSv4-style) ACLs are not read on macOS: has_acl is always 0 and only the mode bits are judged. *Without it:* A missing path gets exists = 0; any other failure (EACCES on a parent directory, a stale mount) also gets exists = 0 and readable = 0 with the system error (e.g. "Permission denied") in `error`, which the default critical threshold reports
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -1181,87 +1559,198 @@ L        cli UNKNOWN: check_file_security is not supported on this platform (Win
 <a id="check_file_security_options"></a>
 #### Command-line Arguments
 
-<a id="check_file_security_path"></a>
-<a id="check_file_security_file"></a>
-<a id="check_file_security_service"></a>
-<a id="check_file_security_expected-owner"></a>
-<a id="check_file_security_allow-write"></a>
+=== "Windows"
 
-        
-        
-        
-        
-        
-| Option         | Default Value | Description                                                                                                                                                      |
-|----------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| path           |               | File or directory to inspect (repeatable).                                                                                                                       |
-| file           |               | Alias for path (repeatable).                                                                                                                                     |
-| service        |               | Windows service whose binary is inspected (repeatable); the image path is read from the service configuration.                                                   |
-| expected-owner |               | An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or the bare name. Any other owner is CRITICAL. When omitted the owner is only reported. |
-| allow-write    |               | A trustee allowed to hold write access (repeatable), in addition to SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER.                                  |
+    <a id="check_file_security_path"></a>
+    <a id="check_file_security_file"></a>
+    <a id="check_file_security_service"></a>
+    <a id="check_file_security_expected-owner"></a>
+    <a id="check_file_security_allow-write"></a>
 
 
 
 
-**Common options:**
-
-These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
 
 
-| Option                                                                                                              | Default Value                                                                          |
-|---------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
-| <a id="check_file_security_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                        |
-| <a id="check_file_security_warning"></a>[warning](../common-options.md#warning)                                     | unexpected_write = 1                                                                   |
-| <a id="check_file_security_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                        |
-| <a id="check_file_security_critical"></a>[critical](../common-options.md#critical)                                  | exists = 0 or readable = 0 or owner_expected = 0 or world_writable = 1                 |
-| <a id="check_file_security_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                        |
-| <a id="check_file_security_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                        |
-| <a id="check_file_security_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                  |
-| <a id="check_file_security_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                  |
-| <a id="check_file_security_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                |
-| <a id="check_file_security_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                        |
-| <a id="check_file_security_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                  |
-| <a id="check_file_security_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                      |
-| <a id="check_file_security_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                     |
-| <a id="check_file_security_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): all %(count) path(s) have the expected owner and no unexpected write access |
-| <a id="check_file_security_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No paths checked                                                            |
-| <a id="check_file_security_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${state}                                                                      |
-| <a id="check_file_security_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                                                                |
-| <a id="check_file_security_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                  |
-| <a id="check_file_security_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                        |
-| <a id="check_file_security_c"></a>[c](../common-options.md#c)                                                       |                                                                                        |
-| <a id="check_file_security_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                        |
-| <a id="check_file_security_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                     |
-| <a id="check_file_security_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                        |
-| <a id="check_file_security_w"></a>[w](../common-options.md#w)                                                       |                                                                                        |
+    | Option         | Default Value | Description                                                                                                                                                      |
+    |----------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | path           |               | File or directory to inspect (repeatable).                                                                                                                       |
+    | file           |               | Alias for path (repeatable).                                                                                                                                     |
+    | service        |               | Windows service whose binary is inspected (repeatable); the image path is read from the service configuration.                                                   |
+    | expected-owner |               | An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or the bare name. Any other owner is CRITICAL. When omitted the owner is only reported. |
+    | allow-write    |               | A trustee allowed to hold write access (repeatable), in addition to SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER.                                  |
 
 
-This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+    **Common options:**
+
+    These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+    | Option                                                                                                              | Default Value                                                                          |
+    |---------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
+    | <a id="check_file_security_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                        |
+    | <a id="check_file_security_warning"></a>[warning](../common-options.md#warning)                                     | unexpected_write = 1                                                                   |
+    | <a id="check_file_security_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                        |
+    | <a id="check_file_security_critical"></a>[critical](../common-options.md#critical)                                  | exists = 0 or readable = 0 or owner_expected = 0 or world_writable = 1                 |
+    | <a id="check_file_security_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                        |
+    | <a id="check_file_security_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                        |
+    | <a id="check_file_security_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                  |
+    | <a id="check_file_security_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                  |
+    | <a id="check_file_security_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                |
+    | <a id="check_file_security_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                        |
+    | <a id="check_file_security_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                  |
+    | <a id="check_file_security_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                      |
+    | <a id="check_file_security_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                     |
+    | <a id="check_file_security_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): all %(count) path(s) have the expected owner and no unexpected write access |
+    | <a id="check_file_security_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No paths checked                                                            |
+    | <a id="check_file_security_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${state}                                                                      |
+    | <a id="check_file_security_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                                                                |
+    | <a id="check_file_security_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                  |
+    | <a id="check_file_security_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                        |
+    | <a id="check_file_security_c"></a>[c](../common-options.md#c)                                                       |                                                                                        |
+    | <a id="check_file_security_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                        |
+    | <a id="check_file_security_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                     |
+    | <a id="check_file_security_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                        |
+    | <a id="check_file_security_w"></a>[w](../common-options.md#w)                                                       |                                                                                        |
+
+
+    This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+=== "Linux"
+
+    <a id="check_file_security_path"></a>
+    <a id="check_file_security_file"></a>
+    <a id="check_file_security_service"></a>
+    <a id="check_file_security_expected-owner"></a>
+    <a id="check_file_security_expected-group"></a>
+    <a id="check_file_security_allow-write"></a>
+
+
+
+
+
+
+
+
+    | Option                                      | Default Value | Description                                                                                                                                                                                                                                                                                           |
+    |---------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | path                                        |               | File or directory to inspect (repeatable).                                                                                                                                                                                                                                                            |
+    | file                                        |               | Alias for path (repeatable).                                                                                                                                                                                                                                                                          |
+    | service                                     |               | Service whose binary is inspected (repeatable): the image path of a Windows service, the program of every ExecStart= of a systemd unit.                                                                                                                                                               |
+    | expected-owner                              |               | An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or the bare name on Windows and against the user name or the numeric uid on Unix. Any other owner is CRITICAL. When omitted the owner is only reported.                                                                      |
+    | expected-group                              |               | An acceptable group (repeatable), matched like expected-owner: the group name or the numeric gid on Unix. Any other group is CRITICAL. When omitted the group is only reported.                                                                                                                       |
+    | allow-write                                 |               | A trustee allowed to hold write access (repeatable). Windows: in addition to SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER. Unix: in addition to root, the root group and an owner named with expected-owner; written as a name, 'user:name', 'group:name', 'uid:N', 'gid:N' or 'other'. |
+    | [max-depth](#check_file_security_max-depth) | 0             | Also inspect what is inside a directory, this many levels down (1 = its direct children). 0, the default, inspects only the paths given. Symbolic links inside the tree are not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not cut short.                   |
+
+
+
+    <h5 id="check_file_security_max-depth">max-depth:</h5>
+
+    Also inspect what is inside a directory, this many levels down (1 = its direct children). 0, the default, inspects only the paths given. Symbolic links inside the tree are not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not cut short.
+
+    *Default Value:* `0`
+
+
+    **Common options:**
+
+    These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+    | Option                                                                                                              | Default Value                                                                                |
+    |---------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|
+    | <a id="check_file_security_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                              |
+    | <a id="check_file_security_warning"></a>[warning](../common-options.md#warning)                                     | unexpected_write = 1                                                                         |
+    | <a id="check_file_security_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                              |
+    | <a id="check_file_security_critical"></a>[critical](../common-options.md#critical)                                  | exists = 0 or readable = 0 or owner_expected = 0 or group_expected = 0 or world_writable = 1 |
+    | <a id="check_file_security_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                              |
+    | <a id="check_file_security_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                              |
+    | <a id="check_file_security_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                        |
+    | <a id="check_file_security_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                        |
+    | <a id="check_file_security_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                      |
+    | <a id="check_file_security_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                              |
+    | <a id="check_file_security_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                        |
+    | <a id="check_file_security_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                            |
+    | <a id="check_file_security_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                           |
+    | <a id="check_file_security_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): all %(count) path(s) have the expected owner and no unexpected write access       |
+    | <a id="check_file_security_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No paths checked                                                                  |
+    | <a id="check_file_security_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${state}                                                                            |
+    | <a id="check_file_security_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                                                                      |
+    | <a id="check_file_security_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                        |
+    | <a id="check_file_security_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                              |
+    | <a id="check_file_security_c"></a>[c](../common-options.md#c)                                                       |                                                                                              |
+    | <a id="check_file_security_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                              |
+    | <a id="check_file_security_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                           |
+    | <a id="check_file_security_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                              |
+    | <a id="check_file_security_w"></a>[w](../common-options.md#w)                                                       |                                                                                              |
+
+
+    This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
 
 <a id="check_file_security_filter_keys"></a>
 #### Filter keywords
 
-| Option           | Description                                                                                                                                                                                              |
-|------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| ace_count        | Number of explicit entries in the DACL                                                                                                                                                                   |
-| dacl             | The DACL rendered as 'trustee(rights)'; deny entries are prefixed with '!' and inherited ones with '~'; rights are F (full) or a subset of R (read), W (write), X (execute), D (delete), P (permissions) |
-| error            | Why the security descriptor could not be read (empty when it could)                                                                                                                                      |
-| exists           | True when the path exists                                                                                                                                                                                |
-| is_dir           | True when the path is a directory                                                                                                                                                                        |
-| owner            | Owner as 'DOMAIN\name' (the SID when it cannot be resolved)                                                                                                                                              |
-| owner_expected   | True when the owner is on the expected-owner list (or no list was given)                                                                                                                                 |
-| owner_sid        | Owner SID                                                                                                                                                                                                |
-| path             | The inspected file or directory                                                                                                                                                                          |
-| readable         | True when the security descriptor could be read                                                                                                                                                          |
-| service          | Service the path was resolved from (empty for a path= entry)                                                                                                                                             |
-| state            | One-line verdict: missing, unreadable, unexpected owner, world writable or ok                                                                                                                            |
-| unexpected       | The trustees with write access that are not allow-listed                                                                                                                                                 |
-| unexpected_write | True when a trustee outside the allow-list holds write access                                                                                                                                            |
-| world_writable   | True when Everyone, Users, Authenticated Users, Guests, Power Users or Anonymous Logon holds write access                                                                                                |
-| writable         | Comma separated trustees holding write access                                                                                                                                                            |
+=== "Windows"
 
-This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+    | Option           | Description                                                                                                                                                                                              |
+    |------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | ace_count        | Number of explicit entries in the DACL                                                                                                                                                                   |
+    | dacl             | The DACL rendered as 'trustee(rights)'; deny entries are prefixed with '!' and inherited ones with '~'; rights are F (full) or a subset of R (read), W (write), X (execute), D (delete), P (permissions) |
+    | error            | Why the security descriptor could not be read (empty when it could)                                                                                                                                      |
+    | exists           | True when the path exists                                                                                                                                                                                |
+    | is_dir           | True when the path is a directory                                                                                                                                                                        |
+    | owner            | Owner as 'DOMAIN\name' (the SID when it cannot be resolved)                                                                                                                                              |
+    | owner_expected   | True when the owner is on the expected-owner list (or no list was given)                                                                                                                                 |
+    | owner_sid        | Owner SID                                                                                                                                                                                                |
+    | path             | The inspected file or directory                                                                                                                                                                          |
+    | readable         | True when the security descriptor could be read                                                                                                                                                          |
+    | service          | Service the path was resolved from (empty for a path= entry)                                                                                                                                             |
+    | state            | One-line verdict: missing, unreadable, unexpected owner, world writable or ok                                                                                                                            |
+    | unexpected       | The trustees with write access that are not allow-listed                                                                                                                                                 |
+    | unexpected_write | True when a trustee outside the allow-list holds write access                                                                                                                                            |
+    | world_writable   | True when Everyone, Users, Authenticated Users, Guests, Power Users or Anonymous Logon holds write access                                                                                                |
+    | writable         | Comma separated trustees holding write access                                                                                                                                                            |
+
+    This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+=== "Linux"
+
+    | Option           | Description                                                                                                                                                                                                                                                                                                                                        |
+    |------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | access           | When the path was last accessed                                                                                                                                                                                                                                                                                                                    |
+    | ace_count        | Number of access entries: the DACL entries on Windows, the permission classes plus any POSIX ACL entries on Unix                                                                                                                                                                                                                                   |
+    | age              | Seconds since the path was last written to                                                                                                                                                                                                                                                                                                         |
+    | creation         | When the path was created on Windows; when its inode (owner, mode, links) last changed on Unix                                                                                                                                                                                                                                                     |
+    | dacl             | The access list rendered as 'trustee(rights)'. Windows: deny entries are prefixed with '!' and inherited ones with '~'; rights are F (full) or a subset of R (read), W (write), X (execute), D (delete), P (permissions). Unix: 'user:name(rwx)', 'group:name(r-x)' and 'other(r--)', POSIX ACL entries included with the ACL mask already applied |
+    | error            | Why the path or its permissions could not be read (empty when they could)                                                                                                                                                                                                                                                                          |
+    | exists           | True when the path exists                                                                                                                                                                                                                                                                                                                          |
+    | group            | Owning group on Unix (the gid when it has no name); the primary group of the security descriptor on Windows                                                                                                                                                                                                                                        |
+    | group_expected   | True when the group is on the expected-group list (or no list was given)                                                                                                                                                                                                                                                                           |
+    | group_sid        | Group SID on Windows, the numeric gid on Unix                                                                                                                                                                                                                                                                                                      |
+    | has_acl          | True when a Unix path carries a POSIX ACL in addition to its mode bits (always false on Windows)                                                                                                                                                                                                                                                   |
+    | is_dir           | True when the path is a directory                                                                                                                                                                                                                                                                                                                  |
+    | mode             | Unix permission bits as four octal digits, e.g. '0644' or '4755' (empty on Windows, see sddl)                                                                                                                                                                                                                                                      |
+    | owner            | Owner: 'DOMAIN\name' on Windows (the SID when it cannot be resolved), the user name on Unix (the uid when it has none)                                                                                                                                                                                                                             |
+    | owner_expected   | True when the owner is on the expected-owner list (or no list was given)                                                                                                                                                                                                                                                                           |
+    | owner_sid        | Owner SID on Windows, the numeric uid on Unix                                                                                                                                                                                                                                                                                                      |
+    | path             | The inspected file or directory                                                                                                                                                                                                                                                                                                                    |
+    | readable         | True when the owner and the access list could be read                                                                                                                                                                                                                                                                                              |
+    | sddl             | Windows security descriptor (owner, group and DACL with its raw access masks) in SDDL form (empty on Unix, see mode)                                                                                                                                                                                                                               |
+    | service          | Service the path was resolved from (empty for a path= entry)                                                                                                                                                                                                                                                                                       |
+    | setgid           | True when the Unix set-group-ID bit is set (always false on Windows)                                                                                                                                                                                                                                                                               |
+    | setuid           | True when the Unix set-user-ID bit is set (always false on Windows)                                                                                                                                                                                                                                                                                |
+    | size             | Size in bytes                                                                                                                                                                                                                                                                                                                                      |
+    | state            | One-line verdict: missing, unreadable, unexpected owner or group, world writable or ok                                                                                                                                                                                                                                                             |
+    | sticky           | True when the Unix sticky bit is set, as on /tmp (always false on Windows)                                                                                                                                                                                                                                                                         |
+    | unexpected       | The trustees with write access that are not allow-listed                                                                                                                                                                                                                                                                                           |
+    | unexpected_write | True when a trustee outside the allow-list holds write access                                                                                                                                                                                                                                                                                      |
+    | world_writable   | True when everybody can write: Everyone, Users, Authenticated Users, Guests, Power Users or Anonymous Logon on Windows, the 'other' permission class on Unix                                                                                                                                                                                       |
+    | writable         | Comma separated trustees holding write access                                                                                                                                                                                                                                                                                                      |
+    | written          | When the path was last written to                                                                                                                                                                                                                                                                                                                  |
+
+    This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_firewall
 
@@ -2688,3 +3177,86 @@ This command also accepts the standard [help options](../common-options.md#stand
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
+## Configuration
+
+| Path / Section                                | Description      |
+|-----------------------------------------------|------------------|
+| [/settings/security](#/settings/security)     |                  |
+| [/settings/security/files](#predefined-paths) | PREDEFINED PATHS |
+
+
+### /settings/security <a id="/settings/security"></a>
+
+*Available on Linux only.*
+
+
+
+
+| Key                              | Default Value | Description      |
+|----------------------------------|---------------|------------------|
+| [allowed files](#allowed-paths)  |               | ALLOWED PATHS    |
+| [file access](#file-access-mode) | any           | FILE ACCESS MODE |
+
+
+```ini
+# 
+[/settings/security]
+file access=any
+```
+
+#### ALLOWED PATHS <a id="/settings/security/allowed files"></a>
+
+Comma separated list of paths check_file_security may inspect when 'file access' is set to allowed.
+An entry naming a directory (or a path which does not exist yet) allows it and everything beneath it at any depth; an entry naming an existing file is that single file; an entry containing * or ? is a wildcard matched against the whole path, where * and ? do not cross a directory separator and ** does. Paths are resolved (\`..\` is flattened and symbolic links and junctions are followed) before they are matched, so a link planted inside an allowed directory does not widen it.
+
+
+| Key            | Description                               |
+|----------------|-------------------------------------------|
+| Path:          | [/settings/security](#/settings/security) |
+| Key:           | allowed files                             |
+| Default value: | _N/A_                                     |
+
+
+**Sample:**
+
+```
+[/settings/security]
+# ALLOWED PATHS
+allowed files=
+```
+
+#### FILE ACCESS MODE <a id="/settings/security/file access"></a>
+
+Which paths a caller may ask check_file_security to inspect: any (the default - any path the caller names), allowed (only paths matching 'allowed files') or predefined (only names defined in the [/settings/security/files] section).
+The check does not return file contents, but it reports the owner, permissions, size and timestamps of a path and, with max-depth, lists whole directory trees, so on a host where callers may pass arguments (NRPE with 'allow arguments', or the REST API) this decides how much of the filesystem the check can describe. A restricted mode covers service= as well: the program a service runs has to be allowed like any other path. check_certificate is not affected. See the 'Restricting what a check may read' section of the documentation.
+
+
+| Key            | Description                               |
+|----------------|-------------------------------------------|
+| Path:          | [/settings/security](#/settings/security) |
+| Key:           | file access                               |
+| Default value: | `any`                                     |
+
+
+**Sample:**
+
+```
+[/settings/security]
+# FILE ACCESS MODE
+file access=any
+```
+
+### PREDEFINED PATHS <a id="/settings/security/files"></a>
+
+*Available on Linux only.*
+
+
+Files and folders check_file_security may inspect by name, as <name> = <path>.
+A name defined here can be used as path=<name> (or file=<name>) in any access mode, and is the only thing accepted when 'file access' is set to predefined.
+
+
+
+```ini
+# Files and folders check_file_security may inspect by name, as <name> = <path>.
+[/settings/security/files]
+```

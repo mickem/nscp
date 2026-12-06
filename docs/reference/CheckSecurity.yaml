@@ -1,4 +1,1613 @@
-common:
+module: CheckSecurity
+namespace: check
+platforms:
+- unix
+- windows
+unix:
+  info:
+    description: 'CheckSecurity checks host security posture: certificate expiry, logged-on sessions,
+      file ownership and permissions and (on Windows) the firewall profile state.'
+    experimental: true
+    title: CheckSecurity
+  paths:
+    /settings/security:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        allowed files:
+          advanced: false
+          default_value: ''
+          description: 'Comma separated list of paths check_file_security may inspect when ''file access''
+            is set to allowed.
+
+            An entry naming a directory (or a path which does not exist yet) allows it and everything
+            beneath it at any depth; an entry naming an existing file is that single file; an entry containing
+            * or ? is a wildcard matched against the whole path, where * and ? do not cross a directory
+            separator and ** does. Paths are resolved (`..` is flattened and symbolic links and junctions
+            are followed) before they are matched, so a link planted inside an allowed directory does
+            not widen it.'
+          sample: false
+          title: ALLOWED PATHS
+        file access:
+          advanced: false
+          default_value: any
+          description: 'Which paths a caller may ask check_file_security to inspect: any (the default
+            - any path the caller names), allowed (only paths matching ''allowed files'') or predefined
+            (only names defined in the [/settings/security/files] section).
+
+            The check does not return file contents, but it reports the owner, permissions, size and timestamps
+            of a path and, with max-depth, lists whole directory trees, so on a host where callers may
+            pass arguments (NRPE with ''allow arguments'', or the REST API) this decides how much of the
+            filesystem the check can describe. A restricted mode covers service= as well: the program
+            a service runs has to be allowed like any other path. check_certificate is not affected. See
+            the ''Restricting what a check may read'' section of the documentation.'
+          sample: false
+          title: FILE ACCESS MODE
+    /settings/security/files:
+      info:
+        advanced: false
+        description: 'Files and folders check_file_security may inspect by name, as <name> = <path>.
+
+          A name defined here can be used as path=<name> (or file=<name>) in any access mode, and is the
+          only thing accepted when ''file access'' is set to predefined.'
+        subkey: false
+        title: PREDEFINED PATHS
+  queries:
+    check_activation:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: licensed = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${activation_status} (${genuine_state}, grace ${grace_days}d)'
+        empty-state: unknown
+        empty-syntax: '%(status): No licensing information found (Software Licensing service unavailable?)'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): ${list}'
+        perf-config: ''
+        perf-syntax: license
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: grace_days > 0 and grace_days < 30
+      fields:
+      - generic: false
+        long_description: 'Licensing status as a word: licensed, unlicensed, initial_grace, additional_grace,
+          non_genuine_grace, notification, extended_grace'
+        name: activation_status
+        short_description: ''
+      - generic: false
+        long_description: 'Product key channel: Retail, Volume:MAK, Volume:GVLK, OEM, ...'
+        name: channel
+        short_description: ''
+      - generic: false
+        long_description: Product description including the licensing channel
+        name: description
+        short_description: ''
+      - generic: false
+        long_description: True when Windows reports itself as genuine (false also when it could not be
+          determined)
+        name: genuine
+        short_description: ''
+      - generic: false
+        long_description: 'Genuine status as a word: genuine, invalid_license, tampered, offline, unknown'
+        name: genuine_state
+        short_description: ''
+      - generic: false
+        long_description: Remaining grace/renewal period in whole days (0 when no grace period applies);
+          takes d and w
+        name: grace_days
+        short_description: ''
+      - generic: false
+        long_description: Remaining grace/renewal period in minutes, as Windows reports it (0 when no
+          grace period applies)
+        name: grace_minutes
+        short_description: ''
+      - generic: false
+        long_description: Product SKU id (GUID)
+        name: id
+        short_description: ''
+      - generic: false
+        long_description: True when the product is Windows itself (as opposed to another licensed product)
+        name: is_windows
+        short_description: ''
+      - generic: false
+        long_description: Partial product key (the last five characters of the installed key)
+        name: key
+        short_description: ''
+      - generic: false
+        long_description: 'Raw LicenseStatus: 0 unlicensed, 1 licensed, 2 initial grace, 3 additional
+          grace, 4 non-genuine grace, 5 notification, 6 extended grace'
+        name: license_status
+        short_description: ''
+      - generic: false
+        long_description: Raw LicenseStatusReason code explaining the status
+        name: license_status_reason
+        short_description: ''
+      - generic: false
+        long_description: True when the product is fully licensed (activated)
+        name: licensed
+        short_description: ''
+      - generic: false
+        long_description: Product name, e.g. 'Windows(R), Professional edition'
+        name: name
+        short_description: ''
+      info:
+        description: 'Check the Windows activation/licensing state: license status, remaining grace or
+          KMS renewal period and genuineness. Windows only.'
+        experimental: true
+      params:
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: Report every licensed product with an installed key (Office, ...) instead of
+          only Windows itself.
+        name: all-products
+        repeatable: false
+        required: false
+        short_description: Report every licensed product with an installed key (Office, ...) instead of
+          only Windows itself.
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: Do not evaluate the genuine state (skips the SLIsGenuineLocal call); genuine_state
+          then reads 'unknown'.
+        name: skip-genuine
+        repeatable: false
+        required: false
+        short_description: Do not evaluate the genuine state (skips the SLIsGenuineLocal call); genuine_state
+          then reads 'unknown'.
+    check_antivirus:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: enabled = 0 or up_to_date = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${name} (enabled=${enabled} up_to_date=${up_to_date})
+        empty-state: unknown
+        empty-syntax: No antivirus product registered
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '${status}: ${count} antivirus product(s) healthy'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: True if real-time protection is enabled
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: Antivirus product display name
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Raw Security Center productState bitfield
+        name: product_state
+        short_description: ''
+      - generic: false
+        long_description: True if virus definitions are current
+        name: up_to_date
+        short_description: ''
+      info:
+        description: Check registered antivirus products' enabled/up-to-date state (Windows Security Center).
+          Windows only.
+        experimental: true
+    check_bitlocker:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: protected = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${drive} protected=${protected}
+        empty-state: unknown
+        empty-syntax: No encryptable volumes found
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '${status}: all ${count} volume(s) protected'
+        perf-config: ''
+        perf-syntax: ${drive}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Raw conversion status (0 decrypted, 1 encrypted, ...)
+        name: conversion_status
+        short_description: ''
+      - generic: false
+        long_description: Drive letter of the volume (may be empty for non-lettered volumes)
+        name: drive
+        short_description: ''
+      - generic: false
+        long_description: True if BitLocker protection is on (protection_status is 1)
+        name: protected
+        short_description: ''
+      - generic: false
+        long_description: Raw protection status (0 off, 1 on, 2 unknown)
+        name: protection_status
+        short_description: ''
+      info:
+        description: Check BitLocker drive-encryption protection status per volume. Windows only.
+        experimental: true
+    check_certificate:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: expires_in < 10
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${subject} expires in ${expires_in}d (${valid_to})
+        empty-state: unknown
+        empty-syntax: No certificates found
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): all %(count) certificate(s) are ok'
+        perf-config: ''
+        perf-syntax: ${subject}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: expires_in < 30
+      fields:
+      - generic: false
+        long_description: True if the certificate has already expired
+        name: expired
+        short_description: ''
+      - generic: false
+        long_description: Whole days until the certificate expires (negative if already expired); takes
+          d and w, e.g. expires_in < 2w
+        name: expires_in
+        short_description: ''
+      - generic: false
+        long_description: Alias for expires_in
+        name: expires_in_days
+        short_description: ''
+      - generic: false
+        long_description: Seconds until the certificate expires (negative if already expired); takes durations,
+          e.g. expires_in_sec < 12h
+        name: expires_in_sec
+        short_description: ''
+      - generic: false
+        long_description: Certificate issuer distinguished name
+        name: issuer
+        short_description: ''
+      - generic: false
+        long_description: Public key size in bits
+        name: key_size
+        short_description: ''
+      - generic: false
+        long_description: Public key type (RSA, EC, DSA, ...)
+        name: key_type
+        short_description: ''
+      - generic: false
+        long_description: The not-after / expiry date
+        name: not_after
+        short_description: ''
+      - generic: false
+        long_description: The not-before date
+        name: not_before
+        short_description: ''
+      - generic: false
+        long_description: True if the certificate is not yet valid (not-before is in the future)
+        name: not_yet_valid
+        short_description: ''
+      - generic: false
+        long_description: True if the certificate is self-signed
+        name: self_signed
+        short_description: ''
+      - generic: false
+        long_description: Certificate serial number (hex)
+        name: serial
+        short_description: ''
+      - generic: false
+        long_description: Signature algorithm (e.g. sha256WithRSAEncryption)
+        name: signature_algorithm
+        short_description: ''
+      - generic: false
+        long_description: Where the certificate was read from (file path or store)
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: The store/source type (file or a Windows store name)
+        name: store
+        short_description: ''
+      - generic: false
+        long_description: Certificate subject (e.g. /CN=host.example.com)
+        name: subject
+        short_description: ''
+      - generic: false
+        long_description: SHA-1 fingerprint (lower-case hex)
+        name: thumbprint
+        short_description: ''
+      - generic: false
+        long_description: True if the certificate chains to a trusted CA (system store or ca=; time validity
+          is ignored — use expired/not_yet_valid for that)
+        name: trusted
+        short_description: ''
+      - generic: false
+        long_description: Not-before date (UTC)
+        name: valid_from
+        short_description: ''
+      - generic: false
+        long_description: Not-after / expiry date (UTC)
+        name: valid_to
+        short_description: ''
+      - generic: false
+        long_description: True if the key is weak (RSA/DSA < 2048 bits, or EC < 256 bits)
+        name: weak_key
+        short_description: ''
+      - generic: false
+        long_description: True if signed with a weak algorithm (MD5 or SHA-1)
+        name: weak_signature
+        short_description: ''
+      info:
+        description: Check X.509 certificate expiry/validity/hygiene from files (all platforms) or the
+          Windows certificate store.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: A certificate file (PEM or DER) or a directory of them. Can be given multiple
+          times.
+        name: file
+        repeatable: false
+        required: false
+        short_description: A certificate file (PEM or DER) or a directory of them. Can be given multiple
+          times.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Alias for file.
+        name: path
+        repeatable: false
+        required: false
+        short_description: Alias for file.
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: Recurse into directories given via file=/path=.
+        name: recursive
+        repeatable: false
+        required: false
+        short_description: Recurse into directories given via file=/path=.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Password for PKCS#12 (.pfx/.p12) files.
+        name: password
+        repeatable: false
+        required: false
+        short_description: Password for PKCS#12 (.pfx/.p12) files.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: CA bundle to evaluate the 'trusted' keyword against (defaults to the system
+          trust store).
+        name: ca
+        repeatable: false
+        required: false
+        short_description: CA bundle to evaluate the 'trusted' keyword against (defaults to the system
+          trust store).
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Windows certificate store to enumerate (e.g. My, Root, CA). Windows only.
+        name: store
+        repeatable: false
+        required: false
+        short_description: Windows certificate store to enumerate (e.g. My, Root, CA). Windows only.
+      - content_type: 2
+        default_value: LocalMachine
+        is_simple: false
+        long_description: 'Windows store location: LocalMachine or CurrentUser. Windows only.'
+        name: location
+        repeatable: false
+        required: false
+        short_description: 'Windows store location: LocalMachine or CurrentUser. Windows only.'
+      - content_type: 2
+        default_value: '30'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="expires_in < N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="expires_in < N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="expires_in < N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="expires_in < N" and
+          replaces the default critical.'
+    check_defender:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: enabled = 0 or realtime_enabled = 0 or signature_age > 7
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: Defender enabled=${enabled} realtime=${realtime_enabled} tamper=${tamper_protection}
+          sig_age=${signature_age}d sig=${signature_version} engine=${engine_version}
+        empty-state: unknown
+        empty-syntax: '%(status): Microsoft Defender status unavailable (not installed or another antivirus
+          is active)'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): Microsoft Defender healthy (signature age ${signature_age}d)'
+        perf-config: ''
+        perf-syntax: defender
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: signature_age > 3
+      fields:
+      - generic: false
+        long_description: True if Defender antivirus/service is enabled
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: Defender anti-malware engine version
+        name: engine_version
+        short_description: ''
+      - generic: false
+        long_description: Days since the last full scan (-1 if never/unknown)
+        name: full_scan_age
+        short_description: ''
+      - generic: false
+        long_description: Defender platform/product version
+        name: product_version
+        short_description: ''
+      - generic: false
+        long_description: Days since the last quick scan (-1 if never/unknown)
+        name: quick_scan_age
+        short_description: ''
+      - generic: false
+        long_description: True if real-time protection is on
+        name: realtime_enabled
+        short_description: ''
+      - generic: false
+        long_description: Antivirus signature age in days (-1 if unknown)
+        name: signature_age
+        short_description: ''
+      - generic: false
+        long_description: Antivirus signature (definition) version
+        name: signature_version
+        short_description: ''
+      - generic: false
+        long_description: True if tamper protection is on
+        name: tamper_protection
+        short_description: ''
+      info:
+        description: 'Check Microsoft Defender status: signature/scan age, real-time and tamper protection,
+          engine/signature versions. Windows only.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: '3'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="signature_age > N" and
+          replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="signature_age > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: '7'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="enabled = 0 or realtime_enabled
+          = 0 or signature_age > N": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="enabled = 0 or realtime_enabled
+          = 0 or signature_age > N": the default critical with its bound moved, the other conditions stay.'
+    check_file_security:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: exists = 0 or readable = 0 or owner_expected = 0 or group_expected = 0 or world_writable
+          = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${path}: ${state}'
+        empty-state: unknown
+        empty-syntax: '%(status): No paths checked'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): all %(count) path(s) have the expected owner and no unexpected write access'
+        perf-config: ''
+        perf-syntax: ${path}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: unexpected_write = 1
+      fields:
+      - generic: false
+        long_description: When the path was last accessed
+        name: access
+        short_description: ''
+      - generic: false
+        long_description: 'Number of access entries: the DACL entries on Windows, the permission classes
+          plus any POSIX ACL entries on Unix'
+        name: ace_count
+        short_description: ''
+      - generic: false
+        long_description: Seconds since the path was last written to
+        name: age
+        short_description: ''
+      - generic: false
+        long_description: When the path was created on Windows; when its inode (owner, mode, links) last
+          changed on Unix
+        name: creation
+        short_description: ''
+      - generic: false
+        long_description: 'The access list rendered as ''trustee(rights)''. Windows: deny entries are
+          prefixed with ''!'' and inherited ones with ''~''; rights are F (full) or a subset of R (read),
+          W (write), X (execute), D (delete), P (permissions). Unix: ''user:name(rwx)'', ''group:name(r-x)''
+          and ''other(r--)'', POSIX ACL entries included with the ACL mask already applied'
+        name: dacl
+        short_description: ''
+      - generic: false
+        long_description: Why the path or its permissions could not be read (empty when they could)
+        name: error
+        short_description: ''
+      - generic: false
+        long_description: True when the path exists
+        name: exists
+        short_description: ''
+      - generic: false
+        long_description: Owning group on Unix (the gid when it has no name); the primary group of the
+          security descriptor on Windows
+        name: group
+        short_description: ''
+      - generic: false
+        long_description: True when the group is on the expected-group list (or no list was given)
+        name: group_expected
+        short_description: ''
+      - generic: false
+        long_description: Group SID on Windows, the numeric gid on Unix
+        name: group_sid
+        short_description: ''
+      - generic: false
+        long_description: True when a Unix path carries a POSIX ACL in addition to its mode bits (always
+          false on Windows)
+        name: has_acl
+        short_description: ''
+      - generic: false
+        long_description: True when the path is a directory
+        name: is_dir
+        short_description: ''
+      - generic: false
+        long_description: Unix permission bits as four octal digits, e.g. '0644' or '4755' (empty on Windows,
+          see sddl)
+        name: mode
+        short_description: ''
+      - generic: false
+        long_description: 'Owner: ''DOMAIN\name'' on Windows (the SID when it cannot be resolved), the
+          user name on Unix (the uid when it has none)'
+        name: owner
+        short_description: ''
+      - generic: false
+        long_description: True when the owner is on the expected-owner list (or no list was given)
+        name: owner_expected
+        short_description: ''
+      - generic: false
+        long_description: Owner SID on Windows, the numeric uid on Unix
+        name: owner_sid
+        short_description: ''
+      - generic: false
+        long_description: The inspected file or directory
+        name: path
+        short_description: ''
+      - generic: false
+        long_description: True when the owner and the access list could be read
+        name: readable
+        short_description: ''
+      - generic: false
+        long_description: Windows security descriptor (owner, group and DACL with its raw access masks)
+          in SDDL form (empty on Unix, see mode)
+        name: sddl
+        short_description: ''
+      - generic: false
+        long_description: Service the path was resolved from (empty for a path= entry)
+        name: service
+        short_description: ''
+      - generic: false
+        long_description: True when the Unix set-group-ID bit is set (always false on Windows)
+        name: setgid
+        short_description: ''
+      - generic: false
+        long_description: True when the Unix set-user-ID bit is set (always false on Windows)
+        name: setuid
+        short_description: ''
+      - generic: false
+        long_description: Size in bytes
+        name: size
+        short_description: ''
+      - generic: false
+        long_description: 'One-line verdict: missing, unreadable, unexpected owner or group, world writable
+          or ok'
+        name: state
+        short_description: ''
+      - generic: false
+        long_description: True when the Unix sticky bit is set, as on /tmp (always false on Windows)
+        name: sticky
+        short_description: ''
+      - generic: false
+        long_description: The trustees with write access that are not allow-listed
+        name: unexpected
+        short_description: ''
+      - generic: false
+        long_description: True when a trustee outside the allow-list holds write access
+        name: unexpected_write
+        short_description: ''
+      - generic: false
+        long_description: 'True when everybody can write: Everyone, Users, Authenticated Users, Guests,
+          Power Users or Anonymous Logon on Windows, the ''other'' permission class on Unix'
+        name: world_writable
+        short_description: ''
+      - generic: false
+        long_description: Comma separated trustees holding write access
+        name: writable
+        short_description: ''
+      - generic: false
+        long_description: When the path was last written to
+        name: written
+        short_description: ''
+      info:
+        description: Check owner, group and permissions of files, folders or service binaries (Windows
+          DACLs; Unix mode bits and POSIX ACLs); alerts on world-writable paths and unexpected owners.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: File or directory to inspect (repeatable).
+        name: path
+        repeatable: false
+        required: false
+        short_description: File or directory to inspect (repeatable).
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Alias for path (repeatable).
+        name: file
+        repeatable: false
+        required: false
+        short_description: Alias for path (repeatable).
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'Service whose binary is inspected (repeatable): the image path of a Windows
+          service, the program of every ExecStart= of a systemd unit.'
+        name: service
+        repeatable: false
+        required: false
+        short_description: 'Service whose binary is inspected (repeatable): the image path of a Windows
+          service, the program of every ExecStart= of a systemd unit.'
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or
+          the bare name on Windows and against the user name or the numeric uid on Unix. Any other owner
+          is CRITICAL. When omitted the owner is only reported.
+        name: expected-owner
+        repeatable: false
+        required: false
+        short_description: An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or
+          the bare name on Windows and against the user name or the numeric uid on Unix. Any other owner
+          is CRITICAL. When omitted the owner is only reported.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'An acceptable group (repeatable), matched like expected-owner: the group name
+          or the numeric gid on Unix. Any other group is CRITICAL. When omitted the group is only reported.'
+        name: expected-group
+        repeatable: false
+        required: false
+        short_description: 'An acceptable group (repeatable), matched like expected-owner: the group name
+          or the numeric gid on Unix. Any other group is CRITICAL. When omitted the group is only reported.'
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'A trustee allowed to hold write access (repeatable). Windows: in addition to
+          SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER. Unix: in addition to root, the root
+          group and an owner named with expected-owner; written as a name, ''user:name'', ''group:name'',
+          ''uid:N'', ''gid:N'' or ''other''.'
+        name: allow-write
+        repeatable: false
+        required: false
+        short_description: 'A trustee allowed to hold write access (repeatable). Windows: in addition
+          to SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER. Unix: in addition to root, the
+          root group and an owner named with expected-owner; written as a name, ''user:name'', ''group:name'',
+          ''uid:N'', ''gid:N'' or ''other''.'
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: Also inspect what is inside a directory, this many levels down (1 = its direct
+          children). 0, the default, inspects only the paths given. Symbolic links inside the tree are
+          not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not
+          cut short.
+        name: max-depth
+        repeatable: false
+        required: false
+        short_description: Also inspect what is inside a directory, this many levels down (1 = its direct
+          children). 0, the default, inspects only the paths given. Symbolic links inside the tree are
+          not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not
+          cut short.
+    check_firewall:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: enabled = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${profile}=${enabled}
+        empty-state: unknown
+        empty-syntax: No firewall profiles found
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): all %(count) firewall profile(s) enabled'
+        perf-config: ''
+        perf-syntax: ${profile}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: True if the profile is currently applied to a connected network (e.g. NLA re-categorising
+          a network to public makes the Public profile active)
+        name: active
+        short_description: ''
+      - generic: false
+        long_description: True if the profile's firewall is enabled
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: Default inbound action (allow/block)
+        name: inbound
+        short_description: ''
+      - generic: false
+        long_description: Default outbound action (allow/block)
+        name: outbound
+        short_description: ''
+      - generic: false
+        long_description: Where the profile's settings come from; 'group policy' if any of the reported
+          settings is enforced through group policy, otherwise 'local'
+        name: policy
+        short_description: ''
+      - generic: false
+        long_description: Firewall profile name (Domain, Private or Public)
+        name: profile
+        short_description: ''
+      info:
+        description: Check the Windows firewall profile (Domain/Private/Public) enabled state. Windows
+          only.
+        experimental: true
+    check_firewall_rules:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: present = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${state}'
+        empty-state: ok
+        empty-syntax: '%(status): No firewall rules matched'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(count) rule(s) checked, all as expected'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: 'What the rule does with matching traffic: allow or block'
+        name: action
+        short_description: ''
+      - generic: false
+        long_description: True for an enabled inbound allow rule that restricts neither the remote address
+          nor the local port
+        name: any_any
+        short_description: ''
+      - generic: false
+        long_description: True when the rule covers any local port
+        name: any_port
+        short_description: ''
+      - generic: false
+        long_description: True when the rule accepts traffic from any remote address
+        name: any_remote
+        short_description: ''
+      - generic: false
+        long_description: Program the rule is bound to (empty when it is not program specific)
+        name: application
+        short_description: ''
+      - generic: false
+        long_description: Rule description
+        name: description
+        short_description: ''
+      - generic: false
+        long_description: 'Direction the rule applies to: in or out'
+        name: direction
+        short_description: ''
+      - generic: false
+        long_description: True when the rule accepts traffic that has traversed a NAT device
+        name: edge_traversal
+        short_description: ''
+      - generic: false
+        long_description: True when the rule is switched on
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: True when the rule matched one of the expect= names
+        name: expected
+        short_description: ''
+      - generic: false
+        long_description: Rule group, e.g. 'Remote Desktop'; often a resource reference like '@FirewallAPI.dll,-28752'
+          for built-in rules
+        name: group
+        short_description: ''
+      - generic: false
+        long_description: Local addresses the rule covers ('*' for any)
+        name: local_addresses
+        short_description: ''
+      - generic: false
+        long_description: Local ports the rule covers ('*' for any)
+        name: local_ports
+        short_description: ''
+      - generic: false
+        long_description: Rule name as it appears in the firewall (localized on a localized Windows)
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: True for a real rule; false for an expect= name that no enabled rule satisfies
+          (that is the default critical)
+        name: present
+        short_description: ''
+      - generic: false
+        long_description: 'Profiles the rule applies to: all, or a comma separated subset of domain, private
+          and public'
+        name: profiles
+        short_description: ''
+      - generic: false
+        long_description: 'Protocol: tcp, udp, icmpv4, icmpv6, any, or the raw protocol number (e.g. 41
+          for IPv6)'
+        name: protocol
+        short_description: ''
+      - generic: false
+        long_description: Remote addresses the rule accepts traffic from ('*' for any)
+        name: remote_addresses
+        short_description: ''
+      - generic: false
+        long_description: Remote ports the rule covers ('*' for any)
+        name: remote_ports
+        short_description: ''
+      - generic: false
+        long_description: Service the rule is bound to (empty when it is not service specific)
+        name: service
+        short_description: ''
+      - generic: false
+        long_description: One line summary of what the rule does, or why an expected rule is not in effect
+        name: state
+        short_description: ''
+      info:
+        description: 'Check individual Windows firewall rules: assert that specific rules exist and are
+          enabled, and find inbound allow rules that restrict neither address nor port. Windows only.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: A rule that must exist and be enabled (repeatable), matched on the exact rule
+          name, case insensitively. The check is CRITICAL when no enabled rule answers for the name -
+          whether it was deleted or merely switched off. Rule names are localized, so take them from the
+          machine you are checking.
+        name: expect
+        repeatable: false
+        required: false
+        short_description: A rule that must exist and be enabled (repeatable), matched on the exact rule
+          name, case insensitively. The check is CRITICAL when no enabled rule answers for the name -
+          whether it was deleted or merely switched off. Rule names are localized, so take them from the
+          machine you are checking.
+    check_group_members:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: expected = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${member} (${type})
+        empty-state: ok
+        empty-syntax: '%(status): Group is empty'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) member(s) are on the expected list.'
+        perf-config: ''
+        perf-syntax: ${member}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Member domain component (BUILTIN, machine, AD domain, ...); empty on Linux
+        name: domain
+        short_description: ''
+      - generic: false
+        long_description: True if the member is on the expected= allow-list (or no list was given)
+        name: expected
+        short_description: ''
+      - generic: false
+        long_description: The local group being checked
+        name: group
+        short_description: ''
+      - generic: false
+        long_description: Member as 'DOMAIN\name' (Windows) or the bare user name (Linux)
+        name: member
+        short_description: ''
+      - generic: false
+        long_description: Member name component
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Member SID; on Linux the numeric UID, empty for a listed name with no /etc/passwd
+          entry
+        name: sid
+        short_description: ''
+      - generic: false
+        long_description: 'Member type: user, group, wellknown, alias, deleted, unknown. On Linux ''user''
+          for an account in /etc/passwd and ''unknown'' for a listed name that is not one (a directory
+          user, or a stale entry)'
+        name: type
+        short_description: ''
+      info:
+        description: Check local group membership (default Administrators on Windows, sudo or wheel on
+          Linux) and alert on members not on an expected allow-list.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'Local group to inspect (default: Administrators on Windows; on Linux the first
+          of sudo and wheel that exists)'
+        name: group
+        repeatable: false
+        required: false
+        short_description: 'Local group to inspect (default: Administrators on Windows; on Linux the first
+          of sudo and wheel that exists)'
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name
+          (case-insensitively on Windows, exactly on Linux). Any member NOT on this list is CRITICAL.
+          When omitted, all members are listed instead.
+        name: expected
+        repeatable: false
+        required: false
+        short_description: An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name
+          (case-insensitively on Windows, exactly on Linux). Any member NOT on this list is CRITICAL.
+          When omitted, all members are listed instead.
+    check_local_accounts:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: enabled = 1 and password_required = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${name} (enabled=${enabled}, pw_req=${password_required}, pw_exp=${password_expires},
+          locked=${locked})
+        empty-state: ok
+        empty-syntax: '%(status): No local accounts found'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) local account(s) ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: enabled = 1 and is_builtin_guest = 1
+      fields:
+      - generic: false
+        long_description: 'True if the account is disabled (Linux: the account expiry date in /etc/shadow
+          has passed, or the password expired longer ago than its inactivity period allows)'
+        name: disabled
+        short_description: ''
+      - generic: false
+        long_description: True if the account is enabled (convenience inverse of disabled)
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: Primary group id (Linux; 'unknown' on Windows)
+        name: gid
+        short_description: ''
+      - generic: false
+        long_description: Home directory (Linux; empty on Windows)
+        name: home
+        short_description: ''
+      - generic: false
+        long_description: True if the login shell can run an interactive session, i.e. is not nologin,
+          false, true, sync, shutdown or halt (Linux; 'unknown' on Windows)
+        name: interactive
+        short_description: ''
+      - generic: false
+        long_description: 'True for the built-in administrator: RID 500 on Windows, root (UID 0) on Linux'
+        name: is_builtin_admin
+        short_description: ''
+      - generic: false
+        long_description: True for the built-in Guest account (RID 501); always false on Linux
+        name: is_builtin_guest
+        short_description: ''
+      - generic: false
+        long_description: True for a UID 0 account other than root, i.e. a second superuser (Linux)
+        name: is_extra_uid0
+        short_description: ''
+      - generic: false
+        long_description: 'True if the account is locked out (Linux: the password is locked, its field
+          starts with ''!'' - which also covers accounts whose password was never set)'
+        name: locked
+        short_description: ''
+      - generic: false
+        long_description: Account name
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Seconds since the password was last changed (Linux); threshold with durations,
+          e.g. password_age > 90d
+        name: password_age
+        short_description: ''
+      - generic: false
+        long_description: When the password was last changed, as epoch seconds (Linux, day resolution);
+          compare with a relative date such as password_changed < -90d. 'unknown' when not recorded, when
+          a change is forced at next logon, or on Windows
+        name: password_changed
+        short_description: ''
+      - generic: false
+        long_description: 'True if the password is set to expire (Linux: a maximum password age below
+          99999 days)'
+        name: password_expires
+        short_description: ''
+      - generic: false
+        long_description: 'True if a password is required to log on (Linux: false only for an empty password
+          field; ''*'' and ''!'' accounts cannot log on with a password at all, so they count as required)'
+        name: password_required
+        short_description: ''
+      - generic: false
+        long_description: 'What the password field allows (Linux): set (a password hash), empty (no password:
+          passwordless logon), locked (starts with ''!''), none (''*'' or another value no password matches),
+          unknown (/etc/shadow unreadable, or no usable entry in it). Empty on Windows'
+        name: password_state
+        short_description: ''
+      - generic: false
+        long_description: Login shell (Linux; empty on Windows)
+        name: shell
+        short_description: ''
+      - generic: false
+        long_description: Account SID (Windows); the numeric UID on Linux, which has no SIDs
+        name: sid
+        short_description: ''
+      - generic: false
+        long_description: Numeric user id (Linux; 'unknown' on Windows)
+        name: uid
+        short_description: ''
+      info:
+        description: 'Check local user account hygiene: enabled/disabled, locked, password-required/expires,
+          built-in admin/guest (Windows local SAM; Linux /etc/passwd and /etc/shadow).'
+        experimental: true
+      params:
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: 'Linux: report the accounts even when /etc/shadow cannot be read (the agent
+          is not root) or has no usable entry for an account. The password and expiry keywords (enabled,
+          disabled, locked, password_required, password_expires, password_*) of those accounts are then
+          ''unknown'' and no comparison on them is true - so a negated rule (not password_required = 1)
+          does match them. Without it, such an account makes the check UNKNOWN. No effect on Windows.'
+        name: allow-unreadable-shadow
+        repeatable: false
+        required: false
+        short_description: 'Linux: report the accounts even when /etc/shadow cannot be read (the agent
+          is not root) or has no usable entry for an account. The password and expiry keywords (enabled,
+          disabled, locked, password_required, password_expires, password_*) of those accounts are then
+          ''unknown'' and no comparison on them is true - so a negated rule (not password_required = 1)
+          does match them. Without it, such an account makes the check UNKNOWN. No effect on Windows.'
+    check_nla:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${network}=${category}
+        empty-state: ok
+        empty-syntax: No networks found
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '${status}: all networks ok'
+        perf-config: ''
+        perf-syntax: ${network}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: 'Network category: public, private or domain'
+        name: category
+        short_description: ''
+      - generic: false
+        long_description: True if the network is currently connected
+        name: connected
+        short_description: ''
+      - generic: false
+        long_description: Network name
+        name: network
+        short_description: ''
+      info:
+        description: Check the Network Location Awareness profile (public/private/domain) per network.
+          Windows only.
+        experimental: true
+    check_secureboot:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: enabled = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: secure boot enabled=${enabled} supported=${supported}
+        empty-state: unknown
+        empty-syntax: No Secure Boot state
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '${status}: secure boot is enabled'
+        perf-config: ''
+        perf-syntax: secureboot
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: True if UEFI Secure Boot is enabled
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: 'True if the UEFI firmware is in Setup Mode (no Platform Key enrolled: Secure
+          Boot is not enforced and keys can be enrolled without authentication). Read on Linux; ''unknown''
+          on Windows, on legacy BIOS boots and when the firmware does not expose it'
+        name: setup_mode
+        short_description: ''
+      - generic: false
+        long_description: True if the platform reports a Secure Boot state (UEFI); false on legacy BIOS
+          boots
+        name: supported
+        short_description: ''
+      info:
+        description: Check whether UEFI Secure Boot is enabled (Windows registry; Linux UEFI variables
+          under /sys/firmware/efi).
+        experimental: true
+    check_users:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${user}
+        empty-state: ok
+        empty-syntax: No users logged on
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '${status}: ${count} user(s) logged on'
+        perf-config: ''
+        perf-syntax: ${user}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${count} user(s) logged on: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Client name (Windows) or remote host (Linux); empty for the local console
+        name: client
+        short_description: ''
+      - generic: false
+        long_description: 'Session state: active, disconnected, connected, ... (Linux logins are always
+          active)'
+        name: session_state
+        short_description: ''
+      - generic: false
+        long_description: 'Session type: console, rdp, remote, ica, ...'
+        name: session_type
+        short_description: ''
+      - generic: false
+        long_description: The account name of the logged-on user
+        name: user
+        short_description: ''
+      info:
+        description: Check the count and detail of logged-on / RDP sessions (Windows and Linux).
+        experimental: true
+windows:
   info:
     description: 'CheckSecurity checks host security posture: certificate expiry and (on Windows) the
       firewall profile state.'
@@ -1461,8 +3070,3 @@ common:
       info:
         description: Check the count and detail of logged-on / RDP sessions (Windows and Linux).
         experimental: true
-module: CheckSecurity
-namespace: check
-platforms:
-- unix
-- windows

@@ -28,6 +28,7 @@ import CheckHelpers from "./CheckHelpers/index.ts";
 import CheckLogFile from "./CheckLogFile/index.ts";
 import CheckMKServer from "./CheckMKServer/index.ts";
 import CheckNSCP from "./CheckNSCP/index.ts";
+import CheckSecurity from "./CheckSecurity/index.ts";
 import CheckSystem from "./CheckSystem/index.ts";
 import CheckSystemUnix from "./CheckSystemUnix/index.ts";
 import IcingaAgent from "./IcingaAgent/index.ts";
@@ -70,6 +71,7 @@ export const MODULE_PAGES: ReadonlyArray<ModulePage> = [
   CheckMySQL,
   CheckNSCP,
   CheckProxmox,
+  CheckSecurity,
   CheckSystem,
   CheckSystemUnix,
   CheckTaskSched,
