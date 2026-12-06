@@ -181,7 +181,8 @@ describe("nscp test", () => {
         "metrics interval = 20s\n" +
         "metric interval = 20s\n" +
         "diagnostics interval = 30s\n" +
-        "settings maintenance threads = 1\n",
+        "settings maintenance threads = 1\n" +
+        "disabled checks = check_nothing\n",
     );
     nscp.start();
     try {
@@ -195,6 +196,7 @@ describe("nscp test", () => {
         "metrics interval",
         "diagnostics interval",
         "settings maintenance threads",
+        "disabled checks",
       ]) {
         expect(out).not.toContain(`Key '${key}' in [/settings/core]`);
       }

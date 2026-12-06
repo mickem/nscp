@@ -19,8 +19,9 @@ on:
         type: string
         description: >-
           Which Debian-family packages to build: "default" for the Ubuntu LTS
-          pair, "all" to add the Raspberry Pi OS / Debian package, or "x64"
-          for the Ubuntu x64 build alone. Release builds want all of them.
+          pair, "all" to add the Debian 13 (trixie) packages - arm64 for
+          Raspberry Pi OS, amd64 for Debian hosts such as Proxmox VE 9 - or
+          "x64" for the Ubuntu x64 build alone. Release builds want all of them.
         required: false
         default: default
       extract-docs:
@@ -53,11 +54,14 @@ jobs:
         # distribution packages the .NET SDK: Ubuntu does, Debian does not, and
         # the managed plugin API and its C# sample are skipped where it is
         # absent. `integration_tests` says whether the integration suite runs
-        # against the entry, and is dropped the same way.
+        # against the entry, and is dropped the same way. The "raspberry-pi"
+        # group is every Debian 13 entry, the amd64 one (Proxmox VE 9 and other
+        # Debian 13 hosts) included: built by "all" only, like the arm64 one.
         all='[
           {"group":"default",      "distro":"ubuntu","distro_version":"24.04",  "lua_package":"liblua5.4-dev","python_version":"python312","arch":"x64",  "deb_arch":"amd64","runner":"ubuntu-latest",  "dotnet":"true", "integration_tests":true},
           {"group":"default",      "distro":"ubuntu","distro_version":"24.04",  "lua_package":"liblua5.4-dev","python_version":"python312","arch":"arm64","deb_arch":"arm64","runner":"ubuntu-24.04-arm","dotnet":"true", "integration_tests":true},
-          {"group":"raspberry-pi", "distro":"debian","distro_version":"trixie", "lua_package":"liblua5.4-dev","python_version":"python313","arch":"arm64","deb_arch":"arm64","runner":"ubuntu-24.04-arm","dotnet":"false","integration_tests":true}
+          {"group":"raspberry-pi", "distro":"debian","distro_version":"trixie", "lua_package":"liblua5.4-dev","python_version":"python313","arch":"arm64","deb_arch":"arm64","runner":"ubuntu-24.04-arm","dotnet":"false","integration_tests":true},
+          {"group":"raspberry-pi", "distro":"debian","distro_version":"trixie", "lua_package":"liblua5.4-dev","python_version":"python313","arch":"x64",  "deb_arch":"amd64","runner":"ubuntu-latest",  "dotnet":"false","integration_tests":true}
         ]'
         case "${{ inputs.targets }}" in
           default) selected=$(jq -c '[.[] | select(.group == "default")] | map(del(.group))' <<< "$all") ;;
@@ -324,8 +328,8 @@ jobs:
         if-no-files-found: error
 
   # Derived from the same list the packages are built from: the Raspberry Pi
-  # (debian trixie) entry was built but never integration-tested while this
-  # matrix was maintained by hand.
+  # (debian trixie arm64) entry was built but never integration-tested while
+  # this matrix was maintained by hand.
   integration-tests:
     # Named explicitly so the check name does not move: `dotnet` has to ride
     # the matrix entry (it is what the build was configured with), but every

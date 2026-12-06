@@ -233,7 +233,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 |-----------------------------------------------------------------|---------------------------|
 | [/settings/check_mk/client](#check-mk-client-section)           | CHECK MK CLIENT SECTION   |
 | [/settings/check_mk/client/handlers](#client-handler-section)   | CLIENT HANDLER SECTION    |
-| [/settings/check_mk/client/scripts](#remote-target-definitions) | REMOTE TARGET DEFINITIONS |
+| [/settings/check_mk/client/scripts](#lua-scripts)               | LUA SCRIPTS               |
 | [/settings/check_mk/client/targets](#remote-target-definitions) | REMOTE TARGET DEFINITIONS |
 | [/settings/default](#default-values)                            | Default values            |
 
@@ -306,9 +306,9 @@ This is a section of objects. This means that you will create objects below this
 
 
 
-### REMOTE TARGET DEFINITIONS <a id="/settings/check_mk/client/scripts"></a>
+### LUA SCRIPTS <a id="/settings/check_mk/client/scripts"></a>
 
-
+Lua scripts to load, as `<alias> = <file>` (resolved under the script root, e.g. `scripts/lua/`). A script registers a client callback with `check_mk.client(<function>)` to process the agent output fetched from a remote check_mk agent.
 
 
 This is a section of objects. This means that you will create objects below this point by adding sections which all look the same.

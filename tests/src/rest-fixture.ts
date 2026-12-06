@@ -13,7 +13,7 @@
  * commit if you need to diff against the source-of-truth.
  */
 import { bundledLuaScript } from "./nscp";
-import type { NscpInstance } from "./nscp";
+import type { NscpInstance, SettingsTree } from "./nscp";
 
 /** Base URL the supertest suites point at. */
 export const REST_URL = "https://127.0.0.1:8443";
@@ -23,7 +23,7 @@ export const REST_URL = "https://127.0.0.1:8443";
  * Call from beforeAll(). The caller is responsible for `nscp.stop()`
  * in afterAll.
  */
-export async function setupRestNscp(nscp: NscpInstance): Promise<void> {
+export async function setupRestNscp(nscp: NscpInstance, extra?: SettingsTree): Promise<void> {
   await nscp.configure({
     "/modules": {
       CheckSystem: "disabled",
@@ -99,6 +99,10 @@ export async function setupRestNscp(nscp: NscpInstance): Promise<void> {
       role: "full",
     },
   });
+
+  // A suite that needs more than the baseline (another module, a second
+  // instance of one) adds it on top; later keys win.
+  if (extra) await nscp.configure(extra);
 
   // Every REST suite uses this one port and they run back to back, so make
   // sure the previous suite's agent has let go of it before starting ours -

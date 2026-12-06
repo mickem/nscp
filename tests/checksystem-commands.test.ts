@@ -388,6 +388,49 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(msg).toMatch(/uid=\[S-\d[-\d]+\]/); // a SID string
   });
 
+  it("check_process reads a protected process's CPU times through the limited handle (Windows)", async () => {
+    if (!onWindows) return;
+    // csrss.exe is a protected process: even an elevated agent can only open
+    // it with PROCESS_QUERY_LIMITED_INFORMATION. It must still be listed as
+    // started, and the counters that right allows must be real readings: the
+    // creation time (what delta=true matches the collector's CPU% on) used to
+    // be 0 here, and time/handles a 0 that looked like a measurement.
+    const q = await executeQuery(key, "check_process", {
+      process: "csrss.exe",
+      "top-syntax": "${list}",
+      "detail-syntax": "${exe}=${state} time=${time} handles=${handles} created=${creation}",
+    });
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    expect(msg).toMatch(/csrss\.exe=started time=\d+ handles=\d+ created=\S+/i);
+    expect(msg).not.toMatch(/created=0(\s|,|$)/);
+  });
+
+  it("check_process reports unread counters as unknown, not 0 (Windows)", async () => {
+    if (!onWindows) return;
+    // scan-info=false reads no counters at all, so this pins the contract
+    // deterministically: every counter keyword renders unknown, the thresholds
+    // on them do not fire (creation used to read as 1970, which tripped
+    // "creation < -7d"), and they emit no perf data. csrss.exe is a protected
+    // process, opened with the limited right only, so limited is set.
+    const q = await executeQuery(key, "check_process", {
+      process: "csrss.exe",
+      "scan-info": "false",
+      warning: "handles < 1000000",
+      critical: "creation < -7d or working_set < 1G or time < 1000000",
+      "top-syntax": "${list}",
+      "detail-syntax":
+        "${exe}=${state} limited=${limited} handles=${handles} ws=${working_set} time=${time} created=${creation}",
+    });
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    expect(msg).toMatch(
+      /csrss\.exe=started limited=(1|true) handles=unknown ws=unknown time=unknown created=unknown/i,
+    );
+    const labels = Object.keys(perfOf(q)).join(" | ");
+    expect(labels).not.toMatch(/handle count|ws_size|total|creation/);
+  });
+
   it("check_process leaves username empty without resolve-owner (Windows)", async () => {
     if (!onWindows) return;
     const q = await executeQuery(key, "check_process", {
@@ -746,6 +789,169 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     );
     expect(q.result).toBe(OK);
     expect(Object.keys(perfOf(q)).length).toBeGreaterThan(0);
+  });
+
+  // `total` adds one record that sums the interfaces the filter keeps. It is a
+  // valued option over REST (`total=true`, `total=only`), on both platforms.
+  it("check_network total=true adds a total record that is the sum of the interfaces", async () => {
+    const args = {
+      total: "true",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}=${throughput}",
+    };
+    const q = await pollQuery(
+      key,
+      "check_network",
+      args,
+      (r) => r.result !== UNKNOWN && /total=\d+/.test(messageOf(r)),
+    );
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q)
+      .split(", ")
+      .map((row) => {
+        const at = row.lastIndexOf("=");
+        return { name: row.slice(0, at), throughput: Number(row.slice(at + 1)) };
+      });
+    const total = rows.filter((r) => r.name === "total");
+    const interfaces = rows.filter((r) => r.name !== "total");
+    // One total, after the interfaces it adds up, and at least one of those.
+    expect(total).toHaveLength(1);
+    expect(rows[rows.length - 1].name).toBe("total");
+    expect(interfaces.length).toBeGreaterThan(0);
+    // One snapshot rendered the whole list, so the sum is exact.
+    expect(total[0].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+  });
+
+  it("check_network total=only reports the total alone, of the interfaces the filter keeps", async () => {
+    const base = {
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}:${is_total}",
+    };
+    const only = await pollQuery(
+      key,
+      "check_network",
+      { ...base, total: "only" },
+      (r) => r.result !== UNKNOWN,
+    );
+    expect(only.result).toBe(OK);
+    expect(messageOf(only)).toBe("total:1");
+
+    // The filter is written for interfaces: this one does not keep a record
+    // named "total". It still says what is added up, and the total is reported.
+    const filtered = await executeQuery(key, "check_network", {
+      ...base,
+      total: "only",
+      filter: "name != 'total'",
+    });
+    expect(filtered.result).toBe(OK);
+    expect(messageOf(filtered)).toBe("total:1");
+
+    // With the interfaces listed too, the same filter leaves the total alone.
+    const withRows = await executeQuery(key, "check_network", {
+      ...base,
+      total: "true",
+      filter: "name != 'total'",
+    });
+    expect(messageOf(withRows)).toMatch(/:0, total:1$/);
+  });
+
+  // show-query prints a query that runs as the same check: the filter as it
+  // was written, not the one the total is let through with.
+  it("check_network show-query keeps the written filter beside total", async () => {
+    const q = await executeQuery(key, "check_network", {
+      total: "only",
+      filter: "name != 'no-such-interface'",
+      "show-query": "true",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toContain(`"filter=name != 'no-such-interface'"`);
+    expect(messageOf(q)).toContain(`"total=only"`);
+    expect(messageOf(q)).not.toContain("is_total");
+  });
+
+  // A total of nothing is not a healthy zero: an interface that went away, or
+  // a collector with no data, has to read as it does without `total`.
+  it("check_network reports no total when the filter keeps no interface", async () => {
+    for (const total of ["true", "only"]) {
+      const none = await executeQuery(key, "check_network", {
+        total,
+        warning: "none",
+        critical: "none",
+        filter: "name = 'no-such-interface'",
+        "top-syntax": "${list}",
+        "detail-syntax": "${name}:${is_total}",
+      });
+      expect(none.result).toBe(CRITICAL);
+      expect(messageOf(none)).not.toContain("total:1");
+
+      const allowed = await executeQuery(key, "check_network", {
+        total,
+        warning: "none",
+        critical: "none",
+        filter: "name = 'no-such-interface'",
+        "empty-state": "ok",
+        "top-syntax": "${list}",
+        "detail-syntax": "${name}:${is_total}",
+      });
+      expect(allowed.result).toBe(OK);
+      expect(messageOf(allowed)).not.toContain("total:1");
+    }
+  });
+
+  // A filter that reads no keyword of the interface lets the total through
+  // like any other, so it has to add up what it lists.
+  it("check_network total adds up the interfaces a constant filter lists", async () => {
+    const q = await executeQuery(key, "check_network", {
+      total: "true",
+      warning: "none",
+      critical: "none",
+      filter: "1 = 1",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}=${throughput}",
+    });
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q)
+      .split(", ")
+      .map((row) => {
+        const at = row.lastIndexOf("=");
+        return { name: row.slice(0, at), throughput: Number(row.slice(at + 1)) };
+      });
+    const interfaces = rows.filter((r) => r.name !== "total");
+    expect(interfaces.length).toBeGreaterThan(0);
+    expect(rows[rows.length - 1].name).toBe("total");
+    expect(rows[rows.length - 1].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+  });
+
+  it("check_network thresholds apply to the total, and total=false is the check as it was", async () => {
+    const alerting = await executeQuery(key, "check_network", {
+      total: "only",
+      warning: "none",
+      critical: "throughput >= 0",
+      "top-syntax": "${status}: ${list}",
+      "detail-syntax": "${name}",
+    });
+    expect(alerting.result).toBe(CRITICAL);
+    expect(messageOf(alerting)).toContain("total");
+    // Perfdata for the total is labelled by its name.
+    expect(Object.keys(perfOf(alerting)).some((k) => k.startsWith("total"))).toBe(true);
+
+    const plain = await executeQuery(key, "check_network", {
+      total: "false",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}:${is_total}",
+    });
+    expect(messageOf(plain)).not.toContain("total:1");
+    expect(messageOf(plain)).toMatch(/:0/);
+
+    const refused = await executeQuery(key, "check_network", { total: "sometimes" });
+    expect(refused.result).toBe(UNKNOWN);
+    expect(messageOf(refused)).toContain("expected true, false or only");
   });
 
   // --- check_service summary (Windows) ---------------------------------------
@@ -1207,11 +1413,17 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
       expect(q.result).toBe(OK);
       // modules is 'unknown' unless the agent may read the SMBIOS table (root).
       expect(messageOf(q)).toMatch(/modules=(\d+|unknown) memory=\S+ src=(smbios|sysfs|none)/);
+      // Perf data only for the complete SMBIOS read: a fallback total or an
+      // unknown module count is not graphed.
+      if (!/modules=\d+ memory=\S+ src=smbios/.test(messageOf(q))) {
+        expect(Object.keys(perfOf(q))).toHaveLength(0);
+      }
     } else {
       expect(q.result).toBe(UNKNOWN);
       expect(messageOf(q)).toMatch(
         /No hardware inventory available: this host exposes no DMI\/SMBIOS data/,
       );
+      expect(Object.keys(perfOf(q))).toHaveLength(0);
     }
   });
 
@@ -1672,6 +1884,31 @@ describeOnWindows("CheckSystem check_process delta with the CPU collector (Windo
     );
     expect(q.result).toBe(OK);
     const msg = messageOf(q);
+    const cpu = Number(/cpu=(\d+)/.exec(msg)?.[1]);
+    expect(cpu).toBeGreaterThanOrEqual(0);
+    expect(cpu).toBeLessThanOrEqual(100);
+    expect(msg).toMatch(/user=\d+ kernel=\d+/);
+  });
+
+  it("reports a CPU value for a protected process (csrss.exe)", async () => {
+    if (!onWindows) return;
+    // The collector's CPU% is matched to a process by PID and creation time.
+    // A protected process used to have no creation time (it can only be opened
+    // with the limited right), so it never matched and read 0% forever.
+    const q = await pollQuery(
+      key,
+      "check_process",
+      {
+        process: "csrss.exe",
+        delta: "true",
+        "top-syntax": "${list}",
+        "detail-syntax": "${exe} cpu=${time} user=${user} kernel=${kernel}",
+      },
+      (r) => r.result === OK && /cpu=\d+/.test(messageOf(r)),
+    );
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    expect(msg).not.toMatch(/unknown/i);
     const cpu = Number(/cpu=(\d+)/.exec(msg)?.[1]);
     expect(cpu).toBeGreaterThanOrEqual(0);
     expect(cpu).toBeLessThanOrEqual(100);

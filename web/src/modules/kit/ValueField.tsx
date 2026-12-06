@@ -17,7 +17,7 @@ import {
   Typography,
 } from "@mui/material";
 import { ReactNode } from "react";
-import { DEFAULT_SECTION, Scope } from "./changes.ts";
+import { Scope, scopeNote } from "./changes.ts";
 import { NO_AUTOFILL } from "./noAutofill.ts";
 
 export type ValueKind = "text" | "number" | "bool" | { options: string[] };
@@ -61,12 +61,6 @@ export function ScopeToggle({
       <ToggleButton value="local">Local</ToggleButton>
     </ToggleButtonGroup>
   );
-}
-
-function scopeNote(scope: Scope): string {
-  return scope === "default"
-    ? `Shared: kept in [${DEFAULT_SECTION}] and used by every module that does not set its own.`
-    : "Local: kept for this module only.";
 }
 
 export default function ValueField({

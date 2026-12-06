@@ -346,3 +346,19 @@ TEST(CoreSettingsFailedChecks, WhatWasReadIsWhatTheStoreAccepts) {
   EXPECT_EQ(applied.context_budget, failed_check_store::min_context_budget);
   EXPECT_EQ(applied.max_context_size, failed_check_store::min_context_budget);
 }
+
+// ===== [/settings/core] disabled checks =====================================
+
+using nsclient::core::core_settings::parse_disabled_checks;
+
+TEST(CoreSettingsDisabledChecks, EmptyIsNoCommands) {
+  EXPECT_TRUE(parse_disabled_checks("").empty());
+  EXPECT_TRUE(parse_disabled_checks("  ").empty());
+  EXPECT_TRUE(parse_disabled_checks(" , ,").empty());
+}
+
+TEST(CoreSettingsDisabledChecks, NamesAreSplitOnCommasAndTrimmed) {
+  EXPECT_EQ(parse_disabled_checks("check_cpu"), std::vector<std::string>{"check_cpu"});
+  EXPECT_EQ(parse_disabled_checks(" check_cpu ,check_nscp*,\tCheck_Process "), (std::vector<std::string>{"check_cpu", "check_nscp*", "Check_Process"}));
+  EXPECT_EQ(parse_disabled_checks("check_cpu,,check_memory,"), (std::vector<std::string>{"check_cpu", "check_memory"}));
+}

@@ -1632,6 +1632,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: licensed = 0
         debug: 'false'
@@ -1652,8 +1653,10 @@ windows:
         perf-syntax: license
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: grace_days > 0 and grace_days < 30
       fields:
@@ -1680,7 +1683,8 @@ windows:
         name: genuine_state
         short_description: ''
       - generic: false
-        long_description: Remaining grace/renewal period in whole days (0 when no grace period applies)
+        long_description: Remaining grace/renewal period in whole days (0 when no grace period applies);
+          takes d and w
         name: grace_days
         short_description: ''
       - generic: false
@@ -1760,6 +1764,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: enabled = 0 or up_to_date = 0
         debug: 'false'
@@ -1780,8 +1785,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1823,6 +1830,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: protected = 0
         debug: 'false'
@@ -1843,8 +1851,10 @@ windows:
         perf-syntax: ${drive}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1905,6 +1915,7 @@ windows:
         perf-syntax: ${subject}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -1915,7 +1926,8 @@ windows:
         name: expired
         short_description: ''
       - generic: false
-        long_description: Whole days until the certificate expires (negative if already expired)
+        long_description: Whole days until the certificate expires (negative if already expired); takes
+          d and w, e.g. expires_in < 2w
         name: expires_in
         short_description: ''
       - generic: false
@@ -1923,7 +1935,8 @@ windows:
         name: expires_in_days
         short_description: ''
       - generic: false
-        long_description: Seconds until the certificate expires (negative if already expired)
+        long_description: Seconds until the certificate expires (negative if already expired); takes durations,
+          e.g. expires_in_sec < 12h
         name: expires_in_sec
         short_description: ''
       - generic: false
@@ -2064,6 +2077,38 @@ windows:
         repeatable: false
         required: false
         short_description: 'Windows store location: LocalMachine or CurrentUser. Windows only.'
+      - content_type: 2
+        default_value: '30'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="expires_in < N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="expires_in < N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="expires_in < N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="expires_in < N" and
+          replaces the default critical.'
     check_defender:
       common_fields:
       - count
@@ -2104,6 +2149,7 @@ windows:
         perf-syntax: defender
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -2149,6 +2195,39 @@ windows:
         description: 'Check Microsoft Defender status: signature/scan age, real-time and tamper protection,
           engine/signature versions. Windows only.'
         experimental: true
+      params:
+      - content_type: 2
+        default_value: '3'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="signature_age > N" and
+          replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="signature_age > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: '7'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="enabled = 0 or realtime_enabled
+          = 0 or signature_age > N": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="enabled = 0 or realtime_enabled
+          = 0 or signature_age > N": the default critical with its bound moved, the other conditions stay.'
     check_file_security:
       common_fields:
       - count
@@ -2167,6 +2246,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: exists = 0 or readable = 0 or owner_expected = 0 or world_writable = 1
         debug: 'false'
@@ -2187,8 +2267,10 @@ windows:
         perf-syntax: ${path}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: unexpected_write = 1
       fields:
@@ -2329,6 +2411,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: enabled = 0
         debug: 'false'
@@ -2349,8 +2432,10 @@ windows:
         perf-syntax: ${profile}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2402,6 +2487,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: present = 0
         debug: 'false'
@@ -2422,8 +2508,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2553,6 +2641,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: expected = 0
         debug: 'false'
@@ -2573,13 +2662,15 @@ windows:
         perf-syntax: ${member}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
       - generic: false
-        long_description: Member domain component (BUILTIN, machine, AD domain, ...)
+        long_description: Member domain component (BUILTIN, machine, AD domain, ...); empty on Linux
         name: domain
         short_description: ''
       - generic: false
@@ -2591,7 +2682,7 @@ windows:
         name: group
         short_description: ''
       - generic: false
-        long_description: Member as 'DOMAIN\name'
+        long_description: Member as 'DOMAIN\name' (Windows) or the bare user name (Linux)
         name: member
         short_description: ''
       - generic: false
@@ -2599,36 +2690,43 @@ windows:
         name: name
         short_description: ''
       - generic: false
-        long_description: Member SID
+        long_description: Member SID; on Linux the numeric UID, empty for a listed name with no /etc/passwd
+          entry
         name: sid
         short_description: ''
       - generic: false
-        long_description: 'Member type: user, group, wellknown, alias, deleted, unknown'
+        long_description: 'Member type: user, group, wellknown, alias, deleted, unknown. On Linux ''user''
+          for an account in /etc/passwd and ''unknown'' for a listed name that is not one (a directory
+          user, or a stale entry)'
         name: type
         short_description: ''
       info:
-        description: Check local group membership (default Administrators) and alert on members not on
-          an expected allow-list. Windows only.
+        description: Check local group membership (default Administrators on Windows, sudo or wheel on
+          Linux) and alert on members not on an expected allow-list.
         experimental: true
       params:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'Local group to inspect (default: Administrators)'
+        long_description: 'Local group to inspect (default: Administrators on Windows; on Linux the first
+          of sudo and wheel that exists)'
         name: group
         repeatable: false
         required: false
-        short_description: 'Local group to inspect (default: Administrators)'
+        short_description: 'Local group to inspect (default: Administrators on Windows; on Linux the first
+          of sudo and wheel that exists)'
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name.
-          Any member NOT on this list is CRITICAL. When omitted, all members are listed instead.
+        long_description: An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name
+          (case-insensitively on Windows, exactly on Linux). Any member NOT on this list is CRITICAL.
+          When omitted, all members are listed instead.
         name: expected
         repeatable: false
         required: false
-        short_description: An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name.
-          Any member NOT on this list is CRITICAL. When omitted, all members are listed instead.
+        short_description: An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name
+          (case-insensitively on Windows, exactly on Linux). Any member NOT on this list is CRITICAL.
+          When omitted, all members are listed instead.
     check_local_accounts:
       common_fields:
       - count
@@ -2647,6 +2745,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: enabled = 1 and password_required = 0
         debug: 'false'
@@ -2668,13 +2767,16 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: enabled = 1 and is_builtin_guest = 1
       fields:
       - generic: false
-        long_description: True if the account is disabled
+        long_description: 'True if the account is disabled (Linux: the account expiry date in /etc/shadow
+          has passed, or the password expired longer ago than its inactivity period allows)'
         name: disabled
         short_description: ''
       - generic: false
@@ -2682,15 +2784,33 @@ windows:
         name: enabled
         short_description: ''
       - generic: false
-        long_description: True for the built-in Administrator account (RID 500)
+        long_description: Primary group id (Linux; 'unknown' on Windows)
+        name: gid
+        short_description: ''
+      - generic: false
+        long_description: Home directory (Linux; empty on Windows)
+        name: home
+        short_description: ''
+      - generic: false
+        long_description: True if the login shell can run an interactive session, i.e. is not nologin,
+          false, true, sync, shutdown or halt (Linux; 'unknown' on Windows)
+        name: interactive
+        short_description: ''
+      - generic: false
+        long_description: 'True for the built-in administrator: RID 500 on Windows, root (UID 0) on Linux'
         name: is_builtin_admin
         short_description: ''
       - generic: false
-        long_description: True for the built-in Guest account (RID 501)
+        long_description: True for the built-in Guest account (RID 501); always false on Linux
         name: is_builtin_guest
         short_description: ''
       - generic: false
-        long_description: True if the account is locked out
+        long_description: True for a UID 0 account other than root, i.e. a second superuser (Linux)
+        name: is_extra_uid0
+        short_description: ''
+      - generic: false
+        long_description: 'True if the account is locked out (Linux: the password is locked, its field
+          starts with ''!'' - which also covers accounts whose password was never set)'
         name: locked
         short_description: ''
       - generic: false
@@ -2698,21 +2818,65 @@ windows:
         name: name
         short_description: ''
       - generic: false
-        long_description: True if the password is set to expire
+        long_description: Seconds since the password was last changed (Linux); threshold with durations,
+          e.g. password_age > 90d
+        name: password_age
+        short_description: ''
+      - generic: false
+        long_description: When the password was last changed, as epoch seconds (Linux, day resolution);
+          compare with a relative date such as password_changed < -90d. 'unknown' when not recorded, when
+          a change is forced at next logon, or on Windows
+        name: password_changed
+        short_description: ''
+      - generic: false
+        long_description: 'True if the password is set to expire (Linux: a maximum password age below
+          99999 days)'
         name: password_expires
         short_description: ''
       - generic: false
-        long_description: True if a password is required to log on
+        long_description: 'True if a password is required to log on (Linux: false only for an empty password
+          field; ''*'' and ''!'' accounts cannot log on with a password at all, so they count as required)'
         name: password_required
         short_description: ''
       - generic: false
-        long_description: Account SID
+        long_description: 'What the password field allows (Linux): set (a password hash), empty (no password:
+          passwordless logon), locked (starts with ''!''), none (''*'' or another value no password matches),
+          unknown (/etc/shadow unreadable, or no usable entry in it). Empty on Windows'
+        name: password_state
+        short_description: ''
+      - generic: false
+        long_description: Login shell (Linux; empty on Windows)
+        name: shell
+        short_description: ''
+      - generic: false
+        long_description: Account SID (Windows); the numeric UID on Linux, which has no SIDs
         name: sid
+        short_description: ''
+      - generic: false
+        long_description: Numeric user id (Linux; 'unknown' on Windows)
+        name: uid
         short_description: ''
       info:
         description: 'Check local user account hygiene: enabled/disabled, locked, password-required/expires,
-          built-in admin/guest. Windows only.'
+          built-in admin/guest (Windows local SAM; Linux /etc/passwd and /etc/shadow).'
         experimental: true
+      params:
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: 'Linux: report the accounts even when /etc/shadow cannot be read (the agent
+          is not root) or has no usable entry for an account. The password and expiry keywords (enabled,
+          disabled, locked, password_required, password_expires, password_*) of those accounts are then
+          ''unknown'' and no comparison on them is true - so a negated rule (not password_required = 1)
+          does match them. Without it, such an account makes the check UNKNOWN. No effect on Windows.'
+        name: allow-unreadable-shadow
+        repeatable: false
+        required: false
+        short_description: 'Linux: report the accounts even when /etc/shadow cannot be read (the agent
+          is not root) or has no usable entry for an account. The password and expiry keywords (enabled,
+          disabled, locked, password_required, password_expires, password_*) of those accounts are then
+          ''unknown'' and no comparison on them is true - so a negated rule (not password_required = 1)
+          does match them. Without it, such an account makes the check UNKNOWN. No effect on Windows.'
     check_nla:
       common_fields:
       - count
@@ -2731,6 +2895,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -2751,8 +2916,10 @@ windows:
         perf-syntax: ${network}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2790,6 +2957,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: enabled = 0
         debug: 'false'
@@ -2810,8 +2978,10 @@ windows:
         perf-syntax: secureboot
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -2820,12 +2990,19 @@ windows:
         name: enabled
         short_description: ''
       - generic: false
+        long_description: 'True if the UEFI firmware is in Setup Mode (no Platform Key enrolled: Secure
+          Boot is not enforced and keys can be enrolled without authentication). Read on Linux; ''unknown''
+          on Windows, on legacy BIOS boots and when the firmware does not expose it'
+        name: setup_mode
+        short_description: ''
+      - generic: false
         long_description: True if the platform reports a Secure Boot state (UEFI); false on legacy BIOS
           boots
         name: supported
         short_description: ''
       info:
-        description: Check whether UEFI Secure Boot is enabled. Windows only.
+        description: Check whether UEFI Secure Boot is enabled (Windows registry; Linux UEFI variables
+          under /sys/firmware/efi).
         experimental: true
     check_users:
       common_fields:
@@ -2845,6 +3022,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -2865,8 +3043,10 @@ windows:
         perf-syntax: ${user}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${count} user(s) logged on: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:

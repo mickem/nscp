@@ -1,36 +1,18 @@
-import { useEffect, useRef } from "react";
+import { useMemo } from "react";
 import { Box, Card, CardContent } from "@mui/material";
 import Typography from "@mui/material/Typography";
 import { LineChart } from "@mui/x-charts/LineChart";
-import { Metric } from "../metric_parser.ts";
 import type { ComponentProps } from "react";
-import { useAppDispatch, useAppSelector } from "../store/store.ts";
-import { pushMem } from "../common/dashboardSlice.ts";
+import type { DashboardSample } from "../common/dashboardSlice.ts";
 
 interface MemoryWidgetProps {
-  metrics: Metric[];
-  fulfilledTimeStamp: number | undefined;
+  /** The recorded history to draw, oldest first; lines up with `xAxis`. */
+  samples: DashboardSample[];
   xAxis: NonNullable<ComponentProps<typeof LineChart>["xAxis"]>;
-  historySize: number;
 }
 
-export default function MemoryWidget({ metrics, fulfilledTimeStamp, xAxis }: MemoryWidgetProps) {
-  const dispatch = useAppDispatch();
-  const mem = useAppSelector((state) => state.dashboard.memHistory);
-  const prevTimestampRef = useRef(fulfilledTimeStamp);
-
-  useEffect(() => {
-    if (metrics.length > 0 && fulfilledTimeStamp !== prevTimestampRef.current) {
-      prevTimestampRef.current = fulfilledTimeStamp;
-
-      const memUsed = metrics.find((m) => m.key === "system.mem.physical.used");
-      const memTotal = metrics.find((m) => m.key === "system.mem.physical.total");
-      if (memUsed && memTotal) {
-        const pct = Math.round((1000 * (memUsed.value as number)) / (memTotal.value as number)) / 10;
-        dispatch(pushMem(pct));
-      }
-    }
-  }, [fulfilledTimeStamp, metrics, dispatch]);
+export default function MemoryWidget({ samples, xAxis }: MemoryWidgetProps) {
+  const mem = useMemo(() => samples.map((s) => s.mem ?? null), [samples]);
 
   return (
     <Card variant="outlined" sx={{ height: "100%" }}>

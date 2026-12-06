@@ -46,6 +46,7 @@ set(SRCS
     network_facts_win.cpp
     software_facts_win.cpp
     service_facts_win.cpp
+    presence_services_win.cpp
     ${NSCP_INCLUDEDIR}/facts/service_facts.cpp
     ${NSCP_INCLUDEDIR}/facts/host_facts.cpp
     ${NSCP_INCLUDEDIR}/facts/network_facts.cpp

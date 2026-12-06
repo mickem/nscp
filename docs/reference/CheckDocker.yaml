@@ -86,6 +86,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: container_state != 'running'
         debug: 'false'
@@ -106,8 +107,10 @@ unix:
         perf-syntax: ${names}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -227,6 +230,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -247,8 +251,10 @@ unix:
         perf-syntax: docker
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -362,6 +368,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -383,8 +390,10 @@ unix:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -482,6 +491,7 @@ unix:
         perf-syntax: ${names}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -549,6 +559,37 @@ unix:
         repeatable: false
         required: false
         short_description: Only inspect the named container (repeatable).
+      - content_type: 2
+        default_value: '3'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="restart_count > N and started
+          < 15m and started >= 0": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="restart_count > N and
+          started < 15m and started >= 0": the default warning with its bound moved, the other conditions
+          stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="restart_count > N and
+          started < 15m and started >= 0 or oom_killed = 1": the default critical with its bound moved,
+          the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="restart_count > N and
+          started < 15m and started >= 0 or oom_killed = 1": the default critical with its bound moved,
+          the other conditions stay.'
     check_docker_stats:
       common_fields:
       - count
@@ -587,6 +628,7 @@ unix:
         perf-syntax: ${names}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -656,6 +698,38 @@ unix:
         required: false
         short_description: Only sample the named container (repeatable). Sampling takes about a second
           per container, so scope this check on busy hosts.
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w CPU_PCT,MEMORY_PCT is the same as warning="cpu_pct
+          > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w CPU_PCT,MEMORY_PCT is the same as warning="cpu_pct
+          > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c CPU_PCT,MEMORY_PCT is the same as critical="cpu_pct
+          > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c CPU_PCT,MEMORY_PCT is the same as critical="cpu_pct
+          > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default critical.'
 windows:
   paths:
     /settings/docker:
@@ -697,6 +771,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: container_state != 'running'
         debug: 'false'
@@ -717,8 +792,10 @@ windows:
         perf-syntax: ${names}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -838,6 +915,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -858,8 +936,10 @@ windows:
         perf-syntax: docker
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -973,6 +1053,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -994,8 +1075,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1093,6 +1176,7 @@ windows:
         perf-syntax: ${names}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1160,6 +1244,37 @@ windows:
         repeatable: false
         required: false
         short_description: Only inspect the named container (repeatable).
+      - content_type: 2
+        default_value: '3'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="restart_count > N and started
+          < 15m and started >= 0": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="restart_count > N and
+          started < 15m and started >= 0": the default warning with its bound moved, the other conditions
+          stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="restart_count > N and
+          started < 15m and started >= 0 or oom_killed = 1": the default critical with its bound moved,
+          the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="restart_count > N and
+          started < 15m and started >= 0 or oom_killed = 1": the default critical with its bound moved,
+          the other conditions stay.'
     check_docker_stats:
       common_fields:
       - count
@@ -1198,6 +1313,7 @@ windows:
         perf-syntax: ${names}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1267,3 +1383,35 @@ windows:
         required: false
         short_description: Only sample the named container (repeatable). Sampling takes about a second
           per container, so scope this check on busy hosts.
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w CPU_PCT,MEMORY_PCT is the same as warning="cpu_pct
+          > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w CPU_PCT,MEMORY_PCT is the same as warning="cpu_pct
+          > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c CPU_PCT,MEMORY_PCT is the same as critical="cpu_pct
+          > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c CPU_PCT,MEMORY_PCT is the same as critical="cpu_pct
+          > CPU_PCT or memory_pct > MEMORY_PCT" and replaces the default critical.'

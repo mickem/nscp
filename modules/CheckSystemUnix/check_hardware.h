@@ -55,15 +55,22 @@ struct hardware_info {
   std::string module_list;                  // "DIMM_A1: 32GB@4800MHz; ..." for rendering
   std::string memory_source;                // "smbios", "sysfs" or "none"
 
-  // Gather bookkeeping (not filter keywords): which sources answered.
+  // Gather bookkeeping: which sources answered (not keywords), and why a
+  // source did not (the gather_errors keyword), e.g. "DMI: product_serial:
+  // permission denied (root only)". Empty when everything was readable.
   bool dmi_ok;     // /sys/class/dmi/id was there
   bool smbios_ok;  // the SMBIOS table parsed
   std::string gather_errors;
+  // Why no inventory can be reported at all (no DMI source, a platform
+  // without a reader); empty when one can. check_from()
+  // answers UNKNOWN with this text instead of rendering a partial row.
+  std::string unavailable;
 
   hardware_info() : chassis_type(0), memory_source("none"), dmi_ok(false), smbios_ok(false) {}
 
   // Derive modules/memory/memory_speed/module_list from module_details.
-  // Called when the SMBIOS table was read.
+  // Called when the SMBIOS table was read. memory stays unset unless every
+  // module reports its size.
   void recompute();
 
   std::string get_vendor() const { return vendor; }
@@ -81,6 +88,11 @@ struct hardware_info {
   boost::optional<long long> get_memory_speed() const { return memory_speed; }
   std::string get_module_list() const { return module_list; }
   std::string get_memory_source() const { return memory_source; }
+  std::string get_gather_errors() const { return gather_errors; }
+
+  // True when modules and memory are the full SMBIOS read: the only case in
+  // which the check emits perfdata for those two keywords.
+  bool memory_inventory_complete() const { return modules && memory && memory_source == "smbios"; }
 
   std::string show() const { return vendor + " " + model; }
 };
@@ -161,6 +173,9 @@ extern const char *const no_dmi_message;
 
 // Testable core: renders / thresholds a pre-gathered inventory row, or
 // reports the no-data result when no DMI source answered.
+// The perf-config to build the filter with when the memory inventory is not
+// the complete SMBIOS read: the caller's, with memory and modules ignored.
+std::string hold_back_memory_perf(const std::string &perf_config);
 void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const hardware_info &info);
 
 // Live check.

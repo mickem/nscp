@@ -9,8 +9,68 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 namespace mysql_client {
+
+namespace {
+
+// "host", "host:port" (exactly one colon) or "[v6]" / "[v6]:port". Anything
+// else with colons - a bare IPv6 address - is all host.
+void split_target(const std::string &value, std::string &host, int &port) {
+  std::string port_text;
+  if (!value.empty() && value.front() == '[' && value.find(']') != std::string::npos) {
+    const std::size_t close = value.find(']');
+    host = value.substr(1, close - 1);
+    if (close + 1 < value.size() && value[close + 1] == ':') port_text = value.substr(close + 2);
+  } else if (std::count(value.begin(), value.end(), ':') == 1) {
+    host = value.substr(0, value.find(':'));
+    port_text = value.substr(value.find(':') + 1);
+  } else {
+    host = value;
+  }
+  if (!port_text.empty() && std::all_of(port_text.begin(), port_text.end(), [](const char c) { return c >= '0' && c <= '9'; }))
+    port = std::atoi(port_text.c_str());
+}
+
+}  // namespace
+
+std::string resolve_request_mode(connection_info &info) {
+  // Every rule is about which options the request named, not their values.
+  std::string named;
+  for (const std::string &option : info.inline_options) {
+    if (named.find(option + "=") != std::string::npos) continue;
+    if (!named.empty()) named += ", ";
+    named += option + "=";
+  }
+  if (info.user_from_request != info.password_from_request)
+    return "user= and password= go together: name both for credentials of the request's own, or neither to use the configured ones.";
+
+  if (info.target_named) {
+    if (!info.inline_options.empty())
+      return "target= selects a server configured in [/settings/mysql/targets], so it cannot be combined with " + named +
+             ", which describe a connection of the request's own.";
+    const auto it = info.targets.find(info.target);
+    if (it == info.targets.end()) return "Unknown target '" + info.target + "': it is not defined in [/settings/mysql/targets].";
+    split_target(it->second, info.host, info.port);
+    info.socket.clear();  // the target names a TCP host, which a socket would win over
+    return "";
+  }
+
+  if (info.inline_options.empty()) return "";
+
+  // The request's own connection: its own host, over TCP, with its own
+  // credentials - not the configured socket or defaults file.
+  const bool host_named = std::find(info.inline_options.begin(), info.inline_options.end(), "host") != info.inline_options.end();
+  if (!host_named || !info.user_from_request)
+    return "The request names its own connection (" + named +
+           "), so it must name the host= and supply its own user= and password=: the credentials configured in /settings/mysql are only used "
+           "for the connection configured there, or for a server listed in [/settings/mysql/targets] with target=.";
+  info.socket.clear();
+  info.defaults_file.clear();
+  return "";
+}
 
 std::size_t result::find_column(const std::string &col) const {
   for (std::size_t i = 0; i < columns.size(); i++) {

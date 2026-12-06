@@ -161,10 +161,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_cluster_groups_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No cluster groups matched                     |
 | <a id="check_cluster_groups_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${state} (owner=${owner})            |
 | <a id="check_cluster_groups_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                       |
+| <a id="check_cluster_groups_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                         |
 | <a id="check_cluster_groups_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                               |
+| <a id="check_cluster_groups_c"></a>[c](../common-options.md#c)                                                       |                                               |
 | <a id="check_cluster_groups_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                               |
 | <a id="check_cluster_groups_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                            |
 | <a id="check_cluster_groups_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                               |
+| <a id="check_cluster_groups_w"></a>[w](../common-options.md#w)                                                       |                                               |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -289,10 +292,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_cluster_networks_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No cluster networks matched             |
 | <a id="check_cluster_networks_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${state}                       |
 | <a id="check_cluster_networks_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                 |
+| <a id="check_cluster_networks_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                   |
 | <a id="check_cluster_networks_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                         |
+| <a id="check_cluster_networks_c"></a>[c](../common-options.md#c)                                                       |                                         |
 | <a id="check_cluster_networks_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                         |
 | <a id="check_cluster_networks_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                      |
 | <a id="check_cluster_networks_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                         |
+| <a id="check_cluster_networks_w"></a>[w](../common-options.md#w)                                                       |                                         |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -417,10 +423,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_cluster_nodes_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No cluster nodes matched              |
 | <a id="check_cluster_nodes_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${state}                     |
 | <a id="check_cluster_nodes_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                               |
+| <a id="check_cluster_nodes_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                 |
 | <a id="check_cluster_nodes_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                       |
+| <a id="check_cluster_nodes_c"></a>[c](../common-options.md#c)                                                       |                                       |
 | <a id="check_cluster_nodes_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                       |
 | <a id="check_cluster_nodes_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                    |
 | <a id="check_cluster_nodes_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                       |
+| <a id="check_cluster_nodes_w"></a>[w](../common-options.md#w)                                                       |                                       |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -549,10 +558,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_cluster_resources_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No cluster resources matched                                                                         |
 | <a id="check_cluster_resources_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${state} (group=${group}, owner=${owner}, type=${type})                                     |
 | <a id="check_cluster_resources_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                              |
+| <a id="check_cluster_resources_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                |
 | <a id="check_cluster_resources_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                      |
+| <a id="check_cluster_resources_c"></a>[c](../common-options.md#c)                                                       |                                                                                                      |
 | <a id="check_cluster_resources_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                      |
 | <a id="check_cluster_resources_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                   |
 | <a id="check_cluster_resources_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                      |
+| <a id="check_cluster_resources_w"></a>[w](../common-options.md#w)                                                       |                                                                                                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -684,10 +696,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_iis_app_pools_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No application pools found                                 |
 | <a id="check_iis_app_pools_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${pool}: ${state}, uptime ${uptime}s, ${recycles} recycles |
 | <a id="check_iis_app_pools_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${pool}                                                    |
+| <a id="check_iis_app_pools_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                      |
 | <a id="check_iis_app_pools_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                            |
+| <a id="check_iis_app_pools_c"></a>[c](../common-options.md#c)                                                       |                                                            |
 | <a id="check_iis_app_pools_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                            |
 | <a id="check_iis_app_pools_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                         |
 | <a id="check_iis_app_pools_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                            |
+| <a id="check_iis_app_pools_w"></a>[w](../common-options.md#w)                                                       |                                                            |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -703,7 +718,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | recycles   | Pool recycles since WAS started                                                                                   |
 | state      | Pool state: running, disabled, disabling, shutdown_pending, delete_pending, initialized, uninitialized or unknown |
 | state_id   | Raw APP_POOL_WAS state value (3 = running)                                                                        |
-| uptime     | Seconds since the pool last started                                                                               |
+| uptime     | Seconds since the pool last started; takes durations, e.g. uptime < 10m                                           |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -783,6 +798,30 @@ IIS performance counters (HTTP Service Request Queues) not available - is the We
 <a id="check_iis_request_queues_options"></a>
 #### Command-line Arguments
 
+        
+        
+| Option                           | Default Value | Description                                                                                                |
+|----------------------------------|---------------|------------------------------------------------------------------------------------------------------------|
+| [w](#check_iis_request_queues_w) | 800           | Short form of warning: -w N is the same as warning="queue_length > N" and replaces the default warning.    |
+| [c](#check_iis_request_queues_c) | 1000          | Short form of critical: -c N is the same as critical="queue_length > N" and replaces the default critical. |
+
+
+
+<h5 id="check_iis_request_queues_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="queue_length > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `800`
+
+<h5 id="check_iis_request_queues_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="queue_length > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `1000`
+
+
 **Common options:**
 
 These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
@@ -807,6 +846,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_iis_request_queues_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No HTTP.sys request queues found                       |
 | <a id="check_iis_request_queues_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${queue}: ${queue_length} queued, ${rejected} rejected |
 | <a id="check_iis_request_queues_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${queue}                                               |
+| <a id="check_iis_request_queues_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                  |
 | <a id="check_iis_request_queues_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                        |
 | <a id="check_iis_request_queues_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                        |
 | <a id="check_iis_request_queues_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                     |
@@ -954,10 +994,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_iis_sites_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No web sites found                                               |
 | <a id="check_iis_sites_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${site}: ${state}, ${connections} connections, uptime ${uptime}s |
 | <a id="check_iis_sites_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${site}                                                          |
+| <a id="check_iis_sites_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                            |
 | <a id="check_iis_sites_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                  |
+| <a id="check_iis_sites_c"></a>[c](../common-options.md#c)                                                       |                                                                  |
 | <a id="check_iis_sites_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                  |
 | <a id="check_iis_sites_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                               |
 | <a id="check_iis_sites_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                  |
+| <a id="check_iis_sites_w"></a>[w](../common-options.md#w)                                                       |                                                                  |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -974,7 +1017,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | requests_per_sec | Requests per second (needs averages=true, otherwise 0)                                                 |
 | site             | Name of the web site                                                                                   |
 | state            | running or stopped (stopped = the site has no Web Service counter instance)                            |
-| uptime           | Seconds the site has been up (0 when stopped)                                                          |
+| uptime           | Seconds the site has been up (0 when stopped); takes durations, e.g. uptime < 10m                      |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -1087,10 +1130,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_iis_worker_processes_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No IIS worker processes running                          |
 | <a id="check_iis_worker_processes_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${pool} (pid ${pid}): ${active_requests} active requests |
 | <a id="check_iis_worker_processes_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${pool}_${pid}                                           |
+| <a id="check_iis_worker_processes_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                    |
 | <a id="check_iis_worker_processes_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                          |
+| <a id="check_iis_worker_processes_c"></a>[c](../common-options.md#c)                                                       |                                                          |
 | <a id="check_iis_worker_processes_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                          |
 | <a id="check_iis_worker_processes_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                       |
 | <a id="check_iis_worker_processes_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                          |
+| <a id="check_iis_worker_processes_w"></a>[w](../common-options.md#w)                                                       |                                                          |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1259,10 +1305,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nps_accounting_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No NPS accounting data                                                                         |
 | <a id="check_nps_accounting_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${accounting_discards} accounting discards, log=${log_state}, age=${log_age}, size=${log_size} |
 | <a id="check_nps_accounting_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | nps                                                                                            |
+| <a id="check_nps_accounting_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                          |
 | <a id="check_nps_accounting_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                |
+| <a id="check_nps_accounting_c"></a>[c](../common-options.md#c)                                                       |                                                                                                |
 | <a id="check_nps_accounting_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                |
 | <a id="check_nps_accounting_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                             |
 | <a id="check_nps_accounting_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                |
+| <a id="check_nps_accounting_w"></a>[w](../common-options.md#w)                                                       |                                                                                                |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1389,13 +1438,17 @@ summary. A quiet authentication window alone does not establish service health.
         
         
         
-| Option                                             | Default Value | Description                                                                            |
-|----------------------------------------------------|---------------|----------------------------------------------------------------------------------------|
-| [window](#check_nps_auth_window)                   | 300           | Scan the last N seconds (1..86400), with a fixed start and end time.                   |
-| [max-events](#check_nps_auth_max-events)           | 100000        | Fail UNKNOWN instead of reporting partial counts if this many events is exceeded.      |
-| [min-requests](#check_nps_auth_min-requests)       | 20            | Minimum accepted+rejected events per group before default percentage thresholds apply. |
-| [group-by](#check_nps_auth_group-by)               | all           | Aggregate by all, client, policy, or reason (numeric reason code).                     |
-| [require-traffic](#check_nps_auth_require-traffic) | false         | Alert on a quiet aggregate window; only supported with group-by=all.                   |
+        
+        
+| Option                                             | Default Value | Description                                                                                                                                                                                                                             |
+|----------------------------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [window](#check_nps_auth_window)                   | 300           | Scan the last N seconds (1..86400), with a fixed start and end time.                                                                                                                                                                    |
+| [max-events](#check_nps_auth_max-events)           | 100000        | Fail UNKNOWN instead of reporting partial counts if this many events is exceeded.                                                                                                                                                       |
+| [min-requests](#check_nps_auth_min-requests)       | 20            | Minimum accepted+rejected events per group before default percentage thresholds apply.                                                                                                                                                  |
+| [group-by](#check_nps_auth_group-by)               | all           | Aggregate by all, client, policy, or reason (numeric reason code).                                                                                                                                                                      |
+| [require-traffic](#check_nps_auth_require-traffic) | false         | Alert on a quiet aggregate window; only supported with group-by=all.                                                                                                                                                                    |
+| [w](#check_nps_auth_w)                             | 10            | Short form of warning: -w N is the same as warning="decisions >= min_requests and reject_pct > N": the default warning with its bound moved, the other conditions stay.                                                                 |
+| [c](#check_nps_auth_c)                             | 25            | Short form of critical: -c N is the same as critical="discarded > 0 or (decisions >= min_requests and reject_pct > N) or (require_traffic = 1 and requests = 0)": the default critical with its bound moved, the other conditions stay. |
 
 
 
@@ -1429,6 +1482,20 @@ Alert on a quiet aggregate window; only supported with group-by=all.
 
 *Default Value:* `false`
 
+<h5 id="check_nps_auth_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="decisions >= min_requests and reject_pct > N": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `10`
+
+<h5 id="check_nps_auth_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="discarded > 0 or (decisions >= min_requests and reject_pct > N) or (require_traffic = 1 and requests = 0)": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `25`
+
 
 **Common options:**
 
@@ -1454,6 +1521,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nps_auth_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No NPS groups found in window                                                                                                 |
 | <a id="check_nps_auth_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${group}: ${accepted} accepted, ${rejected} rejected, ${discarded} discarded, reject=${reject_pct}%, top reason=${top_reason} |
 | <a id="check_nps_auth_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${group}                                                                                                                      |
+| <a id="check_nps_auth_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                         |
 | <a id="check_nps_auth_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                               |
 | <a id="check_nps_auth_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                               |
 | <a id="check_nps_auth_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                            |
@@ -1609,10 +1677,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nps_counters_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No NPS counters found |
 | <a id="check_nps_counters_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${label}=${value}     |
 | <a id="check_nps_counters_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${label}              |
+| <a id="check_nps_counters_show-query"></a>[show-query](../common-options.md#show-query)                            | false                 |
 | <a id="check_nps_counters_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                       |
+| <a id="check_nps_counters_c"></a>[c](../common-options.md#c)                                                       |                       |
 | <a id="check_nps_counters_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                       |
 | <a id="check_nps_counters_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                    |
 | <a id="check_nps_counters_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                       |
+| <a id="check_nps_counters_w"></a>[w](../common-options.md#w)                                                       |                       |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1747,10 +1818,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_rds_broker_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No Connection Broker counters found |
 | <a id="check_rds_broker_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${label} = ${value}                 |
 | <a id="check_rds_broker_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${label}                            |
+| <a id="check_rds_broker_show-query"></a>[show-query](../common-options.md#show-query)                            | false                               |
 | <a id="check_rds_broker_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                     |
+| <a id="check_rds_broker_c"></a>[c](../common-options.md#c)                                                       |                                     |
 | <a id="check_rds_broker_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                     |
 | <a id="check_rds_broker_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                  |
 | <a id="check_rds_broker_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                     |
+| <a id="check_rds_broker_w"></a>[w](../common-options.md#w)                                                       |                                     |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1855,6 +1929,29 @@ Remote Desktop licensing information not available: the Remote Desktop licensing
 <a id="check_rds_licenses_options"></a>
 #### Command-line Arguments
 
+        
+        
+| Option                     | Default Value | Description                                                                                                                                                                                                |
+|----------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [w](#check_rds_licenses_w) | 10            | Short form of warning: -w N is the same as warning="available < N and total_licenses > 0": the default warning with its bound moved, the other conditions stay.                                            |
+| [c](#check_rds_licenses_c) |               | Short form of critical: -c N is the same as critical="available = 0 and total_licenses > 0 or available < N and total_licenses > 0": the default critical with its bound moved, the other conditions stay. |
+
+
+
+<h5 id="check_rds_licenses_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="available < N and total_licenses > 0": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `10`
+
+<h5 id="check_rds_licenses_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="available = 0 and total_licenses > 0 or available < N and total_licenses > 0": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+
 **Common options:**
 
 These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
@@ -1879,6 +1976,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_rds_licenses_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No license key packs found                                                 |
 | <a id="check_rds_licenses_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${description}: ${issued}/${total_licenses} issued, ${available} available |
 | <a id="check_rds_licenses_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${description}                                                             |
+| <a id="check_rds_licenses_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                      |
 | <a id="check_rds_licenses_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                            |
 | <a id="check_rds_licenses_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                            |
 | <a id="check_rds_licenses_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                         |
@@ -2035,10 +2133,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_rds_session_load_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No sessions found                                    |
 | <a id="check_rds_session_load_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${session}: ${cpu}% cpu, ${working_set}B working set |
 | <a id="check_rds_session_load_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${session}                                           |
+| <a id="check_rds_session_load_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                |
 | <a id="check_rds_session_load_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                      |
+| <a id="check_rds_session_load_c"></a>[c](../common-options.md#c)                                                       |                                                      |
 | <a id="check_rds_session_load_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                      |
 | <a id="check_rds_session_load_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                   |
 | <a id="check_rds_session_load_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                      |
+| <a id="check_rds_session_load_w"></a>[w](../common-options.md#w)                                                       |                                                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -2133,6 +2234,28 @@ Remote Desktop Services counters (Terminal Services) not available - is the role
 <a id="check_rds_sessions_options"></a>
 #### Command-line Arguments
 
+        
+        
+| Option                     | Default Value | Description                                                                                                  |
+|----------------------------|---------------|--------------------------------------------------------------------------------------------------------------|
+| [w](#check_rds_sessions_w) |               | Short form of warning: -w N is the same as warning="total_sessions > N" and replaces the default warning.    |
+| [c](#check_rds_sessions_c) |               | Short form of critical: -c N is the same as critical="total_sessions > N" and replaces the default critical. |
+
+
+
+<h5 id="check_rds_sessions_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="total_sessions > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_rds_sessions_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="total_sessions > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+
 **Common options:**
 
 These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
@@ -2157,6 +2280,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_rds_sessions_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No session counters found                                        |
 | <a id="check_rds_sessions_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${active} active, ${inactive} inactive (${total_sessions} total) |
 | <a id="check_rds_sessions_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | sessions                                                         |
+| <a id="check_rds_sessions_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                            |
 | <a id="check_rds_sessions_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                  |
 | <a id="check_rds_sessions_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                  |
 | <a id="check_rds_sessions_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                               |

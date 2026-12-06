@@ -22,6 +22,7 @@
 #include <str/rfc3339.hpp>
 
 #include "../../libs/settings_manager/settings_manager_impl.h"
+#include "../core_settings.hpp"
 #include "command_hints.hpp"
 #include "dll_plugin.h"
 #include "zip_plugin.h"
@@ -116,6 +117,7 @@ std::string installer_feature_hint(const std::string &module) {
       {"CheckNet", "Check Plugins"},
       {"CheckDocker", "Check Plugins"},
       {"CheckKubernetes", "Check Plugins"},
+      {"CheckProxmox", "Check Plugins"},
   };
   // Not in the MSI at all: antivirus engines flag the DLL with generic
   // machine-learning verdicts, so it ships in the zip only (see the NSCANg
@@ -366,6 +368,50 @@ void nsclient::core::plugin_manager::load_permissions() {
   }
 }
 
+// [/settings/core] disabled checks, handed to the command registry. Read
+// before the modules are loaded, so a disabled command is never available, and
+// again on every settings reload. A list that cannot be read leaves the one in
+// force alone: dropping it would bring back every command the operator removed.
+void nsclient::core::plugin_manager::load_disabled_checks() {
+  try {
+    const auto settings = settings_manager::get_settings();
+    if (!settings) {
+      LOG_ERROR_CORE("disabled checks: settings not available, keeping the current list");
+      return;
+    }
+    const std::vector<std::string> disabled =
+        core_settings::parse_disabled_checks(settings->get_string("/settings/core", core_settings::disabled_checks_key, ""));
+    commands_.set_disabled(disabled);
+    if (!disabled.empty()) {
+      std::string names;
+      for (const std::string &name : disabled) str::format::append_list(names, name);
+      LOG_DEBUG_CORE_STD("disabled checks: " + names);
+    }
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE_STD("disabled checks: failed to load, keeping the current list: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("disabled checks: failed to load, keeping the current list");
+  }
+}
+
+// What a caller is told about commands that did not resolve, logged with what
+// would have. A command disabled in the configuration is reported to the
+// caller exactly like one nothing provides - without the "enable its module"
+// hint, which would be wrong - and only the log says why.
+std::string nsclient::core::plugin_manager::report_missing_commands(const std::string &prefix, const std::list<std::string> &commands) {
+  std::string disabled;
+  for (const std::string &command : commands) {
+    if (commands_.is_disabled(command)) str::format::append_list(disabled, command);
+  }
+  const std::string message = command_hints::unknown_commands_message(prefix, commands, [this](const std::string &command) {
+    return commands_.is_disabled(command) ? std::vector<std::string>() : command_hints::providers_of(command);
+  });
+  std::string log = message;
+  if (!disabled.empty()) log += " (disabled by [/settings/core] " + std::string(core_settings::disabled_checks_key) + ": " + disabled + ")";
+  LOG_ERROR_CORE(log + " available commands: " + commands_.to_string());
+  return message;
+}
+
 // Load all configured (nsclient.ini) plugins.
 void nsclient::core::plugin_manager::load_active_plugins() {
   if (plugin_path_.empty()) {
@@ -431,6 +477,7 @@ bool nsclient::core::plugin_manager::load_single_plugin(const std::string &plugi
       if (instance->has_start()) {
         instance->start_plugin();
       }
+      check_probe_clashes();
     }
     return true;
   } catch (const plugin_exception &e) {
@@ -469,6 +516,7 @@ void nsclient::core::plugin_manager::start_plugins(NSCAPI::moduleLoadMode mode) 
   for (const long &plugin_id : broken) {
     purge_broken_plugin(plugin_id);
   }
+  check_probe_clashes();
 }
 
 std::vector<nsclient::core::plugin_manager::walk_closing> nsclient::core::plugin_manager::close_walks(const unsigned long plugin_id) {
@@ -1302,8 +1350,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::execute_query(const std::st
       if (!missing_commands.empty()) {
         // Same prefix as ever, so scripts matching on it still work; each
         // command a built module provides says which one to enable.
-        const std::string message = command_hints::unknown_commands_message("Unknown command(s): ", missing_list);
-        LOG_ERROR_CORE(message + " available commands: " + commands_.to_string());
+        const std::string message = report_missing_commands("Unknown command(s): ", missing_list);
         PB::Commands::QueryResponseMessage::Response *payload = response_message.add_payload();
         payload->set_command(missing_commands);
         nscapi::protobuf::functions::set_response_bad(*payload, message);
@@ -1454,8 +1501,7 @@ int nsclient::core::plugin_manager::simple_query(std::string module, std::string
 
   commands::plugin_type plugin = commands_.get(command);
   if (!plugin) {
-    const std::string message = command_hints::unknown_commands_message("No handler for command: ", {command});
-    LOG_ERROR_CORE(message + " available commands: " + commands_.to_string());
+    const std::string message = report_missing_commands("No handler for command: ", {command});
     resp.push_back(message);
     return NSCAPI::query_return_codes::returnUNKNOWN;
   }
@@ -1827,14 +1873,86 @@ void discovery_error(PB::Discovery::DiscoveryResponseMessage::Response *payload,
 }
 }  // namespace
 
+void nsclient::core::plugin_manager::list_discovery_declarations(std::vector<discovery_declaration> &declared,
+                                                                  std::vector<discovery_unreachable> &unreachable) {
+  // Cheap: the generated glue answers LIST from module.json.
+  const std::string list_request = discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, "");
+  discovery_fetchers_.do_all([&](const plugin_type &plugin) {
+    const std::string module = plugin->getModule();
+    const std::string instance = plugin->get_alias_or_name();
+    std::string reason;
+    try {
+      std::string listed;
+      plugin->fetchDiscovery(list_request, listed);
+      PB::Discovery::DiscoveryResponseMessage list;
+      if (!list.ParseFromString(listed) || list.payload_size() == 0) {
+        reason = "it returned a list that is not a valid discovery message";
+      } else {
+        for (const PB::Discovery::Probe &p : list.payload(0).probes()) {
+          discovery_declaration d{static_cast<unsigned int>(plugin->get_id()), p};
+          d.probe.set_module(module);
+          d.probe.set_instance(instance);
+          declared.push_back(d);
+        }
+      }
+    } catch (const plugin_exception &e) {
+      reason = e.reason();
+    } catch (const std::exception &e) {
+      reason = utf8::utf8_from_native(e.what());
+    } catch (...) {
+      reason = "unknown error";
+    }
+    if (!reason.empty()) {
+      LOG_DEBUG_CORE_STD("discovery: could not list the probes of " + instance + ": " + reason);
+      unreachable.push_back(discovery_unreachable{module, instance, reason});
+    }
+  });
+}
+
+void nsclient::core::plugin_manager::check_probe_clashes() {
+  // Called once modules are loaded, so a clash is reported when the module
+  // that causes it arrives rather than when someone first asks.
+  try {
+    std::vector<discovery_declaration> declared;
+    std::vector<discovery_unreachable> unreachable;
+    list_discovery_declarations(declared, unreachable);
+    warn_about_probe_clashes(declared);
+  } catch (const std::exception &e) {
+    LOG_DEBUG_CORE_STD("discovery: could not check probe names: " + utf8::utf8_from_native(e.what()));
+  }
+}
+
+void nsclient::core::plugin_manager::warn_about_probe_clashes(const std::vector<discovery_declaration> &declared) {
+  // A probe name is namespaced by area (pdh., mssql.), so two *different*
+  // modules declaring the same one is an author's mistake - the build refuses
+  // it for the modules in this tree, but an out-of-tree module can still do
+  // it. The same module loaded twice under two aliases is not a clash: each
+  // answers from its own settings and is picked by its alias.
+  std::map<std::string, std::set<std::string> > modules_by_probe;
+  for (const discovery_declaration &d : declared) modules_by_probe[d.probe.name()].insert(d.probe.module());
+  for (const std::pair<const std::string, std::set<std::string> > &p : modules_by_probe) {
+    if (p.second.size() < 2) continue;
+    std::string modules;
+    for (const std::string &m : p.second) modules += (modules.empty() ? "" : ", ") + m;
+    {
+      const boost::mutex::scoped_lock lock(discovery_running_mutex_);
+      if (!discovery_clashes_logged_.insert(p.first + "=" + modules).second) continue;
+    }
+    LOG_WARN_CORE_STD("discovery: the probe " + p.first + " is declared by more than one module (" + modules +
+                      "); a caller has to name the module to run it");
+  }
+}
+
 std::string nsclient::core::plugin_manager::query_discovery(const std::string &request) {
   bool run = false;
   std::string probe;
+  std::string wanted;
   if (!request.empty()) {
     PB::Discovery::DiscoveryRequestMessage message;
     if (message.ParseFromString(request) && message.payload_size() > 0) {
       run = message.payload(0).command() == PB::Discovery::DiscoveryRequestMessage::Request::RUN;
       probe = message.payload(0).probe();
+      wanted = message.payload(0).module();
     }
   }
 
@@ -1843,70 +1961,139 @@ std::string nsclient::core::plugin_manager::query_discovery(const std::string &r
   payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
   payload->set_probe(probe);
 
-  if (run) {
+  std::vector<discovery_declaration> declared;
+  std::vector<discovery_unreachable> unreachable;
+  list_discovery_declarations(declared, unreachable);
+  warn_about_probe_clashes(declared);
+
+  if (!run) {
+    for (const discovery_declaration &d : declared) *payload->add_probes() = d.probe;
+    return out.SerializeAsString();
+  }
+
+  // Who may answer: the modules declaring the probe, narrowed to the one the
+  // caller named - by instance (the alias it was loaded under) first, then by
+  // module name, which is unambiguous as long as it is loaded once.
+  std::vector<discovery_declaration> candidates;
+  for (const discovery_declaration &d : declared) {
+    if (d.probe.name() == probe) candidates.push_back(d);
+  }
+  if (!wanted.empty()) {
+    std::vector<discovery_declaration> by_instance, by_module;
+    for (const discovery_declaration &d : candidates) {
+      if (d.probe.instance() == wanted) by_instance.push_back(d);
+      if (d.probe.module() == wanted) by_module.push_back(d);
+    }
+    candidates = by_instance.empty() ? by_module : by_instance;
+  }
+  // An instance that could not say which probes it answers is a hole in the
+  // list above. A caller who named it is told why it cannot be asked. A
+  // caller who named nothing must not be routed past it to another instance
+  // of the same module, which may read a different server: the run is refused
+  // as ambiguous, with the instance that could not be asked among the
+  // choices. An instance of an unrelated module is no such hole - two modules
+  // do not share a probe name (the build refuses it) - so it does not block.
+  std::vector<discovery_unreachable> unasked;
+  for (const discovery_unreachable &u : unreachable) {
+    if (!wanted.empty()) {
+      if (u.instance == wanted || (candidates.empty() && u.module == wanted)) unasked.push_back(u);
+      continue;
+    }
+    for (const discovery_declaration &d : candidates) {
+      if (d.probe.module() == u.module) {
+        unasked.push_back(u);
+        break;
+      }
+    }
+  }
+  if (!wanted.empty() && candidates.empty() && !unasked.empty()) {
+    payload->set_found(true);
+    discovery_error(payload, "Could not ask " + unasked.front().instance + " which probes it answers: " + unasked.front().reason);
+    return out.SerializeAsString();
+  }
+  if (candidates.empty()) {
+    payload->set_found(false);
+    discovery_error(payload, wanted.empty() ? "No loaded module answers the probe " + probe
+                                            : "No loaded module " + wanted + " answers the probe " + probe);
+    return out.SerializeAsString();
+  }
+  payload->set_found(true);
+  if (wanted.empty() && !unasked.empty()) {
+    std::string names;
+    for (const discovery_declaration &d : candidates) {
+      *payload->add_probes() = d.probe;
+      names += (names.empty() ? "" : ", ") + d.probe.instance();
+    }
+    std::string holes;
+    for (const discovery_unreachable &u : unasked) {
+      PB::Discovery::Probe *p = payload->add_probes();
+      p->set_name(probe);
+      p->set_module(u.module);
+      p->set_instance(u.instance);
+      holes += (holes.empty() ? "" : ", ") + u.instance + " (" + u.reason + ")";
+    }
+    payload->set_ambiguous(true);
+    discovery_error(payload, "The probe " + probe + " is answered by " + names + ", but " + holes +
+                                 " could not be asked whether it answers it too: name the one to ask");
+    return out.SerializeAsString();
+  }
+  if (candidates.size() > 1) {
+    // Never pick one silently: two modules answering the same probe read two
+    // different sets of settings, and the caller has to say which it means.
+    std::string names;
+    for (const discovery_declaration &d : candidates) {
+      *payload->add_probes() = d.probe;
+      names += (names.empty() ? "" : ", ") + d.probe.instance();
+    }
+    payload->set_ambiguous(true);
+    discovery_error(payload, "Several modules answer the probe " + probe + " (" + names + "): name the one to ask");
+    return out.SerializeAsString();
+  }
+  const discovery_declaration target = candidates.front();
+  payload->set_module(target.probe.module());
+  payload->set_instance(target.probe.instance());
+
+  // One run of a probe per module at a time: a second caller is told busy
+  // rather than queued behind a connection or a directory walk.
+  const std::string running_key = probe + "@" + target.probe.instance();
+  {
     const boost::mutex::scoped_lock lock(discovery_running_mutex_);
-    if (!discovery_running_.insert(probe).second) {
-      payload->set_found(true);
+    if (!discovery_running_.insert(running_key).second) {
       payload->set_busy(true);
-      discovery_error(payload, "The probe " + probe + " is already running");
+      discovery_error(payload, "The probe " + probe + " is already running on " + target.probe.instance());
       return out.SerializeAsString();
     }
   }
-  // Released however the walk ends, including when a module throws through it.
-  const std::shared_ptr<void> running(nullptr, [this, run, &probe](void *) {
-    if (!run) return;
+  // Released however the run ends, including when a module throws through it.
+  const std::shared_ptr<void> running(nullptr, [this, &running_key](void *) {
     const boost::mutex::scoped_lock lock(discovery_running_mutex_);
-    discovery_running_.erase(probe);
+    discovery_running_.erase(running_key);
   });
 
-  const std::string list_request = discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, "");
-  bool answered = false;
+  bool reached = false;
   // The probe runs inside the walk, while the module's gate is held, so it
   // cannot be unloaded underneath its own answer.
   discovery_fetchers_.do_all([&](const plugin_type &plugin) {
-    if (answered) return;
-    const std::string module = plugin->getModule();
+    if (reached || static_cast<unsigned int>(plugin->get_id()) != target.plugin_id) return;
+    reached = true;
     try {
-      std::string listed;
-      plugin->fetchDiscovery(list_request, listed);
-      PB::Discovery::DiscoveryResponseMessage list;
-      if (!list.ParseFromString(listed) || list.payload_size() == 0) return;
-      bool declares = false;
-      for (const PB::Discovery::Probe &p : list.payload(0).probes()) {
-        if (!run) {
-          PB::Discovery::Probe *entry = payload->add_probes();
-          *entry = p;
-          entry->set_module(module);
-        } else if (p.name() == probe) {
-          declares = true;
-        }
-      }
-      if (!declares) return;
-      answered = true;
-      payload->set_found(true);
-      payload->set_module(module);
       std::string response;
       plugin->fetchDiscovery(discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::RUN, probe), response);
       PB::Discovery::DiscoveryResponseMessage answer;
       if (!answer.ParseFromString(response) || answer.payload_size() == 0) {
-        discovery_error(payload, module + " returned an answer that is not a valid discovery message");
+        discovery_error(payload, target.probe.instance() + " returned an answer that is not a valid discovery message");
         return;
       }
       const PB::Discovery::DiscoveryResponseMessage::Response &a = answer.payload(0);
       *payload->mutable_result() = a.result();
       *payload->mutable_records() = a.records();
     } catch (const plugin_exception &e) {
-      if (run && answered) discovery_error(payload, e.reason());
-      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + e.reason());
+      discovery_error(payload, e.reason());
     } catch (const std::exception &e) {
-      if (run && answered) discovery_error(payload, utf8::utf8_from_native(e.what()));
-      LOG_DEBUG_CORE_STD("discovery: " + module + ": " + utf8::utf8_from_native(e.what()));
+      discovery_error(payload, utf8::utf8_from_native(e.what()));
     }
   });
-  if (run && !answered) {
-    payload->set_found(false);
-    discovery_error(payload, "No loaded module answers the probe " + probe);
-  }
+  if (!reached) discovery_error(payload, target.probe.instance() + " was unloaded before the probe " + probe + " could run");
   return out.SerializeAsString();
 }
 

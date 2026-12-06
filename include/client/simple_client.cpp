@@ -337,7 +337,8 @@ const std::vector<command_info> &builtin_commands() {
       {"keywords", "<query>", "list the filter keywords of a query with their descriptions"},
       {"metrics", "[prefix]", "show the metrics collected so far"},
       {"facts", "[path|refresh]", "show the host inventory (facts), a subtree of it, or collect it now"},
-      {"discover", "[probe]", "list the discovery probes the loaded modules answer, or run one now (nothing is kept)"},
+      {"discover", "[probe [module]]",
+       "list the discovery probes the loaded modules answer, or run one now (nothing is kept); name the module when several answer it"},
       {"diagnostics", "[section]", "list the latest diagnostics tables (what a failed check is recorded with), or show one"},
       {"settings", "", "show the configured settings (keys set in the configuration, not every registered default)"},
       {"exec", "<module> [command] [args]", "run a module's command line, as nscp <module> ... does (exec CheckSystem --list --all)"},
@@ -668,11 +669,19 @@ void cli_client::handle_command(const std::string &command) {
   } else if (is_verb(command, "discover")) {
     // Bare: what can be asked. With a name: run that probe now. Unlike facts,
     // nothing is stored - the answer is printed and gone.
-    const std::string probe = boost::algorithm::trim_copy(command.substr(8));
+    // `discover <probe> [module]`: the module (its alias, or its name) only
+    // matters when several answer the probe, and is refused rather than
+    // guessed when it is needed and missing.
+    std::list<std::string> words;
+    str::utils::parse_prompt_command(boost::algorithm::trim_copy(command.substr(8)), words);
+    const std::string probe = words.empty() ? std::string() : words.front();
+    const std::string module = words.size() > 1 ? *std::next(words.begin()) : std::string();
     if (probe.empty()) {
       handler->output_message(client::render_discovery_list(handler->get_core()->list_discovery()));
+    } else if (words.size() > 2) {
+      handler->output_message("Usage: discover [probe [module]]");
     } else {
-      handler->output_message(client::render_discovery_run(handler->get_core()->run_discovery(probe), probe));
+      handler->output_message(client::render_discovery_run(handler->get_core()->run_discovery(probe, module), probe));
     }
   } else if (is_verb(command, "diagnostics")) {
     // What the last diagnostics round left; asking never collects.

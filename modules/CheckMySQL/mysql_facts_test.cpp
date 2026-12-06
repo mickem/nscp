@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/nscapi_facts_test_helper.hpp>
 #include <string>
@@ -199,4 +200,24 @@ TEST(MysqlFacts, AFailedQueryThrowsRatherThanPublishingAPartialSnapshot) {
   EXPECT_THROW(mysql_facts::gather(both(), half), mysql_client::mysql_exception);
   // And a version query with no row is not a server with no version.
   EXPECT_THROW(mysql_facts::parse_server(make_result(SERVER_COLUMNS, {})), mysql_client::mysql_exception);
+}
+
+TEST(MysqlFacts, TheDatabasesProbeAnswersOneRecordPerDatabase) {
+  mysql_facts::database a;
+  a.id = "orders";
+  a.character_set = "utf8mb4";
+  a.collation = "utf8mb4_0900_ai_ci";
+  mysql_facts::database b;
+  b.id = "mysql";
+  nscapi::discovery::response out;
+  mysql_facts::describe_databases({a, b}, out);
+  const PB::Discovery::DiscoveryResponseMessage m = out.to_message("mysql.databases");
+  ASSERT_EQ(m.payload(0).records().values_size(), 2);
+  const PB::Facts::Object &first = m.payload(0).records().values(0).object_value();
+  ASSERT_GE(first.fields_size(), 2);
+  EXPECT_EQ(first.fields(0).key(), "id");
+  EXPECT_EQ(first.fields(0).value().string_value(), "orders");
+  EXPECT_EQ(first.fields(1).key(), "character_set");
+  // A database with nothing more known is still a record, with its id.
+  EXPECT_EQ(m.payload(0).records().values(1).object_value().fields_size(), 1);
 }

@@ -370,11 +370,13 @@ std::string nscapi::core_wrapper::get_diagnostics(const std::string &section) co
 }
 
 namespace {
-std::string discovery_request(const PB::Discovery::DiscoveryRequestMessage::Request::Command command, const std::string &probe) {
+std::string discovery_request(const PB::Discovery::DiscoveryRequestMessage::Request::Command command, const std::string &probe,
+                              const std::string &module) {
   PB::Discovery::DiscoveryRequestMessage message;
   PB::Discovery::DiscoveryRequestMessage::Request *payload = message.add_payload();
   payload->set_command(command);
   payload->set_probe(probe);
+  payload->set_module(module);
   return message.SerializeAsString();
 }
 
@@ -394,11 +396,11 @@ std::string call_discovery(const nscapi::core_wrapper &core, const nscapi::core_
 }  // namespace
 
 std::string nscapi::core_wrapper::list_discovery() const {
-  return call_discovery(*this, fNSAPIDiscoveryQuery, discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, ""));
+  return call_discovery(*this, fNSAPIDiscoveryQuery, discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::LIST, "", ""));
 }
 
-std::string nscapi::core_wrapper::run_discovery(const std::string &probe) const {
-  return call_discovery(*this, fNSAPIDiscoveryQuery, discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::RUN, probe));
+std::string nscapi::core_wrapper::run_discovery(const std::string &probe, const std::string &module) const {
+  return call_discovery(*this, fNSAPIDiscoveryQuery, discovery_request(PB::Discovery::DiscoveryRequestMessage::Request::RUN, probe, module));
 }
 
 std::string nscapi::core_wrapper::clear_failures() const {

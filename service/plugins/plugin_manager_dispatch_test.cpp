@@ -269,6 +269,22 @@ TEST_F(DispatchTest, a_query_for_an_unknown_command_is_unknown) {
   EXPECT_NE(std::string::npos, resp.front().find("check_nothing"));
 }
 
+TEST_F(DispatchTest, a_query_for_a_disabled_command_is_unknown_and_never_reaches_the_module) {
+  plugins_->get_commands()->register_command(1, "check_thing", "a check");
+  plugins_->get_commands()->set_disabled({"check_thing"});
+
+  std::list<std::string> resp;
+  EXPECT_EQ(NSCAPI::query_return_codes::returnUNKNOWN, plugins_->simple_query("", "check_thing", {}, resp));
+  // Told apart from a command nothing provides in the log only.
+  EXPECT_EQ(std::list<std::string>{"No handler for command: check_thing"}, resp);
+  EXPECT_TRUE(nsca_->query_requests.empty());
+  EXPECT_TRUE(logger_->logged(logger_->errors, "disabled by [/settings/core] disabled checks: check_thing"));
+
+  plugins_->get_commands()->set_disabled({});
+  resp.clear();
+  EXPECT_EQ(NSCAPI::query_return_codes::returnOK, plugins_->simple_query("", "check_thing", {}, resp));
+}
+
 TEST_F(DispatchTest, a_query_naming_a_module_that_cannot_load_still_runs_and_reports_it) {
   // The module name only gives it a chance to be loaded on demand; the
   // command itself is found through the registry.

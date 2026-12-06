@@ -5,10 +5,12 @@ import { Outlet } from "react-router";
 import { useState } from "react";
 import SettingsChangedWidget from "../components/atoms/SettingsChangedWidget.tsx";
 import SettingsProblemsWidget from "../components/atoms/SettingsProblemsWidget.tsx";
+import { useMetricsCollector } from "../common/hooks/useMetricsCollector.ts";
 
 const drawerWidth = 240;
 
 export default function MainPage() {
+  useMetricsCollector();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
 

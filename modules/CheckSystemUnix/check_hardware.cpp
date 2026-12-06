@@ -10,9 +10,12 @@
 #include <boost/filesystem.hpp>
 #include <cerrno>
 #include <cstdio>
-#include <set>
+#include <nscapi/macros.hpp>
+#include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
+#include <parsers/perfconfig/perfconfig.hpp>
+#include <set>
 #include <str/format.hpp>
 #include <str/xtos.hpp>
 
@@ -445,7 +448,7 @@ void hardware_info::recompute() {
     if (m.speed > 0 && (slowest == 0 || m.speed < slowest)) slowest = m.speed;
     if (!module_list.empty()) module_list += "; ";
     module_list += m.locator.empty() ? "?" : m.locator;
-    module_list += ": " + str::format::format_byte_units(m.capacity);
+    module_list += ": " + (m.capacity > 0 ? str::format::format_byte_units(m.capacity) : std::string("unknown"));
     if (m.speed > 0) module_list += "@" + str::xtos(m.speed) + "MHz";
   }
   // A module of unknown size makes the sum a partial figure, not a total.
@@ -480,7 +483,11 @@ filter_obj_handler::filter_obj_handler() {
                       "Semicolon-separated per-DIMM inventory (slot: size@speed, e.g. 'DIMM_A1: 32GB@4800MHz'); empty unless the SMBIOS table could be read")
       .add_string_var("memory_source", &hardware_info::get_memory_source,
                       "Where memory came from: 'smbios' (sum of the memory modules), 'sysfs' (memory the kernel manages, in memory-block "
-                      "granularity: the SMBIOS table needs root) or 'none'");
+                      "granularity: the SMBIOS table needs root) or 'none'")
+      .add_string_var("gather_errors", &hardware_info::get_gather_errors,
+                      "Why a source could not be read, '; '-separated (e.g. 'DMI: product_uuid, product_serial, chassis_serial: permission denied "
+                      "(root only)' or 'SMBIOS table: permission denied (root only)'); empty when everything was readable. Explains empty uuid/serial/"
+                      "chassis_serial and 'unknown' modules/slots/memory_speed on an unprivileged agent");
   registry_.add_int_var("chassis_type", &hardware_info::get_chassis_type, "Raw SMBIOS chassis type number (0 when unknown)");
   registry_.add_optional_int_var("slots", [](auto obj) { return obj->get_slots(); }, "unknown",
                                  "Total memory sockets on the board; 'unknown' unless the SMBIOS table could be read (root)")
@@ -581,9 +588,11 @@ hardware_info gather_hardware_from(const std::string &root) {
 
   if (out.chassis_type > 0) out.chassis = chassis_type_to_string(out.chassis_type);
 
+  if (!out.dmi_ok && !out.smbios_ok && out.unavailable.empty()) out.unavailable = no_dmi_message;
+
   if (!out.memory) {
-    // Without the SMBIOS table, the memory the kernel manages in hotplug
-    // blocks is the closest unprivileged answer to "installed memory".
+    // Without a module total from the SMBIOS table, the memory the kernel
+    // manages in hotplug blocks is the closest answer to "installed memory".
     const std::string mem = root + "/sys/devices/system/memory";
     std::string block_raw;
     if (read_bounded(mem + "/block_size_bytes", 64, block_raw, nullptr)) {
@@ -615,12 +624,21 @@ hardware_info gather_hardware_from(const std::string &root) {
   return out;
 }
 
+std::string hold_back_memory_perf(const std::string &perf_config) {
+  // By keyword, so it holds whatever perf-syntax names the series.
+  static const std::string rules = "memory(ignored:true)modules(ignored:true)";
+  // `none` is "no configuration" to the parser, not "no perfdata": a
+  // threshold naming memory still emits it. Replace it with the rules.
+  if (perf_config.empty() || perf_config == "none") return rules;
+  // A perf-config that does not parse is left as the caller wrote it, so the
+  // error quotes their text and not rules they never typed.
+  parsers::perfconfig::result_type parsed;
+  if (!parsers::perfconfig::parse(perf_config, parsed)) return perf_config;
+  // After the caller's own rules, so these win over any for memory/modules.
+  return perf_config + rules;
+}
+
 void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const hardware_info &info) {
-  if (!info.dmi_ok && !info.smbios_ok) {
-    // No identity source at all: an inventory row of empty strings would be a
-    // misleading OK.
-    return nscapi::protobuf::functions::set_response_bad(*response, no_dmi_message);
-  }
   modern_filter::data_container data;
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
 
@@ -634,7 +652,24 @@ void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::C
   filter_helper.set_default_perf_config("extra(memory;modules)");
 
   if (!filter_helper.parse_options()) return;
+  // Perfdata is a series someone graphs and alerts on. A memory total that
+  // came from the kernel's memory blocks, or a module count beside an unknown
+  // total, is a different quantity from the SMBIOS one and would step the
+  // series whenever the agent gains or loses access to the table. So memory
+  // and modules are graphed only when the memory inventory is the complete
+  // SMBIOS read; every other keyword a threshold names (slots, memory_speed,
+  // chassis_type, ...) keeps its perfdata.
+  if (!info.memory_inventory_complete()) data.perf_config = hold_back_memory_perf(data.perf_config);
   if (!filter_helper.build_filter(filter)) return;
+
+  // Only after the options are parsed, so that `help` and a mistyped argument
+  // are answered on a host with nothing to inventory too.
+  if (!info.unavailable.empty()) return nscapi::protobuf::functions::set_response_bad(*response, info.unavailable);
+  if (!info.dmi_ok && !info.smbios_ok) {
+    // No identity source at all: an inventory row of empty strings would be a
+    // misleading OK.
+    return nscapi::protobuf::functions::set_response_bad(*response, no_dmi_message);
+  }
 
   const std::shared_ptr<hardware_info> record(new hardware_info(info));
   filter.match(record);
@@ -644,7 +679,9 @@ void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::C
 
 void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   try {
-    check_from(request, response, gather_hardware());
+    const hardware_info info = gather_hardware();
+    if (!info.gather_errors.empty()) NSC_DEBUG_MSG("check_hardware: some sources could not be read: " + info.gather_errors);
+    check_from(request, response, info);
   } catch (const std::exception &e) {
     nscapi::protobuf::functions::set_response_bad(*response, "Failed to read hardware inventory: " + std::string(e.what()));
   }

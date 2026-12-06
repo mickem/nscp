@@ -13,6 +13,7 @@
 #include <facts/host_facts.hpp>
 #include <facts/network_facts.hpp>
 #include <facts/service_facts.hpp>
+#include <discovery/presence.hpp>
 #include <facts/software_facts.hpp>
 #include <map>
 #include <memory>
@@ -1542,7 +1543,13 @@ void CheckSystem::fetchFacts(const nscapi::facts::request &request, nscapi::fact
 }
 
 void CheckSystem::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
-  if (request.probe() == "pdh.counters") {
+  if (request.probe() == "host.software") {
+    // The reader behind check_installed_software and software.installed.
+    presence::describe_software(software_facts::gather(), response);
+  } else if (request.probe() == "host.services") {
+    // The SCM enumeration check_service uses, with the state.
+    presence::describe_services(presence::services(), response);
+  } else if (request.probe() == "pdh.counters") {
     // What /api/v2/metadata/counters used to answer (pdh --list --all
     // --no-instances): every counter of every object, as \object\counter.
     // Instances are left out on purpose - expanding them is what makes a full

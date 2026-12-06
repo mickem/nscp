@@ -21,6 +21,7 @@
 #include <str/utf8.hpp>
 #include <str/xtos.hpp>
 #include <string>
+#include <vector>
 
 #include "plugins/plugin_interface.hpp"
 
@@ -43,6 +44,9 @@ class commands : boost::noncopyable {
     // The command was declared experimental by its module (module.json): it
     // works, but its options, keywords or output may still change.
     bool experimental = false;
+    // For an alternative name registered together with a command: the key of
+    // that command. Disabling the command takes its other names with it.
+    std::string alias_of;
   };
 
   typedef std::shared_ptr<core::plugin_interface> plugin_type;
@@ -55,6 +59,12 @@ class commands : boost::noncopyable {
   description_list_type descriptions_;
   command_list_type commands_;
   command_list_type aliases_;
+  // [/settings/core] disabled checks: lower-case names, `*` and `?` allowed.
+  // A name matching one stays registered - so a reload that lifts the entry
+  // brings the command back without its module registering it again - but
+  // nothing that reads the registry sees it: it does not resolve, is not
+  // listed and cannot be described.
+  std::vector<std::string> disabled_;
   boost::shared_mutex mutex_;
   logging::log_client_accessor logger_;
 
@@ -161,6 +171,7 @@ class commands : boost::noncopyable {
     descriptions_[lc].plugin_id = plugin_id;
     descriptions_[lc].name = cmd;
     descriptions_[lc].experimental = experimental;
+    descriptions_[lc].alias_of.clear();
     commands_[lc] = plugins_[plugin_id];
   }
   // Withdraw a command. The name may also be an alias: unregister_alias()
@@ -215,7 +226,8 @@ class commands : boost::noncopyable {
   }
 
  public:
-  void register_alias(unsigned long plugin_id, std::string cmd, std::string desc, bool experimental = false) {
+  // `alias_of` names the command this is another name for, when there is one.
+  void register_alias(unsigned long plugin_id, std::string cmd, std::string desc, bool experimental = false, const std::string& alias_of = "") {
     boost::unique_lock<boost::shared_mutex> writeLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(10));
     if (!writeLock.owns_lock()) {
       log_error(__FILE__, __LINE__, "Failed to get mutex", cmd);
@@ -228,6 +240,7 @@ class commands : boost::noncopyable {
     descriptions_[lc].name = cmd;
     // An alias is as experimental as the command it stands for.
     descriptions_[lc].experimental = experimental;
+    descriptions_[lc].alias_of = make_key(alias_of);
     aliases_[lc] = plugins_[plugin_id];
   }
 
@@ -241,6 +254,73 @@ class commands : boost::noncopyable {
   }
 
  public:
+  // Replace the list of disabled checks. Takes effect at once, in both
+  // directions, for commands that are already registered and for ones
+  // registered later.
+  void set_disabled(const std::vector<std::string>& patterns) {
+    boost::unique_lock<boost::shared_mutex> writeLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(10));
+    if (!writeLock.owns_lock()) {
+      log_error(__FILE__, __LINE__, "Failed to get mutex: commands::set_disabled");
+      return;
+    }
+    disabled_.clear();
+    for (const std::string& pattern : patterns) {
+      if (!pattern.empty()) disabled_.push_back(make_key(pattern));
+    }
+  }
+
+  // Whether `command` is disabled by configuration, registered or not: what
+  // tells "disabled here" from "no module provides it" when it is not found.
+  bool is_disabled(const std::string& command) {
+    boost::shared_lock<boost::shared_mutex> readLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
+    if (!readLock.owns_lock()) {
+      log_error(__FILE__, __LINE__, "Failed to get mutex", command);
+      return false;
+    }
+    return unsafe_is_disabled(make_key(command));
+  }
+
+ private:
+  // `*` is any run of characters, `?` any one. Both sides are keys already.
+  static bool glob(const char* p, const char* t) {
+    const char* star_p = nullptr;
+    const char* star_t = nullptr;
+    while (*t) {
+      if (*p == '*') {
+        star_p = p++;
+        star_t = t;
+      } else if (*p == '?' || *p == *t) {
+        ++p;
+        ++t;
+      } else if (star_p) {
+        p = star_p + 1;
+        t = ++star_t;
+      } else {
+        return false;
+      }
+    }
+    while (*p == '*') ++p;
+    return *p == '\0';
+  }
+  bool unsafe_matches_disabled(const std::string& lc) const {
+    for (const std::string& pattern : disabled_) {
+      if (glob(pattern.c_str(), lc.c_str())) return true;
+    }
+    return false;
+  }
+  // `lc` itself, or the command it is another name for. A name that is a
+  // command in its own right is never followed to a target: a command and an
+  // alias of the same name share one description, so the target written there
+  // by the alias would otherwise take a real command down with another one.
+  bool unsafe_is_disabled(const std::string& lc) const {
+    if (disabled_.empty()) return false;
+    if (unsafe_matches_disabled(lc)) return true;
+    if (commands_.find(lc) != commands_.end()) return false;
+    const description_list_type::const_iterator cit = descriptions_.find(lc);
+    return cit != descriptions_.end() && !cit->second.alias_of.empty() && unsafe_matches_disabled(cit->second.alias_of);
+  }
+
+ public:
   command_info describe(std::string command) {
     boost::shared_lock<boost::shared_mutex> readLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
     if (!readLock.owns_lock()) {
@@ -249,7 +329,7 @@ class commands : boost::noncopyable {
     }
     std::string lc = make_key(command);
     description_list_type::const_iterator cit = descriptions_.find(lc);
-    if (cit == descriptions_.end()) {
+    if (cit == descriptions_.end() || unsafe_is_disabled(lc)) {
       command_info info;
       info.description = "Command not found: " + command;
       return info;
@@ -264,8 +344,8 @@ class commands : boost::noncopyable {
       log_error(__FILE__, __LINE__, "Failed to get mutex");
       return lst;
     }
-    for (description_list_type::value_type cit : descriptions_) {
-      lst.push_back(cit.first);
+    for (const description_list_type::value_type& cit : descriptions_) {
+      if (!unsafe_is_disabled(cit.first)) lst.push_back(cit.first);
     }
     return lst;
   }
@@ -276,8 +356,8 @@ class commands : boost::noncopyable {
       log_error(__FILE__, __LINE__, "Failed to get mutex");
       return lst;
     }
-    for (description_list_type::value_type cit : descriptions_) {
-      if (commands_.find(cit.first) != commands_.end()) lst.push_back(cit.first);
+    for (const description_list_type::value_type& cit : descriptions_) {
+      if (commands_.find(cit.first) != commands_.end() && !unsafe_is_disabled(cit.first)) lst.push_back(cit.first);
     }
     return lst;
   }
@@ -288,8 +368,8 @@ class commands : boost::noncopyable {
       log_error(__FILE__, __LINE__, "Failed to get mutex");
       return lst;
     }
-    for (description_list_type::value_type cit : descriptions_) {
-      if (aliases_.find(cit.first) != aliases_.end()) lst.push_back(cit.first);
+    for (const description_list_type::value_type& cit : descriptions_) {
+      if (aliases_.find(cit.first) != aliases_.end() && !unsafe_is_disabled(cit.first)) lst.push_back(cit.first);
     }
     return lst;
   }
@@ -314,6 +394,7 @@ class commands : boost::noncopyable {
       throw command_exception("Failed to get mutex (commands::get)");
     }
     std::string lc = make_key(command);
+    if (unsafe_is_disabled(lc)) return plugin_type();
     command_list_type::iterator cit = commands_.find(lc);
     if (cit != commands_.end()) return (*cit).second;
     cit = aliases_.find(lc);

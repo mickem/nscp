@@ -1,6 +1,6 @@
 ---
 title: "Client targets inherit their parent's security settings"
-fixed_in: next
+fixed_in: 0.28.0
 severity: "Low (configuration-dependent)"
 modules: [NRPEClient, NSCAClient, NSCANgClient, NSCPClient, NRDPClient, IcingaClient, CheckMKClient, GearmanClient, SMTPClient, SyslogClient, GraphiteClient, CollectdClient]
 action: conditional

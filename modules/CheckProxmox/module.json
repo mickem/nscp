@@ -1,0 +1,31 @@
+{
+	"module"		: {
+		"title"			: "Proxmox VE checker",
+		"description"	: "Check a Proxmox VE node or cluster through its REST API: cluster quorum, its nodes, its storage and the state of its VMs and containers.",
+		"category"	: "container",
+		"name"			: "CheckProxmox",
+		"alias"			: "proxmox",
+		"version"		: "auto",
+		"experimental"	: true
+	},
+
+	"facts" : true,
+
+	"metrics" : "produce",
+
+	"discovery" : {
+		"proxmox.vms"		: { "kind": "detail", "description": "The guests (QEMU VMs and LXC containers) the configured API token sees on the nodes in scope" },
+		"proxmox.storages"	: { "kind": "detail", "description": "The storage the configured API token sees on the nodes in scope, a shared storage once" }
+	},
+
+	"settings"		: {
+		"default_alias"	: "proxmox"
+	},
+
+	"commands" : {
+		"check_proxmox"		: "Check that the Proxmox VE API is reachable and the cluster is quorate with every node online.",
+		"check_proxmox_vms"	: "Check the state of Proxmox VE guests (QEMU VMs and LXC containers): power state, HA state, locks, CPU and memory.",
+		"check_proxmox_nodes"	: "Check the nodes of a Proxmox VE cluster: online state, CPU, memory and root file system usage.",
+		"check_proxmox_storage"	: "Check Proxmox VE storage: whether each storage is available on its nodes and how full it is."
+	}
+}

@@ -41,9 +41,11 @@ common:
     /settings/check_mk/client/scripts:
       info:
         advanced: false
-        description: ''
+        description: Lua scripts to load, as `<alias> = <file>` (resolved under the script root, e.g.
+          `scripts/lua/`). A script registers a client callback with `check_mk.client(<function>)` to
+          process the agent output fetched from a remote check_mk agent.
         subkey: true
-        title: REMOTE TARGET DEFINITIONS
+        title: LUA SCRIPTS
     /settings/check_mk/client/targets:
       info:
         advanced: false

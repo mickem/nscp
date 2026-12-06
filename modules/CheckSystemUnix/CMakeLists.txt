@@ -31,7 +31,7 @@ set(SRCS
     check_swap_io.cpp
     check_service.cpp
     check_service_launchd.cpp
-    exec_command.cpp
+    ${NSCP_INCLUDEDIR}/process/exec_command.cpp
     check_process.cpp
     check_pagefile.cpp
     check_cpu_frequency.cpp
@@ -63,6 +63,7 @@ if(APPLE)
         process_source_darwin.cpp
         service_source_darwin.cpp
         service_facts_darwin.cpp
+        presence_services_darwin.cpp
         software_source_darwin.cpp
         plist_darwin.cpp
         hardware_source_darwin.cpp
@@ -91,6 +92,7 @@ else()
         service_source_linux.cpp
         systemd_units_linux.cpp
         service_facts_linux.cpp
+        presence_services_linux.cpp
         software_source_linux.cpp
         hardware_source_linux.cpp
         network_facts_linux.cpp
@@ -99,7 +101,7 @@ else()
         process_top_source_linux.cpp
         diagnostics_source_linux.cpp
     )
-    set(PLATFORM_TEST_SRCS service_facts_linux_test.cpp systemd_units_linux_test.cpp)
+    set(PLATFORM_TEST_SRCS service_facts_linux_test.cpp systemd_units_linux_test.cpp presence_services_linux_test.cpp)
     set(PLATFORM_LIBS)
 endif()
 set(SRCS ${SRCS} ${PLATFORM_SRCS})
@@ -189,8 +191,8 @@ NSCP_CREATE_TEST(
         check_service_test.cpp
         check_service.cpp
         check_service_launchd.cpp
-        exec_command.cpp
-        exec_command_test.cpp
+        ${NSCP_INCLUDEDIR}/process/exec_command.cpp
+        ${NSCP_INCLUDEDIR}/process/exec_command_test.cpp
         check_cpu_frequency_test.cpp
         check_cpu_frequency.cpp
         check_network_test.cpp

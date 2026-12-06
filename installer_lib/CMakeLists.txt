@@ -268,6 +268,8 @@ set(SRCS
     # Header only, and free of MSI, so tests/CMakeLists.txt can build
     # nrpe_mode_test.cpp against it on every platform.
     nrpe_mode.hpp
+    # Likewise, for vcredist_test.cpp.
+    vcredist.hpp
     ${NSCP_INCLUDEDIR}/win/service_control.hpp
     ${NSCP_ERROR_CPP}
     ${NSCP_ERROR_HPP}
@@ -292,5 +294,7 @@ target_link_libraries(
     CRYPT32
     ADVAPI32
     Msi.lib
+    # GetFileVersionInfo, for the Visual C++ runtime on disk (DetectVCRedist).
+    Version
 )
 # SET_LIBRARY_OUT_FOLDER_MODULE(${TARGET})

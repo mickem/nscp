@@ -18,7 +18,8 @@
  * stores exactly the master's CA), a verified reconnect, the endpoint seen as
  * connected with the IfwApiCheckCommand capability, check results for an
  * ifw-api command, a plain CheckCommand and the generic pass-through (with
- * Icinga's `$$` escape), the permission policy denying a check as
+ * Icinga's `$$` escape), the ITL's own disk-windows answered from the macros
+ * the master sends with it, the permission policy denying a check as
  * IcingaAgent:<master>, and pinning the master's certificate with
  * `parent fingerprint`.
  */
@@ -32,6 +33,7 @@ import {
   curlGet,
   describeIf,
   moduleBuiltHere,
+  onWindows,
   skipDocker,
   trackContainerLogs,
   waitForHttp,
@@ -44,6 +46,8 @@ const IMAGE = process.env.ICINGA2_IMAGE || "icinga/icinga2:2.16.6";
 const MASTER = "icinga-master";
 const AGENT = "nscp-agent";
 const API = { user: "nscp-test", password: "nscp-test" };
+// A volume the machine running the agent certainly has.
+const DISK = onWindows ? "C:" : "/";
 
 // The master side, as the scenario page describes it. conf.d is not in a
 // zone, so the objects name the master's zone themselves.
@@ -121,6 +125,20 @@ object Service "denied" {
   import "agent-service"
   check_command = "check_critical"
 }
+
+// A service as a host that ran the Icinga 2 agent has it: on the Icinga
+// Template Library's own disk-windows, which this master defines itself
+// (include <windows-plugins>). Nothing here imports ifw-api or names an
+// NSClient++ query; the master sends the command's name and the macros its
+// arguments use. disk_win_unit is not set: "mb" is the ITL's default, and the
+// bare number in disk_win_crit only reads as megabytes if it arrives.
+object Service "itl-disk" {
+  import "agent-service"
+  check_command = "disk-windows"
+  vars.disk_win_path = "${DISK}"
+  vars.disk_win_warn = "2%"
+  vars.disk_win_crit = "1"
+}
 `;
 
 interface ServiceState {
@@ -128,13 +146,19 @@ interface ServiceState {
   state: number;
   output: string;
   checkSource: string;
+  /** What the agent reports it ran, as Icinga shows it for the service. */
+  command: string;
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-const enabled = !skipDocker() && moduleBuiltHere("IcingaAgent") && moduleBuiltHere("CheckHelpers");
+const enabled =
+  !skipDocker() &&
+  moduleBuiltHere("IcingaAgent") &&
+  moduleBuiltHere("CheckHelpers") &&
+  moduleBuiltHere("CheckDisk");
 
 describeIf(enabled)(`IcingaAgent against a real Icinga 2 master (${IMAGE})`, () => {
   let master: StartedTestContainer;
@@ -157,6 +181,7 @@ describeIf(enabled)(`IcingaAgent against a real Icinga 2 master (${IMAGE})`, () 
       state: r.attrs.state,
       output: r.attrs.last_check_result?.output ?? "",
       checkSource: r.attrs.last_check_result?.check_source ?? "",
+      command: [r.attrs.last_check_result?.command ?? ""].flat().join(" "),
     }));
   }
 
@@ -192,7 +217,7 @@ describeIf(enabled)(`IcingaAgent against a real Icinga 2 master (${IMAGE})`, () 
     const nscp = new NscpInstance();
     const certDir = path.join(nscp.workDir, "icinga-certs");
     await nscp.configure({
-      "/modules": { IcingaAgent: "enabled", CheckHelpers: "enabled" },
+      "/modules": { IcingaAgent: "enabled", CheckHelpers: "enabled", CheckDisk: "enabled" },
       "/settings/log": { level: "debug" },
       "/settings/Icinga/agent": {
         "parent host": "127.0.0.1",
@@ -204,7 +229,8 @@ describeIf(enabled)(`IcingaAgent against a real Icinga 2 master (${IMAGE})`, () 
       },
       "/settings/permissions": { enabled: "true" },
       "/settings/permissions/policies": {
-        [`IcingaAgent:${MASTER}`]: "CheckHelpers.check_ok, CheckHelpers.check_warning",
+        [`IcingaAgent:${MASTER}`]:
+          "CheckHelpers.check_ok, CheckHelpers.check_warning, CheckDisk.check_drivesize",
       },
     });
     nscp.start();
@@ -281,6 +307,20 @@ describeIf(enabled)(`IcingaAgent against a real Icinga 2 master (${IMAGE})`, () 
 
     it("passes NSClient++ arguments through, with Icinga's $$ escape undone", () => {
       expect(results.get("pass-through")).toMatchObject({ state: 0, output: "price $5" });
+    });
+
+    it("answers the ITL's disk-windows from the macros a real master sends", () => {
+      const disk = results.get("itl-disk");
+      // The translation is unit tested against macros as Icinga is understood
+      // to send them. This is the master actually sending them: the path and
+      // the thresholds the service set, and the unit the ITL command defaults
+      // to, turned into the query and its -w / -c.
+      expect(disk?.command).toBe(`check_drivesize drive=${DISK} w=@~:2% c=@~:1m`);
+      // A real result from check_drivesize, whatever the disk holds: not a
+      // refused translation, an unknown query or a rejected argument.
+      expect([0, 1, 2]).toContain(disk?.state);
+      expect(disk?.output).not.toMatch(/Cannot translate|Invalid|not valid|not allowed/i);
+      expect(disk?.output).toMatch(/drive|used|\/|C:/i);
     });
 
     it("runs checks as IcingaAgent:<master> under the permission policy", () => {

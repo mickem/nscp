@@ -15,6 +15,7 @@ import Events from "./pages/Events.tsx";
 import FailedChecks from "./pages/FailedChecks.tsx";
 import Diagnostics from "./pages/Diagnostics.tsx";
 import Discovery from "./pages/Discovery.tsx";
+import Suggestions from "./pages/Suggestions.tsx";
 import About from "./pages/About.tsx";
 
 export default function Router() {
@@ -47,6 +48,7 @@ export default function Router() {
           <Route path={"facts"} element={<Facts />} />
           <Route path={"diagnostics"} element={<Diagnostics />} />
           <Route path={"discovery"} element={<Discovery />} />
+          <Route path={"suggestions"} element={<Suggestions />} />
           <Route path={"events"} element={<Events />} />
           <Route path={"failures"} element={<FailedChecks />} />
           <Route path={"about"} element={<About />} />

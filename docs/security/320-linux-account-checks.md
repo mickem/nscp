@@ -1,6 +1,6 @@
 ---
 title: "Linux account checks expose the local account list and password state"
-fixed_in: next
+fixed_in: 0.28.0
 severity: "Informational"
 modules: [CheckSecurity]
 action: conditional

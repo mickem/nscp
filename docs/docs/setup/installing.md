@@ -530,9 +530,9 @@ the SBOM and, where the upstream project publishes one, the upstream
 checksum:
 
 ```
-curl -sSfLO https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz
-sha256sum openssl-3.5.9.tar.gz
-curl -sSfL https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz.sha256
+curl -sSfLO https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+sha256sum openssl-3.5.10.tar.gz
+curl -sSfL https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz.sha256
 ```
 
 | Component                                          | Where upstream publishes the checksum                                                                                   |
@@ -657,6 +657,7 @@ A list of all the MSI options can be found below.
 | OP5_HOSTGROUPS      | Additional hostgroups to add to the host.                                                                               |
 | OP5_CONTACTGROUP    | Additional contactgroups to add to the host.                                                                            |
 | NO_SERVICE          | Set to 1 to disable installing the service (then you can manually create and activate the service when needed)          |
+| SKIP_VCRUNTIME_CHECK | Set to 1 to let the `VCRuntime` feature be deselected on a machine without a suitable Microsoft Visual C++ Redistributable. See [Visual C++ runtime](#visual-c-runtime) |
 | TLS_VERSION         | The TLS version to use (1.0, 1.1, 1.2, *1.3*)                                                                           |
 | TLS_VERIFY_MODE     | The TLS verify mode to use (none, *peer*, fail_if_no_peer_cert)                                                         |
 | TLS_CA              | The CA file to use for TLS connections (defaults to the Windows ROOT store)                                             |
@@ -783,6 +784,7 @@ NSClient++ consists of the following features most which can be disabled when do
 | SampleScripts     | Scripts                | Scripts for checking and testing various aspects of your computer and NSClient++          |
 | Shortcuts         | Shortcuts              | Main Service shortcuts                                                                    |
 | WEBPlugins        | WEB Server             | NSClient WEB Server. Use this to administrate or check NSClient via a browser or REST API |
+| VCRuntime         | Visual C++ runtime     | The Microsoft Visual C++ runtime the agent needs. Deselect it only where the Microsoft redistributable is installed, see [Visual C++ runtime](#visual-c-runtime) |
 | OP5Monitoring     | OP5 Monitoring         | Scripts/config for the op5 monitoring system.                                             |
 
 The NSCA-NG client (`NSCANgClient`) is not an installer feature. A few
@@ -859,12 +861,68 @@ to replace the files. In an interactive install it asks first; in a silent
 install (`/qn`, `/quiet`) there is nobody to ask. On a server where a critical
 process uses the Visual C++ runtime, plan for that in one of these ways:
 
-* **Install the runtime yourself first.** Deploy the
+* **Leave the runtime out of the NSClient++ install.** Install the
   [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe)
-  (`vc_redist.x86.exe` for the Win32 package) in a maintenance window. Once it
-  is at least the version the MSI carries, the NSClient++ install no longer
-  touches it. A runtime installed this way is also kept up to date by Windows
-  Update, which one installed by a merge module is not.
+  yourself (`vc_redist.x86.exe` for the Win32 package), in a maintenance
+  window of your own, and then deselect the `VCRuntime` feature. Any version
+  from 14.16 up will do on a machine that has no newer runtime yet:
+
+    ```
+    msiexec /qn /i NSCP-<version>-x64.msi ADDLOCAL=ALL REMOVE=VCRuntime
+    ```
+
+    The installer then never writes to the shared runtime, on this install or
+    on a later upgrade that deselects the feature again. The choice is not
+    remembered: an upgrade run without `REMOVE=VCRuntime` installs the bundled
+    runtime as before.
+
+    The installer refuses this (exit code 1603) unless the machine has a
+    redistributable that is version 14.16 or later **and** at least as new as
+    the Visual C++ runtime already on it, and says so in the log:
+
+    ```
+    The Visual C++ runtime feature (VCRuntime) is deselected, but this computer has no Microsoft Visual C++ Redistributable that is version 14.16 or later and at least as new as its Visual C++ runtime. Install or update the redistributable first, or leave the feature selected.
+    ```
+
+    That is deliberate, and each half has a reason:
+
+    * **A redistributable has to be there.** If NSClient++ is the only thing
+      that installed the runtime, which is the case on a machine where an
+      earlier NSClient++ brought it, Windows removes the runtime as soon as
+      NSClient++ stops claiming it, and the agent can no longer start. The
+      redistributable keeps its own claim on the files, so with it installed
+      they stay.
+    * **14.16 or later.** Every redistributable since Visual Studio 2015
+      registers itself the same way, but the agent needs 14.16.
+    * **At least as new as the runtime on the machine.** An earlier NSClient++
+      may already have raised the shared runtime above the redistributable's
+      version, see the table above. The redistributable only keeps the files
+      it shipped itself, and a newer runtime consists of more files. Letting
+      go of NSClient++'s claim would then delete just the extra ones and leave
+      a runtime that no longer loads, for every program on the machine. On
+      such a machine, bring the redistributable up to the runtime's version
+      first. A redistributable of exactly the version on the machine replaces
+      nothing and closes nothing, since the files are already that version; it
+      only takes over the claim. A newer one is an ordinary runtime update,
+      to be done in a maintenance window.
+
+    The log lines starting `Visual C++ runtime in the system folder` and
+    `Visual C++ Redistributable for` show what the installer found.
+
+    The check is made when the feature is left out of an install or an
+    upgrade, and when it is removed from an installed product. It is not made
+    again on a repair (`msiexec /f`) or an unrelated change of a product
+    already installed without it. `SKIP_VCRUNTIME_CHECK=1` turns it off, for a
+    machine whose runtime is provided some other way.
+
+    The ARM64 and legacy packages accept `REMOVE=VCRuntime` too, so one
+    command line works for a whole fleet, but they install no runtime either
+    way.
+* **Install a runtime at least as new as the bundled one first.** Without
+  deselecting anything: once the redistributable on the machine is at least
+  the version the MSI carries, the NSClient++ install no longer touches it. A
+  runtime installed by the redistributable is also kept up to date by Windows
+  Update, which one installed by the MSI is not.
 * **Defer the replacement to the next reboot.** Turn the Restart Manager off
   for this install, so no program is closed and the files in use are replaced
   when the machine next restarts:

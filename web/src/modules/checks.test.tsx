@@ -274,11 +274,29 @@ describe("small pages", () => {
       "Report the scheduled tasks",
       "[/settings/task schedule/facts] tasks.scheduled=true",
     ],
+    ["CheckProxmox", "Report the virtual machines", "[/settings/proxmox/facts] proxmox.vms=true"],
   ])("%s switches its fact set on", async (id, label, write) => {
     const writes = render(panel(id), []);
     await userEvent.click(await screen.findByRole("switch", { name: label }));
     await save();
     await waitFor(() => expect(writes).toEqual([write, `[/modules] ${id}=enabled`]));
+  });
+
+  it("writes the Proxmox VE token, its secret through a password field", async () => {
+    const writes = render(panel("CheckProxmox"), []);
+    expect(await screen.findByLabelText("API address")).toHaveValue("https://localhost:8006");
+    const secret = screen.getByLabelText("Token secret");
+    expect(secret).toHaveAttribute("type", "password");
+    await userEvent.type(screen.getByLabelText("Token id"), "nscp@pve!monitoring");
+    await userEvent.type(secret, "5f0c3a8e");
+    await save();
+    await waitFor(() =>
+      expect(writes).toEqual([
+        "[/settings/proxmox] token id=nscp@pve!monitoring",
+        "[/settings/proxmox] token secret=5f0c3a8e",
+        "[/modules] CheckProxmox=enabled",
+      ]),
+    );
   });
 
   it("shows the file writer's defaults and writes a changed file", async () => {

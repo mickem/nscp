@@ -51,6 +51,7 @@ MASTER_KEY=$(openssl rand -base64 32)
 docker run -d --name nsclient-fleet --restart unless-stopped \
   -e MASTER_KEY="$MASTER_KEY" \
   -e BASE_URL="https://fleet.example.internal:8443" \
+  -e LISTEN_HTTPS=0.0.0.0:8443 \
   -e ON_PREM=true \
   -e ON_PREM_ADMIN_EMAIL=admin@example.internal \
   -e ON_PREM_ADMIN_PASSWORD='a strong password' \

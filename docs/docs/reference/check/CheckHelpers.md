@@ -1618,6 +1618,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="render_perf_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | %(key)	%(value)	%(unit)	%(warn)	%(crit)	%(min)	%(max)
  |
 | <a id="render_perf_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | %(key)                                                 |
+| <a id="render_perf_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                  |
 | <a id="render_perf_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                        |
 | <a id="render_perf_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                        |
 | <a id="render_perf_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                     |

@@ -11,13 +11,14 @@ import type {
   ModulePage,
 } from "./types.ts";
 import CheckDisk from "./CheckDisk/index.ts";
-import CheckHyperV from "./CheckHyperV/index.ts";
+import CheckHyperV from "./CheckHyperV/index.tsx";
 import CheckTaskSched from "./CheckTaskSched/index.ts";
 import CommandClient from "./CommandClient/index.ts";
 import SimpleCache from "./SimpleCache/index.ts";
 import SimpleFileWriter from "./SimpleFileWriter/index.ts";
 import CheckEventLog from "./CheckEventLog/index.ts";
 import CheckKubernetes from "./CheckKubernetes/index.ts";
+import CheckProxmox from "./CheckProxmox/index.tsx";
 import CheckDocker from "./CheckDocker/index.tsx";
 import CheckWMI from "./CheckWMI/index.ts";
 import CheckMySQL from "./CheckMySQL/index.ts";
@@ -69,6 +70,7 @@ export const MODULE_PAGES: ReadonlyArray<ModulePage> = [
   CheckMSSQL,
   CheckMySQL,
   CheckNSCP,
+  CheckProxmox,
   CheckSecurity,
   CheckSystem,
   CheckSystemUnix,

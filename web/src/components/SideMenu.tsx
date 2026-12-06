@@ -1,5 +1,6 @@
 import Divider from "@mui/material/Divider";
 import { List, ListItem, ListItemButton, ListItemIcon, ListItemText, Toolbar } from "@mui/material";
+import type { SvgIconComponent } from "@mui/icons-material";
 import HomeIcon from "@mui/icons-material/Home";
 import AppsIcon from "@mui/icons-material/Apps";
 import TaskAltIcon from "@mui/icons-material/TaskAlt";
@@ -12,7 +13,41 @@ import FactCheckIcon from "@mui/icons-material/FactCheck";
 import TableChartOutlinedIcon from "@mui/icons-material/TableChartOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import TravelExploreIcon from "@mui/icons-material/TravelExplore";
+import TipsAndUpdatesOutlinedIcon from "@mui/icons-material/TipsAndUpdatesOutlined";
+import { Fragment } from "react";
 import { useNavigate, useLocation } from "react-router";
+
+interface Item {
+  path: string;
+  label: string;
+  icon: SvgIconComponent;
+}
+
+// The menu, in groups with a divider between them: the overview; what the
+// agent does; what it has seen; how it is run; and the about page.
+const GROUPS: Item[][] = [
+  [{ path: "/", label: "Dashboard", icon: HomeIcon }],
+  [
+    { path: "/suggestions", label: "Suggestions", icon: TipsAndUpdatesOutlinedIcon },
+    { path: "/modules", label: "Modules", icon: AppsIcon },
+    // The checks are "queries" to the agent and its REST API, and so in the
+    // address; "checks" is what everyone calls them.
+    { path: "/queries", label: "Checks", icon: TaskAltIcon },
+    { path: "/metrics", label: "Metrics", icon: ShowChartIcon },
+  ],
+  [
+    { path: "/facts", label: "Facts", icon: FactCheckIcon },
+    { path: "/diagnostics", label: "Diagnostics", icon: TableChartOutlinedIcon },
+    { path: "/events", label: "Events", icon: NotificationsIcon },
+    { path: "/failures", label: "Failed checks", icon: ReportProblemOutlinedIcon },
+  ],
+  [
+    { path: "/discovery", label: "Discovery", icon: TravelExploreIcon },
+    { path: "/logs", label: "Logs", icon: MessageIcon },
+    { path: "/settings", label: "Settings", icon: SettingsIcon },
+  ],
+  [{ path: "/about", label: "About", icon: InfoOutlinedIcon }],
+];
 
 export default function SideMenu() {
   const navigate = useNavigate();
@@ -26,114 +61,23 @@ export default function SideMenu() {
   return (
     <div>
       <Toolbar />
-      <List>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/")} onClick={() => navigate("/")}>
-            <ListItemIcon>
-              <HomeIcon />
-            </ListItemIcon>
-            <ListItemText primary="Dashboard" />
-          </ListItemButton>
-        </ListItem>
-      </List>
-      <Divider />
-      <List>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/modules")} onClick={() => navigate("/modules")}>
-            <ListItemIcon>
-              <AppsIcon />
-            </ListItemIcon>
-            <ListItemText primary="Modules" />
-          </ListItemButton>
-        </ListItem>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/settings")} onClick={() => navigate("/settings")}>
-            <ListItemIcon>
-              <SettingsIcon />
-            </ListItemIcon>
-            <ListItemText primary="Settings" />
-          </ListItemButton>
-        </ListItem>
-      </List>
-      <Divider />
-      <List>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/queries")} onClick={() => navigate("/queries")}>
-            <ListItemIcon>
-              <TaskAltIcon />
-            </ListItemIcon>
-            <ListItemText primary="Queries" />
-          </ListItemButton>
-        </ListItem>
-        <Divider />
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/metrics")} onClick={() => navigate("/metrics")}>
-            <ListItemIcon>
-              <ShowChartIcon />
-            </ListItemIcon>
-            <ListItemText primary="Metrics" />
-          </ListItemButton>
-        </ListItem>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/facts")} onClick={() => navigate("/facts")}>
-            <ListItemIcon>
-              <FactCheckIcon />
-            </ListItemIcon>
-            <ListItemText primary="Facts" />
-          </ListItemButton>
-        </ListItem>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/diagnostics")} onClick={() => navigate("/diagnostics")}>
-            <ListItemIcon>
-              <TableChartOutlinedIcon />
-            </ListItemIcon>
-            <ListItemText primary="Diagnostics" />
-          </ListItemButton>
-        </ListItem>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/discovery")} onClick={() => navigate("/discovery")}>
-            <ListItemIcon>
-              <TravelExploreIcon />
-            </ListItemIcon>
-            <ListItemText primary="Discovery" />
-          </ListItemButton>
-        </ListItem>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/events")} onClick={() => navigate("/events")}>
-            <ListItemIcon>
-              <NotificationsIcon />
-            </ListItemIcon>
-            <ListItemText primary="Events" />
-          </ListItemButton>
-        </ListItem>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/failures")} onClick={() => navigate("/failures")}>
-            <ListItemIcon>
-              <ReportProblemOutlinedIcon />
-            </ListItemIcon>
-            <ListItemText primary="Failed checks" />
-          </ListItemButton>
-        </ListItem>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/logs")} onClick={() => navigate("/logs")}>
-            <ListItemIcon>
-              <MessageIcon />
-            </ListItemIcon>
-            <ListItemText primary="Logs" />
-          </ListItemButton>
-        </ListItem>
-      </List>
-      <Divider />
-      <List>
-        <ListItem disablePadding>
-          <ListItemButton selected={isActive("/about")} onClick={() => navigate("/about")}>
-            <ListItemIcon>
-              <InfoOutlinedIcon />
-            </ListItemIcon>
-            <ListItemText primary="About" />
-          </ListItemButton>
-        </ListItem>
-      </List>
+      {GROUPS.map((group, i) => (
+        <Fragment key={group[0].path}>
+          {i > 0 && <Divider />}
+          <List>
+            {group.map(({ path, label, icon: Icon }) => (
+              <ListItem key={path} disablePadding>
+                <ListItemButton selected={isActive(path)} onClick={() => navigate(path)}>
+                  <ListItemIcon>
+                    <Icon />
+                  </ListItemIcon>
+                  <ListItemText primary={label} />
+                </ListItemButton>
+              </ListItem>
+            ))}
+          </List>
+        </Fragment>
+      ))}
     </div>
   );
 }

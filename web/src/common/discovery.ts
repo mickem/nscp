@@ -2,6 +2,14 @@
 export interface DiscoveryFailure {
   status?: number;
   message: string;
+  /** 409: the modules that answer the probe, one per instance, to choose from. */
+  candidates?: DiscoveryCandidate[];
+}
+
+/** One module (instance) that answers a probe, from a 409. */
+export interface DiscoveryCandidate {
+  module: string;
+  instance: string;
 }
 
 /**
@@ -27,6 +35,20 @@ export function discoveryFailure(error: unknown): DiscoveryFailure | undefined {
       };
     case 404:
       return { status, message: message || "No loaded module answers this probe." };
+    case 409: {
+      // Several modules answer and none was named: the body is JSON naming them.
+      try {
+        const body = JSON.parse(message) as { error?: string; candidates?: DiscoveryCandidate[] };
+        const candidates = body.candidates ?? [];
+        return {
+          status,
+          message: body.error || `Several modules answer this probe (${candidates.map((c) => c.instance).join(", ")}).`,
+          candidates,
+        };
+      } catch {
+        return { status, message: message || "Several modules answer this probe." };
+      }
+    }
     case 429:
       return { status, message: message || "The probe is already running; try again in a moment." };
     default:
@@ -87,4 +109,23 @@ export const PDH_CHECKS = ["check_pdh", "check_counter"];
  */
 export function counterArgument(path: string): string {
   return `"counter=${path.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Why a field's suggestions are not there, in words for the line under it.
+ * The field stays free text either way, so this only explains the gap.
+ */
+export function probeFieldReason(error: unknown, module: string): string {
+  const failure = discoveryFailure(error);
+  if (!failure) return "";
+  switch (failure.status) {
+    case 403:
+      return "No suggestions: listing needs the discovery.run privilege.";
+    case 404:
+      return `No suggestions until ${module} is loaded: save the page, then open the list again.`;
+    case 409:
+      return `No suggestions: ${module} is loaded more than once; pick one on the Discovery page.`;
+    default:
+      return `No suggestions: ${failure.message}`;
+  }
 }

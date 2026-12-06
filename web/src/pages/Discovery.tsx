@@ -16,6 +16,7 @@ import Trail from "../components/atoms/Trail.tsx";
 import DiscoveryRecords from "../components/DiscoveryRecords.tsx";
 import { useAppDispatch } from "../store/store.ts";
 import { discoveryFailure } from "../common/discovery.ts";
+import SystemModuleWarning from "../components/SystemModuleWarning.tsx";
 
 /**
  * Discovery: what the loaded modules can say about this host, asked on
@@ -45,6 +46,8 @@ export default function Discovery() {
         Ask the agent what is on this host. A probe runs when you press Run, answers, and nothing is kept.
       </Typography>
 
+      {!failure && <SystemModuleWarning />}
+
       {failure && (
         <Alert severity={failure.status === 403 ? "warning" : "error"} sx={{ mx: 2, mb: 2 }}>
           {failure.message}
@@ -60,7 +63,7 @@ export default function Discovery() {
 
       <Stack spacing={2} sx={{ px: 2, pb: 2 }}>
         {(probes ?? []).map((probe) => (
-          <ProbeCard key={`${probe.module}/${probe.name}`} probe={probe} />
+          <ProbeCard key={`${probe.instance || probe.module}/${probe.name}`} probe={probe} />
         ))}
       </Stack>
     </Stack>
@@ -95,7 +98,7 @@ function ProbeCard({ probe }: { probe: DiscoveryProbe }) {
 
   const run = async () => {
     const started = performance.now();
-    const result = await runProbe(probe.name);
+    const result = await runProbe({ probe: probe.name, module: probe.instance });
     const elapsed = Math.round(performance.now() - started);
     setRan(
       "data" in result
@@ -123,6 +126,13 @@ function ProbeCard({ probe }: { probe: DiscoveryProbe }) {
             <Chip size="small" variant="outlined" label={probe.kind} />
           </Tooltip>
           <Chip size="small" label={probe.module} onClick={() => navigate("/modules/" + probe.module)} />
+          {/* A module loaded under an alias - possibly twice, each with its
+              own settings - answers as that instance, and this card asks it. */}
+          {probe.instance && probe.instance !== probe.module && (
+            <Tooltip title="The alias this module was loaded under; this card asks that instance">
+              <Chip size="small" variant="outlined" label={`as ${probe.instance}`} />
+            </Tooltip>
+          )}
           <Spacing />
           {isLoading && (
             <Typography variant="caption" color="text.secondary">

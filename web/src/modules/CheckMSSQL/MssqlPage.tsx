@@ -1,22 +1,25 @@
 // The MSSQL page: which server, how the agent logs in, and the fact sets.
-import { FormControlLabel, Radio, RadioGroup, Stack } from "@mui/material";
+import { Alert, AlertTitle, FormControlLabel, Radio, RadioGroup, Stack } from "@mui/material";
 import { useState } from "react";
 import { readStored } from "../kit/changes.ts";
 import { tableIni } from "../kit/keys.ts";
 import PanelShell, { AdvancedSection, KeyField, PanelSection } from "../kit/PanelShell.tsx";
+import { ProbeKeyField } from "../kit/ProbeField.tsx";
 import RiskBanner from "../kit/RiskBanner.tsx";
 import type { FieldSpec } from "../kit/socketServer.ts";
 import { usePanel } from "../kit/usePanel.ts";
 import {
+  CALLER_NOTE,
   connectionStringRisk,
   loginOf,
   MSSQL_DRIVERS,
+  MSSQL_ENCRYPT,
   MSSQL_FACTS,
   MSSQL_MODULE,
   MSSQL_PATH,
   MSSQL_TABLE,
   MssqlLogin,
-  OVERRIDE_RISK,
+  trustRisk,
 } from "./mssql.ts";
 
 type Connection = "fields" | "string";
@@ -41,6 +44,7 @@ export default function MssqlPage() {
   const shownConnection = connection ?? (value("connection string") ? "string" : "fields");
   const shownLogin = login ?? loginOf(value("user"), value("password"));
   const csRisk = connectionStringRisk(value("connection string"));
+  const tRisk = trustRisk(value("trust server certificate"), value("connection string"));
   const advancedSet = ["timeout", "query timeout"].filter(
     (k) => readStored(panel.stored, MSSQL_PATH, k) !== undefined,
   ).length;
@@ -74,39 +78,54 @@ export default function MssqlPage() {
             if (next === "fields") panel.set(MSSQL_PATH, "connection string", "");
           }}
         >
-          <FormControlLabel
-            value="fields"
-            control={<Radio size="small" />}
-            label="Server and database"
-          />
-          <FormControlLabel
-            value="string"
-            control={<Radio size="small" />}
-            label="ODBC connection string"
-          />
+          <FormControlLabel value="fields" control={<Radio size="small" />} label="Server and database" />
+          <FormControlLabel value="string" control={<Radio size="small" />} label="ODBC connection string" />
         </RadioGroup>
         {shownConnection === "fields" ? (
           <>
             <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-              {f({
-                key: "hostname",
-                label: "Server",
-                kind: "text",
-                help: "host, host\\INSTANCE or host,port.",
-              })}
-              {f({
-                key: "database",
-                label: "Database",
-                kind: "text",
-                help: "The login's default database when empty.",
-              })}
+              <ProbeKeyField
+                panel={panel}
+                path={MSSQL_PATH}
+                k="hostname"
+                label="Server"
+                help="host, host\INSTANCE or host,port; the instances installed here are offered."
+                probe="mssql.instances"
+                module={MSSQL_MODULE}
+                detail={(r) => [r.instance, r.version, r.edition].filter(Boolean).join(" · ")}
+              />
+              <ProbeKeyField
+                panel={panel}
+                path={MSSQL_PATH}
+                k="database"
+                label="Database"
+                help="The login's default database when empty; the databases the saved connection sees are offered."
+                probe="mssql.databases"
+                module={MSSQL_MODULE}
+                detail={(r) => [r.recovery_model, r.read_only === true ? "read-only" : ""].filter(Boolean).join(" · ")}
+              />
             </Stack>
             {f({
               key: "driver",
               label: "ODBC driver",
               kind: { options: ["", ...MSSQL_DRIVERS] },
-              help: "Empty picks the newest installed: ODBC Driver 18, 17, 13, 11, Native Client 11.0, then SQL Server. Driver 18 encrypts the connection, 17 and older do not; either way the server's certificate is not checked (TrustServerCertificate).",
+              help: "Empty picks the newest installed: ODBC Driver 18, 17, 13, 11, Native Client 11.0, then SQL Server. Driver 18 encrypts the connection, 17 and older do not.",
             })}
+            {tRisk && <RiskBanner risk={tRisk} />}
+            <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+              {f({
+                key: "trust server certificate",
+                label: "Trust server certificate",
+                kind: "bool",
+                help: "Accept the server's certificate without checking it (TrustServerCertificate). Needed for SQL Server's self-generated certificate; ODBC Driver 11 and newer only.",
+              })}
+              {f({
+                key: "encrypt",
+                label: "Encrypt",
+                kind: { options: MSSQL_ENCRYPT },
+                help: "Empty leaves the driver's default (Driver 18: yes). strict needs Driver 18. ODBC Driver 11 and newer only.",
+              })}
+            </Stack>
           </>
         ) : (
           <>
@@ -123,7 +142,10 @@ export default function MssqlPage() {
 
       {shownConnection === "fields" && (
         <PanelSection title="Login">
-          <RiskBanner risk={OVERRIDE_RISK} />
+          <Alert severity="info">
+            <AlertTitle>{CALLER_NOTE.title}</AlertTitle>
+            {CALLER_NOTE.reason}
+          </Alert>
           <RadioGroup
             value={shownLogin}
             onChange={(e) => {
@@ -140,11 +162,7 @@ export default function MssqlPage() {
               control={<Radio size="small" />}
               label="Windows authentication, as the agent's service account (no password stored)"
             />
-            <FormControlLabel
-              value="sql"
-              control={<Radio size="small" />}
-              label="A SQL Server login"
-            />
+            <FormControlLabel value="sql" control={<Radio size="small" />} label="A SQL Server login" />
           </RadioGroup>
           {shownLogin === "sql" && (
             <Stack direction={{ xs: "column", md: "row" }} spacing={2}>

@@ -129,6 +129,8 @@ target_link_libraries(
     nscp_mongoose
     nscp_miniz
     expression_parser
+    # What /api/v2/discovery answers, shared with `nscp discovery`.
+    nscp_discovery
 )
 include(${BUILD_CMAKE_FOLDER}/module.cmake)
 
@@ -169,10 +171,6 @@ NSCP_CREATE_TEST(
         web_installer_test.cpp
         static_controller.cpp
         static_controller_test.cpp
-        discovery_controller.cpp
-        discovery_controller_test.cpp
-        # The discovery record builder reuses the facts key rules.
-        ${NSCP_INCLUDEDIR}/nscapi/nscapi_facts_helper.cpp
         upload_staging.cpp
         upload_staging_test.cpp
         ${NSCP_INCLUDEDIR}/bytes/base64.c

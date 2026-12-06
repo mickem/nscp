@@ -66,6 +66,28 @@ inline bool parse_size(const std::string &text, std::size_t &out) {
   return true;
 }
 
+// [/settings/core] disabled checks: a comma-separated list of command names,
+// which may use `*` and `?`. Blanks around a name and empty entries (a trailing
+// comma) are dropped. Names are not checked against what is registered: the
+// list is read before any module is loaded, and a script can register a
+// command at any time.
+constexpr const char *const disabled_checks_key = "disabled checks";
+inline std::vector<std::string> parse_disabled_checks(const std::string &text) {
+  std::vector<std::string> ret;
+  std::string::size_type start = 0;
+  while (start <= text.size()) {
+    std::string::size_type end = text.find(',', start);
+    if (end == std::string::npos) end = text.size();
+    const std::string::size_type first = text.find_first_not_of(" \t", start);
+    if (first != std::string::npos && first < end) {
+      const std::string::size_type last = text.find_last_not_of(" \t", end - 1);
+      ret.push_back(text.substr(first, last - first + 1));
+    }
+    start = end + 1;
+  }
+  return ret;
+}
+
 // [/settings/facts] max size, applied to the repository. A cap that cannot be
 // used leaves the previous one in force; a cap lowered under the document the
 // repository holds drops the largest sets until the rest fits, and says which.

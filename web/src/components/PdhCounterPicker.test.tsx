@@ -45,4 +45,39 @@ describe("PdhCounterPicker", () => {
       expect(screen.getByText(/No loaded module answers the probe pdh\.counters/)).toBeInTheDocument(),
     );
   });
+
+  it("offers the instances to list from when CheckSystem is loaded twice", async () => {
+    const asked: string[] = [];
+    installFetchMock({
+      "/api/v2/discovery/pdh.counters": (req) => {
+        const module = new URL(req.url, "http://localhost").searchParams.get("module");
+        asked.push(module ?? "");
+        if (!module) {
+          return new Response(
+            JSON.stringify({
+              error: "Several modules answer the probe pdh.counters (CheckSystem, sys2): name the one to ask",
+              probe: "pdh.counters",
+              candidates: [
+                { module: "CheckSystem", instance: "CheckSystem" },
+                { module: "CheckSystem", instance: "sys2" },
+              ],
+            }),
+            { status: 409 },
+          );
+        }
+        return jsonResponse({ ...answer, instance: module });
+      },
+    });
+    const onPick = vi.fn();
+    renderWithProviders(<PdhCounterPicker onPick={onPick} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick a counter" }));
+    await userEvent.click(await screen.findByRole("button", { name: "sys2 (CheckSystem)" }));
+    await waitFor(() => expect(screen.getByText("\\Memory\\Available Bytes")).toBeInTheDocument());
+    expect(asked).toEqual(["", "sys2"]);
+
+    // List again keeps asking the instance that was picked.
+    await userEvent.click(screen.getByRole("button", { name: "List again" }));
+    await waitFor(() => expect(asked).toEqual(["", "sys2", "sys2"]));
+  });
 });

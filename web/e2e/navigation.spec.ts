@@ -16,14 +16,15 @@ test("shows all navigation entries in the sidebar", async ({ page }) => {
   for (const item of [
     "Dashboard",
     "Modules",
-    "Settings",
-    "Queries",
+    "Checks",
     "Metrics",
     "Facts",
     "Diagnostics",
     "Events",
     "Failed checks",
+    "Discovery",
     "Logs",
+    "Settings",
     "About",
   ]) {
     await expect(nav(page).getByText(item, { exact: true })).toBeVisible();
@@ -54,12 +55,12 @@ test("filters the modules list", async ({ page }) => {
 test("navigates to the queries page with queries and aliases", async ({ page }) => {
   await page.goto("/");
 
-  await nav(page).getByText("Queries", { exact: true }).click();
+  await nav(page).getByText("Checks", { exact: true }).click();
   await expect(page).toHaveURL(/\/queries$/);
   await expect(page.getByText("check_cpu", { exact: true })).toBeVisible();
   await expect(page.getByText("check_drivesize", { exact: true })).toBeVisible();
   await expect(page.getByText("alias_cpu", { exact: true })).toBeVisible();
-  await expect(page.getByText("Queries (2)")).toBeVisible();
+  await expect(page.getByText("Checks (2)")).toBeVisible();
   await expect(page.getByText("Aliases (1)")).toBeVisible();
 });
 

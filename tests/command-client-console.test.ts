@@ -457,9 +457,19 @@ describe("nscp test console", () => {
     expect(out).toMatch(/No loaded module answers the probe no\.such \(see: discover\)/);
   });
 
+  it("says so when the named module does not answer a probe", async () => {
+    const out = await runConsole("discover no.such SomeModule\nexit\n");
+    expect(out).toMatch(/No loaded module SomeModule answers the probe no\.such \(see: discover\)/);
+  });
+
+  it("takes at most a probe and a module", async () => {
+    const out = await runConsole("discover a.b c d\nexit\n");
+    expect(out).toMatch(/Usage: discover \[probe \[module\]\]/);
+  });
+
   it("offers discover in the built-in help", async () => {
     const out = await runConsole("help\nexit\n");
-    expect(out).toMatch(/discover \[probe\]/);
+    expect(out).toMatch(/discover \[probe \[module\]\]/);
   });
 
   // Diagnostics are off unless `capture diagnostics` is on, which this

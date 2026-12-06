@@ -87,6 +87,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -107,8 +108,10 @@ windows:
         perf-syntax: ''
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: ${list}
+        w: ''
         warn: ''
         warning: ''
       info:

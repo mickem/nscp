@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
@@ -22,6 +23,11 @@ class CheckMSSQL : public nscapi::impl::simple_plugin {
 
   // Host facts
   void fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response);
+
+  // Discovery probes (module.json "discovery"): mssql.instances (what is
+  // installed here, from the registry) and mssql.databases (what the
+  // configured login sees on the configured server). Run only when asked.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
 
   // Check commands
   void check_mssql(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);

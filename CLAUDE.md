@@ -207,6 +207,13 @@ the helper goes in its `ALLOWED` set with the reason.
   (`docs/reference/<Module>.yaml`) with the module. Expert mode (the generic
   schema form) is the fallback for out-of-tree modules, not a substitute for
   a page. Do not register UI with `add_templates()`: nothing reads it.
+- **A new command gets its tags (and so its icon) in the web UI's catalog**,
+  `web/src/modules/catalog.ts`: an entry in `CHECKS` listing its tags, the
+  first being what the check is mostly about. A new module gets an entry in
+  `MODULE_ICONS` when its category's icon does not say enough.
+  `src/modules/catalog.test.ts` fails for a command a `module.json` declares
+  that the catalog does not tag, and for a catalog name no module declares.
+  The tags are the web UI's alone: the agent does not report them.
 - Cross-platform data acquisition uses the platform shim: platform-neutral
   sources plus an `if(WIN32) … _win.cpp else() … _linux.cpp` split in
   `CMakeLists.txt` (an `elseif(APPLE) … _darwin.cpp` branch joins it with the

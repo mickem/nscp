@@ -356,13 +356,15 @@ common:
         required: false
         short_description: Override for the check_source field reported to Icinga 2.
       - content_type: 2
-        default_value: '1.3'
-        is_simple: false
-        long_description: The TLS version to use 1.0, 1.1, 1.2, 1.3 or any
+        default_value: ''
+        is_simple: true
+        long_description: 'The TLS version to use 1.0, 1.1, 1.2, 1.3 or any (default: the target''s tls
+          version, 1.3 unless configured)'
         name: tls-version
         repeatable: false
         required: false
-        short_description: The TLS version to use 1.0, 1.1, 1.2, 1.3 or any
+        short_description: 'The TLS version to use 1.0, 1.1, 1.2, 1.3 or any (default: the target''s tls
+          version, 1.3 unless configured)'
       - content_type: 2
         default_value: ''
         is_simple: true

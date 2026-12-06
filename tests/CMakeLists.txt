@@ -500,6 +500,7 @@ NSCP_CREATE_TEST(
     SOURCES
         ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper_test.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/threshold_shorthand_test.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/total_row_test.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
@@ -1121,6 +1122,19 @@ NSCP_CREATE_TEST(
     installer_nrpe_mode_test
     SOURCES
         ${CMAKE_SOURCE_DIR}/installer_lib/nrpe_mode_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${CMAKE_SOURCE_DIR}/installer_lib
+)
+
+# Whether the registered Visual C++ Redistributable lets the installer's
+# VCRuntime feature be deselected. Same arrangement as above: the decision
+# lives in a header free of MSI and the registry.
+NSCP_CREATE_TEST(
+    installer_vcredist_test
+    SOURCES
+        ${CMAKE_SOURCE_DIR}/installer_lib/vcredist_test.cpp
     LIBRARIES
         GTest::gtest_main
     INCLUDES

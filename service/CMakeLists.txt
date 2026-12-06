@@ -38,6 +38,7 @@ set(service_SRCS
     storage_manager.cpp
     cli_parser.cpp
     settings_client.cpp
+    discovery_client.cpp
     ${NSCP_INCLUDEDIR}/scheduler/simple_scheduler.cpp
     scheduler_handler.cpp
     ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_convert.cpp
@@ -82,6 +83,7 @@ if(WIN32)
         core_api.h
         fatal_handler.hpp
         settings_client.hpp
+        discovery_client.hpp
         cli_parser.hpp
         ${NSCP_INCLUDEDIR}/scheduler/simple_scheduler.hpp
         scheduler_handler.hpp
@@ -239,6 +241,8 @@ target_link_libraries(
     nscp_miniz
     ${Boost_JSON_LIBRARY}
     nscp_net
+    # `nscp discovery`: what /api/v2/discovery answers, shared with WEBServer.
+    nscp_discovery
 )
 
 source_group("NSCP API" REGULAR_EXPRESSION .*include/nscapi/.*)
