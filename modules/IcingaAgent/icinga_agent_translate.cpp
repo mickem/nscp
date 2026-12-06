@@ -198,10 +198,17 @@ translated_command uptime_windows(const json::object &macros) {
   return out;
 }
 
-// check_network.exe: bytes per second, in and out.
+// check_network.exe: bytes per second, in and out, of all interfaces added
+// up - the plugin compares the one sum, so the query reports its total alone.
+// Not over the same interfaces, though: the plugin added up every instance of
+// the Network Interface performance object, tunnel adapters (ISATAP, Teredo)
+// included, and check_network only knows the adapters Windows reports as
+// physical. -n (network_no_isatap) only kept ISATAP interfaces out of the
+// plugin's performance data, so there is nothing for it to translate to.
 translated_command network_windows(const json::object &macros) {
   translated_command out;
   out.query = "check_network";
+  out.arguments.push_back("total=only");
   add_sides(out.arguments, macros, "network_win_warn", "network_win_crit", bound());
   return out;
 }
