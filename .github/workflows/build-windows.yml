@@ -48,14 +48,14 @@ on:
 
 env:
   PYTHON_VERSION: 3.11
-  OPENSSL_VERSION: 3.5.8
+  OPENSSL_VERSION: 3.5.10
   PROTOBUF_VERSION: 21.12
   BOOST_VERSION: 1.86.0
   CRYPTOPP_VERSION: 8.9.0
   LUA_VERSION: 5.4.8
   TINY_XML_2_VERSION: 10.1.0
   GOOGLE_TEST_VERSION: 1.12.1
-  MONGOOSE_VERSION: "7.23"
+  MONGOOSE_VERSION: "7.24"
   MINIZ_VERSION: "3.1.1"
   MARIADB_CONNECTOR_VERSION: 3.4.9
 
@@ -177,7 +177,7 @@ jobs:
         mkdir tmp\installer_lib
       shell: cmd
 
-    - uses: shogo82148/actions-setup-perl@b61fd6db748050f91bedd4d72ad5e404b5177cc0 # v1
+    - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1
       with:
         perl-version: '5.40'
         distribution: strawberry

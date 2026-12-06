@@ -48,6 +48,9 @@ set(SRCS
     info_controller.cpp
     tags_controller.cpp
     facts_controller.cpp
+    discovery_controller.cpp
+    failures_controller.cpp
+    diagnostics_controller.cpp
     settings_controller.cpp
     login_controller.cpp
     metrics_controller.cpp
@@ -94,6 +97,10 @@ if(WIN32)
         info_controller.hpp
         tags_controller.hpp
         facts_controller.hpp
+        discovery_controller.hpp
+        failures_controller.hpp
+        diagnostics_controller.hpp
+        ${NSCP_INCLUDEDIR}/nscapi/protobuf/perf_json.hpp
         settings_controller.hpp
         metrics_controller.hpp
         openmetrics_controller.hpp
@@ -112,7 +119,7 @@ OPENSSL_LINK_FIX(${TARGET})
 target_link_libraries(
     ${TARGET}
     nscp_client
-    nscp_json
+    ${Boost_JSON_LIBRARY}
     nscp_net
     ${Boost_FILESYSTEM_LIBRARY}
     ${Boost_DATE_TIME_LIBRARY}
@@ -122,6 +129,8 @@ target_link_libraries(
     nscp_mongoose
     nscp_miniz
     expression_parser
+    # What /api/v2/discovery answers, shared with `nscp discovery`.
+    nscp_discovery
 )
 include(${BUILD_CMAKE_FOLDER}/module.cmake)
 
@@ -151,6 +160,8 @@ NSCP_CREATE_TEST(
         openmetrics_renderer_test.cpp
         # The renderer's output read back through the scraper's parser.
         openmetrics_roundtrip_test.cpp
+        # The flat JSON renderer shared with the core (failed-check context).
+        ${NSCP_INCLUDEDIR}/metrics/metrics_json_test.cpp
         ${NSCP_INCLUDEDIR}/metrics/openmetrics_parser.cpp
         event_store.cpp
         event_store_test.cpp
@@ -180,7 +191,7 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper_singleton.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_core_wrapper.cpp
     LIBRARIES
-        nscp_json
+        ${Boost_JSON_LIBRARY}
         GTest::gtest
         GTest::gtest_main
         # openmetrics_renderer.cpp walks PB::Metrics messages, so the test

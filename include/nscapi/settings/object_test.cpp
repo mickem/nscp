@@ -58,8 +58,16 @@ class MockSettingsInterface : public settings_helper::settings_impl_interface {
   std::vector<std::pair<std::string, std::string>> removed_keys;
 
   void register_path(std::string path, std::string title, std::string description, bool advanced, bool sample) override {}
+  struct registration {
+    std::string default_value;
+    bool advanced;
+  };
+  std::map<std::pair<std::string, std::string>, registration> registered;
+
   void register_key(std::string path, std::string key, std::string type, std::string title, std::string description, std::string defValue, bool advanced,
-                    bool sample, bool sensitive) override {}
+                    bool sample, bool sensitive) override {
+    registered[{path, key}] = {defValue, advanced};
+  }
   void register_subkey(std::string path, std::string title, std::string description, bool advanced, bool sample) override {}
   void register_tpl(std::string path, std::string title, std::string icon, std::string description, std::string fields) override {}
 
@@ -98,7 +106,8 @@ class MockSettingsInterface : public settings_helper::settings_impl_interface {
 
   void remove_path(std::string path) override { removed_paths.push_back(path); }
 
-  void err(const char* file, int line, std::string message) override {}
+  std::vector<std::string> errors;
+  void err(const char* file, int line, std::string message) override { errors.push_back(message); }
   void warn(const char* file, int line, std::string message) override {}
   void info(const char* file, int line, std::string message) override {}
   void debug(const char* file, int line, std::string message) override {}
@@ -114,6 +123,7 @@ class MockSettingsInterface : public settings_helper::settings_impl_interface {
     keys_data.clear();
     removed_paths.clear();
     removed_keys.clear();
+    errors.clear();
   }
 };
 
@@ -773,6 +783,48 @@ TEST_F(ObjectHandlerTest, AddWithParentInheritance) {
   EXPECT_EQ("inherited_value", child->get_property_string("inherited_key"));
 }
 
+TEST_F(ObjectHandlerTest, TwoTargetParentCycleLoadsWithoutRecursion) {
+  // [/settings/targets/a] parent = b and [/settings/targets/b] parent = a used to
+  // recurse in add() until the stack overflowed.
+  mock_->set_setting("/settings/targets/a", "parent", "b");
+  mock_->set_keys("/settings/targets/a", {"parent"});
+  mock_->set_setting("/settings/targets/b", "parent", "a");
+  mock_->set_keys("/settings/targets/b", {"parent"});
+
+  const auto a = handler_.add(mock_, "a", "");
+
+  ASSERT_TRUE(a != nullptr);
+  EXPECT_TRUE(handler_.has_object("a"));
+  EXPECT_TRUE(handler_.has_object("b"));
+  ASSERT_EQ(1u, mock_->errors.size());
+  EXPECT_NE(std::string::npos, mock_->errors[0].find("a -> b -> a"));
+
+  // b closed the cycle, so it is the root a inherits from; loading b on its own
+  // afterwards returns the existing object.
+  const auto b = handler_.add(mock_, "b", "");
+  EXPECT_EQ(b, handler_.find_object("b"));
+  EXPECT_EQ(1u, mock_->errors.size());
+}
+
+TEST_F(ObjectHandlerTest, ThreeTargetParentCycleLoadsWithoutRecursion) {
+  mock_->set_setting("/settings/targets/a", "parent", "b");
+  mock_->set_keys("/settings/targets/a", {"parent"});
+  mock_->set_setting("/settings/targets/b", "parent", "c");
+  mock_->set_keys("/settings/targets/b", {"parent"});
+  mock_->set_setting("/settings/targets/c", "parent", "a");
+  mock_->set_keys("/settings/targets/c", {"parent"});
+
+  for (const std::string alias : {"a", "b", "c"}) {
+    ASSERT_TRUE(handler_.add(mock_, alias, "") != nullptr);
+  }
+
+  EXPECT_TRUE(handler_.has_object("a"));
+  EXPECT_TRUE(handler_.has_object("b"));
+  EXPECT_TRUE(handler_.has_object("c"));
+  ASSERT_EQ(1u, mock_->errors.size());
+  EXPECT_NE(std::string::npos, mock_->errors[0].find("a -> b -> c -> a"));
+}
+
 TEST_F(ObjectHandlerTest, HasObjectsReturnsFalseForOnlyTemplates) {
   handler_.add(nullptr, "default", "");
   handler_.add(nullptr, "template1", "", true);
@@ -910,6 +962,183 @@ TEST_F(ObjectInstanceInterfaceTest, FullObjectExampleInheritanceBothOverrides) {
       "{alias: sample_alias, path: /settings/targets/sample_alias, is_tpl: false, parent: foo_parent, value: sample_value, options : { "
       "key1=cannot-be-inherited, key2=parent2, key3=child3, } }",
       obj->to_string());
+}
+
+// ============================================================================
+// Objects that inherit their settings (client targets opt in to this)
+// ============================================================================
+
+struct inheriting_test_object : test_object {
+  inheriting_test_object(const std::string& alias, const std::string& base_path) : test_object(alias, base_path) {}
+  bool inherits_settings() const override { return true; }
+};
+
+typedef object_handler<inheriting_test_object> inheriting_object_handler;
+
+class InheritingObjectTest : public ::testing::Test {
+ protected:
+  std::shared_ptr<MockSettingsInterface> mock_ = std::make_shared<MockSettingsInterface>();
+  inheriting_object_handler objects_;
+  const std::string base_ = "/settings/targets";
+
+  void SetUp() override { objects_.set_path(base_); }
+
+  void set(const std::string& alias, const std::map<std::string, std::string>& values) {
+    MockSettingsInterface::string_list keys;
+    for (const auto& kv : values) {
+      mock_->set_setting(base_ + "/" + alias, kv.first, kv.second);
+      keys.push_back(kv.first);
+    }
+    mock_->set_keys(base_ + "/" + alias, keys);
+  }
+  std::shared_ptr<inheriting_test_object> load(const std::string& alias, const std::string& value = "") {
+    objects_.add(mock_, alias, value);
+    return objects_.find_object(alias);
+  }
+};
+
+TEST_F(InheritingObjectTest, TheRootFallsBackToTheBuiltInDefault) {
+  const auto obj = load("default");
+  EXPECT_EQ(obj->get_property_string("key1"), "cannot-be-inherited");
+  EXPECT_FALSE(obj->has_option("key2"));
+}
+
+TEST_F(InheritingObjectTest, AKeyWithADefaultComesFromTheParent) {
+  // The defect this fixes: key1 is registered with a default, and a child
+  // that left it out was reset to that default instead of keeping default's.
+  set("default", {{"key1", "from-default"}, {"key2", "two"}});
+  set("child", {{"key3", "three"}});
+
+  const auto obj = load("child");
+  EXPECT_EQ(obj->get_property_string("key1"), "from-default");
+  EXPECT_EQ(obj->get_property_string("key2"), "two");
+  EXPECT_EQ(obj->get_property_string("key3"), "three");
+  EXPECT_EQ(objects_.find_object("default")->get_property_string("key1"), "from-default") << "the root is read as before";
+}
+
+TEST_F(InheritingObjectTest, AOneLineTargetInheritsTooAndKeepsItsValue) {
+  set("default", {{"key1", "from-default"}});
+  const auto obj = load("short", "host:1234");
+  EXPECT_EQ(obj->get_property_string("key1"), "from-default");
+  EXPECT_EQ(obj->get_value(), "host:1234");
+}
+
+TEST_F(InheritingObjectTest, TheChildsOwnValueWins) {
+  set("default", {{"key1", "from-default"}, {"key2", "two"}});
+  set("child", {{"key1", "mine"}});
+
+  const auto obj = load("child");
+  EXPECT_EQ(obj->get_property_string("key1"), "mine");
+  EXPECT_EQ(obj->get_property_string("key2"), "two");
+}
+
+TEST_F(InheritingObjectTest, AnEmptyValueTheChildWritesStillOverrides) {
+  set("default", {{"key1", "from-default"}});
+  set("child", {{"key1", ""}});
+
+  EXPECT_EQ(load("child")->get_property_string("key1"), "");
+}
+
+TEST_F(InheritingObjectTest, ValuesComeDownAWholeChain) {
+  // default -> tpl -> leaf: the leaf takes tpl's value where tpl set one, and
+  // default's where only default did.
+  set("default", {{"key1", "d1"}, {"key2", "d2"}, {"key3", "d3"}});
+  set("tpl", {{"is template", "true"}, {"key2", "t2"}});
+  set("leaf", {{"parent", "tpl"}, {"key3", "l3"}});
+
+  const auto obj = load("leaf");
+  EXPECT_EQ(obj->get_property_string("key1"), "d1");
+  EXPECT_EQ(obj->get_property_string("key2"), "t2");
+  EXPECT_EQ(obj->get_property_string("key3"), "l3");
+}
+
+TEST_F(InheritingObjectTest, TheParentsOwnDescriptionIsNotInherited) {
+  // `is template` and `alias` say what the object itself is: the child of a
+  // template is a target, and keeps its own name.
+  set("tpl", {{"is template", "true"}, {"alias", "renamed-template"}, {"key1", "t1"}});
+  set("leaf", {{"parent", "tpl"}});
+
+  const auto obj = load("leaf");
+  ASSERT_TRUE(obj);
+  EXPECT_FALSE(obj->is_template());
+  EXPECT_EQ(obj->get_alias(), "leaf");
+  EXPECT_EQ(obj->get_property_string("key1"), "t1");
+  EXPECT_EQ(objects_.get_alias_list(), std::list<std::string>{"leaf"});
+}
+
+TEST_F(InheritingObjectTest, ARootThatNamesNoParentUsesTheBuiltIns) {
+  set("default", {{"key1", "from-default"}});
+  set("loner", {{"parent", ""}, {"key2", "two"}});
+
+  const auto obj = load("loner");
+  EXPECT_EQ(obj->get_property_string("key1"), "cannot-be-inherited");
+}
+
+TEST(InheritingSettingsProxy, OnlyAChildsOwnSectionKeepsMissingKeys) {
+  auto mock = std::make_shared<MockSettingsInterface>();
+  effective_settings_map effective;
+  inheriting_settings_proxy child(mock, "/t/child", &effective, true);
+  inheriting_settings_proxy root(mock, "/t/default", &effective, false);
+
+  EXPECT_TRUE(child.inherits_missing_keys("/t/child"));
+  EXPECT_TRUE(child.inherits_missing_keys("/t/child/sub"));
+  EXPECT_FALSE(child.inherits_missing_keys("/t/childish")) << "a sibling whose name merely starts the same is not ours";
+  EXPECT_FALSE(child.inherits_missing_keys("/elsewhere"));
+  EXPECT_FALSE(root.inherits_missing_keys("/t/default")) << "a root takes the built-in defaults";
+}
+
+TEST(InheritingSettingsProxy, RecordsWhatTheObjectReadsButNeverAnswersWithIt) {
+  auto mock = std::make_shared<MockSettingsInterface>();
+  mock->set_setting("/t/child", "own", "o");
+  effective_settings_map effective = {{{"", "k"}, "parent-k"}};
+  inheriting_settings_proxy proxy(mock, "/t/child", &effective, true);
+
+  EXPECT_EQ(proxy.get_string("/t/child", "own", "def"), "o");
+  EXPECT_EQ(proxy.get_string("/t/child", "k", "def"), "def") << "an inherited value is kept on the object, not replayed";
+  EXPECT_EQ(effective.at({"", "own"}), "o") << "recorded for the object's own children";
+  EXPECT_EQ(effective.at({"", "k"}), "parent-k");
+  EXPECT_EQ(effective.count({"", "missing"}), 0u);
+}
+
+TEST(InheritingSettingsProxy, AChildsKeysAreRegisteredAdvancedWithTheInheritedDefault) {
+  // Advanced keeps --add-defaults from writing the built-in value into the
+  // child (which would pin it there); the inherited default keeps
+  // --remove-defaults from deleting a child's deliberate override.
+  auto mock = std::make_shared<MockSettingsInterface>();
+  effective_settings_map effective = {{{"", "timeout"}, "60"}, {{"", "password"}, "parent-secret"}};
+  inheriting_settings_proxy child(mock, "/t/child", &effective, true);
+  inheriting_settings_proxy root(mock, "/t/default", &effective, false);
+
+  child.register_key("/t/child", "timeout", "int", "", "", "30", false, false, false);
+  child.register_key("/t/child", "retries", "int", "", "", "3", false, false, false);
+  child.register_key("/t/child", "password", "password", "", "", "", false, false, true);
+  root.register_key("/t/default", "timeout", "int", "", "", "30", false, false, false);
+
+  EXPECT_EQ(mock->registered.at({"/t/child", "timeout"}).default_value, "60");
+  EXPECT_TRUE(mock->registered.at({"/t/child", "timeout"}).advanced);
+  EXPECT_EQ(mock->registered.at({"/t/child", "retries"}).default_value, "3") << "nothing inherited: the built-in";
+  EXPECT_EQ(mock->registered.at({"/t/child", "password"}).default_value, "") << "a registered default is readable; a secret is not one";
+  EXPECT_EQ(mock->registered.at({"/t/default", "timeout"}).default_value, "30");
+  EXPECT_FALSE(mock->registered.at({"/t/default", "timeout"}).advanced) << "the root registers as before";
+}
+
+TEST_F(InheritingObjectTest, AChildsKeysAreRegisteredWithWhatItInherits) {
+  set("default", {{"key1", "from-default"}});
+  set("child", {{"key3", "three"}});
+  load("child");
+
+  const auto& r = mock_->registered.at({base_ + "/child", "key1"});
+  EXPECT_EQ(r.default_value, "from-default");
+  EXPECT_TRUE(r.advanced);
+  EXPECT_FALSE(mock_->registered.at({base_ + "/default", "key1"}).advanced);
+}
+
+TEST(InheritingSettingsProxy, UnwrapReturnsTheProxyUnderneath) {
+  auto mock = std::make_shared<MockSettingsInterface>();
+  effective_settings_map effective;
+  auto wrapped = std::make_shared<inheriting_settings_proxy>(mock, "/t/x", &effective, true);
+  EXPECT_EQ(inheriting_settings_proxy::unwrap(wrapped), mock);
+  EXPECT_EQ(inheriting_settings_proxy::unwrap(mock), mock);
 }
 
 }  // namespace settings_objects

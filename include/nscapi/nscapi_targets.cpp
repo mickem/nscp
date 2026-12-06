@@ -8,7 +8,12 @@
 namespace sh = nscapi::settings_helper;
 
 void nscapi::targets::target_object::read(nscapi::settings_helper::settings_impl_interface_ptr proxy, bool, bool is_sample) {
-  set_address(this->get_value());
+  // The value is the address of a one-line target (`name = host:port`). A
+  // target written as a section has none, and keeps the address it was cloned
+  // with - its parent's - unless its own `address`, `host` or `port` changes
+  // it. A key the target leaves out is not re-applied from the parent, so a
+  // parent's `host` or `port` never rewrites the target's own address.
+  if (!this->get_value().empty() || !has_option("address")) set_address(this->get_value());
   nscapi::settings_helper::settings_registry settings(proxy);
 
   nscapi::settings_helper::path_extension root_path = settings.path(get_path());

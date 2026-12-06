@@ -632,7 +632,7 @@ wider reach.
 `check_process` has no access mode: the `command_line` keyword is there by design, and its default syntax does not
 show it, but any caller who can pass `detail-syntax=${command_line}` gets the argument list of every process the agent
 can see - database passwords, API tokens and connection strings passed on a command line included. `fetch-only` (the
-check_mk `<<<ps>>>` feed) returns the same command lines without being asked. Where callers may pass arguments, close
+check_mk `<<<ps>>>` feed) returns the same command lines, and each process's owner, without being asked. Where callers may pass arguments, close
 it by refusing arguments (below) or by running process checks only as aliases you define.
 
 The modes are `any` (anything the caller names), `allowed` (only what matches the list) and `predefined` (only names you
@@ -682,8 +682,8 @@ credentials in the arguments:
 | Check | Arguments | What an unrestricted argument decides |
 |-------|-----------|---------------------------------------|
 | `check_wmi` | `target=`, `user=`, `password=`, `namespace=` | which machine is queried over DCOM, and with which account |
-| `check_mysql` | `host=`, `port=`, `user=`, `password=` | which MySQL/MariaDB server is connected to, and with which account |
-| `check_mssql` | the ODBC connection string | the driver, the server, the credentials and every other connection attribute |
+| `check_mysql` | `target=`, `host=`, `port=`, `user=`, `password=` | which MySQL/MariaDB server is connected to, and with which account |
+| `check_mssql` | `target=`, `server=`, `user=`, `password=`, `driver=`, `encrypt=`, `trust-cert=` | which SQL Server is connected to, and with which login |
 | `check_uncpath` | `path=`, `user=`, `password=` | which SMB share this host authenticates to |
 
 Read these as what they are: **remote-connection primitives, run from the agent's network position and with the agent's
@@ -692,8 +692,19 @@ will connect to any host named, from inside whatever network it lives in, which 
 vantage point than wherever the caller sits. Second, an outbound authentication attempt this host makes on the caller's
 behalf, with credentials the caller supplied.
 
-Only `check_wmi` has a gate of its own: with `query access` set to anything but `any`, `target=` must name an entry in
-`[/settings/wmi/targets]`. For the other three the argument controls are the whole answer, so:
+`check_wmi` has a gate of its own: with `query access` set to anything but `any`, `target=` must name an entry in
+`[/settings/wmi/targets]`.
+
+The SQL checks never let a caller take the *configured* credentials elsewhere. A request either uses the connection
+configured in `/settings/mssql` / `/settings/mysql` - or, with `target=<name>`, a server listed under its `targets`
+section - or it names its own server (`server=`, `driver=`, `encrypt=`, `trust-cert=`; `host=`, `port=`, `tls=`) and
+then has to bring its own `user=` and `password=`. For SQL Server that includes the default, credential-less setup:
+Windows authentication as the agent's own account is never used for a server the caller named, such a server is reached
+over TCP only (a named pipe would authenticate over SMB as that account), and a connection string is a setting, not an
+argument. What remains for a caller with arguments is the server-side request forgery above and an authentication
+attempt with credentials *they* supplied.
+
+For `check_uncpath`, and for the SQL checks' remaining reach, the argument controls are the whole answer, so:
 
 * keep `allow arguments = false` on the NRPE, NSCA and check_nt listeners;
 * give REST users the [`restricted` role](#adding-a-dedicated-user) or a command allow-list rather than
@@ -720,8 +731,10 @@ In detail, when the monitoring server asks the agent to run `check_this`, the ag
 
 1. There is an entry `check_this = <path> <args>` under `[/settings/external scripts/scripts]` (or `/wrapped scripts`,
    or `/alias`), **and**
-2. The configured script lives under the configured `script root` (default `${scripts}`, i.e. the install's `scripts\`
-   folder), **and**
+2. The command names the script; the agent resolves nothing on the caller's behalf. What *is* confined to a folder
+   is script management - `ext-scr show`/`delete`/`add --import` and the `/api/v2/scripts` routes stay inside the
+   scripts folder: `${scripts}`, or whatever
+   [`script root`](../concepts/settings.md#moving-the-whole-tree-script-root) names - **and**
 3. If the request includes arguments, `allow arguments = true` is also set (default `false`), **and**
 4. If those arguments contain shell metacharacters, `allow nasty characters = true` is also set (default `false`).
 
@@ -738,7 +751,8 @@ same rule holds on both doors.
 [/settings/external scripts]
 allow arguments = false             ; default; clients cannot pass extra args
 allow nasty characters = false      ; default; reject | & < > ` ' " \ [ ] { }
-script root = ${scripts}            ; scripts must live here
+; script root is unset: the built-in layout, scripts in ${scripts} (a bundle
+; that ships scripts sets `script root = fleet` under [/settings/default])
 
 [/settings/external scripts/scripts]
 check_this = scripts\my_script.ps1  ; declared by the admin; required for it to be callable

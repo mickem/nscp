@@ -1,15 +1,16 @@
 # Host Security Posture Monitoring
 
 **Goal:** Monitor a host's security posture — certificate expiry and TLS hygiene,
-interactive logon sessions, and (on Windows) the firewall, antivirus, disk
-encryption, Secure Boot and network-profile state — using the `CheckSecurity`
-module.
+interactive logon sessions, Secure Boot, local accounts and administrator group
+membership, file ownership and permissions, and (on Windows) the firewall,
+antivirus, disk encryption and network-profile state — using the
+`CheckSecurity` module.
 
-`check_certificate` and `check_users` work on **Windows and Linux**; the
-remaining checks (`check_firewall`, `check_antivirus`, `check_bitlocker`,
-`check_secureboot`, `check_nla`, `check_activation`, `check_file_security`) are
-**Windows-only** and report a clear
-"not supported" on other platforms rather than a false OK.
+`check_certificate`, `check_users`, `check_secureboot`, `check_local_accounts`,
+`check_group_members` and `check_file_security` work on **Windows and Linux**;
+the remaining checks (`check_firewall`, `check_antivirus`, `check_bitlocker`,
+`check_nla`, `check_activation`) are **Windows-only** and report a clear "not
+supported" on other platforms rather than a false OK.
 
 ---
 
@@ -79,6 +80,52 @@ check_users "filter=session_type = 'remote'" "crit=count > 0" ; Linux ssh
 
 ---
 
+## Secure Boot, Local Accounts and Admin Groups (Windows and Linux)
+
+These three read the Windows registry, SAM and local groups on Windows, and the
+UEFI variables, `/etc/passwd` + `/etc/shadow` and `/etc/group` on Linux.
+
+### UEFI Secure Boot
+
+`check_secureboot` reports whether Secure Boot is enabled. Use `supported` to
+tell "disabled" from "legacy BIOS" (on Linux: no `/sys/firmware/efi`):
+
+```
+check_secureboot "warn=supported = 0" "crit=supported = 1 and enabled = 0"
+OK: secure boot is enabled
+```
+
+On Linux `setup_mode = 1` additionally catches firmware with no Platform Key
+enrolled.
+
+### Local accounts
+
+`check_local_accounts` is critical by default when an enabled account needs no
+password. On Linux that means an empty password field; the `*` / `!` system
+accounts are fine. Add a rule for a second superuser:
+
+```
+check_local_accounts "crit=(enabled = 1 and password_required = 0) or is_extra_uid0 = 1"
+```
+
+On Linux the password state lives in `/etc/shadow`, which the unprivileged
+`nsclient` user cannot read: the check is then UNKNOWN until the agent can read
+it (Debian: add `nsclient` to the `shadow` group) or `allow-unreadable-shadow`
+is passed, which keeps only the `/etc/passwd` keywords meaningful.
+
+### Administrator group membership
+
+`check_group_members` lists a local group (default `Administrators` on Windows,
+`sudo` or `wheel` on Linux) and is critical on any member not on the
+`expected=` allow-list:
+
+```
+check_group_members expected=Administrator "expected=Domain Admins"
+check_group_members expected=root expected=deploy        ; Linux
+```
+
+---
+
 ## Windows Posture Checks
 
 These read Windows-specific facilities and are **Windows-only**.
@@ -111,16 +158,6 @@ unprotected). Filter to the drives that matter:
 ```
 check_bitlocker "filter=drive = 'C:'" "crit=protected = 0"
 OK: all 1 volume(s) protected
-```
-
-### UEFI Secure Boot
-
-`check_secureboot` reports whether Secure Boot is enabled. Use `supported` to
-tell "disabled" from "legacy BIOS":
-
-```
-check_secureboot "warn=supported = 0" "crit=supported = 1 and enabled = 0"
-OK: secure boot is enabled
 ```
 
 ### Network Location Awareness
@@ -161,6 +198,28 @@ check_file_security service=MyAgent "expected-owner=BUILTIN\Administrators" "exp
 OK: C:\Program Files\MyAgent\agent.exe: owner BUILTIN\Administrators, no unexpected write access
 ```
 
+On Linux the same check reads the owner, the group, the mode bits and any POSIX
+ACL. `root` and the `root` group may always write; so may an owner you name
+with `expected-owner`:
+
+```
+check_file_security path=/etc/shadow expected-owner=root expected-group=shadow
+OK: /etc/shadow: owner root:shadow mode 0640, no unexpected write access
+```
+
+`max-depth` looks inside a directory as well, and `mode` pins the exact
+permission bits where "nobody unexpected can write" is not strict enough:
+
+```
+check_file_security path=/etc/myapp max-depth=2 expected-owner=root "top-syntax=${status}: ${problem_count} of ${count} path(s) have a problem: ${problem_list}"
+CRITICAL: 1 of 5 path(s) have a problem: /etc/myapp/conf.d/extra.conf: world writable by other
+```
+
+```
+check_file_security path=/etc/myapp/app.conf "critical=mode != '0600'" "detail-syntax=${path}: mode ${mode}"
+CRITICAL: /etc/myapp/app.conf: mode 0644
+```
+
 ---
 
 ## Putting It All Together
@@ -195,8 +254,13 @@ On a **Linux** host the cross-platform subset applies:
 
 ```ini
 [/settings/check helpers/alias]
-alias_cert  = check_certificate file=/etc/ssl/certs recursive=true "crit=expired = 1 or expires_in < 10"
-alias_users = check_users "crit=count > 10"
+alias_cert       = check_certificate file=/etc/ssl/certs recursive=true "crit=expired = 1 or expires_in < 10"
+alias_users      = check_users "crit=count > 10"
+alias_secureboot = check_secureboot "warn=supported = 0" "crit=supported = 1 and enabled = 0"
+alias_accounts   = check_local_accounts "crit=(enabled = 1 and password_required = 0) or is_extra_uid0 = 1"
+alias_sudoers    = check_group_members expected=root expected=deploy
+alias_shadow     = check_file_security path=/etc/shadow expected-owner=root expected-group=shadow
+alias_sshd       = check_file_security service=ssh path=/etc/ssh/sshd_config expected-owner=root
 ```
 
 Each alias is then callable by name over NRPE

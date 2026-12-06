@@ -169,6 +169,38 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(messageOf(bad)).toMatch(/Invalid trend-window/i);
   });
 
+  // --- check_drivesize used_change_1h / used_change_24h ------------------------
+
+  it("check_drivesize used_change keywords are unknown until an hour of history exists", async () => {
+    // The collector needs a sample a full hour (a day) old before either has a
+    // value, which an agent started a moment ago does not have: both render
+    // 'unknown', no threshold on them fires in either direction, and they emit
+    // no perfdata. The thresholds arrive as REST k=v tokens with size units.
+    const q = await executeQuery(key, "check_drivesize", {
+      drive: ROOT_DRIVE,
+      "detail-syntax": "1h=%(used_change_1h);24h=%(used_change_24h)",
+      "top-syntax": "${list}",
+      warning: "used_change_1h > 0 or used_change_1h < 0 or used_change_24h > 1M",
+      critical: "used_change_1h > 1G",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/1h=unknown;24h=unknown/);
+    expect(Object.keys(perfOf(q)).some((k) => /used_change/.test(k))).toBe(false);
+
+    // Drives with no history can be selected by the no-value string.
+    const none = await executeQuery(key, "check_drivesize", {
+      drive: ROOT_DRIVE,
+      filter: "used_change_1h = 'unknown'",
+      // A list in the top syntax, or the ok syntax replaces it.
+      "top-syntax": "${count}: ${list}",
+      "detail-syntax": "%(drive)",
+      warning: "used > 100%",
+      critical: "used > 100%",
+    });
+    expect(none.result).toBe(OK);
+    expect(messageOf(none)).toMatch(/^1: /);
+  });
+
   // --- check_disk_io ----------------------------------------------------------
 
   it("check_disk_io reports per-device IO rates after collector warm-up", async () => {
@@ -513,6 +545,38 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect([OK, CRITICAL]).toContain(q.result);
   });
 
+  // --- check_smart (Windows) -------------------------------------------------
+
+  it("check_smart runs and reports a valid SMART state per drive (Windows)", async () => {
+    if (!onWindows) return;
+    // CI runners have virtual disks; with the thresholds pinned and the
+    // unreadable states filtered out the result is OK whatever the drives are.
+    const q = await executeQuery(key, "check_smart", {
+      filter: "smart_state = 'available' or smart_state = 'unsupported'",
+      warning: "none",
+      critical: "none",
+      "empty-state": "ok",
+      "top-syntax": "${list}",
+      "detail-syntax": "${drive}=${smart_state}",
+    });
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q).match(/PhysicalDrive\d+=\w+/g) ?? [];
+    for (const row of rows) expect(row).toMatch(/=(available|unsupported)$/);
+  });
+
+  it("check_smart is UNKNOWN, not a warning, for a drive it cannot read (Windows)", async () => {
+    if (!onWindows) return;
+    // A drive the agent cannot open or read has not been checked. Virtual
+    // runner disks are dropped by the default filter, so CI normally lands in
+    // the empty state; a physical drive the agent cannot read must not WARN.
+    const q = await executeQuery(key, "check_smart", { warning: "none", critical: "none", "empty-state": "ok" });
+    if (q.result === UNKNOWN) {
+      expect(messageOf(q)).toMatch(/SMART data could not be read: \\\\\.\\PhysicalDrive\d+/);
+      return;
+    }
+    expect(q.result).toBe(OK);
+  });
+
   it("check_shadowcopy accepts the copies keyword and its deprecated count alias (Windows)", async () => {
     if (!onWindows) return;
     // `count` was renamed to `copies` (the old name clashes with the generic
@@ -563,6 +627,54 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     // does not fail the check.
     const q = await executeQuery(key, "check_share", { share: "NSCP_NoSuchShare_zzz", critical: "none" });
     expect(q.result).toBe(OK);
+  });
+
+  // --- check_smb_client (Windows) ---------------------------------------------
+
+  it("check_smb_client reads the SMB Client Shares counters (Windows)", async () => {
+    if (!onWindows) return; // The counter set is a Windows one.
+    // Touch an administrative share over loopback first so the SMB client has
+    // at least one share open; the check must work whether or not the runner
+    // allows that. Thresholds are off and the empty state OK, so the result is
+    // deterministic: either the share rows or "No SMB client shares in use".
+    try {
+      fs.readdirSync("\\\\localhost\\C$\\Windows");
+    } catch {
+      // No loopback SMB on this runner: the empty state is checked instead.
+    }
+    const q = await executeQuery(key, "check_smb_client", {
+      warning: "none",
+      critical: "none",
+      "empty-state": "ok",
+      filter: "none",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(
+      /No SMB client shares in use|\\\\[^\\]+\\\S.*: read [\d.]+ms, write [\d.]+ms, [\d.]+ credit stalls\/s, queue \d+/,
+    );
+  });
+
+  it("check_smb_client accepts thresholds on its keywords over REST (Windows)", async () => {
+    if (!onWindows) return;
+    // Every keyword has to parse: an unknown one would make the check UNKNOWN.
+    // No share reaches these bounds, so the result is OK whatever is open.
+    const q = await executeQuery(key, "check_smb_client", {
+      warning: "read_latency > 999999 or write_latency > 999999 or credit_stalls > 999999 or queue_length > 999999",
+      critical: "latency > 999999 or avg_queue_length > 999999 or total_latency > 999999",
+      "empty-state": "ok",
+    });
+    expect(q.result).toBe(OK);
+  });
+
+  it("check_smb_client empty-state=critical is honoured (Windows)", async () => {
+    if (!onWindows) return;
+    // A filter that matches nothing lands in the empty state.
+    const q = await executeQuery(key, "check_smb_client", {
+      filter: "server = 'nscp-no-such-server-zzz'",
+      "empty-state": "critical",
+    });
+    expect(q.result).toBe(CRITICAL);
+    expect(messageOf(q)).toMatch(/No SMB client shares in use/);
   });
 
   // --- check_uncpath (§3.1, Windows) ----------------------------------------

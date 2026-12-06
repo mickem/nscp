@@ -33,6 +33,9 @@ class NSCAPI_EXPORT core_wrapper {
   core_api::lpNSAPIGetTags fNSAPIGetTags;
   core_api::lpNSAPISetLogOption fNSAPISetLogOption;
   core_api::lpNSAPIFactsQuery fNSAPIFactsQuery;
+  core_api::lpNSAPIFailuresQuery fNSAPIFailuresQuery;
+  core_api::lpNSAPIDiagnosticsQuery fNSAPIDiagnosticsQuery;
+  core_api::lpNSAPIDiscoveryQuery fNSAPIDiscoveryQuery;
 
  public:
   core_wrapper();
@@ -103,6 +106,41 @@ class NSCAPI_EXPORT core_wrapper {
   // Run a facts round now (the `manual` reason). False on a core without the
   // API, or when the round could not be run.
   bool refresh_facts() const;
+
+  // The failed-check log: the last N non-OK check results the core
+  // dispatched, whoever asked for them. Read only, and degrading gracefully
+  // (empty string / false) on a core that predates the call.
+  //
+  // The answer is a serialised PB::Failures::FailuresResponseMessage: the
+  // entries newest first (each one the check's response payload, with
+  // structured perf data, plus who asked and when), and how the log is
+  // configured. `since` is the last index the caller has seen (0 for
+  // everything); `limit` caps the count (0 for no cap). Bytes rather than a
+  // parsed message, for the same reason get_facts() is.
+  std::string get_failures(unsigned long long since = 0, unsigned int limit = 0) const;
+  // One entry, with `context.metrics` filled from the snapshot it was
+  // recorded with. The same envelope as get_failures(), with that entry or -
+  // when the store no longer holds it - none.
+  std::string get_failure_context(unsigned long long index) const;
+  // Drop every entry. The same envelope as get_failures(), with `removed`
+  // set and no entries; empty on a core without the API.
+  std::string clear_failures() const;
+
+  // The latest diagnostics snapshot: the tables the core collected from the
+  // producing modules on its last diagnostics round. A serialised
+  // PB::Diagnostics::DiagnosticsResponseMessage, with every section or only
+  // the one named `section`, plus whether diagnostics are collected at all.
+  // Never triggers a collection. Empty on a core without the call.
+  std::string get_diagnostics(const std::string &section = "") const;
+
+  // Discovery: the probes the loaded modules answer, or one probe's answer,
+  // as a serialised PB::Discovery::DiscoveryResponseMessage. A probe runs
+  // only when this is called - never on a schedule - and the core keeps
+  // nothing it returns. Empty on a core without the call.
+  std::string list_discovery() const;
+  // `module` picks which module answers when several do: the instance
+  // (alias) it was loaded under, or its module name. Empty asks the only one.
+  std::string run_discovery(const std::string &probe, const std::string &module = "") const;
 
   // Change one logging option at runtime; takes the same strings as the --log
   // switch (a severity, or a driver option such as "no-console"). Returns

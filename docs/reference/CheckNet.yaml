@@ -22,6 +22,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: result != 'ok'
         debug: 'false'
@@ -43,8 +44,10 @@ common:
         perf-syntax: ${host}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -97,7 +100,7 @@ common:
         name: total_workers
         short_description: ''
       - generic: false
-        long_description: Server uptime in seconds
+        long_description: Server uptime in seconds; takes durations, e.g. uptime < 10m
         name: uptime
         short_description: ''
       - generic: false
@@ -204,6 +207,7 @@ common:
         perf-syntax: ${protocol}_${state}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -271,7 +275,35 @@ common:
         short_description: ''
       info:
         description: Count active TCP/UDP connections and report counts per protocol and TCP state.
-        experimental: true
+      params:
+      - content_type: 2
+        default_value: '1000'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="total_connections > N"
+          and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="total_connections > N"
+          and replaces the default warning.'
+      - content_type: 2
+        default_value: '2000'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="total_connections > N"
+          and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="total_connections >
+          N" and replaces the default critical.'
     check_dns:
       common_fields:
       - count
@@ -310,6 +342,7 @@ common:
         perf-syntax: ${host}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -336,7 +369,7 @@ common:
         name: server
         short_description: ''
       - generic: false
-        long_description: Time taken by the lookup in milliseconds
+        long_description: Time taken by the lookup in milliseconds; takes durations, e.g. time > 1s
         name: time
         short_description: ''
       - generic: false
@@ -345,7 +378,6 @@ common:
         short_description: ''
       info:
         description: Resolve a host name and check the response time and resulting addresses.
-        experimental: true
       params:
       - content_type: 2
         default_value: ''
@@ -433,6 +465,40 @@ common:
         short_description: 'IP version to use: any (default), ipv4 or ipv6. Selects which address of the
           DNS server to query; with the system resolver (A/AAAA and no server=) it also restricts the
           answer to that family. Accepts 4/v4/inet and 6/v6/inet6 as aliases.'
+      - content_type: 2
+        default_value: '1'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.'
     check_domain:
       common_fields:
       - count
@@ -471,6 +537,7 @@ common:
         perf-syntax: ${domain}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -489,7 +556,8 @@ common:
         name: expiration_type
         short_description: ''
       - generic: false
-        long_description: Whole days until expiration, rounded down; negative once expired.
+        long_description: Whole days until expiration, rounded down; negative once expired. Takes d and
+          w, e.g. expires_in < 2w
         name: expires_in
         short_description: ''
       - generic: false
@@ -564,6 +632,38 @@ common:
         repeatable: false
         required: false
         short_description: WHOIS TCP port.
+      - content_type: 2
+        default_value: '30'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="expires_in < N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="expires_in < N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="expires_in < N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in days; d and w are accepted as units (14d, 2w).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="expires_in < N" and
+          replaces the default critical.'
     check_http:
       common_fields:
       - count
@@ -602,6 +702,7 @@ common:
         perf-syntax: ${url}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -696,7 +797,7 @@ common:
         name: status_message
         short_description: ''
       - generic: false
-        long_description: Time taken by the request in milliseconds
+        long_description: Time taken by the request in milliseconds; takes durations, e.g. time > 2s
         name: time
         short_description: ''
       - generic: false
@@ -705,7 +806,6 @@ common:
         short_description: ''
       info:
         description: Send an HTTP/HTTPS request and check the response status, time, size and body.
-        experimental: true
       params:
       - content_type: 2
         default_value: ''
@@ -760,11 +860,13 @@ common:
       - content_type: 2
         default_value: '30000'
         is_simple: false
-        long_description: Timeout in milliseconds.
+        long_description: Timeout in milliseconds for connecting and for each read and write. Applied
+          in whole seconds, rounded up.
         name: timeout
         repeatable: false
         required: false
-        short_description: Timeout in milliseconds.
+        short_description: Timeout in milliseconds for connecting and for each read and write. Applied
+          in whole seconds, rounded up.
       - content_type: 2
         default_value: GET
         is_simple: false
@@ -899,14 +1001,16 @@ common:
         default_value: ''
         is_simple: true
         long_description: 'Extract a value from the JSON response body as a filter keyword: ''alias:dotted.path''
-          (repeatable). Numeric segments index arrays; single-quote a segment containing a dot. Example:
-          --json-path qlen:data.queue.length "crit=qlen > 100".'
+          (repeatable). Numeric segments index arrays; single-quote a segment containing a dot. A path
+          missing from the response renders as ''missing'' and matches no numeric threshold; test for
+          it with alias = ''missing''. Example: --json-path qlen:data.queue.length "crit=qlen > 100".'
         name: json-path
         repeatable: false
         required: false
         short_description: 'Extract a value from the JSON response body as a filter keyword: ''alias:dotted.path''
-          (repeatable). Numeric segments index arrays; single-quote a segment containing a dot. Example:
-          --json-path qlen:data.queue.length "crit=qlen > 100".'
+          (repeatable). Numeric segments index arrays; single-quote a segment containing a dot. A path
+          missing from the response renders as ''missing'' and matches no numeric threshold; test for
+          it with alias = ''missing''. Example: --json-path qlen:data.queue.length "crit=qlen > 100".'
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -917,6 +1021,290 @@ common:
         required: false
         short_description: 'IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts
           4/v4/inet and 6/v6/inet6 as aliases.'
+      - content_type: 2
+        default_value: '5'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or code
+          < 200 or code >= 400 or result != ''ok''": the default critical with its bound moved, the other
+          conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or code
+          < 200 or code >= 400 or result != ''ok''": the default critical with its bound moved, the other
+          conditions stay.'
+    check_jvm:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: result != 'ok' or heap_usage > 90
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${result}: heap ${heap} (${heap_usage}%), ${threads} threads, ${gc_count} collections'
+        empty-state: unknown
+        empty-syntax: No JVM queried
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${host}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: heap_usage > 80
+      fields:
+      - generic: false
+        long_description: HTTP status code of the response
+        name: code
+        short_description: ''
+      - generic: false
+        long_description: Names of the garbage collectors, comma separated
+        name: collectors
+        short_description: ''
+      - generic: false
+        long_description: Live daemon threads
+        name: daemon_threads
+        short_description: ''
+      - generic: false
+        long_description: Garbage collections since the JVM started, summed over all collectors
+        name: gc_count
+        short_description: ''
+      - generic: false
+        long_description: Time spent in garbage collection since the JVM started in ms, summed over all
+          collectors; takes durations, e.g. gc_time > 10m
+        name: gc_time
+        short_description: ''
+      - generic: false
+        long_description: Heap in use as human readable text, e.g. 512MB of 4GB (display only; threshold
+          on heap_used or heap_usage)
+        name: heap
+        short_description: ''
+      - generic: false
+        long_description: Heap the JVM has committed (reserved from the OS) in bytes
+        name: heap_committed
+        short_description: ''
+      - generic: false
+        long_description: Maximum heap size in bytes (-Xmx); -1 when the JVM has no defined maximum
+        name: heap_max
+        short_description: ''
+      - generic: false
+        long_description: Heap in use as a percentage of the maximum heap (of the committed heap when
+          there is no maximum)
+        name: heap_usage
+        short_description: ''
+      - generic: false
+        long_description: Heap in use in bytes (takes size units, e.g. heap_used > 2G)
+        name: heap_used
+        short_description: ''
+      - generic: false
+        long_description: Host part of the URL
+        name: host
+        short_description: ''
+      - generic: false
+        long_description: Classes currently loaded
+        name: loaded_classes
+        short_description: ''
+      - generic: false
+        long_description: Non-heap memory the JVM has committed in bytes
+        name: nonheap_committed
+        short_description: ''
+      - generic: false
+        long_description: Non-heap memory (metaspace, code cache) in use in bytes
+        name: nonheap_used
+        short_description: ''
+      - generic: false
+        long_description: Highest number of live threads since the JVM started
+        name: peak_threads
+        short_description: ''
+      - generic: false
+        long_description: TCP port that was used
+        name: port
+        short_description: ''
+      - generic: false
+        long_description: 'Result of the check: ok, parse_error, http_<code> or error: <message>'
+        name: result
+        short_description: ''
+      - generic: false
+        long_description: Java specification version the JVM implements (e.g. 21, or 1.8 for Java 8)
+        name: spec_version
+        short_description: ''
+      - generic: false
+        long_description: Live threads (daemon and non-daemon)
+        name: threads
+        short_description: ''
+      - generic: false
+        long_description: Time since the JVM started in seconds; takes durations, e.g. uptime < 10m
+        name: uptime
+        short_description: ''
+      - generic: false
+        long_description: Full URL that was requested
+        name: url
+        short_description: ''
+      - generic: false
+        long_description: Name of the JVM implementation (e.g. OpenJDK 64-Bit Server VM)
+        name: vm_name
+        short_description: ''
+      - generic: false
+        long_description: Vendor of the JVM implementation
+        name: vm_vendor
+        short_description: ''
+      - generic: false
+        long_description: Version of the JVM implementation (e.g. 21.0.5+11-LTS)
+        name: vm_version
+        short_description: ''
+      info:
+        description: Check a Java application (heap, threads, garbage collection, MBean attributes) over
+          JMX through a Jolokia agent.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: http://127.0.0.1:8778/jolokia/
+        is_simple: false
+        long_description: URL of the status endpoint (http://host[:port]/path or https://...).
+        name: url
+        repeatable: false
+        required: false
+        short_description: URL of the status endpoint (http://host[:port]/path or https://...).
+      - content_type: 2
+        default_value: '30'
+        is_simple: false
+        long_description: Connection/read timeout in seconds.
+        name: timeout
+        repeatable: false
+        required: false
+        short_description: Connection/read timeout in seconds.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Username for HTTP Basic authentication.
+        name: username
+        repeatable: false
+        required: false
+        short_description: Username for HTTP Basic authentication.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Password for HTTP Basic authentication.
+        name: password
+        repeatable: false
+        required: false
+        short_description: Password for HTTP Basic authentication.
+      - content_type: 2
+        default_value: tlsv1.2+
+        is_simple: false
+        long_description: TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).
+        name: tls-version
+        repeatable: false
+        required: false
+        short_description: TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).
+      - content_type: 2
+        default_value: peer
+        is_simple: false
+        long_description: 'Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert,
+          fail-if-no-peer-cert, client-certificate.'
+        name: verify
+        repeatable: false
+        required: false
+        short_description: 'Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert,
+          fail-if-no-peer-cert, client-certificate.'
+      - content_type: 2
+        default_value: ${ca-path}
+        is_simple: false
+        long_description: Path to a CA bundle used to verify the server certificate.
+        name: ca
+        repeatable: false
+        required: false
+        short_description: Path to a CA bundle used to verify the server certificate.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'Read an MBean attribute as a filter keyword: ''alias=mbean/attribute[/inner/path]''
+          (repeatable). Write a / inside the MBean name as !/ (Jolokia''s escape). Numeric values compare
+          as numbers and become perfdata; example: attribute=sessions=Catalina:type=Manager,host=localhost,context=!/app/activeSessions
+          "warn=sessions > 500".'
+        name: attribute
+        repeatable: false
+        required: false
+        short_description: 'Read an MBean attribute as a filter keyword: ''alias=mbean/attribute[/inner/path]''
+          (repeatable). Write a / inside the MBean name as !/ (Jolokia''s escape). Numeric values compare
+          as numbers and become perfdata; example: attribute=sessions=Catalina:type=Manager,host=localhost,context=!/app/activeSessions
+          "warn=sessions > 500".'
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="heap_usage > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="heap_usage > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="result != ''ok'' or heap_usage
+          > N": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="result != ''ok'' or
+          heap_usage > N": the default critical with its bound moved, the other conditions stay.'
     check_nginx_status:
       common_fields:
       - count
@@ -935,6 +1323,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: result != 'ok'
         debug: 'false'
@@ -956,8 +1345,10 @@ common:
         perf-syntax: ${host}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1117,6 +1508,7 @@ common:
         perf-syntax: ${server}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -1171,7 +1563,6 @@ common:
         short_description: ''
       info:
         description: Query an NTP server and check the offset between the local clock and the server.
-        experimental: true
       params:
       - content_type: 2
         default_value: ''
@@ -1227,6 +1618,42 @@ common:
         short_description: 'Number of queries to send to each server (default: 1). At least 2 are needed
           for the jitter keyword, which is the variation between samples; sampling stops at the first
           failure so an unreachable server still costs only one timeout.'
+      - content_type: 2
+        default_value: 50ms
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="offset > N*1000 or stratum
+          >= 16": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="offset > N*1000 or stratum
+          >= 16": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: 100ms
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="offset > N*1000 or stratum
+          >= 16 or result != ''ok''": the default critical with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="offset > N*1000 or stratum
+          >= 16 or result != ''ok''": the default critical with its bound moved, the other conditions
+          stay.'
     check_phpfpm_status:
       common_fields:
       - count
@@ -1266,6 +1693,7 @@ common:
         perf-syntax: ${pool}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1401,6 +1829,34 @@ common:
         repeatable: false
         required: false
         short_description: Path to a CA bundle used to verify the server certificate.
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="listen_queue > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="listen_queue > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="listen_queue > N or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="listen_queue > N or
+          result != ''ok''": the default critical with its bound moved, the other conditions stay.'
     check_ping:
       common_fields:
       - count
@@ -1439,6 +1895,7 @@ common:
         perf-syntax: ${host}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${ok_count}/${count} (${problem_list})'
         warn: ''
@@ -1470,7 +1927,7 @@ common:
         name: sent
         short_description: ''
       - generic: false
-        long_description: Round trip time in ms
+        long_description: Round trip time in ms; takes durations, e.g. time > 1s
         name: time
         short_description: ''
       - generic: false
@@ -1567,6 +2024,44 @@ common:
         short_description: 'TTL / hop limit to set on outgoing packets (0 keeps the system default). Note
           the ttl keyword reports the TTL of the reply, which is a different number: it is what is left
           of the remote host''s own outgoing TTL after the return path.'
+      - content_type: 2
+        default_value: 60,5
+        is_simple: false
+        long_description: 'Short form of warning: -w TIME,LOSS is the same as warning="time > TIME or
+          loss > LOSS%" and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+          A number without a unit is in milliseconds; ms, s, m, h, d and w are accepted as units (500ms,
+          2s).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w TIME,LOSS is the same as warning="time > TIME or
+          loss > LOSS%" and replaces the default warning.'
+      - content_type: 2
+        default_value: 100,10
+        is_simple: false
+        long_description: 'Short form of critical: -c TIME,LOSS is the same as critical="time > TIME or
+          loss > LOSS%" and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+          A number without a unit is in milliseconds; ms, s, m, h, d and w are accepted as units (500ms,
+          2s).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c TIME,LOSS is the same as critical="time > TIME
+          or loss > LOSS%" and replaces the default critical.'
     check_radius:
       common_fields:
       - count
@@ -1605,6 +2100,7 @@ common:
         perf-syntax: ${server}_${port}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1714,6 +2210,40 @@ common:
         required: false
         short_description: 'IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts
           4/v4/inet and 6/v6/inet6 as aliases.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.'
     check_ssh:
       common_fields:
       - count
@@ -1752,6 +2282,7 @@ common:
         perf-syntax: ${host}_${port}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -1812,7 +2343,7 @@ common:
         name: software_version
         short_description: ''
       - generic: false
-        long_description: Connection time in milliseconds
+        long_description: Connection time in milliseconds; takes durations, e.g. time > 2s
         name: time
         short_description: ''
       - generic: false
@@ -1965,6 +2496,40 @@ common:
         required: false
         short_description: 'IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts
           4/v4/inet and 6/v6/inet6 as aliases.'
+      - content_type: 2
+        default_value: '1'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '5'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.'
     check_tcp:
       common_fields:
       - count
@@ -2003,6 +2568,7 @@ common:
         perf-syntax: ${host}_${port}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
         warn: ''
@@ -2090,13 +2656,12 @@ common:
         name: ssl_expiry_days
         short_description: ''
       - generic: false
-        long_description: Connection time in milliseconds
+        long_description: Connection time in milliseconds; takes durations, e.g. time > 2s
         name: time
         short_description: ''
       info:
         description: Connect to a TCP port and optionally send/expect data to check that a service is
           reachable.
-        experimental: true
       params:
       - content_type: 2
         default_value: ''
@@ -2250,6 +2815,40 @@ common:
         required: false
         short_description: 'Service preset (ftp, pop, imap, smtp, ssh, spop, simap, ssmtp): sets a default
           port, greeting and expected-response regex. The s-prefixed variants use implicit TLS.'
+      - content_type: 2
+        default_value: '1'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="time > N*1000" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '5'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="time > N*1000 or result
+          != ''ok''": the default critical with its bound moved, the other conditions stay.'
     check_tomcat_status:
       common_fields:
       - count
@@ -2288,6 +2887,7 @@ common:
         perf-syntax: ${connector}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -2432,6 +3032,34 @@ common:
         repeatable: false
         required: false
         short_description: Path to a CA bundle used to verify the server certificate.
+      - content_type: 2
+        default_value: '75'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="thread_usage > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="thread_usage > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="result != ''ok'' or thread_usage
+          > N": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="result != ''ok'' or
+          thread_usage > N": the default critical with its bound moved, the other conditions stay.'
 module: CheckNet
 namespace: check
 platforms:

@@ -9,6 +9,7 @@
 #include <facts/host_facts.hpp>
 #include <facts/network_facts.hpp>
 #include <facts/service_facts.hpp>
+#include <discovery/presence.hpp>
 #include <facts/software_facts.hpp>
 #include <fstream>
 #include <locale>
@@ -25,6 +26,7 @@
 #include "check_cpu.h"
 #include "check_cpu_frequency.h"
 #include "check_cpu_utilization.h"
+#include "check_hardware.h"
 #include "check_hostname.h"
 #include "check_installed_software.h"
 #include "check_kernel_memory.h"
@@ -35,6 +37,7 @@
 #include "check_os_updates.h"
 #include "check_os_version.h"
 #include "check_pagefile.h"
+#include "check_pending_reboot.h"
 #include "check_process.h"
 #include "check_process_history.h"
 #include "check_service.h"
@@ -42,6 +45,7 @@
 #include "check_temperature.h"
 #include "check_uptime.h"
 #include "collector_source.h"
+#include "pressure.h"
 #include "system_facts.h"
 
 namespace sh = nscapi::settings_helper;
@@ -61,6 +65,8 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   bool facts_network_interfaces = false;
   bool facts_software_installed = false;
   bool facts_services_installed = false;
+  bool diagnostics_services = false;
+  bool diagnostics_errors = false;
 
   // Start the CPU collector thread. On a reload the previous collector is
   // still running; stop it before it is replaced. Publish the replacement
@@ -105,6 +111,33 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   // clang-format on
 
   // clang-format off
+  settings.alias().add_key_to_settings("diagnostics")
+    .add_bool("processes", sh::bool_key(&fresh->diagnostics_processes, false),
+        "PROCESS TABLES",
+        "Produce the processes.top_cpu and processes.top_memory diagnostics tables: the processes using the most CPU over the last second and "
+        "the ones with the largest resident memory, with their name, pid, CPU share, working set and private (unshared) memory - never their "
+        "command line. Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is "
+        "on. Turns on the sampling it needs: the collector reads /proc/<pid>/stat and statm of every process once a second while this is on, "
+        "and nothing while it is off. Linux only; on macOS the tables report that they are not supported.")
+    .add_bool("services", sh::bool_key(&diagnostics_services, false),
+        "SERVICES IN TROUBLE",
+        "Produce the services.problems and services.events diagnostics tables. services.problems lists the systemd services that failed, are "
+        "waiting to be restarted, were restarted automatically (NRestarts) or whose last run did not succeed, with their state, exit status, "
+        "executable (ExecStart's path, never its arguments), user, start time and restart count; it is re-read every 30 seconds with two bounded "
+        "systemctl calls, which read the services that look troubled every time and every running one (for its restart count) every five "
+        "minutes. services.events holds the service manager's journal messages for a unit that failed, exited or is being restarted, "
+        "with when, the service, and the message. Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] "
+        "capture diagnostics is on. Run on a thread of its own, the journal read every 10 seconds from where the last read stopped; at start the "
+        "events are filled from the last ten minutes. Needs systemd: a host without it produces neither table.")
+    .add_bool("errors", sh::bool_key(&diagnostics_errors, false),
+        "JOURNAL ERRORS",
+        "Produce the eventlog.errors diagnostics table: the last journal entries at priority err or worse, with when, the unit that wrote them "
+        "(or kernel), the syslog identifier, the level and the message - which programs fill with whatever they like. Kept with a failed check "
+        "and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is on. Read with journalctl every 10 seconds "
+        "on a thread of its own, the last 50 kept; at start it is filled from the last ten minutes. The agent must be able to read the system "
+        "journal (root, or the adm or systemd-journal group). Needs systemd: a host without it produces no table.")
+    ;
+
   settings.alias().add_key_to_settings("facts")
     .add_bool("os", sh::bool_key(&facts_os, false),
         "OS FACTS",
@@ -165,6 +198,15 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     fresh->start();
   }
 
+  // The systemd diagnostics run on a thread of their own; a reload stops the
+  // running one before its replacement (or none) is published, so a section
+  // switched off is absent from the next round.
+  if (const std::shared_ptr<systemd_diagnostics::collector> previous = std::atomic_load(&diagnostics_)) previous->stop();
+  std::shared_ptr<systemd_diagnostics::collector> diagnostics;
+  if (diagnostics_services || diagnostics_errors) diagnostics = std::make_shared<systemd_diagnostics::collector>(diagnostics_services, diagnostics_errors);
+  std::atomic_store(&diagnostics_, diagnostics);
+  if (diagnostics && mode != NSCAPI::dontStart) diagnostics->start();
+
   // Which fact sets fetchFacts builds is configuration, so it is re-read on
   // every load, a reload included - turning a set off has to take effect
   // without a restart, and the core drops a set a producer stops returning.
@@ -214,6 +256,10 @@ bool CheckSystem::unloadModule() {
     collector->stop();
     std::atomic_store(&collector_, std::shared_ptr<pdh_thread>());
   }
+  if (const std::shared_ptr<systemd_diagnostics::collector> diagnostics = std::atomic_load(&diagnostics_)) {
+    diagnostics->stop();
+    std::atomic_store(&diagnostics_, std::shared_ptr<systemd_diagnostics::collector>());
+  }
   return true;
 }
 
@@ -259,6 +305,12 @@ void CheckSystem::check_installed_software(const PB::Commands::QueryRequestMessa
 void CheckSystem::check_hostname(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   hostname_check::check_hostname(request, response);
 }
+void CheckSystem::check_pending_reboot(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  pending_reboot_check::check_pending_reboot(request, response);
+}
+void CheckSystem::check_hardware(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  hardware_check::check(request, response);
+}
 void CheckSystem::check_kernel_memory(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   kernel_memory_check::check_kernel_memory(request, response);
 }
@@ -279,6 +331,17 @@ void CheckSystem::check_process_history(const PB::Commands::QueryRequestMessage:
 }
 void CheckSystem::check_process_history_new(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   process_history_check::check_process_history_new(get_collector(), request, response);
+}
+
+void CheckSystem::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "host.software") {
+    // The package-manager reader behind check_installed_software and
+    // software.installed.
+    presence::describe_software(software_facts::gather(), response);
+  } else if (request.probe() == "host.services") {
+    // The systemd units check_service reads (launchd on macOS), with state.
+    presence::describe_services(presence::services(), response);
+  }
 }
 
 void CheckSystem::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {
@@ -333,6 +396,16 @@ void CheckSystem::fetchFacts(const nscapi::facts::request &request, nscapi::fact
       response.error(software_facts::set_software, std::string("Failed to enumerate installed software: ") + e.what());
     }
   }
+}
+
+void CheckSystem::fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response) {
+  // Cheap by contract: the collector ranked the processes on its own thread;
+  // this copies the last result. Nothing while the section is off, which is
+  // how the core learns it was switched off.
+  const std::shared_ptr<pdh_thread> collector = get_collector();
+  if (collector && collector->diagnostics_processes) process_tables::add_sections(response, collector->get_process_tables());
+  // The services and journal tables: what the diagnostics thread last read.
+  if (const std::shared_ptr<systemd_diagnostics::collector> diagnostics = std::atomic_load(&diagnostics_)) diagnostics->add_sections(response);
 }
 
 void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
@@ -411,6 +484,17 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
     NSC_LOG_ERROR(std::string("Failed to fetch memory metrics: ") + e.what());
   } catch (...) {
     NSC_LOG_ERROR("Failed to fetch memory metrics");
+  }
+
+  // Pressure metrics: system.pressure.<resource>.{some,full}_{avg10,avg60,avg300,stall_seconds}
+  // and system.pressure.major_faults. Read live: the kernel already averages
+  // the stall figures, and a source this kernel does not have is left out.
+  try {
+    pressure::build_pressure_metrics(bundle, pressure::read_pressure());
+  } catch (const std::exception &e) {
+    NSC_LOG_ERROR(std::string("Failed to fetch pressure metrics: ") + e.what());
+  } catch (...) {
+    NSC_LOG_ERROR("Failed to fetch pressure metrics");
   }
 
   // Uptime metrics: system.uptime.{uptime,boot,ticks.raw,boot.raw}

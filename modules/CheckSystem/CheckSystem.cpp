@@ -13,6 +13,7 @@
 #include <facts/host_facts.hpp>
 #include <facts/network_facts.hpp>
 #include <facts/service_facts.hpp>
+#include <discovery/presence.hpp>
 #include <facts/software_facts.hpp>
 #include <map>
 #include <memory>
@@ -34,6 +35,7 @@
 
 #include "check_battery.hpp"
 #include "check_cpu_frequency.hpp"
+#include "check_gpu.hpp"
 #include "check_hardware.hpp"
 #include "check_hostname.hpp"
 #include "check_installed_software.hpp"
@@ -281,6 +283,24 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
         "a typical host, and the list is truncated (with an error saying so) past the point where it would not fit the facts document.")
   ;
 
+  settings.alias().add_key_to_settings("diagnostics")
+  .add_bool("processes", sh::bool_key(&fresh->diagnostics_processes, false),
+        "PROCESS TABLES",
+        "Produce the processes.top_cpu and processes.top_memory diagnostics tables: the processes using the most CPU over the last second and "
+        "the ones with the largest working set, with their name, pid, CPU share, working set and private bytes - never their command line. "
+        "Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is on. Turns on "
+        "the collector's per-process CPU sampling ('process cpu'), which it needs: one extra process-table query a second.")
+  .add_bool("services", sh::bool_key(&fresh->diagnostics_services, false),
+        "SERVICES IN TROUBLE",
+        "Produce the services.problems diagnostics table: the services that are not where they should be - what check_service flags by default "
+        "(an automatic service that is not running, unless it is delayed, trigger-started, still starting or stopped cleanly), and any service "
+        "that stopped "
+        "with an error - with their state, exit code, executable (never its arguments), account and when their process started. Read from the "
+        "service control manager every 30 seconds by the collector, opening only the services whose status already looks wrong. Kept with a "
+        "failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is on. The service events "
+        "(services.events) come from CheckEventLog: [/settings/eventlog/diagnostics] services.")
+  ;
+
   settings.alias().add_key_to_settings()
   .add_string("counter access", sh::string_fun_key([this](const auto& value) { pdh_checker.counter_access_.set_mode(value); }, "any"),
         "COUNTER ACCESS MODE",
@@ -344,30 +364,16 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
       .add_key_to_settings()
       .add_string("timezone", sh::string_key(&timezone_, "local"),
           "Timezone", "Timezone used to render dates such as boot time. Accepts 'local' (default), 'utc', or any POSIX TZ string parseable by Boost.Date_time (e.g. 'MST-07' or 'EST-05EDT,M3.2.0,M11.1.0').", true);
-
-  settings.alias().add_templates()
-    ("counters", "plus", "Add a new counters",
-    "Create a new counter",
-"{"
-    "\"fields\": [ "
-    " { \"id\": \"alias\",											\"title\" : \"Alias\",				\"type\" : \"input\",		\"desc\" : \"This will identify the counter when it is reported and checked\"} , "
-    " { \"id\": \"counter\",	\"key\" : \"counter\",				\"title\" : \"Counter\",			\"type\" : \"data-choice\",	\"desc\" : \"The name of the counter\",\"exec\" : \"CheckSystem pdh --list --json --all\" } , "
-    " { \"id\": \"cs\",			\"key\" : \"collection strategy\",	\"title\" : \"Collection Strategy\",\"type\" : \"choice\",		\"desc\" : \"How values are stored after collection\",\"data\" : [\"rrd\", \"static\"] } , "
-    " { \"id\": \"instances\",	\"key\" : \"instances\",			\"title\" : \"Instances\",			\"type\" : \"bool\",		\"desc\" : \"If instances should be fetched. I.e. all CPUs not just the total. This requires you to place $INSTANCES$ in the counter name.\" } , "
-    " { \"id\": \"type\",		\"key\" : \"type\",					\"title\" : \"Value type\",			\"type\" : \"choice\",		\"desc\" : \"The type of values for this counter\",\"data\" : [\"large\", \"double\", \"long\"] } , "
-    " { \"id\": \"flags\",		\"key\" : \"flags\",				\"title\" : \"Flags\",				\"type\" : \"input\",		\"desc\" : \"Specify a coma separated list of flags to configure advanced options for this counter: nocap100, 1000, noscale\" } "
-    " ], "
-    "\"events\": { "
-    "\"onSave\": \"(function (node) { node.save_path = self.path + '/' + node.get_field('alias').value();})\""
-    "}"
-    "}")
-    ;
   // clang-format on
   settings.register_all();
   settings.notify();
 
   if (!pdh_checker.counter_access_.get_config_error().empty()) NSC_LOG_ERROR_STD(pdh_checker.counter_access_.get_config_error());
   if (!registry_access_.get_config_error().empty()) NSC_LOG_ERROR_STD(registry_access_.get_config_error());
+
+  // A section switched on turns on what it needs: the process tables are
+  // read off the per-process CPU sample, so that sampling is on with them.
+  if (fresh->diagnostics_processes) fresh->process_cpu_enabled = true;
 
   fresh->ensure_default(nscapi::settings_proxy::create(get_id(), get_core()));
   fresh->add_samples(nscapi::settings_proxy::create(get_id(), get_core()));
@@ -791,6 +797,7 @@ void CheckSystem::check_cpu(const PB::Commands::QueryRequestMessage::Request &re
 
   filter_type filter;
   filter_helper.add_options("load > 80", "load > 90", "core = 'total'", filter.get_filter_syntax(), "ignored");
+  filter_helper.add_short_threshold("load", modern_filter::shorthand::above, modern_filter::shorthand::unit_percent_number, "80", "90");
   filter_helper.add_syntax("${status}: ${problem_list}", "${time}: ${load}%", "${core} ${time}", "", "%(status): CPU load is ok.");
   filter_helper.add_warmup_option();
   // clang-format off
@@ -892,6 +899,7 @@ void CheckSystem::check_uptime(const PB::Commands::QueryRequestMessage::Request 
   filter_type filter;
   std::string max_unit_str = "w";
   filter_helper.add_options("uptime < 2d", "uptime < 1d", "", filter.get_filter_syntax(), "ignored");
+  filter_helper.add_short_threshold("uptime", modern_filter::shorthand::below, modern_filter::shorthand::unit_seconds, "2d", "1d");
   // The timezone label is rendered via the ${tz} placeholder so the configured
   // value (default "local") is reflected in the output (issue #365).
   filter_helper.add_syntax("${status}: ${list}", "uptime: ${uptime}h, boot: ${boot} (${tz})", "uptime", "", "");
@@ -1149,6 +1157,7 @@ void CheckSystem::check_pagefile(const PB::Commands::QueryRequestMessage::Reques
 
   filter_type filter;
   filter_helper.add_options("used > 60%", "used > 80%", "", filter.get_filter_syntax(), "ignored");
+  filter_helper.add_short_threshold("free", modern_filter::shorthand::below, modern_filter::shorthand::unit_percent, "40", "20");
   filter_helper.add_syntax("${status}: ${list}", "${name} ${used} (${size})", "${name}", "", "");
 
   if (!filter_helper.parse_options()) return;
@@ -1394,6 +1403,14 @@ void CheckSystem::check_w32time(const PB::Commands::QueryRequestMessage::Request
   w32time_check::check_w32time(request, response);
 }
 
+void CheckSystem::check_gpu(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  try {
+    gpu_check::check_gpu(request, response);
+  } catch (const std::exception &e) {
+    nscapi::protobuf::functions::set_response_bad(*response, "Failed to check GPU adapters: " + std::string(e.what()));
+  }
+}
+
 void CheckSystem::add_counter(std::string key, std::string query) { pdh_checker.add_counter(nscapi::settings_proxy::create(get_id(), get_core()), key, query); }
 void CheckSystem::add_rrd_counter(std::string key, std::string query) {
   pdh_checker.add_rrd_counter(nscapi::settings_proxy::create(get_id(), get_core()), key, query);
@@ -1525,6 +1542,37 @@ void CheckSystem::fetchFacts(const nscapi::facts::request &request, nscapi::fact
   }
 }
 
+void CheckSystem::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "host.software") {
+    // The reader behind check_installed_software and software.installed.
+    presence::describe_software(software_facts::gather(), response);
+  } else if (request.probe() == "host.services") {
+    // The SCM enumeration check_service uses, with the state.
+    presence::describe_services(presence::services(), response);
+  } else if (request.probe() == "pdh.counters") {
+    // What /api/v2/metadata/counters used to answer (pdh --list --all
+    // --no-instances): every counter of every object, as \object\counter.
+    // Instances are left out on purpose - expanding them is what makes a full
+    // listing slow, and the picker offers the counter, not every instance.
+    const PDH::Enumerations::Objects objects = PDH::Enumerations::EnumObjects(false, true);
+    for (const PDH::Enumerations::Object &obj : objects) {
+      for (const std::string &counter : obj.counters) {
+        response.record("\\" + obj.name + "\\" + counter).value("object", obj.name).value("counter", counter);
+      }
+    }
+  }
+}
+
+void CheckSystem::fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response) {
+  // Cheap by contract: the collector ranked the processes on its own thread;
+  // this copies the last result. Nothing while the section is off, which is
+  // how the core learns it was switched off.
+  const std::shared_ptr<pdh_thread> collector = get_collector();
+  if (!collector) return;
+  if (collector->diagnostics_processes) process_tables::add_sections(response, collector->get_process_tables());
+  if (collector->diagnostics_services) service_tables::add_section(response, collector->get_service_problems());
+}
+
 void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
   using nscapi::metrics::core_label;
   using nscapi::metrics::describe;
@@ -1606,6 +1654,30 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
     }
   } catch (...) {
     NSC_LOG_ERROR("Failed to getch memory metrics: ");
+  }
+
+  try {
+    // How much the system is waiting on something, next to how busy it is:
+    // what tells a slow host from a merely busy one in a failure snapshot.
+    // Each value is left out, not published as 0, while its counter cannot
+    // be read.
+    const pdh_thread::pressure_sample pressure = collector->get_pressure();
+    if (pressure.has_processor_queue || pressure.has_page_faults) {
+      PB::Metrics::MetricsBundle *section = bundle->add_children();
+      section->set_key("pressure");
+      describe(section, "How much the system is waiting: the processor's ready queue and page faults");
+      if (pressure.has_processor_queue) {
+        metric(section, "processor_queue_length")
+            .help("Threads ready to run and waiting for a processor, at the last sample")
+            .gauge(pressure.processor_queue);
+      }
+      // A per-second rate: no unit.
+      if (pressure.has_page_faults) {
+        metric(section, "page_faults_per_sec").help("Page faults per second, soft and hard").gauge(pressure.page_faults_per_sec);
+      }
+    }
+  } catch (...) {
+    NSC_LOG_ERROR("Failed to get pressure metrics");
   }
 
   try {

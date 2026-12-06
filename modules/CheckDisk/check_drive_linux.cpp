@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <boost/program_options.hpp>
+#include <check/check_mk_format.hpp>
+#include <check/duration_keyword.hpp>
 #include <cstdlib>
 #include <ctime>
 #include <list>
@@ -162,6 +164,11 @@ struct filter_obj {
   trend::slope_result trend_;
   bool is_total_;
   drive_trend::total_values trend_total_;
+  // The collector's hour and day change in used space for this drive (unset
+  // without enough history), copied in so the record owns it; the total row
+  // adds them up instead.
+  used_history::changes changes_;
+  used_history::change_total changes_total_;
 
   explicit filter_obj(const drive_container &drive)
       : drive(drive),
@@ -318,6 +325,14 @@ struct filter_obj {
   long long get_trend_samples() const { return is_total_ ? trend_total_.samples : trend_.samples; }
   std::string get_full_in_human(parsers::where::evaluation_context context) { return drive_trend::format_full_in(get_full_in(context)); }
   std::string get_rate_human(parsers::where::evaluation_context context) const { return drive_trend::format_rate(get_rate(), context->get_number_format()); }
+  boost::optional<long long> get_used_change_1h() const { return is_total_ ? changes_total_.change_1h : changes_.change_1h; }
+  boost::optional<long long> get_used_change_24h() const { return is_total_ ? changes_total_.change_24h : changes_.change_24h; }
+  std::string get_used_change_1h_human(parsers::where::evaluation_context context) const {
+    return used_history::format_change(get_used_change_1h(), context->get_number_format());
+  }
+  std::string get_used_change_24h_human(parsers::where::evaluation_context context) const {
+    return used_history::format_change(get_used_change_24h(), context->get_number_format());
+  }
 
   void append(const std::shared_ptr<filter_obj> &other) {
     user_free += other->user_free;
@@ -327,6 +342,7 @@ struct filter_obj {
     inode_free += other->inode_free;
     trend_total_.append(drive_trend::full_in(other->trend_, other->total_free, other->drive_size), drive_trend::rate_per_day(other->trend_),
                         other->trend_.span, other->trend_.samples);
+    changes_total_.append(other->changes_);
   }
   void make_total() {
     has_size = true;
@@ -344,7 +360,7 @@ parsers::where::node_type calculate_total_used(std::shared_ptr<filter_obj> objec
   if (unit == "%") {
     number = (static_cast<double>(object->get_drive_size(context)) * number) / 100.0;
   } else {
-    number = str::format::decode_byte_units(number, unit);
+    number = parsers::where::helpers::apply_byte_unit(context, number, unit);
   }
   return parsers::where::factory::create_int(str::to_int64_saturating(number));
 }
@@ -357,7 +373,7 @@ parsers::where::node_type calculate_user_used(std::shared_ptr<filter_obj> object
   if (unit == "%") {
     number = (static_cast<double>(object->get_user_free(context)) * number) / 100.0;
   } else {
-    number = str::format::decode_byte_units(number, unit);
+    number = parsers::where::helpers::apply_byte_unit(context, number, unit);
   }
   return parsers::where::factory::create_int(str::to_int64_saturating(number));
 }
@@ -382,6 +398,9 @@ struct filter_obj_handler : public native_context {
   static const parsers::where::value_type type_custom_user_used = parsers::where::type_custom_int_3;
   static const parsers::where::value_type type_custom_user_free = parsers::where::type_custom_int_4;
   static const parsers::where::value_type type_custom_full_in = parsers::where::type_custom_int_5;
+  // Seconds: the documented `trend_span < 1h` (as a plain int the unit was
+  // refused and the threshold compared against 0).
+  static const parsers::where::value_type type_custom_trend_span = parsers::where::type_custom_int_6;
   static const parsers::where::value_type type_custom_type = parsers::where::type_custom_int_9;
 
   filter_obj_handler() {
@@ -456,13 +475,32 @@ struct filter_obj_handler : public native_context {
             "until enough history exists")
         .add_int_perf("", "", " rate");
     registry_
-        .add_int_var("trend_span", [](std::shared_ptr<filter_obj> obj) { return obj->get_trend_span(); },
-                     "Seconds of history behind the trend estimate (0 = no data); use e.g. warn=trend_span < 1h to assert data sufficiency")
+        .add_int_var(
+            "trend_span", type_custom_trend_span, [](std::shared_ptr<filter_obj> obj) { return obj->get_trend_span(); },
+            "Seconds of history behind the trend estimate (0 = no data); use e.g. warn=trend_span < 1h to assert data sufficiency")
         .no_perf();
     registry_
         .add_int_var("trend_samples", [](std::shared_ptr<filter_obj> obj) { return obj->get_trend_samples(); },
                      "Number of samples behind the trend estimate")
         .no_perf();
+    // The hour and day change in used space (fed by the collector's
+    // used-space history): optional, like rate - `unknown` and no perfdata
+    // until a sample a full window old exists, and never in client mode.
+    registry_
+        .add_optional_int_var(
+            "used_change_1h", parsers::where::type_size, [](std::shared_ptr<filter_obj> obj) { return obj->get_used_change_1h(); }, "unknown",
+            "Change in used bytes over the last hour, signed (negative = space was freed), as of the collector's last sample: the latest reading minus "
+            "the newest one at least an hour old (so it covers 60 to 70 minutes). Renders auto-scaled with a sign ('+1.5GB'), or 'unknown' - and no "
+            "threshold fires - until the collector has a sample an hour old (an hour after the agent started, or the drive appeared or changed size); "
+            "always unknown without the collector. Thresholds take size units: used_change_1h > 1G")
+        .add_int_perf("B", "", " used_change_1h");
+    registry_
+        .add_optional_int_var(
+            "used_change_24h", parsers::where::type_size, [](std::shared_ptr<filter_obj> obj) { return obj->get_used_change_24h(); }, "unknown",
+            "Change in used bytes over the last 24 hours, signed (negative = space was freed): the latest reading minus the newest one at least a day "
+            "old (so it covers 24 to 26 hours). 'unknown' - and no threshold fires - until the collector has a sample a day old. Thresholds take size "
+            "units: used_change_24h > 10G")
+        .add_int_perf("B", "", " used_change_24h");
 
     registry_.add_human_string_context("free", &filter_obj::get_total_free_human, "")
         .add_human_string_context("total_free", &filter_obj::get_total_free_human, "")
@@ -479,8 +517,11 @@ struct filter_obj_handler : public native_context {
         .add_human_string_context("total_used_pct", &filter_obj::get_total_used_pct_human, "")
         .add_human_string_context("user_used_pct", &filter_obj::get_user_used_pct_human, "")
         .add_human_string_context("full_in", &filter_obj::get_full_in_human, "")
-        .add_human_string_context("rate", &filter_obj::get_rate_human, "");
+        .add_human_string_context("rate", &filter_obj::get_rate_human, "")
+        .add_human_string_context("used_change_1h", &filter_obj::get_used_change_1h_human, "")
+        .add_human_string_context("used_change_24h", &filter_obj::get_used_change_24h_human, "");
 
+    registry_.add_converter(type_custom_trend_span, &duration_keyword::parse_duration<std::shared_ptr<filter_obj>>);
     registry_.add_converter(type_custom_total_free, &calculate_total_used)
         .add_converter(type_custom_total_used, &calculate_total_used)
         .add_converter(type_custom_user_free, &calculate_user_used)
@@ -548,7 +589,7 @@ std::list<drive_container> find_drives(const std::vector<std::string> &drives, s
 }
 
 void do_check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-              const check_drive::trend_map &trends) {
+              const check_drive::trend_map &trends, const check_drive::change_map &changes) {
   modern_filter::data_container data;
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
   std::vector<std::string> drives, excludes;
@@ -559,6 +600,7 @@ void do_check(const PB::Commands::QueryRequestMessage::Request &request, PB::Com
   // clang-format off
   filter_type filter;
   filter_helper.add_options("used > 80%", "used > 90%", "mounted = 1", filter.get_filter_syntax(), "unknown");
+  filter_helper.add_short_threshold("free", modern_filter::shorthand::below, modern_filter::shorthand::unit_percent, "20", "10");
   filter_helper.add_syntax("${status} ${problem_list}", "${drive_or_name}: ${used}/${size} used", "${drive_or_id}", "%(status): No drives found", "%(status) All %(count) drive(s) are ok");
   filter_helper.get_desc().add_options()
     ("drive", po::value<std::vector<std::string>>(&drives),
@@ -626,6 +668,7 @@ void do_check(const PB::Commands::QueryRequestMessage::Request &request, PB::Com
       continue;
     std::shared_ptr<filter_obj> obj(new filter_obj(drive));
     obj->trend_ = drive_trend::compute(drive_trend::lookup_unix(trends, drive.trend_key), now, trend_window);
+    if (const used_history::changes *c = drive_trend::lookup_unix(changes, drive.trend_key)) obj->changes_ = *c;
     filter.match(obj);
     if (filter.has_errors()) return nscapi::protobuf::functions::set_response_bad(*response, "Filter processing failed: " + filter.get_errors());
     if (total) {
@@ -644,12 +687,18 @@ void do_check(const PB::Commands::QueryRequestMessage::Request &request, PB::Com
 }  // namespace
 
 namespace {
-// `fetch-only` short-circuits the filter machinery and emits one line per
-// mounted filesystem in `<<<df>>>` format: mountpoint fs total_kb used_kb
-// avail_kb pct% mountpoint. Mirrors the Windows check_drive_win.cpp behaviour so
-// the fetch-only contract is identical across platforms.
+// `fetch-only` short-circuits the filter machinery and returns the body of the
+// Checkmk `<<<df>>>` section, the way the official Linux agent builds it from
+// `df -PTlk` and `df -PTli`: one line per mounted filesystem
+// (device fstype total_kb used_kb avail_kb pct% mountpoint), then the same
+// filesystems' inode counts between `[df_inodes_start]` and `[df_inodes_end]`.
+// The selection is the one check_drivesize drive=* uses, so pseudo and image
+// filesystems are already gone. The Windows variant in check_drive_win.cpp
+// emits the same block layout without the inode part (NTFS has no fixed inode
+// table).
 void do_fetch_only(PB::Commands::QueryResponseMessage::Response *response) {
-  std::string body;
+  std::string blocks;
+  std::string inodes;
   std::vector<std::string> wanted = {"*"};
   std::vector<std::string> not_found;
   for (const drive_container &drive : find_drives(wanted, not_found)) {
@@ -660,18 +709,20 @@ void do_fetch_only(PB::Commands::QueryResponseMessage::Response *response) {
     const long long avail_kb = static_cast<long long>(vfs.f_bavail * bs / 1024);
     const long long free_kb = static_cast<long long>(vfs.f_bfree * bs / 1024);
     const long long used_kb = total_kb - free_kb;
-    const long long pct = total_kb > 0 ? (used_kb * 100) / total_kb : 0;
-    const std::string fs = drive.fs.empty() ? "unknown" : drive.fs;
-    const std::string &mp = drive.mountpoint;
-    if (!body.empty()) body += "\n";
-    body += mp + " " + fs + " " + str::xtos(total_kb) + " " + str::xtos(used_kb) + " " + str::xtos(avail_kb) + " " + str::xtos(pct) + "% " + mp;
+    const std::string device = drive.device.empty() ? drive.mountpoint : drive.device;
+    blocks += check_mk_format::df_line(device, drive.fs, total_kb, used_kb, avail_kb, drive.mountpoint) + "\n";
+    inodes += check_mk_format::df_inodes_line(device, drive.fs, static_cast<long long>(vfs.f_files), static_cast<long long>(vfs.f_ffree), drive.mountpoint) +
+              "\n";
   }
+  std::string body = blocks;
+  if (!inodes.empty()) body += "[df_inodes_start]\n" + inodes + "[df_inodes_end]";
+  while (!body.empty() && body.back() == '\n') body.pop_back();
   nscapi::protobuf::functions::append_simple_query_response_payload(response, "check_drivesize", NSCAPI::query_return_codes::returnOK, body, "");
 }
 }  // namespace
 
 void check_drive::check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
-                        const trend_map &trends) {
+                        const trend_map &trends, const change_map &changes) {
   for (int i = 0; i < request.arguments_size(); i++) {
     const std::string &a = request.arguments(i);
     if (a == "fetch-only" || a == "--fetch-only") {
@@ -679,7 +730,7 @@ void check_drive::check(const PB::Commands::QueryRequestMessage::Request &reques
       return;
     }
   }
-  do_check(request, response, trends);
+  do_check(request, response, trends, changes);
 }
 
 // Test seam: classify a filesystem type string into the drive-type keyword.

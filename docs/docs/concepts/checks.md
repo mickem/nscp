@@ -114,6 +114,10 @@ check_cpu show-default
 check_cpu help
 ```
 
+To see the query a check would run with *your* arguments — `-w` / `-c` resolved, and whatever the
+check derives from its other options — add `show-query`; see
+[Seeing what a check runs](#seeing-what-a-check-runs-show-query).
+
 <!-- @formatter:off -->
 !!! note
     You'll see `${name}` in the defaults output. That's the older placeholder syntax, still supported
@@ -230,15 +234,24 @@ check_drivesize drive=* "filter=type in ('fixed', 'remote')"
 
 ### Size and time units
 
-| Suffix                      | Size              | Time                                     |
-|-----------------------------|-------------------|------------------------------------------|
-| `k` / `m` / `g` / `t`       | KB / MB / GB / TB | —                                        |
-| `s` / `m` / `h` / `d` / `w` | —                 | seconds / minutes / hours / days / weeks |
+| Suffix                                      | Size                           | Time                                                    |
+|---------------------------------------------|--------------------------------|---------------------------------------------------------|
+| `b`                                         | bytes                          | —                                                       |
+| `k` / `m` / `g` / `t` (also `kb`, `gib`, …) | KB / MB / GB / TB (1024-based) | —                                                       |
+| `ms` / `s` / `m` (`min`) / `h` / `d` / `w`  | —                              | milliseconds / seconds / minutes / hours / days / weeks |
 
 ```
-check_memory "warn=free < 4g"
+check_memory "warn=free < 4GB"
 check_uptime "warn=uptime < 1d"
+check_ping host=example.com "warn=time > 500ms"
+check_certificate "warn=expires_in < 2w"
 ```
+
+What `m` means depends on the keyword: megabytes on a size, minutes on a time. A unit is read in
+the keyword's own terms, so a bare number keeps meaning what the keyword counts - milliseconds for
+`check_ping`'s `time`, seconds for `uptime`, days for `expires_in` - and a keyword that counts
+whole days takes only `d` and `w`. A unit the keyword does not take (`time > 5x`, `free < 5mo`) is
+an error, never read as something else.
 
 Past times use **negative** values — `-1h` means "less than an hour ago":
 
@@ -270,6 +283,179 @@ check_cpu "warn=load > 80" "crit=load > 90"
 check_memory "warn=free < 20%" "crit=free < 10%"
 check_drivesize "warn=free < 15%" "crit=free < 5%"
 ```
+
+### Short thresholds: `-w` and `-c`
+
+When all you want is "warn at 80, critical at 90", every filter check also takes its bounds the way
+most monitoring plugins do:
+
+```shell
+check_cpu -w 80 -c 90
+check_drivesize -w 20% -c 10%
+check_http url=https://example.com -w 2 -c 5
+check_ping host=192.168.0.1 -w 100,20% -c 500,60%
+```
+
+`-w` and `-c` are a short way of writing `warning=` and `critical=`. Each check knows which keyword a
+bare number bounds and on which side, so `check_cpu -w 80` is exactly `check_cpu "warning=load > 80"`
+and `check_drivesize -w 20%` is `check_drivesize "warning=free < 20%"`. The performance data
+thresholds, `show-all` and the syntaxes behave as they do for the long form, because the long form is
+what the check ends up running. `-w80`, `-w=80` and `w=80` are accepted too, and the short form can
+be mixed with any other argument.
+
+| You write   | Means                                                                 |
+|-------------|-----------------------------------------------------------------------|
+| `-w 80`     | The check's own side: `load > 80` for a CPU, `free < 80%` for a disk   |
+| `-w 10:`    | Below 10                                                              |
+| `-w ~:10`   | Above 10                                                              |
+| `-w 10:20`  | Outside 10 to 20                                                      |
+| `-w @10:20` | Inside 10 to 20                                                       |
+| `-w "used > 80% or free < 1g"` | Anything that is not a number or a range is used as the expression it is |
+
+The ranges are the ones from the
+[monitoring plugins guidelines](https://www.monitoring-plugins.org/doc/guidelines.html#THRESHOLDFORMAT).
+A range goes from its low end to its high end: `-w 20:10` is refused (`Invalid threshold: 20:10`)
+rather than run as a threshold that everything matches. So is a `-w` that was given no value, as in
+`-w -c 90` or `-w drive=C:` (what an unset macro in `-w $ARG1$ drive=C:` leaves behind): the
+argument after it is not taken for the threshold. An expression passed to `-w` therefore has spaces
+around a `=` (`-w "state = 'stopped'"`), or goes in `warning=`.
+
+A short threshold **moves the number and nothing else**. Each check states what its `-w` and `-c`
+stand for, so the conditions and guards around the bound stay where they are:
+
+```shell
+# default critical: time > 5000 or result != 'ok'
+check_tcp host=db01 port=5432 -c 10
+# runs with:        time > 10000 or result != 'ok'     (a refused connection is still critical)
+
+# default warning:  decisions >= min_requests and reject_pct > 10
+check_nps_auth -w 20
+# runs with:        decisions >= min_requests and reject_pct > 20
+```
+
+`-w` only touches the warning and `-c` only the critical: `check_cpu -c 95` keeps the default warning.
+A full `warning=` / `critical=` replaces the default entirely when that is what you want, and
+`-w none` removes it.
+
+Every command documents both forms. `help` (and the reference page) lists `warning` with the default
+expression, and `w` with the same default in the short form and what it expands to. `show-default`
+lists the long form only, and `show-query` shows what a given `-w` / `-c` turns into
+(see [below](#seeing-what-a-check-runs-show-query)):
+
+```shell
+check_tcp show-default
+"warning=time > 1000" "critical=time > 5000 or result != 'ok'" ...
+
+check_tcp host=db01 -w 2 show-query
+"warning=time > 2000" "critical=time > 5000 or result != 'ok'" ... "host=db01" ...
+```
+
+`show-default` leaves `w` and `c` out on purpose: it prints a line you can copy, edit and pass back,
+and a `w=1` left in it would be added to an edited `warning=` as a second expression — the check
+would go on warning at the old bound. Use one form or the other for a side, not both.
+
+What a bare number bounds, and where the defaults sit:
+
+| Check                                                        | `-w N` means                        | Default `-w` / `-c` | A number without a unit is  |
+|--------------------------------------------------------------|-------------------------------------|---------------------|-----------------------------|
+| `check_cpu`                                                  | `load > N`                          | `80` / `90`         | percent                     |
+| `check_drivesize`, `check_memory`                            | `free < N`                          | `20` / `10`         | percent (`10g` is a size)   |
+| `check_pagefile`                                             | `free < N`                          | `40` / `20`         | percent (`10g` is a size)   |
+| `check_uptime`                                               | `uptime < N`                        | `2d` / `1d`         | seconds (`2d`, `12h`)       |
+| `check_load`                                                 | `load1 > N`, then `load5`, `load15` | none                | —                           |
+| `check_ping`                                                 | `time > N`, then `loss > N%`        | `60,5` / `100,10`   | milliseconds (`1s`), percent |
+| `check_tcp`, `check_ssh`                                     | `time > N`                          | `1` / `5`           | seconds (`500ms`, `5m`)     |
+| `check_http`                                                 | `time > N`                          | `5` / none          | seconds (`500ms`, `5m`)     |
+| `check_dns`, `check_kdc`                                     | `time > N`                          | `1` / none          | seconds (`500ms`, `5m`)     |
+| `check_ntp_offset`                                           | `offset > N`                        | `50ms` / `100ms`    | seconds (`500ms`)           |
+| `check_w32time`                                              | `offset > N`                        | `1` / `30`          | seconds (`500ms`)           |
+| `check_certificate`, `check_domain`                          | `expires_in < N`                    | `30` / `10`         | days (`2w`)                 |
+| `check_temperature`                                          | `temperature > N`                   | `70` / `90`         | degrees                     |
+| `check_battery`                                              | `charge < N`                        | `20` / `10`         | percent                     |
+| `check_network`                                              | `throughput > N`                    | `10000` / `100000`  | —                           |
+| `check_os_updates`                                           | `updates > N`                       | `0` / none          | —                           |
+| `check_single_file`                                          | `age > N`                           | none                | seconds (`5m`, `2h`)        |
+| `check_service`, `check_files`, `check_eventlog`, `check_logfile`, … | `count > N`                 | none                | matched items               |
+
+"none" in the default column means the default has no bound on that keyword for that side; giving one
+adds it next to whatever the default checks (`check_http -c 5` is
+`time > 5000 or code < 200 or code >= 400 or result != 'ok'`).
+
+A check that takes a list reads one value per keyword, and a value that is left out keeps its
+default: `check_ping -w ,20%` is `time > 60 or loss > 20%`.
+
+A check that measures no single value bounds `count`, the number of items that matched the filter:
+`check_files path=/var/spool/queue -w 100 -c 500` alerts on a growing queue. Such a bound says how
+many matches are a problem, so it replaces the whole default of its side. `check_process` is the
+exception: `check_process process=nginx -c 1:` keeps a process that is not running critical next
+to the bound on how many are.
+
+Durations follow the standard plugins and are in **seconds** unless you give a unit, also where the
+keyword itself counts milliseconds: `check_http -w 2` and `check_http "warning=time > 2000"` are the
+same thing, and so are `-w 500ms` and `-w 0.5`. `check_ping` is the exception, as it is in the
+standard plugins: a bare number is milliseconds (`-w 100,20%`), and `-w 1s` is `time > 1000`. Keywords
+that count days (`expires_in`, `signature_age`, `check_patch_age`'s `age`) take a bare number of days,
+or `d` and `w`.
+
+A range is compared in the unit of its keyword, whatever units its ends are written in, and one that
+starts above its end is refused: `check_uptime -w 2d:12h` would alert at every uptime.
+
+A value that cannot be meant is refused with UNKNOWN rather than guessed at: an empty one (`w=`,
+typically an unset macro, or a list with nothing in it such as `-w ,`), a unit the keyword does not take (`check_cpu -w 80m`), or more values
+than the check has keywords.
+
+!!! note "Through `check_nrpe`"
+    `check_nrpe` reads `-c` as its own *command* option, so put the short thresholds after `-a`,
+    where it passes everything on untouched: `check_nrpe -H host -c check_cpu -a -w 80 -c 90`.
+    If your `check_nrpe` still picks them up, use the forms it cannot mistake for its own:
+    `-a w=80 c=90`.
+
+### Seeing what a check runs: `show-query`
+
+Add `show-query` (`show-query=true` over REST) to any filter check and it prints the query it would
+evaluate with the rest of its arguments, instead of running it:
+
+```shell
+check_tcp host=db01 port=5432 -w 2 show-query
+"warning=time > 2000" "critical=time > 5000 or result != 'ok'" "debug=false"
+"empty-state=ignored" "escape-html=false" "list-separator=, " "decimals=-1"
+"top-syntax=${status}: ${problem_list}" "ok-syntax=%(status): %(list)" "empty-syntax=No hosts checked"
+"detail-syntax=${host}:${port} ${result} in ${time}ms" "perf-syntax=${host}_${port}" "host=db01"
+"port=5432" "timeout=5000" "ssl=false" "tls-version=tlsv1.2+" "verify=peer"
+"ca=/etc/ssl/certs/ca-certificates.crt"
+```
+
+(one line in reality, wrapped here). Every value is the one the check would use:
+
+- `-w` and `-c` are resolved into `warning` and `critical`, and never shown themselves; `warn=` and
+  `crit=` are shown as the `warning` / `critical` they set.
+- Each `filter`, `warning`, `critical` and `ok` expression is a token of its own.
+- What the check changes on its own before it runs is included. `check_cpu cores` drops the
+  default filter, so it shows `"filter=none"`; `check_service only-essential` shows the
+  classification clause in the `filter`; `check_eventlog unique` shows its `unique-index`. A
+  threshold you removed (`-w none`) is shown as `none` too, since leaving it out of the line would
+  bring the default back.
+- The check's own options are listed with their values, given or default, so the line can be pasted
+  back as a command. An option that only adds to the filter (`only-essential`) is then applied a
+  second time, which matches the same items.
+- `show-all` is shown as what it does, not as an option: the `top-syntax` is printed with its
+  `problem_list` already turned into `detail_list`.
+- A credential is never printed. The value of an option whose name contains `password`, `token` or
+  `secret`, of `connection-string` and of `header` is shown as `***`, since the line is a check
+  result and ends up on the monitoring server and in logs. Put the real value back before running
+  the line.
+
+The expressions are still parsed, so an unknown keyword or an invalid expression fails with UNKNOWN
+exactly as it would on a real run. `check_cpu show-query` with no other arguments shows the defaults
+in this resolved form; a check that cannot run without an argument (`check_tcp` needs a `host`) says
+so instead. Unlike `show-default`, `show-query` runs the check up to the point where it would start
+collecting: an argument the check holds against an access rule (`file access`, `query access`, …)
+before that point is refused as on a real run.
+
+`check_wmi`, `check_mysql_query` and `check_mssql_query` take their keywords from the columns of the
+query they are given, so they would have to run it to check the expressions. They do not: with
+`show-query` nothing is connected to and the query is not executed, and the expressions are printed
+without being checked.
 
 ### Disabling a threshold
 

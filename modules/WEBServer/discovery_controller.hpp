@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#pragma once
+
+#include <RegexController.h>
+#include <StreamResponse.h>
+
+#include <nscapi/nscapi_core_wrapper.hpp>
+
+#include "session_manager_interface.hpp"
+
+// Discovery: named probes an administrator asks about this host, answered at
+// once and kept nowhere (libs/protobuf/discovery.proto).
+//
+//   GET  /api/v2/discovery           the probes the loaded modules answer
+//   POST /api/v2/discovery/<probe>   run one, answer its records
+//        ?module=<alias or name>     which module answers, when several do
+//   GET  /api/v2/discovery/recommendations
+//                                    modules worth enabling, from what the
+//                                    presence probes say is on the host
+//
+// Every route sits behind `discovery.run`, which only the `full` role (`*`) holds:
+// what runs on a host and what a stored login can see is more than an
+// inventory reader should learn, so `facts.get` does not imply it. A probe
+// takes no arguments - the module's saved settings decide what it reads. The
+// one thing a caller may say is `module`, which picks *whose* saved settings
+// when a module is loaded twice; the body and every other parameter are
+// ignored on purpose.
+//
+// What the routes answer - the JSON, and which modules to suggest - is worked
+// out in libs/discovery (discovery/discovery_api.hpp), shared with `nscp
+// discovery` on the command line; this class is the routes and the grant.
+//
+// Deliberately apart from /api/v2/facts next door: nothing a probe returns is
+// written to the fact document, a state report or a fleet upload.
+class discovery_controller : public Mongoose::RegexpController {
+  std::shared_ptr<session_manager_interface> session;
+  const nscapi::core_wrapper *core;
+  const unsigned int plugin_id;
+
+ public:
+  discovery_controller(int version, std::shared_ptr<session_manager_interface> session, const nscapi::core_wrapper *core, unsigned int plugin_id);
+
+  void list_probes(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
+  void run_probe(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
+  void recommendations(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
+};

@@ -128,7 +128,125 @@ dockerOrSkip()("CheckMySQL commands", () => {
 
   it("reports an unreachable server distinctly", async () => {
     if (!moduleBuilt()) return;
-    const out = await query("check_mysql", ["host=127.0.0.1", "port=1", "timeout=2"]);
+    const out = await query("check_mysql", [
+      "host=127.0.0.1",
+      "port=1",
+      "user=root",
+      "password=wrong",
+      "timeout=2",
+    ]);
+    expect(out).toMatch(/Failed to connect to MySQL server '127\.0\.0\.1:1'/);
+  });
+
+  it("check_mysql_query show-query prints the query without running it or the password", async () => {
+    if (!moduleBuilt()) return;
+    // The statement would create a table if it ran.
+    const out = await query("check_mysql_query", [
+      ...conn(),
+      "query=CREATE TABLE mysql.show_query_ran (id INT)",
+      "warning=id > 1",
+      "show-query",
+    ]);
+    expect(out).toContain('"query=CREATE TABLE mysql.show_query_ran (id INT)" ');
+    expect(out).toContain('"warning=id > 1" ');
+    expect(out).toContain('"password=***" ');
+    expect(out).not.toContain(ROOT_PASSWORD);
+    const tables = await query("check_mysql_query", [
+      ...conn(),
+      "query=SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_name = 'show_query_ran'",
+      "detail-syntax=n=%(n)",
+    ]);
+    expect(tables).toContain("n=0");
+  });
+
+  it("check_mysql_query show-query does not contact the server", async () => {
+    if (!moduleBuilt()) return;
+    const out = await query("check_mysql_query", [
+      "host=127.0.0.1",
+      "port=1",
+      "timeout=2",
+      "query=SELECT 1",
+      "show-query",
+    ]);
+    expect(out).not.toMatch(/Failed to connect/);
+    expect(out).toContain('"query=SELECT 1" ');
+  });
+});
+
+/**
+ * Target mode / inline mode: with credentials configured in [/settings/mysql],
+ * a request that names its own host, port or tls is refused before anything
+ * is contacted unless it brings its own user and password. No server is
+ * needed - the point is that none is contacted - so this is not docker-gated.
+ */
+describe("CheckMySQL inline connections", () => {
+  let nscp: NscpInstance;
+
+  async function query(command: string, args: string[] = []): Promise<string> {
+    const r = await nscp.run(
+      ["client", "--module", "CheckMySQL", "--boot", "--query", command, ...args],
+      {
+        allowFailure: true,
+      },
+    );
+    return r.all ?? `${r.stdout}\n${r.stderr}`;
+  }
+
+  beforeAll(async () => {
+    if (!moduleBuilt()) return;
+    nscp = new NscpInstance();
+    await nscp.configure({
+      "/modules": { CheckMySQL: "enabled" },
+      "/settings/mysql": {
+        hostname: "127.0.0.1",
+        port: "1",
+        user: "monitor",
+        password: "configured-secret",
+        timeout: "2",
+      },
+      "/settings/mysql/targets": { nowhere: "127.0.0.2:1" },
+    });
+  });
+
+  it("refuses to send the configured password to a connection the request names", async () => {
+    if (!moduleBuilt()) return;
+    for (const [command, args] of [
+      ["check_mysql", ["host=127.0.0.2"]],
+      ["check_mysql", ["port=3306"]],
+      ["check_mysql", ["tls=true"]],
+      ["check_mysql_query", ["host=127.0.0.2", "query=SELECT 1"]],
+    ] as const) {
+      const out = await query(command, [...args]);
+      expect(out).toMatch(/user= and password=/);
+      expect(out).not.toMatch(/Failed to connect/);
+      expect(out).not.toContain("configured-secret");
+    }
+  });
+
+  it("lets a request with its own credentials choose the host", async () => {
+    if (!moduleBuilt()) return;
+    const out = await query("check_mysql", [
+      "host=127.0.0.1",
+      "port=1",
+      "user=other",
+      "password=its-own",
+    ]);
+    expect(out).not.toMatch(/user= and password=/);
+    expect(out).toMatch(/Failed to connect to MySQL server '127\.0\.0\.1:1'/);
+  });
+
+  it("takes the configured credentials to a server listed in targets", async () => {
+    if (!moduleBuilt()) return;
+    const out = await query("check_mysql", ["target=nowhere"]);
+    expect(out).toMatch(/Failed to connect to MySQL server '127\.0\.0\.2:1'/);
+    const unknown = await query("check_mysql", ["target=elsewhere"]);
+    expect(unknown).toMatch(/Unknown target 'elsewhere'/);
+  });
+
+  it("uses the configured connection when the request names none", async () => {
+    if (!moduleBuilt()) return;
+    const out = await query("check_mysql", ["database=app"]);
+    expect(out).not.toMatch(/user= and password=/);
     expect(out).toMatch(/Failed to connect to MySQL server '127\.0\.0\.1:1'/);
   });
 });
@@ -227,5 +345,21 @@ dockerOrSkip()("CheckMySQL facts", () => {
     const created = databases.find((d) => d.id === "nscp_inventory");
     expect(created!.character_set).toBeTruthy();
     expect(created!.collation).toBeTruthy();
+  });
+
+  // The same databases, asked for on demand: the discovery probe reads them
+  // over the configured connection and keeps nothing.
+  it("answers the mysql.databases discovery probe from the configured connection", async () => {
+    if (!moduleBuilt()) return;
+    const response = await request(REST_URL)
+      .post("/api/v2/discovery/mysql.databases")
+      .set("Authorization", `Bearer ${key}`)
+      .trustLocalhost(true)
+      .expect(200);
+    expect(response.body.module).toBe("CheckMySQL");
+    const ids = response.body.records.map((r: { id: string }) => r.id);
+    expect(ids).toEqual(expect.arrayContaining(["information_schema", "mysql", "nscp_inventory"]));
+    const created = response.body.records.find((r: { id: string }) => r.id === "nscp_inventory");
+    expect(created.collation).toBeTruthy();
   });
 });

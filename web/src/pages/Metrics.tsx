@@ -1,6 +1,7 @@
 ﻿import Stack from "@mui/material/Stack";
-import { nsclientApi, useGetMetricsQuery } from "../api/api.ts";
+import { nsclientApi, useGetDescribedMetricsQuery } from "../api/api.ts";
 import {
+  Chip,
   FormControl,
   InputLabel,
   MenuItem,
@@ -20,9 +21,10 @@ import { Toolbar } from "../components/atoms/Toolbar.tsx";
 import { Spacing } from "../components/atoms/Spacing.tsx";
 import { RefreshButton } from "../components/atoms/RefreshButton.tsx";
 import { useAppDispatch } from "../store/store.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import CloseIcon from "@mui/icons-material/Close";
-import { parseMetrics } from "../metric_parser.ts";
+import { Metric, parseMetrics } from "../metric_parser.ts";
+import { formatMetricValue } from "../common/format.ts";
 import FilterField from "../components/atoms/FilterField.tsx";
 
 const REFRESH_RATES = [
@@ -37,15 +39,60 @@ const REFRESH_RATES = [
 // How long a row stays highlighted after its value changes.
 const HIGHLIGHT_MS = 1500;
 
+// The toggle that clears a selection. Not "": a script module publishes its
+// metrics in a bundle with no name, so the empty string is a real module.
+const ALL = "\u0000all";
+// How that nameless module is spelled on screen.
+const UNNAMED = "(unnamed)";
+const moduleLabel = (module: string) => module || UNNAMED;
+
+interface MetricGroup {
+  id: string;
+  /** Module, type and instance: what every metric in the group is measured on. */
+  path: string[];
+  unnamed: boolean;
+  metrics: Metric[];
+  /** Labels every metric in the group carries with the same value. */
+  labels: [string, string][];
+}
+
+type Metadata = { [key: string]: { labels?: { [key: string]: string } } } | undefined;
+
+/** Consecutive metrics of one module, type and instance, so those are said once and not per row. */
+function groupMetrics(metrics: Metric[], metadata: Metadata): MetricGroup[] {
+  const groups = new Map<string, MetricGroup>();
+  for (const m of metrics) {
+    const id = [m.module, m.type ?? "", m.instance ?? ""].join("\u0000");
+    let group = groups.get(id);
+    if (!group) {
+      const path = [moduleLabel(m.module), m.type, m.instance].filter((p): p is string => !!p);
+      group = { id, path, unnamed: !m.module, metrics: [], labels: [] };
+      groups.set(id, group);
+    }
+    group.metrics.push(m);
+  }
+  const sorted = [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
+  for (const group of sorted) {
+    group.metrics.sort((a, b) => a.metric.localeCompare(b.metric));
+    const first = Object.entries(metadata?.[group.metrics[0].key]?.labels ?? {});
+    group.labels = first.filter(([k, v]) => group.metrics.every((m) => metadata?.[m.key]?.labels?.[k] === v));
+  }
+  return sorted;
+}
+
 export default function Metrics() {
   const dispatch = useAppDispatch();
   const [filter, setFilter] = useState<string>("");
   const [refreshRate, setRefreshRate] = useState<number>(0);
-  const { data: metrics, fulfilledTimeStamp } = useGetMetricsQuery(undefined, {
+  // null is "no selection"; "" is the module whose bundle has no name.
+  const [pickedModule, setPickedModule] = useState<string | null>(null);
+  const [pickedType, setPickedType] = useState<string | null>(null);
+  const { data, fulfilledTimeStamp } = useGetDescribedMetricsQuery(undefined, {
     pollingInterval: refreshRate || undefined,
   });
 
-  const result = useMemo(() => parseMetrics(metrics), [metrics]);
+  const result = useMemo(() => parseMetrics(data?.metrics), [data]);
+  const metadata = data?.metadata;
 
   // Track previous values per key so we can highlight rows that just changed.
   const previousValuesRef = useRef<Map<string, string | number>>(new Map());
@@ -80,21 +127,9 @@ export default function Metrics() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fulfilledTimeStamp]);
 
-  // The filter string drives both the toggle buttons and the free-text field.
-  // We treat "<module>" and "<module>.<type>" as structured filters from the
-  // toggles; anything else is a free-text search.
-  const [selectedModule, selectedType] = useMemo(() => {
-    const trimmed = filter.trim();
-    if (!trimmed) return ["", ""];
-    if (result.modules.includes(trimmed)) return [trimmed, ""];
-    const dot = trimmed.indexOf(".");
-    if (dot > 0) {
-      const head = trimmed.slice(0, dot);
-      const tail = trimmed.slice(dot + 1);
-      if (result.modules.includes(head)) return [head, tail];
-    }
-    return ["", ""];
-  }, [filter, result.modules]);
+  // A module that is no longer published (a script was unloaded) drops its
+  // selection instead of leaving an empty table behind a toggle that is gone.
+  const selectedModule = pickedModule !== null && result.modules.includes(pickedModule) ? pickedModule : null;
 
   const typesByModule = useMemo(() => {
     const map: Record<string, Set<string>> = {};
@@ -103,59 +138,64 @@ export default function Metrics() {
       if (!map[m.module]) map[m.module] = new Set();
       map[m.module].add(m.type);
     }
-    return Object.fromEntries(
-      Object.entries(map).map(([k, v]) => [k, [...v].sort((a, b) => a.localeCompare(b))]),
-    );
+    return Object.fromEntries(Object.entries(map).map(([k, v]) => [k, [...v].sort((a, b) => a.localeCompare(b))]));
   }, [result.metrics]);
 
-  const moduleTypes = selectedModule ? (typesByModule[selectedModule] ?? []) : [];
+  const moduleTypes = selectedModule !== null ? (typesByModule[selectedModule] ?? []) : [];
+  const selectedType = pickedType !== null && moduleTypes.includes(pickedType) ? pickedType : null;
 
-  const onPickModule = (mod: string | null) => setFilter(mod ?? "");
-  const onPickType = (t: string | null) => {
-    if (!selectedModule) return;
-    setFilter(t ? `${selectedModule}.${t}` : selectedModule);
+  const onPickModule = (mod: string | null) => {
+    setPickedModule(mod === null || mod === ALL ? null : mod);
+    setPickedType(null);
   };
+  const onPickType = (t: string | null) => setPickedType(t === null || t === ALL ? null : t);
 
+  // The toggles select exactly; the text field searches everything a row
+  // shows, including what the metric means.
   const needle = filter.trim().toLowerCase();
   const filteredMetrics = useMemo(() => {
-    if (!needle) return result.metrics;
-    return result.metrics.filter((m) =>
-      [m.key, m.module, m.type, m.instance, m.metric].some((f) => (f ?? "").toLowerCase().includes(needle)),
-    );
-  }, [result.metrics, needle]);
+    return result.metrics.filter((m) => {
+      if (selectedModule !== null && m.module !== selectedModule) return false;
+      if (selectedType !== null && m.type !== selectedType) return false;
+      if (!needle) return true;
+      const meta = metadata?.[m.key];
+      const labels = Object.entries(meta?.labels ?? {}).map(([k, v]) => `${k}=${v}`);
+      return [m.key, moduleLabel(m.module), meta?.help, meta?.unit, meta?.type, ...labels].some((f) =>
+        (f ?? "").toLowerCase().includes(needle),
+      );
+    });
+  }, [result.metrics, metadata, selectedModule, selectedType, needle]);
+  const isFiltered = filteredMetrics.length !== result.metrics.length;
 
   const onRefresh = () => {
     dispatch(nsclientApi.util.invalidateTags(["Metrics"]));
   };
 
-  const sortedMetrics = useMemo(
-    () => [...filteredMetrics].sort((a, b) => a.key.localeCompare(b.key)),
-    [filteredMetrics],
-  );
+  const groups = useMemo(() => groupMetrics(filteredMetrics, metadata), [filteredMetrics, metadata]);
 
   return (
     <Stack direction="column">
       <Toolbar>
         <ToggleButtonGroup
           size="small"
-          value={selectedModule}
+          value={selectedModule ?? ALL}
           exclusive
           onChange={(_e, f) => onPickModule(f)}
           aria-label="filter by module"
           sx={{ "& .MuiToggleButton-root": { px: 1, py: 0.5 } }}
         >
           {result.modules.map((m) => (
-            <ToggleButton key={m} value={m}>
-              {m}
+            <ToggleButton key={m} value={m} sx={m ? undefined : { fontStyle: "italic", textTransform: "none" }}>
+              {moduleLabel(m)}
             </ToggleButton>
           ))}
-          <ToggleButton value="">
+          <ToggleButton value={ALL} aria-label="all modules">
             <CloseIcon fontSize="small" />
           </ToggleButton>
         </ToggleButtonGroup>
         <Spacing />
         <FilterField value={filter} onChange={setFilter} placeholder="Filter metrics…" />
-        {needle && (
+        {isFiltered && (
           <Typography variant="body2" color="text.secondary">
             {filteredMetrics.length}/{result.metrics.length}
           </Typography>
@@ -177,17 +217,17 @@ export default function Metrics() {
         </FormControl>
         <RefreshButton onRefresh={onRefresh} />
       </Toolbar>
-      {selectedModule && moduleTypes.length > 0 && (
+      {selectedModule !== null && moduleTypes.length > 0 && (
         <Toolbar>
           <Typography variant="caption" color="text.secondary" sx={{ mr: 1 }}>
-            {selectedModule}.
+            {moduleLabel(selectedModule)}.
           </Typography>
           <ToggleButtonGroup
             size="small"
-            value={selectedType}
+            value={selectedType ?? ALL}
             exclusive
             onChange={(_e, t) => onPickType(t)}
-            aria-label={`filter by ${selectedModule} type`}
+            aria-label={`filter by ${moduleLabel(selectedModule)} type`}
             sx={{ "& .MuiToggleButton-root": { px: 1, py: 0.5 } }}
           >
             {moduleTypes.map((t) => (
@@ -195,44 +235,78 @@ export default function Metrics() {
                 {t}
               </ToggleButton>
             ))}
-            <ToggleButton value="">
+            <ToggleButton value={ALL} aria-label="all types">
               <CloseIcon fontSize="small" />
             </ToggleButton>
           </ToggleButtonGroup>
         </Toolbar>
       )}
       <TableContainer sx={{ width: "100%" }}>
-        <Table>
+        <Table size="small">
           <TableHead>
             <TableRow>
-              <TableCell>Module</TableCell>
-              <TableCell>Type</TableCell>
-              <TableCell>Instance</TableCell>
               <TableCell>Metric</TableCell>
+              <TableCell>Description</TableCell>
               <TableCell align="right">Value</TableCell>
+              <TableCell>Kind</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {sortedMetrics.map((m) => {
-              const changed = recentlyChanged.has(m.key);
-              return (
-                <TableRow
-                  hover
-                  key={m.key}
-                  sx={{
-                    "&:last-child td, &:last-child th": { border: 0 },
-                    backgroundColor: changed ? "rgba(67,160,71,0.22)" : undefined,
-                    transition: "background-color 1.5s ease-out",
-                  }}
-                >
-                  <TableCell>{m.module}</TableCell>
-                  <TableCell>{m.type}</TableCell>
-                  <TableCell>{m.instance}</TableCell>
-                  <TableCell>{m.metric}</TableCell>
-                  <TableCell align="right">{m.value}</TableCell>
+            {groups.map((group) => (
+              <Fragment key={group.id}>
+                <TableRow data-group={group.path.join(".")} sx={{ backgroundColor: "action.hover" }}>
+                  <TableCell colSpan={4} sx={{ py: 0.75 }}>
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                      <Typography
+                        variant="subtitle2"
+                        component="span"
+                        sx={group.unnamed ? { fontStyle: "italic", color: "text.secondary" } : undefined}
+                      >
+                        {group.path.join(" › ")}
+                      </Typography>
+                      {group.labels.map(([k, v]) => (
+                        <Chip key={k} size="small" variant="outlined" label={`${k}=${v}`} />
+                      ))}
+                    </Stack>
+                  </TableCell>
                 </TableRow>
-              );
-            })}
+                {group.metrics.map((m) => {
+                  const changed = recentlyChanged.has(m.key);
+                  const meta = metadata?.[m.key];
+                  const common = new Set(group.labels.map(([k]) => k));
+                  const labels = Object.entries(meta?.labels ?? {}).filter(([k]) => !common.has(k));
+                  const shown = formatMetricValue(m.value, meta?.unit);
+                  const raw = `${m.value}${meta?.unit ? ` ${meta.unit}` : ""}`;
+                  return (
+                    <TableRow
+                      hover
+                      key={m.key}
+                      data-metric={m.key}
+                      sx={{
+                        backgroundColor: changed ? "rgba(67,160,71,0.22)" : undefined,
+                        transition: "background-color 1.5s ease-out",
+                      }}
+                    >
+                      <TableCell title={m.key} sx={{ pl: 4, whiteSpace: "nowrap" }}>
+                        {m.metric}
+                        {labels.map(([k, v]) => (
+                          <Chip key={k} size="small" variant="outlined" label={`${k}=${v}`} sx={{ ml: 1 }} />
+                        ))}
+                      </TableCell>
+                      <TableCell sx={{ color: "text.secondary", width: "100%" }}>{meta?.help ?? ""}</TableCell>
+                      <TableCell
+                        align="right"
+                        title={shown === raw ? undefined : raw}
+                        sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
+                      >
+                        {shown}
+                      </TableCell>
+                      <TableCell sx={{ color: "text.secondary" }}>{meta?.type ?? ""}</TableCell>
+                    </TableRow>
+                  );
+                })}
+              </Fragment>
+            ))}
           </TableBody>
         </Table>
       </TableContainer>

@@ -18,10 +18,10 @@
 // namespace (one Msvm_ComputerSystem per virtual machine plus the classes
 // hanging off it). Each area keeps its own check_hyperv_<area>.cpp/.hpp pair;
 // this class is the dispatch surface the generated module glue binds to and
-// holds the one piece of configuration the module has: which fact sets it
-// produces. The one thread, vm_refresher's, is started by fetchMetrics and
-// stopped by unloadModule, so a settings reload re-entering loadModuleEx only
-// re-reads that switch.
+// holds the module's two switches: which fact sets it produces, and whether
+// the metrics walk the virtual machines. The one thread, vm_refresher's, only
+// exists while `vm metrics` is on: fetchMetrics starts it, and a load that
+// finds the switch off (a settings reload included) or unloadModule stops it.
 class CheckHyperV : public nscapi::impl::simple_plugin {
   // Whether fetchFacts builds the `hyperv.vms` set ([/settings/hyperv/facts]).
   // Read by fetchFacts on the core's scheduler thread, written by
@@ -29,9 +29,14 @@ class CheckHyperV : public nscapi::impl::simple_plugin {
   std::atomic<bool> facts_vms_{false};
 
   // The virtual machines fetchMetrics publishes, walked once a minute on a
-  // thread of its own (started by the first fetchMetrics that read the host
-  // counters, stopped on unload).
-  vm_refresher vms_{std::chrono::seconds(60)};
+  // thread of its own. Only while `vm metrics` ([/settings/hyperv], off by
+  // default) is on: loadModuleEx hands the switch to the refresher, which
+  // then starts on the first fetchMetrics that read the host counters; off
+  // (or unload) stops it.
+  vm_refresher vms_{std::chrono::seconds(60), &CheckHyperV::walk_vms};
+
+  // One walk for vms_, on its thread: the WMI queries check_hyperv_vms runs.
+  static vm_refresher::snapshot walk_vms(long long counted_vms, const threads::stop_signal &stop);
 
   // When fetchMetrics next tries the host counters after they failed. Only
   // fetchMetrics touches it, and it runs on the core's one metrics thread.
@@ -46,6 +51,7 @@ class CheckHyperV : public nscapi::impl::simple_plugin {
   static void check_hyperv_host(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   static void check_hyperv_cpu(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   static void check_hyperv_vms(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+  static void check_hyperv_switches(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
 
   void fetchMetrics(PB::Metrics::MetricsMessage::Response *response);
 

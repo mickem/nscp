@@ -4,6 +4,8 @@ set(TARGET nscp)
 
 project(service)
 include_directories(${BOOST_INCLUDE_DIRS})
+# command_module_map.hpp, written by the top-level CMakeLists.txt.
+include_directories(${NSCP_GENERATED_INCLUDEDIR})
 # Include path for the zip backend: vendored miniz on Windows, system libzip
 # elsewhere. The nscp_miniz target propagates the right path either way, but
 # legacy direct includes need this fallback while the source still uses
@@ -20,6 +22,7 @@ set(service_SRCS
     fatal_handler.cpp
     path_manager.cpp
     plugins/plugin_manager.cpp
+    plugins/command_hints.cpp
     plugins/master_plugin_list.cpp
     plugins/dll_plugin.cpp
     plugins/plugin_cache.cpp
@@ -35,6 +38,7 @@ set(service_SRCS
     storage_manager.cpp
     cli_parser.cpp
     settings_client.cpp
+    discovery_client.cpp
     ${NSCP_INCLUDEDIR}/scheduler/simple_scheduler.cpp
     scheduler_handler.cpp
     ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_convert.cpp
@@ -79,6 +83,7 @@ if(WIN32)
         core_api.h
         fatal_handler.hpp
         settings_client.hpp
+        discovery_client.hpp
         cli_parser.hpp
         ${NSCP_INCLUDEDIR}/scheduler/simple_scheduler.hpp
         scheduler_handler.hpp
@@ -96,6 +101,7 @@ if(WIN32)
         registry_query_handler.hpp
         storage_query_handler.hpp
         plugins/plugin_manager.hpp
+        plugins/command_hints.hpp
         plugins/dll_plugin.h
         plugins/plugin_interface.hpp
         plugins/plugin_list.hpp
@@ -188,6 +194,22 @@ if(OPENSSL_FOUND)
         ${EXTRA_LIBS}
         onboarding
     )
+    # The sync itself, stepped by hand against a scripted fleet server (see
+    # fleet_seams). It needs what the service links for it: the http client's
+    # library, and boost::chrono for the interruptible sleep.
+    set(FLEET_SYNC_TEST_SRCS
+        fleet_sync.cpp
+        fleet_sync.hpp
+        fleet_sync_test.cpp
+        fleet_settings.hpp
+        fleet_settings_test.cpp
+        ${NSCP_INCLUDEDIR}/bytes/unzip.cpp
+    )
+    set(FLEET_SYNC_TEST_LIBS
+        nscp_net
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_CHRONO_LIBRARY}
+    )
 endif(OPENSSL_FOUND)
 
 NSCP_MAKE_EXE_SBIN(${TARGET} "${service_SRCS}")
@@ -217,8 +239,10 @@ target_link_libraries(
     settings_manager
     expression_parser
     nscp_miniz
-    nscp_json
+    ${Boost_JSON_LIBRARY}
     nscp_net
+    # `nscp discovery`: what /api/v2/discovery answers, shared with WEBServer.
+    nscp_discovery
 )
 
 source_group("NSCP API" REGULAR_EXPRESSION .*include/nscapi/.*)
@@ -243,6 +267,10 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
         acl_test.cpp
         ${NSCP_INCLUDEDIR}/win/acl.cpp
+        # What is done with those ACL calls when the shared folder is prepared.
+        # Windows only, like acl_test: both compile to nothing elsewhere.
+        shared_folder_test.cpp
+        shared_folder.hpp
         ${NSCP_INCLUDEDIR}/nscp/layout_migration.cpp
         permissions_test.cpp
         permissions.hpp
@@ -250,14 +278,32 @@ NSCP_CREATE_TEST(
         tag_repository.hpp
         fact_repository_test.cpp
         fact_repository.hpp
+        failed_check_store_test.cpp
+        failed_check_store.hpp
+        metrics_snapshot.hpp
+        diagnostics_snapshot.hpp
+        diagnostics_round.hpp
+        diagnostics_round_test.cpp
+        failure_report_test.cpp
+        failure_report.hpp
+        ${FLEET_SYNC_TEST_SRCS}
+        metrics_prune_test.cpp
+        metrics_prune.hpp
+        reload_request_test.cpp
+        reload_request.hpp
+        core_settings_test.cpp
+        core_settings.hpp
+        ${NSCP_INCLUDEDIR}/nscapi/protobuf/diagnostics_json_test.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/protobuf/diagnostics_json.hpp
         ../include/parsers/cron/cron_parser.hpp
         ${NSCP_INCLUDEDIR}/win/shellapi.cpp
     LIBRARIES
-        nscp_json
+        ${Boost_JSON_LIBRARY}
         GTest::gtest_main
         ${NSCP_DEF_PLUGIN_LIB}
         ${EXTRA_LIBS}
         ${FACTS_HASH_LIBS}
+        ${FLEET_SYNC_TEST_LIBS}
         ${Boost_DATE_TIME_LIBRARY}
         ${Boost_THREAD_LIBRARY}
         settings_manager
@@ -336,7 +382,7 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nsclient/logger/log_message_factory.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
     LIBRARIES
-        nscp_json
+        ${Boost_JSON_LIBRARY}
         GTest::gtest_main
         ${NSCP_DEF_PLUGIN_LIB}
         ${EXTRA_LIBS}
@@ -358,20 +404,34 @@ NSCP_CREATE_TEST(
         plugins/plugin_cache_test.cpp
         plugins/plugin_manager.cpp
         plugins/plugin_manager_test.cpp
+        plugins/command_hints.cpp
+        plugins/command_hints_test.cpp
         plugins/plugin_interface_test.cpp
         plugins/dll_plugin.cpp
         plugins/dll_plugin_test.cpp
         plugins/plugin_list_test.cpp
         plugins/zip_plugin.cpp
         plugins/zip_plugin_test.cpp
+        plugins/zip_bundle_test.cpp
+        plugins/plugin_manager_dispatch_test.cpp
+        plugins/plugin_manager_discovery_test.cpp
+        plugins/zip_test_writer.hpp
         commands_test.cpp
         commands.hpp
+        registry_query_handler.cpp
+        registry_query_handler_test.cpp
+        # The core's key/value store and the handler plugins reach it through.
+        # Here rather than in a target of its own because the handler needs a
+        # plugin_manager, which this target already builds.
+        storage_manager.cpp
+        storage_query_handler.cpp
+        storage_test.cpp
         ${NSCP_INCLUDEDIR}/bytes/unzip.cpp
         path_manager.cpp
         ${service_test_SRCS}
         ${NSCP_INCLUDEDIR}/win/shellapi.cpp
     LIBRARIES
-        nscp_json
+        ${Boost_JSON_LIBRARY}
         # gmock_main, not gtest_main: dll_plugin_test.cpp uses EXPECT_THAT with
         # a gmock matcher. See NSCP_GMOCK_MAIN in the top-level CMakeLists.
         ${NSCP_GMOCK_MAIN}

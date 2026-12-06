@@ -2,6 +2,7 @@
 	"module"		: {
 		"title"			: "Execute external scripts",
 		"description"	: "Module used to execute external scripts",
+		"category"	: "script",
 		"name"			: "CheckExternalScripts",
 		"alias"			: "ext-script",
 		"version"		: "auto"
@@ -14,6 +15,9 @@
 	"commands" : {
 		"fallback" : "true"
 	},
-	"command line exec" : true
+	"command line exec" : true,
 
+	"discovery" : {
+		"scripts.external" : { "kind": "detail", "description": "The files under the configured script root, by name, for the script picker; nothing above the root is listed" }
+	}
 }

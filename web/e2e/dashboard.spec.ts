@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { loginViaSessionStorage, mockApi } from "./mock-api";
 
 test.beforeEach(async ({ page }) => {
@@ -49,6 +49,16 @@ test("shows the disk usage bar with formatted sizes", async ({ page }) => {
   await expect(diskCard.getByRole("progressbar")).toBeVisible();
 });
 
+test("shows the latest failed checks", async ({ page }) => {
+  await page.goto("/");
+
+  const card = page.locator(".MuiCard-root", { hasText: "Failed checks" });
+  await expect(card.getByText("check_drivesize", { exact: true })).toBeVisible();
+  await expect(card.getByText("CRITICAL C: 92% used")).toBeVisible();
+  await card.getByRole("link", { name: "Show all" }).click();
+  await expect(page).toHaveURL(/\/failures$/);
+});
+
 test("shows host tags as chips", async ({ page }) => {
   await page.goto("/");
 
@@ -68,4 +78,55 @@ test("offers the refresh rate selector with server-aware options", async ({ page
   await expect(listbox.getByRole("option").filter({ hasText: "1 second" })).toBeDisabled();
   await expect(listbox.getByRole("option").filter({ hasText: "5 seconds" })).toBeDisabled();
   await expect(listbox.getByRole("option", { name: "1 minute" })).toBeEnabled();
+});
+
+test("keeps collecting graph history on other pages and for every disk", async ({ page }) => {
+  let polls = 0;
+  await mockApi(page, {
+    "/api/v2/metrics": async (route) => {
+      polls++;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          "system.cpu.total.kernel": 10 + (polls % 5),
+          "system.cpu.total.user": 20 + (polls % 7),
+          "system.refresh_interval": 1,
+          "workers.refresh_interval": 1,
+          "disk.io.C:.read_bytes_per_sec": 1000 * polls,
+          "disk.io.C:.write_bytes_per_sec": 500,
+          "disk.io.D:.read_bytes_per_sec": 2000 * polls,
+          "disk.io.D:.write_bytes_per_sec": 700,
+        }),
+      });
+    },
+  });
+  await page.goto("/");
+  await page.getByLabel("Refresh rate").click();
+  await page.getByRole("option", { name: "1 second" }).click();
+
+  // Leave the dashboard: the metrics must still be polled and recorded.
+  await page.locator("nav").getByText("Modules", { exact: true }).click();
+  await expect(page).toHaveURL(/\/modules$/);
+  const before = polls;
+  await expect.poll(() => polls, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + 3);
+
+  await page.locator("nav").getByText("Dashboard", { exact: true }).click();
+  // The line has a segment per recorded sample, so a line this long proves
+  // the samples taken while away are drawn.
+  const segments = (card: Locator) =>
+    card
+      .locator("path.MuiLineChart-line")
+      .first()
+      .evaluate((path) => (path.getAttribute("d") ?? "").split(/[CL]/).length - 1);
+  const cpuCard = page.locator(".MuiCard-root", { hasText: "CPU Load" });
+  await expect.poll(() => segments(cpuCard)).toBeGreaterThanOrEqual(3);
+
+  // Switching disk shows the history recorded for it, not an empty graph.
+  const diskCard = page.locator(".MuiCard-root", { hasText: "Disk I/O" });
+  await expect.poll(() => segments(diskCard)).toBeGreaterThanOrEqual(3);
+  await diskCard.getByLabel("Disk drive").click();
+  await page.getByRole("option", { name: "D:" }).click();
+  await expect(diskCard.getByRole("combobox")).toHaveText("D:");
+  expect(await segments(diskCard)).toBeGreaterThanOrEqual(3);
 });

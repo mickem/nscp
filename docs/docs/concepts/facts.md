@@ -78,6 +78,12 @@ mysql.databases = true
 mssql = true
 mssql.databases = true
 
+; CheckProxmox, on a Proxmox VE node or pointed at one.
+[/settings/proxmox/facts]
+proxmox = true
+proxmox.vms = true
+proxmox.containers = true
+
 ; The one set the core produces itself.
 [/settings/facts]
 agent = true
@@ -95,7 +101,7 @@ another bundle's choices.
 | `network.interfaces` | CheckSystem | `network.interfaces`, same section               | low: read every round, no WMI, nothing forked |
 | `software.installed` | CheckSystem | `software.installed`, same section               | the highest here: every round, a walk of the registry's Uninstall hives or one forked package-manager query |
 | `services.installed` | CheckSystem | `services.installed`, same section | every round except startup: Windows SCM enumeration or bounded systemctl queries on Linux |
-| `tasks.scheduled` | CheckTaskSched | `tasks.scheduled`, `[/settings/task schedule/facts]` | every round except startup: recursive local Task Scheduler enumeration, including hidden tasks |
+| `tasks.scheduled` | CheckTaskSched | `tasks.scheduled`, `[/settings/task schedule/facts]` | every round except startup: recursive local Task Scheduler enumeration, including hidden tasks; on Linux three `systemctl` calls over the timers |
 | `storage.volumes`    | CheckDisk   | `storage.volumes`, `[/settings/disk/facts]`      | low: the enumeration `check_drivesize drive=*` does |
 | `hyperv.vms`         | CheckHyperV | `hyperv.vms`, `[/settings/hyperv/facts]`         | moderate: every round (never at startup), the seven WMI queries `check_hyperv_vms` runs, which grow with every VM and checkpoint and can stall while the Hyper-V management provider starts |
 | `docker`             | CheckDocker | `docker`, `[/settings/docker/facts]`             | low: one `GET /info` on the daemon socket, every round but startup |
@@ -105,6 +111,9 @@ another bundle's choices.
 | `mysql.databases`    | CheckMySQL  | `mysql.databases`, same section                  | low: one query of `information_schema.SCHEMATA`, on the same connection |
 | `mssql`              | CheckMSSQL  | `mssql`, `[/settings/mssql/facts]`               | low: one connection and one `SERVERPROPERTY` query, every round but startup |
 | `mssql.databases`    | CheckMSSQL  | `mssql.databases`, same section                  | low: one query of `sys.databases`, on the same connection |
+| `proxmox`            | CheckProxmox | `proxmox`, `[/settings/proxmox/facts]`          | low: `GET /version` and `GET /cluster/status` on the Proxmox VE API, every round but startup |
+| `proxmox.vms`        | CheckProxmox | `proxmox.vms`, same section                     | low: the `GET /cluster/resources?type=vm` listing `check_proxmox_vms` does (plus `GET /cluster/status` unless `node = *`), every round but startup |
+| `proxmox.containers` | CheckProxmox | `proxmox.containers`, same section              | none beyond `proxmox.vms`: the same listing, fetched once for both |
 
 The full description of each switch is in the module's settings reference.
 Turning a set off takes effect on the next settings reload: the module stops
@@ -130,8 +139,23 @@ string or zero. A consumer reads an absent key as unknown.
 
 | Set        | Fields |
 |------------|--------|
-| `os`       | `family`, `name`, `version`, `arch`, `virtualization`, `domain` |
+| `os`       | `family`, `name`, `version`, `arch`, `virtualization`, `domain`, `join`, `join_name` |
 | `hardware` | `manufacturer`, `model`, `cpu_cores`, `memory_gb` |
+
+`domain` is the host's **DNS** domain: the primary DNS suffix on Windows, the
+host name minus its first label elsewhere. It says nothing about membership: a
+workgroup computer can have a DNS suffix, and a domain member's suffix need not
+match its Active Directory domain. Membership is what `join` and `join_name`
+report, on Windows only:
+
+| `join`       | `join_name`                          |
+|--------------|--------------------------------------|
+| `domain`     | the Active Directory domain as the join API reports it (usually the DNS name), e.g. `corp.example.com` |
+| `workgroup`  | the workgroup, e.g. `WORKGROUP`      |
+| `standalone` | omitted                              |
+
+These are the values `check_hostname` reports as its `join` and `join_name`
+keywords. On other platforms both fields are omitted.
 
 Both are read once, when the module starts, because none of it can change
 without a reboot. A manual refresh reads them again.
@@ -221,7 +245,10 @@ the canonical unit's startup mode.
 | `start_type` | `auto`, `disabled` | the platform's native startup mode, as used by `check_service` |
 
 Windows startup modes include `auto`, `delayed`, `auto_trigger`,
-`delayed_trigger`, `demand`, `disabled`, `boot` and `system`. Linux retains
+`delayed_trigger`, `demand`, `disabled`, `boot` and `system`, plus `unknown`
+for a service whose configuration the agent's account may not read (common
+when NSClient++ does not run as LocalSystem): it is still listed, rather than
+failing the whole inventory. Linux retains
 systemd's `UnitFileState`, such as `enabled`, `disabled`, `static` or `masked`;
 these are not interchangeable with Windows startup types. A template such as
 `worker@.service` has id `worker@` and a startup mode, without a description.
@@ -242,7 +269,9 @@ service properties are fetched in batches rather than one process per service.
 ### `tasks.scheduled`
 
 One record per local Windows scheduled task, including disabled tasks and hidden
-tasks in every folder. This is independent of `check_tasksched`'s default filter,
+tasks in every folder; on Linux, one per systemd timer of the system manager,
+transient timers included (`id` is the unit, `logrotate.timer`; `folder` is
+`system`; `hidden` marks a transient timer). This is independent of `check_tasksched`'s default filter,
 which excludes disabled tasks, and its default enumeration, which hides tasks
 marked hidden.
 
@@ -490,6 +519,69 @@ instance would hold the service start for the full login `timeout`. At
 startup the set says so under `errors`, and it is collected on the first
 scheduled round, on a settings reload, or right away with a manual refresh.
 
+### `proxmox`, `proxmox.vms` and `proxmox.containers`
+
+The Proxmox VE cluster `[/settings/proxmox]` points at - the API the
+[`check_proxmox`](../reference/check/CheckProxmox.md) checks query, with the
+configured urls (failing over between them as the checks do) and the
+configured API token - and the guests on the nodes in scope. Three switches,
+one set: `proxmox` is the cluster record, `proxmox.vms` and
+`proxmox.containers` the two lists. Which nodes are in scope is the `node`
+setting, exactly as for `check_proxmox_vms`: empty means this host when the
+agent runs on a node of the cluster (otherwise every node), `*` every node,
+or a list of names.
+
+The cluster record:
+
+| Field       | Example                  | Meaning |
+|-------------|--------------------------|---------|
+| `version`   | `9.0.3`                  | the Proxmox VE version: the `version` keyword of `check_proxmox` |
+| `release`   | `9.0`                    | the release it belongs to |
+| `clustered` | `true`                   | whether the node is part of a cluster |
+| `cluster`   | `prod`                   | the cluster name; absent on a standalone node |
+| `nodes`     | `["pve1", "pve2", "pve3"]` | the nodes in scope (every node of the cluster when the scope is all of them) |
+
+There is no quorum and no online count: they are what `check_proxmox`
+monitors, and they change exactly when it matters.
+
+`proxmox.vms`: one record per QEMU virtual machine on the nodes in scope,
+templates included, by VMID. `proxmox.containers`: the same for each LXC
+container.
+
+| Field          | Example              | Meaning |
+|----------------|----------------------|---------|
+| `id`           | `web01`              | the guest name (the VMID for a guest without one): the value `check_proxmox_vms` calls `vm`. When two guests in the list share it, each gets its VMID appended (`web01 (100)`); a guest whose own name then equals one of those ids takes its VMID too (`web01 (100) (107)`), repeated until every id in the list is unique |
+| `vmid`         | `100`                | the guest id, unique in the cluster |
+| `name`         | `web01`              | absent when the guest has none |
+| `node`         | `pve1`               | the node it is on (it changes when the guest is migrated) |
+| `vcpus`        | `4`                  | vCPUs allocated |
+| `memory_bytes` | `8589934592`         | memory allocated |
+| `disk_bytes`   | `34359738368`        | size of the root disk; absent when the API reports none |
+| `template`     | `false`              | |
+| `tags`         | `["prod", "web"]`    | the guest's tags, sorted |
+| `pool`         | `production`         | the resource pool; absent when none |
+| `ha_managed`   | `true`               | whether the HA manager manages the guest |
+
+There is no state, uptime, CPU or memory in use, lock or HA state: they
+change every round and belong to `check_proxmox_vms`. A guest on an offline
+node is still listed, without the sizes the API no longer reports for it. Each
+list stops at **2500 records**, as `software.installed` does, and says under
+`errors` how many there were.
+
+Everything is fetched before anything is stored: a round that read the version
+but could not list the guests (the API is down, the token was revoked, a
+`node` names a node the cluster does not have) reports the error against
+`proxmox` and keeps the set the core has. The errors are the checks' own, and
+like them never carry the token secret. Like `docker`, the set is not read on
+the startup round: an API that is down would hold the service start for a
+`timeout` per configured url. At startup the set says so under `errors`, and
+it is collected on the first scheduled round, on a settings reload, or right
+away with a manual refresh.
+
+With a [fleet server](#facts-and-the-fleet-server) configured, the set - the
+guest inventory of the nodes in scope, names and tags included - is sent to it
+like every other enabled set.
+
 ### Record ids match check instance names
 
 A list record's `id` is the same string that the corresponding check uses to
@@ -505,7 +597,11 @@ of `check_hyperv_vms`, with the GUID appended for the same reason when two VMs
 share a name. `docker.containers[].id` is the `names` of `check_docker`,
 `mysql.databases[].id` is the schema name a `check_mysql_query` would name in
 its `FROM`, and `mssql.databases[].id` is the `name` of
-`check_mssql_databases`. The ids are stable across
+`check_mssql_databases`. `proxmox.vms[].id` and `proxmox.containers[].id` are
+the `vm` of `check_proxmox_vms` (the guest name, or the VMID for a guest
+without one), with the VMID appended when two guests in the list share a
+name - and, should a guest be named exactly like such an id, appended to
+that guest as well, until every id in the list is unique. The ids are stable across
 rounds, so a consumer can diff two documents record by record.
 
 ---
@@ -698,6 +794,7 @@ version of it, never the install path or the uninstall command line
 `check_installed_software` can also show; `docker.containers` carries the
 image a container runs, never its command line, its environment or its labels
 at large; and `mysql` and `mssql` say what the server reports about itself,
-never the target, login, driver or connection string the agent connected with. The loaded module list in
+never the target, login, driver or connection string the agent connected with; and `proxmox` carries
+what the cluster reports, never the API url or the token. The loaded module list in
 `agent` is the one configuration-adjacent value, and it is opt-in like
 everything else.

@@ -64,6 +64,7 @@ moved it.
 **Jump to section:**
 
 * [Sample Commands](#submit_icinga_samples)
+* [Data sources and privileges](#submit_icinga_sources)
 * [Command-line Arguments](#submit_icinga_options)
 
 
@@ -142,6 +143,18 @@ UNKNOWN: Network error: Failed to connect to 127.0.0.1:15670: Connection refused
 
 
 
+<a id="submit_icinga_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                   | Provides                           | Privilege | Requires                                                                                                                                                                                                                                                                               | Notes  |
+|------------------------------------------------------------------------------------------|------------------------------------|-----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Icinga 2 REST API `POST /v1/actions/process-check-result` over HTTPS (default port 5665) | passive host/service check results | none      | OpenSSL (the module is not built without it)<br>An Icinga 2 API endpoint reachable from the agent<br>An Icinga 2 `ApiUser` (`username`/`password`, sent as HTTP Basic auth) permitted `actions/process-check-result`, plus object query/create permissions when `ensure_objects` is on | note 1 |
+
+1. With `ensure_objects`, the host and service are first looked up with `GET /v1/objects/hosts/...` / `services/...` and created with `PUT` when missing. Where the target carries configured credentials, the request may not change its address, proxy or transport security unless the target sets `allow host override = true`.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="submit_icinga_options"></a>
 #### Command-line Arguments
 
@@ -167,6 +180,7 @@ UNKNOWN: Network error: Failed to connect to 127.0.0.1:15670: Connection refused
 <a id="submit_icinga_service-template"></a>
 <a id="submit_icinga_check-command"></a>
 <a id="submit_icinga_check-source"></a>
+<a id="submit_icinga_tls-version"></a>
 <a id="submit_icinga_verify-mode"></a>
 <a id="submit_icinga_ca"></a>
 
@@ -221,7 +235,7 @@ UNKNOWN: Network error: Failed to connect to 127.0.0.1:15670: Connection refused
 | service-template                                |               | Templates used when auto-creating service objects (default: generic-service).                                                                                                                                                                                                                                                                                          |
 | check-command                                   |               | The check_command to set on auto-created service objects (default: dummy).                                                                                                                                                                                                                                                                                             |
 | check-source                                    |               | Override for the check_source field reported to Icinga 2.                                                                                                                                                                                                                                                                                                              |
-| [tls-version](#submit_icinga_tls-version)       | 1.3           | The TLS version to use 1.0, 1.1, 1.2, 1.3 or any                                                                                                                                                                                                                                                                                                                       |
+| tls-version                                     |               | The TLS version to use 1.0, 1.1, 1.2, 1.3 or any (default: the target's tls version, 1.3 unless configured)                                                                                                                                                                                                                                                            |
 | verify-mode                                     |               | Comma separated list of options: none, peer (or certificate), peer-cert, fail-if-no-cert (or fail-if-no-peer-cert, client-certificate). Any other value is rejected and the connection fails. For a self signed certificate use peer-cert and point --ca at that certificate; none disables verification entirely and sends the API credentials to an unverified peer. |
 | ca                                              |               | Certificate authority to use when verifying certificates.                                                                                                                                                                                                                                                                                                              |
 
@@ -232,12 +246,6 @@ UNKNOWN: Network error: Failed to connect to 127.0.0.1:15670: Connection refused
 Create missing host/service objects in Icinga 2 before submitting (true/false).
 
 *Default Value:* `true`
-
-<h5 id="submit_icinga_tls-version">tls-version:</h5>
-
-The TLS version to use 1.0, 1.1, 1.2, 1.3 or any
-
-*Default Value:* `1.3`
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.

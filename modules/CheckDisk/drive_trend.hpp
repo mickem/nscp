@@ -9,6 +9,7 @@
 // human renderings. The platform files own the filter_obj and keyword
 // registration; everything here is pure and unit-testable.
 
+#include <check/duration_keyword.hpp>
 #include <limits>
 #include <str/saturate.hpp>
 #include <algorithm>
@@ -42,20 +43,25 @@ inline trend::slope_result compute(const trend::trend_buffer *buf, const long lo
 // search would hand a tmpfs or overlay mount the trend of its nearest tracked
 // ancestor - reporting, say, the root filesystem's growth rate for /dev/shm.
 // A filesystem the collector does not track simply has no trend.
-inline const trend::trend_buffer *lookup_unix(const trend_map &trends, const std::string &mount) {
-  const trend_map::const_iterator cit = trends.find(mount);
+//
+// The same lookups serve every map the collector keys this way (the trend
+// buffers, the used_change values), hence the templates.
+template <class Map>
+const typename Map::mapped_type *lookup_unix(const Map &trends, const std::string &mount) {
+  const typename Map::const_iterator cit = trends.find(mount);
   return cit == trends.end() ? nullptr : &cit->second;
 }
 
 // Windows lookup: the collector keys by "C:" while the filter rows carry
 // "C:\" (or lowercase user input); compare case-insensitively without any
 // trailing backslash. Un-lettered volumes have no collector row and no trend.
-inline const trend::trend_buffer *lookup_win(const trend_map &trends, const std::string &letter) {
+template <class Map>
+const typename Map::mapped_type *lookup_win(const Map &trends, const std::string &letter) {
   std::string key = letter;
   while (!key.empty() && key.back() == '\\') key.pop_back();
   if (key.empty()) return nullptr;
   std::transform(key.begin(), key.end(), key.begin(), [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
-  for (const trend_map::value_type &v : trends) {
+  for (const typename Map::value_type &v : trends) {
     std::string k = v.first;
     while (!k.empty() && k.back() == '\\') k.pop_back();
     std::transform(k.begin(), k.end(), k.begin(), [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
@@ -110,21 +116,9 @@ inline std::string format_rate(const boost::optional<long long> &v, const str::n
 }
 
 // Duration literal ("12h", or the tokenized [12, h] list form) to seconds, as
-// a node for the full_in threshold converter. Same reassembly dance as
-// check_uptime's parse_time (issues #452/#589).
+// a node for the full_in threshold converter: the shared converter.
 inline parsers::where::node_type parse_time_node(parsers::where::evaluation_context context, parsers::where::node_type subject) {
-  std::list<parsers::where::node_type> tokens = subject->get_list_value(context);
-  std::string expr;
-  if (tokens.size() == 2) {
-    std::list<parsers::where::node_type>::const_iterator cit = tokens.begin();
-    const long long n = (*cit)->get_int_value(context);
-    ++cit;
-    const std::string unit = (*cit)->get_value(context, parsers::where::type_string).get_string("");
-    expr = str::xtos(n) + unit;
-  } else {
-    expr = subject->get_string_value(context);
-  }
-  return parsers::where::factory::create_int(str::format::stox_as_time_sec<long long>(expr, "s"));
+  return duration_keyword::detail::parse(context, subject, 1.0);
 }
 
 }  // namespace drive_trend

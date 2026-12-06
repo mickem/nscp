@@ -15,14 +15,21 @@ set(SRCS
     check_disk_health.cpp
     check_disk_write.cpp
     check_files.cpp
+    check_largest_files.cpp
     check_mount.cpp
     check_single_file.cpp
     check_uncpath.cpp
     check_storagepool.cpp
     check_shadowcopy.cpp
     check_share.cpp
+    check_smb_client.cpp
+    check_smart.cpp
     collector_thread.cpp
     filter.cpp
+    growth_spots.cpp
+    largest_files_scan.cpp
+    ntfs_mft.cpp
+    smart_data.cpp
     storage_facts.cpp
     ${NSCP_DEF_PLUGIN_CPP}
     ${NSCP_FILTER_CPP}
@@ -37,7 +44,21 @@ if(WIN32)
         check_disk_io_win.cpp
         file_finder_win.cpp
         filter_win.cpp
+        growth_spots_win.cpp
+        largest_files_source_win.cpp
+        smb_client_source_win.cpp
+        smart_source_win.cpp
         ${NSCP_INCLUDEDIR}/win/wmi/wmi_query.cpp
+        # The PDH stack, for check_smb_client's counter set.
+        ${NSCP_INCLUDEDIR}/win/pdh/basic_impl.cpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_collectors.cpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_counters.cpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_enumerations.cpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_interface.cpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_object_gather.cpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_query.cpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_resolver.cpp
+        ${NSCP_INCLUDEDIR}/win/pdh/thread_safe_impl.cpp
         # Headers (for IDE project generation).
         "${TARGET}.h"
         check_drive.hpp
@@ -45,21 +66,30 @@ if(WIN32)
         check_disk_health.hpp
         check_disk_write.hpp
         check_files.hpp
+        check_largest_files.hpp
         check_mount.hpp
         check_single_file.hpp
         check_uncpath.hpp
         check_storagepool.hpp
         check_shadowcopy.hpp
         check_share.hpp
+        check_smb_client.hpp
+        check_smart.hpp
         collector_thread.hpp
         file_finder.hpp
         filter.hpp
+        growth_spots.hpp
+        largest_files_scan.hpp
+        ntfs_mft.hpp
+        smart_data.hpp
         storage_facts.hpp
         ${NSCP_DEF_PLUGIN_HPP}
         ${NSCP_FILTER_HPP}
         ${NSCP_ERROR_HPP}
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.hpp
         ${NSCP_INCLUDEDIR}/win/wmi/wmi_query.hpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_interface.hpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_object_gather.hpp
         ${NSCP_INCLUDEDIR}/compat.hpp
     )
 else()
@@ -70,9 +100,11 @@ else()
         ${SRCS}
         file_finder_unix.cpp
         filter_unix.cpp
+        largest_files_source_unix.cpp
+        smb_client_source_unix.cpp
     )
     # The Linux readers: mounts through mntent(3), block-device statistics from
-    # /proc/diskstats. Darwin has neither (getmntinfo(3) and IOKit spell the
+    # /proc/diskstats, SMART through SG_IO / the NVMe admin ioctl. Darwin has neither (getmntinfo(3) and IOKit spell the
     # same thing), which is why module.cmake skips the module there. A port
     # adds check_drive_darwin.cpp / check_disk_io_darwin.cpp in an
     # elseif(APPLE) branch of this if, and moves check_mount.cpp's inline
@@ -81,6 +113,8 @@ else()
         ${SRCS}
         check_drive_linux.cpp
         check_disk_io_linux.cpp
+        growth_spots_linux.cpp
+        smart_source_linux.cpp
     )
 endif()
 
@@ -131,13 +165,19 @@ if(WIN32)
             check_disk_write_test.cpp
             check_drive_test.cpp
             drive_trend_test.cpp
+            used_history_test.cpp
+            check_drive_growth_test.cpp
+            growth_spots_test.cpp
             check_files_test.cpp
+            check_largest_files_test.cpp
             check_single_file_test.cpp
             check_disk_access_test.cpp
             check_uncpath_test.cpp
             check_storagepool_test.cpp
             check_shadowcopy_test.cpp
             check_share_test.cpp
+            check_smb_client_test.cpp
+            check_smart_test.cpp
             collector_thread_test.cpp
             file_finder_filter_test.cpp
             storage_facts_test.cpp
@@ -148,21 +188,33 @@ if(WIN32)
             check_disk_write.cpp
             check_drive_win.cpp
             check_files.cpp
+            check_largest_files.cpp
+            largest_files_scan.cpp
+            largest_files_source_win.cpp
+            ntfs_mft.cpp
             check_single_file.cpp
             check_uncpath.cpp
             check_storagepool.cpp
             check_shadowcopy.cpp
             check_share.cpp
+            # Without its source: the test drives check_smb_client_from().
+            check_smb_client.cpp
+            check_smart.cpp
+            smart_data.cpp
+            smart_source_win.cpp
             collector_thread.cpp
             file_finder_win.cpp
             filter.cpp
             filter_win.cpp
+            growth_spots.cpp
+            growth_spots_win.cpp
             storage_facts.cpp
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
             ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
             ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+            ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
             ${NSCP_INCLUDEDIR}/win/wmi/wmi_query.cpp
             ${NSCP_INCLUDEDIR}/error/error_w32.cpp
             ${NSCP_INCLUDEDIR}/str/utf8.cpp
@@ -215,8 +267,19 @@ else()
             check_disk_write.cpp
             check_disk_write_test.cpp
             drive_trend_test.cpp
+            used_history_test.cpp
+            check_drive_growth_test.cpp
+            growth_spots.cpp
+            growth_spots_linux.cpp
+            growth_spots_test.cpp
             check_files.cpp
             check_files_checksum_test.cpp
+            check_files_test.cpp
+            check_largest_files.cpp
+            check_largest_files_test.cpp
+            largest_files_scan.cpp
+            largest_files_source_unix.cpp
+            ntfs_mft.cpp
             check_disk_access_test.cpp
             check_mount.cpp
             check_mount_test.cpp
@@ -230,6 +293,16 @@ else()
             check_shadowcopy_test.cpp
             check_share.cpp
             check_share_test.cpp
+            check_smb_client.cpp
+            check_smb_client_test.cpp
+            smb_client_source_unix.cpp
+            # check_smart: the decoders and the check run over canned
+            # drives; smart_source_linux.cpp only needs to link (no disk is
+            # touched unless a test calls read_drives()).
+            check_smart.cpp
+            check_smart_test.cpp
+            smart_data.cpp
+            smart_source_linux.cpp
             check_storagepool.cpp
             check_storagepool_test.cpp
             check_uncpath.cpp

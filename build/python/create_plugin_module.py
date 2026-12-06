@@ -1,8 +1,8 @@
-import json
-import json
+from module_json import load_module_json, command_aliases
 from optparse import OptionParser
 from jinja2 import Environment
 import hashlib
+import re
 import os
 DEF_TEMPLATE = """
 LIBRARY	{{module.name}}
@@ -21,6 +21,7 @@ EXPORTS
 	NSGetModuleDescription
 	NSGetModuleVersion
 	NSGetModuleFlags
+	NSGetModuleCategory
 	NSHasCommandHandler
 	NSHasMessageHandler
 	NSHandleMessage
@@ -41,6 +42,12 @@ EXPORTS
 {% endif %}
 {% if module.facts %}
 	NSFetchFacts
+{% endif %}
+{% if module.diagnostics == "produce" %}
+	NSFetchDiagnostics
+{% endif %}
+{% if module.discovery %}
+	NSFetchDiscovery
 {% endif %}
 {% if module.events %}
 	NSOnEvent
@@ -116,6 +123,12 @@ using namespace Google::Protobuf;
 {% endif %}
 {% if module.facts %}
 #include <nscapi/nscapi_facts_helper.hpp>
+{% endif %}
+{% if module.diagnostics == "produce" %}
+#include <nscapi/nscapi_diagnostics_helper.hpp>
+{% endif %}
+{% if module.discovery %}
+#include <nscapi/nscapi_discovery_helper.hpp>
 {% endif %}
 {%if module.log_handler %}
 #include <nscapi/protobuf/log.hpp>
@@ -629,6 +642,91 @@ int {{module.name}}Module::fetchFacts(const std::string &request_buffer, std::st
 	return NSCAPI::api_return_codes::isSuccess;
 }
 {% endif %}
+{% if module.diagnostics == "produce" %}
+namespace {
+// Every string in a section is a protobuf string, which must be valid UTF-8:
+// one stray byte in a process name would otherwise fail the whole serialise
+// and cost every section this module produces.
+void make_valid_diagnostics(PB::Diagnostics::DiagnosticsMessage &message) {
+	for (PB::Diagnostics::Section &s : *message.mutable_sections()) {
+		s.set_name(utf8::make_valid(s.name()));
+		s.set_description(utf8::make_valid(s.description()));
+		s.set_error(utf8::make_valid(s.error()));
+		for (PB::Diagnostics::Column &c : *s.mutable_columns()) {
+			c.set_name(utf8::make_valid(c.name()));
+			c.set_unit(utf8::make_valid(c.unit()));
+			c.set_description(utf8::make_valid(c.description()));
+		}
+		for (PB::Diagnostics::Row &r : *s.mutable_rows()) {
+			for (PB::Diagnostics::Cell &cell : *r.mutable_cells()) {
+				if (cell.value_case() == PB::Diagnostics::Cell::kS) cell.set_s(utf8::make_valid(cell.s()));
+			}
+		}
+	}
+	message.set_error(utf8::make_valid(message.error()));
+}
+}  // namespace
+
+int {{module.name}}Module::fetchDiagnostics(std::string &reply) {
+	PB::Diagnostics::DiagnosticsMessage response_message;
+	try {
+		if (impl_) impl_->fetchDiagnostics(&response_message);
+	} catch (const std::exception &e) {
+		// The whole fetch failed: the core reports each section this module
+		// returned last time with this error, rather than reading silence as
+		// "no longer produced".
+		response_message.Clear();
+		response_message.set_error(std::string("Failed to collect diagnostics: ") + utf8::utf8_from_native(e.what()));
+	} catch (...) {
+		response_message.Clear();
+		response_message.set_error("Failed to collect diagnostics");
+	}
+	make_valid_diagnostics(response_message);
+	response_message.SerializeToString(&reply);
+	return NSCAPI::api_return_codes::isSuccess;
+}
+{% endif %}
+{% if module.discovery %}
+int {{module.name}}Module::fetchDiscovery(const std::string &request_buffer, std::string &response_buffer) {
+	const nscapi::discovery::request request(request_buffer);
+	nscapi::discovery::response response;
+	if (request.is_list()) {
+		// Answered from module.json, so what the module says it answers and
+		// what it will run cannot drift apart.
+{% for probe in module.discovery %}
+		response.probe("{{probe.name|cstring}}", "{{probe.kind|cstring}}", "{{probe.description|cstring}}");
+{% endfor %}
+		response_buffer = response.serialize("");
+		return NSCAPI::api_return_codes::isSuccess;
+	}
+	// Only a declared probe reaches the module: an undeclared name is "not
+	// found", never a call the module has to defend against.
+	static const char *const declared[] = {
+{% for probe in module.discovery %}
+		"{{probe.name|cstring}}",
+{% endfor %}
+	};
+	bool is_declared = false;
+	for (const char *name : declared) {
+		if (request.probe() == name) is_declared = true;
+	}
+	if (!is_declared) {
+		response.not_found();
+	} else if (!impl_) {
+		response.failed("The module is not loaded");
+	} else {
+		try {
+			impl_->fetchDiscovery(request, response);
+		} catch (const std::exception &e) {
+			response.failed(std::string("Probe failed: ") + utf8::utf8_from_native(e.what()));
+		} catch (...) {
+			response.failed("Probe failed");
+		}
+	}
+	response_buffer = response.serialize(request.probe());
+	return NSCAPI::api_return_codes::isSuccess;
+}
+{% endif %}
 {% if module.metrics == "consume" or module.metrics == "both" %}
 int {{module.name}}Module::submitMetrics(const std::string &request) {
 	PB::Metrics::MetricsMessage metrics_message;
@@ -718,6 +816,9 @@ BOOL APIENTRY DllMain(HANDLE hModule, DWORD  ul_reason_for_call, LPVOID lpReserv
 	extern int NSGetModuleFlags(int *flags) {
 		return nscapi::basic_wrapper_static<plugin_impl_class>::NSGetModuleFlags(flags);
 	}
+	extern int NSGetModuleCategory(char* buf, int buflen) {
+		return nscapi::basic_wrapper_static<plugin_impl_class>::NSGetModuleCategory(buf, buflen);
+	}
 	extern int NSUnloadModule(unsigned int id) {
 		int ret;
 		{
@@ -790,6 +891,18 @@ extern int NSFetchFacts(unsigned int plugin_id, const char* request_buffer, cons
 	return wrapper.NSFetchFacts(request_buffer, request_buffer_len, response_buffer, response_buffer_len); 
 }
 {% endif %}
+{% if module.discovery %}
+extern int NSFetchDiscovery(unsigned int plugin_id, const char* request_buffer, const unsigned int request_buffer_len, char** response_buffer, unsigned int *response_buffer_len) {
+	nscapi::discovery_wrapper<plugin_impl_class> wrapper(plugin_instance.get(plugin_id));
+	return wrapper.NSFetchDiscovery(request_buffer, request_buffer_len, response_buffer, response_buffer_len);
+}
+{% endif %}
+{% if module.diagnostics == "produce" %}
+extern int NSFetchDiagnostics(unsigned int plugin_id, char** response_buffer, unsigned int *response_buffer_len) {
+	nscapi::diagnostics_wrapper<plugin_impl_class> wrapper(plugin_instance.get(plugin_id));
+	return wrapper.NSFetchDiagnostics(response_buffer, response_buffer_len);
+}
+{% endif %}
 {% if module.events %}
 extern int NSOnEvent(unsigned int id, const char* buffer, unsigned int buffer_len) {
 	nscapi::event_wrapper<plugin_impl_class> wrapper(plugin_instance.get(id));
@@ -817,6 +930,7 @@ extern "C" int NSGetModuleName(char* buf, int buflen);
 extern "C" int NSGetModuleDescription(char* buf, int buflen);
 extern "C" int NSGetModuleVersion(int *major, int *minor, int *revision);
 extern "C" int NSGetModuleFlags(int *flags);
+extern "C" int NSGetModuleCategory(char* buf, int buflen);
 extern "C" NSCAPI::boolReturn NSHasCommandHandler(unsigned int plugin_id);
 extern "C" NSCAPI::boolReturn NSHasMessageHandler(unsigned int plugin_id);
 extern "C" void NSHandleMessage(unsigned int plugin_id, const char* data, unsigned int len);
@@ -837,6 +951,12 @@ extern "C" int NSSubmitMetrics(unsigned int plugin_id, const char* buffer, const
 {% endif %}
 {% if module.facts %}
 extern "C" int NSFetchFacts(unsigned int plugin_id, const char* request_buffer, const unsigned int request_buffer_len, char** response_buffer, unsigned int *response_buffer_len);
+{% endif %}
+{% if module.diagnostics == "produce" %}
+extern "C" int NSFetchDiagnostics(unsigned int plugin_id, char** response_buffer, unsigned int *response_buffer_len);
+{% endif %}
+{% if module.discovery %}
+extern "C" int NSFetchDiscovery(unsigned int plugin_id, const char* request_buffer, const unsigned int request_buffer_len, char** response_buffer, unsigned int *response_buffer_len);
 {% endif %}
 {% if module.events %}
 extern "C" int NSOnEvent(unsigned int plugin_id, const char* buffer, unsigned int buffer_len);
@@ -891,6 +1011,14 @@ public:
 	*/
 	static int getModuleFlags() {
 		return {% if module.experimental %}NSCAPI::module_flags::experimental{% else %}NSCAPI::module_flags::none{% endif %};
+	}
+	/**
+	* What kind of module this is (module.json "category"): check, database,
+	* container, server, client, script, scheduling or tool.
+	* @return the category, empty when the module declares none
+	*/
+	static std::string getModuleCategory() {
+		return "{{module.category|cstring}}";
 	}
 
 {% if module.commands or module.command_fallback%}
@@ -966,6 +1094,22 @@ public:
 	void fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response);
 	*/
 {% endif %}
+{% if module.diagnostics == "produce" %}
+	int fetchDiagnostics(std::string &reply);
+	/*
+	Add the following to {{module.name}} - cheap: copy what the module already
+	holds, never query, walk or wait (nscapi/nscapi_diagnostics_helper.hpp):
+	void fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response);
+	*/
+{% endif %}
+{% if module.discovery %}
+	int fetchDiscovery(const std::string &request, std::string &response);
+	/*
+	Add the following to {{module.name}} - called only for a probe module.json
+	declares (nscapi/nscapi_discovery_helper.hpp):
+	void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
+	*/
+{% endif %}
 	// exposed functions
 {%if options.hasRegisterCommand %}
 	void registerCommands();
@@ -997,6 +1141,26 @@ metrics = False
 # `nscp test`'s facts verb speak about.
 facts = {}
 events = False
+# "produce": the module hands the core diagnostics sections (small tables, see
+# nscapi/nscapi_diagnostics_helper.hpp) through NSFetchDiagnostics, the way
+# "metrics": "produce" hands it metrics. The glue calls
+# fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage*) on the module class,
+# and the link fails when the class does not implement it.
+diagnostics = False
+# Discovery probes this module answers (nscapi/nscapi_discovery_helper.hpp):
+# {"pdh.counters": {"kind": "detail", "description": "..."}}, or the shorthand
+# {"pdh.counters": "description"} for a detail probe. Presence generates the
+# NSFetchDiscovery glue, which answers LIST from this declaration and passes
+# only a declared probe on to fetchDiscovery() on the module class.
+discovery = []
+# The two layers a probe can belong to: what the host has, and what a loaded
+# module sees through its own settings.
+PROBE_KINDS = ('presence', 'detail')
+
+# The kinds a module can declare itself as (module.json "category"); keep in
+# step with web/src/modules/groups.ts and docs/hooks/reference_nav.py.
+MODULE_CATEGORIES = ('check', 'database', 'container', 'server', 'client', 'script', 'scheduling', 'tool')
+
 
 class Module:
 	name = ''
@@ -1007,6 +1171,7 @@ class Module:
 	loaders = "both"
 	managed = False
 	experimental = False
+	category = ''
 
 	def __init__(self, data):
 		if data['name']:
@@ -1024,6 +1189,12 @@ class Module:
 		# documentation render it as a marker.
 		if 'experimental' in data and data['experimental']:
 			self.experimental = True
+		# "category": what kind of module this is, for grouping it in the web
+		# UI's module list and the reference documentation.
+		if 'category' in data and data['category']:
+			if data['category'] not in MODULE_CATEGORIES:
+				raise Exception('Invalid category "%s" in module.json: use one of %s' % (data['category'], ', '.join(MODULE_CATEGORIES)))
+			self.category = data['category']
 		if data['version']:
 			if data['version'] == 'auto':
 				self.version = None
@@ -1111,11 +1282,7 @@ def parse_commands(data):
 						raw_mapping = True
 					elif not value['mapping']:
 						no_mapping = True
-				if 'alias' in value:
-					if type(value['alias']) is list:
-						alias = value['alias']
-					else:
-						alias = [ value['alias'] ]
+				alias = command_aliases(value)
 			else:
 				desc = value
 			if not key == "fallback":
@@ -1134,6 +1301,31 @@ def parse_commands(data):
 					cmd.experimental = True
 				commands.append(cmd)
 
+class Probe:
+	def __init__(self, name, kind, description):
+		self.name = name
+		self.kind = kind
+		self.description = description
+
+
+def parse_discovery(data):
+	probes = []
+	for name, value in (data or {}).items():
+		if not re.match(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$', name):
+			raise Exception('Invalid discovery probe name "%s" in module.json: use dotted lower case, e.g. pdh.counters' % name)
+		kind = 'detail'
+		description = ''
+		if type(value) is dict:
+			kind = value.get('kind', 'detail')
+			description = value.get('description', '')
+		elif value:
+			description = value
+		if kind not in PROBE_KINDS:
+			raise Exception('Invalid kind "%s" for discovery probe "%s" in module.json: use one of %s' % (kind, name, ', '.join(PROBE_KINDS)))
+		probes.append(Probe(name, kind, description))
+	return probes
+
+
 def parse_module(data):
 	global module
 	if data:
@@ -1144,18 +1336,7 @@ parser.add_option("-s", "--source", help="source FILE to read json data from", m
 parser.add_option("-t", "--target", help="target FOLDER folder to write output to", metavar="FOLDER")
 (options, args) = parser.parse_args()
 
-# A module.json is UTF-8 - a description carrying an em dash or an ellipsis is
-# ordinary - and the generated module.cpp is written back as UTF-8 further
-# down. Without the explicit encoding, `open()` reads in the platform's ANSI
-# codepage, which on a Windows builder is cp1252: an em dash comes back as the
-# three characters cp1252 makes of its UTF-8 bytes and goes out re-encoded, so
-# the doubled bytes are compiled into the module's description and carried by
-# everything downstream of it - the registry, the REST API, `nscp test desc`
-# and the extracted reference docs. The Linux builder, where that default is
-# already UTF-8, produced the same file correctly, which is what made this look
-# like a docs bug.
-with open('%s/module.json' % options.source, encoding='utf-8') as module_json:
-	data = json.loads(module_json.read())
+data = load_module_json(options.source)
 for key, value in data.items():
 	if key == "module":
 		parse_module(value)
@@ -1179,6 +1360,10 @@ for key, value in data.items():
 		metrics = value
 	elif key == "facts":
 		facts = value
+	elif key == "diagnostics":
+		diagnostics = value
+	elif key == "discovery":
+		discovery = parse_discovery(value)
 	elif key == "events":
 		events = value
 	elif key == "on_start":
@@ -1222,6 +1407,8 @@ module.cli = cli
 module.channels = channels
 module.metrics = metrics
 module.facts = facts
+module.diagnostics = diagnostics
+module.discovery = discovery
 module.log_handler = log_handler
 module.command_fallback = command_fallback
 module.command_fallback_raw = command_fallback_raw

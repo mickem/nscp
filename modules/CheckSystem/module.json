@@ -2,6 +2,7 @@
 	"module"		: {
 		"title"			: "Win32 system module",
 		"description"	: "Various system related checks, such as CPU load, process state, service state memory usage and PDH counters.",
+		"category"	: "check",
 		"name"			: "CheckSystem",
 		"alias"			: "w32system",
 		"version"		: "auto"
@@ -9,6 +10,14 @@
 	
 	"settings"		: {
 		"default_alias"	: "system/windows"
+	},
+
+	"diagnostics"	: "produce",
+
+	"discovery"	: {
+		"pdh.counters"	: { "kind": "detail", "description": "The performance (PDH) counters on this host, for the counter picker. The first listing after the agent starts can take 30 seconds or more while Windows loads its counter providers." },
+		"host.software"	: { "kind": "presence", "description": "The software installed on this host, by name (the Uninstall registry hives), for recommending modules" },
+		"host.services"	: { "kind": "presence", "description": "The services on this host with their state, for recommending modules" }
 	},
 
 	"commands" : {
@@ -47,6 +56,7 @@
 		"check_printqueue"		: "Check Windows print queues: queue depth, oldest-job age, offline and error states plus the driver, port and sharing of each printer.",
 		"check_printjobs"		: "Check individual Windows print jobs: document, owner, size, pages, age and spooler status of every queued job.",
 		"check_w32time"			: "Check the Windows Time service: whether the machine is following a time source at all, which one, the computed clock offset and the configured peers.",
+		"check_gpu"				: { "description" : "Check GPU load and GPU memory per adapter (busiest engine, dedicated and shared memory, processes) from the vendor-neutral Windows GPU performance counters.", "experimental" : true },
 
 		"checkServiceState"	: "Legacy version of check_service",
 		"checkCpu"			: "Legacy version of check_cpu",

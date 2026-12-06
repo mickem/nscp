@@ -16,6 +16,7 @@ set(SRCS
     check_mssql_backup.cpp
     check_mssql_jobs.cpp
     mssql_facts.cpp
+    mssql_instances.cpp
     check_mssql_sessions.cpp
     check_mssql_blocking.cpp
     check_mssql_counters.cpp
@@ -91,6 +92,8 @@ if(WIN32)
             check_mssql_backup.cpp
             check_mssql_jobs.cpp
             mssql_facts.cpp
+            mssql_instances.cpp
+            mssql_instances_test.cpp
             check_mssql_sessions.cpp
             check_mssql_blocking.cpp
             check_mssql_counters.cpp

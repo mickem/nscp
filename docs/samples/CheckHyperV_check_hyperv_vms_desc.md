@@ -43,13 +43,22 @@ count none (or cannot be read) an empty list is only trusted from an account
 that may see every VM (an elevated administrator, a member of Hyper-V
 Administrators, LocalSystem); anyone else gets UNKNOWN (`... cannot tell that
 there are none`). The `hyperv.vms` facts
-and the metrics do the same. This is what you see when you run `nscp test`
+and the per-VM metrics (`vm metrics` in `[/settings/hyperv]`, off by default)
+do the same. This is what you see when you run `nscp test`
 from a shell that is not elevated.
 
 Without the Hyper-V role the namespace does not exist and the check reports
 UNKNOWN with a message saying so. With the role installed but the *Hyper-V
 Virtual Machine Management* service (vmms) stopped, the namespace is there
 but its classes are not, and the message points at the service instead.
+
+`name_count` is the number of VMs on this host that share the VM's name,
+itself included (compared case-insensitively, the way `Get-VM -Name` matches).
+Hyper-V keys virtual machines by GUID and lets two of them carry the same
+name - typically after an import that kept the original or a failed
+migration - which breaks every script and tool that addresses VMs by name.
+`critical=name_count > 1` catches it. The count is per host: two VMs with the
+same name on different cluster nodes are not seen.
 
 `snapshots` and `oldest_snapshot` count the checkpoints someone took. The
 recovery points Hyper-V Replica keeps for a replicated VM are not

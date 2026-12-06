@@ -166,6 +166,15 @@ the helper goes in its `ALLOWED` set with the reason.
   **same name** on that class. Omit the `"metrics"` key unless the class
   implements `fetchMetrics()` — `"metrics":"produce"` generates a call to it and
   will fail to link otherwise.
+- **Every module declares its `"category"` in `module.json`** (inside the
+  `"module"` object): `check`, `database`, `container`, `server`, `client`,
+  `script`, `scheduling` or `tool`. It groups the module in the web UI's
+  module list, decides its heading in the reference navigation and the folder
+  its reference page lives in (`scripts/python/docs_namespace.py`, which pins
+  the folders of modules older than their category); the build refuses an
+  unknown value. After adding a module (or changing a category)
+  run `python3 scripts/python/docs_nav.py --write` to update
+  `docs/mkdocs.yml`; CI runs `--check`.
 - **A new module or command is marked experimental in `module.json`.** Add
   `"experimental": true` inside the `"module"` object for a whole module, or on
   a single command entry (converting the `"name": "description"` shorthand to
@@ -183,6 +192,28 @@ the helper goes in its `ALLOWED` set with the reason.
   options, keywords and output have settled — that is the only thing it
   promises. A zip bundle declares the same key at the top level of its
   `module.json`.
+- **A new module with settings gets a page in the web UI**: a folder
+  `web/src/modules/<Module>/` whose `index.ts` exports a `ModulePage`, listed
+  in `web/src/modules/registry.ts`. A handful of keys in one section is a
+  `simplePage()` (`kit/SimplePage.tsx`, see `CheckHyperV`); anything more is a
+  `Panel` built on `usePanel` + `PanelShell` (see `CheckDisk`). Put the keys
+  in a `KeyTable` with the agent's defaults and pass `handledKeys:
+  tableKeys(TABLE)`; lists (`/settings/<x>/files`, targets, ...) go in
+  `collections` with an `Editor` that reads and writes through
+  `useStagedSettings()` (`kit/staging.ts`), so its rows wait for the page's
+  Save like the fields do. `src/modules/registry.test.ts` fails for a module
+  the reference documents with settings but no page, and for a key a page
+  names that the reference does not have - so re-extract the reference
+  (`docs/reference/<Module>.yaml`) with the module. Expert mode (the generic
+  schema form) is the fallback for out-of-tree modules, not a substitute for
+  a page. Do not register UI with `add_templates()`: nothing reads it.
+- **A new command gets its tags (and so its icon) in the web UI's catalog**,
+  `web/src/modules/catalog.ts`: an entry in `CHECKS` listing its tags, the
+  first being what the check is mostly about. A new module gets an entry in
+  `MODULE_ICONS` when its category's icon does not say enough.
+  `src/modules/catalog.test.ts` fails for a command a `module.json` declares
+  that the catalog does not tag, and for a catalog name no module declares.
+  The tags are the web UI's alone: the agent does not report them.
 - Cross-platform data acquisition uses the platform shim: platform-neutral
   sources plus an `if(WIN32) … _win.cpp else() … _linux.cpp` split in
   `CMakeLists.txt` (an `elseif(APPLE) … _darwin.cpp` branch joins it with the
@@ -267,7 +298,9 @@ the helper goes in its `ALLOWED` set with the reason.
   per-second rate declares none: the exposition appends the unit to the family
   name, and `..._received_bytes` would claim the sample is a byte count. A key
   that already ends in its unit (`.%` sanitises to `_percent`, `current_mhz`)
-  keeps the name it had, so declaring the unit there is free.
+  keeps the name it had, so declaring the unit there is free. So is `percent`
+  on a key ending in `_pct`: the renderer keeps that name and leaves the
+  `# UNIT` line off (`says_percent_already()` in `openmetrics_renderer.cpp`).
 - **A metric measured once per instance says so with `instance()` and
   `label()`**, rather than pasting the instance into the key and letting it
   become a family name:
@@ -295,6 +328,31 @@ the helper goes in its `ALLOWED` set with the reason.
 Every new check command needs, under `docs/samples/`:
 - `<Module>_<command>_samples.md` — usage examples with real captured output.
 - `<Module>_<command>_desc.md` — clarifying prose (suffix is `_desc`, not `_docs`).
+- `<Module>_<command>_sources.yaml` — where the check reads its data from, what
+  privilege that needs and what it depends on. Rendered as a "Data sources and
+  privileges" table on the command's page and collected on
+  `reference/data-sources.md`. The top level names platforms (`all` — the same
+  on every platform the check runs on — `windows`, `linux`, `macos`), each a
+  list of entries:
+  `- {source: /sys/class/power_supply, provides: charge, privilege: none}`.
+  `source` is required; `provides`, `note`, `without` (what happens when the
+  privilege or a dependency is missing) are strings and `requires` a list of
+  strings (external tool, service, package, kernel feature, OS version, remote
+  endpoint). `privilege` is `none`, `elevated` or `conditional`, and is about
+  the account the **agent** runs as, never the caller: `elevated` is
+  Administrator/LocalSystem on Windows and root on Unix; `conditional` needs a
+  `note` stating the condition (e.g. only a `/etc/shadow` keyword needs root).
+  Derive every entry from the code, not from what the check ought to need, and
+  **leave `privilege` out rather than guess** — a missing key renders as "not
+  determined", which is honest; a wrong `none` is not. Validate with
+  `python3 scripts/python/docs_sources.py --check` (schema, plus a file name
+  that names no known command); the schema lives in that file. List only the
+  platforms the check has a data source on: one that is compiled there but
+  always answers "not supported" gets no entry, or the overview shows it as a
+  platform whose privilege nobody worked out. The check warns about a sidecar
+  whose command is not in `docs/reference/*.yaml` yet — it renders nowhere
+  until the reference is re-extracted — and refuses one for a module the
+  extractor does not document at all.
 
 Headings inside these files must be `####` or deeper: the content is merged
 into the generated reference page below a `### <command>` heading, so anything

@@ -3,6 +3,7 @@
 
 #include "PythonScript.h"
 
+#include <scripts/script_files.hpp>
 #include <set>
 
 #include <boost/program_options.hpp>
@@ -15,6 +16,7 @@
 #include <nscapi/protobuf/functions_status.hpp>
 #include <nscapi/protobuf/metrics.hpp>
 #include <nscapi/settings/helper.hpp>
+#include <scripts/script_root_setting.hpp>
 
 #include "boost_python_wrapper.hpp"
 #include "extscr_cli.h"
@@ -51,7 +53,7 @@ bool PythonScript::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) 
   try {
     std::string python_cache;
     std::string python_lib;
-    root_ = get_core()->expand_path("${scripts}");
+    std::string script_root;
 
     sh::settings_registry settings(nscapi::settings_proxy::create(get_id(), get_core()));
     settings.set_alias(alias, "python");
@@ -63,10 +65,9 @@ bool PythonScript::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) 
         .add_string("python lib", sh::string_key(&python_lib, DEFAULT_PYTHON_LIB), "Python lib", "The python DLL to load")
 #endif
         ;
-
-    // Construct once: a reload would otherwise replace the provider under
-    // the query threads that hold it.
-    if (!provider_) provider_ = std::make_shared<script_provider>(get_id(), get_core(), root_);
+    // Shared with the other script modules and read from [/settings/default]
+    // when this section does not set it: see include/scripts/script_root.hpp.
+    scripts::root::register_key(settings, &script_root);
 
     // clang-format off
     settings.alias().add_path_to_settings()
@@ -75,23 +76,7 @@ bool PythonScript::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) 
 	      "Python scripts", "A list of scripts available to run from the PythonScript module.",
 	      "SCRIPT", "For more configuration options add a dedicated section")
       ;
-
-    settings.alias().add_templates()
-      ("scripts", "plus", "Add a simple script",
-	      "Add binding for a simple script",
-	      "{"
-	      "\"fields\": [ "
-	      " { \"id\": \"alias\",		\"title\" : \"Alias\",		\"type\" : \"input\",		\"desc\" : \"This has to be unique and if you load a script twice the script can use the alias to diferentiate between instances.\"} , "
-	      " { \"id\": \"script\",		\"title\" : \"Script\",		\"type\" : \"data-choice\",	\"desc\" : \"The name of the script\",\"exec\" : \"PythonScript list --json\" } , "
-	      " { \"id\": \"cmd\",		\"key\" : \"command\", \"title\" : \"A\",	\"type\" : \"hidden\",		\"desc\" : \"A\" } "
-	      " ], "
-	      "\"events\": { "
-	      "\"onSave\": \"(function (node) { node.save_path = self.path; var f = node.get_field('cmd'); f.key = node.get_field('alias').value(); f.value(node.get_field('script').value()); })\""
-	      "}"
-	      "}")
-      ;
     // clang-format on
-
     // The `scripts` callback only records what it finds; notify() below is
     // what runs it, and at that point there is no Python interpreter yet -
     // constructing a script takes the GIL, and `python_script::init()` cannot
@@ -101,6 +86,22 @@ bool PythonScript::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) 
 
     settings.register_all();
     settings.notify();
+
+    // The scripts folder (`script root`, ${scripts} by default). Known only
+    // now that the key has been read, which is why the provider is told
+    // rather than built with it.
+    const boost::filesystem::path root =
+        scripts::root::resolve_or_default(
+            script_root, [this](const std::string &value) { return get_core()->expand_path(value); }, [](const std::string &why) { NSC_LOG_ERROR_STD(why); })
+            .scripts;
+    NSC_DEBUG_MSG_STD("Python scripts folder: " + (root / "python").string());
+
+    // Construct once: a reload would otherwise replace the provider under
+    // the query threads that hold it.
+    if (!provider_)
+      provider_ = std::make_shared<script_provider>(get_id(), get_core(), root);
+    else
+      provider_->set_scripts_folder(root);
 
     python_script::init(python_cache, python_lib);
 
@@ -125,6 +126,22 @@ void PythonScript::load_pending_scripts() {
     }
   }
   pending_scripts_.clear();
+}
+
+namespace {
+// The listing as records: the path below the root as the id, the spelling a
+// setting takes, and the file name.
+void describe_scripts(const std::list<scripts::files::listed_script> &listed, nscapi::discovery::response &response) {
+  for (const scripts::files::listed_script &s : listed) response.record(s.id).value("script", s.script).value("name", s.name);
+}
+}  // namespace
+
+void PythonScript::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() != "scripts.python") return;
+  // ${scripts}/python as `py list` walks it, spelled relative to ${scripts}.
+  if (!provider_) return response.failed("Python scripts are not loaded");
+  const boost::filesystem::path root = provider_->get_root();
+  describe_scripts(scripts::files::list_for_discovery(root, root.parent_path()), response);
 }
 
 bool PythonScript::unloadModule() {
@@ -212,8 +229,8 @@ void PythonScript::execute_script(const PB::Commands::ExecuteRequestMessage::Req
     if (!script_options.empty() && (script_options[0] == "execute" || script_options[0] == "exec" || script_options[0] == "python-script"))
       script_options.erase(script_options.begin());
 
-  } catch (const std::exception &e) {
-    return nscapi::program_options::invalid_syntax(desc, request.command(), "Invalid command line: " + utf8::utf8_from_native(e.what()), *response);
+  } catch (...) {
+    return nscapi::program_options::report_command_exception(desc, request.command(), *response);
   }
 
   if (vm.count("help")) {
@@ -227,7 +244,7 @@ void PythonScript::execute_script(const PB::Commands::ExecuteRequestMessage::Req
     return;
   }
   std::string script_file = ofile.value().string();
-  python_script script(get_id(), root_.string(), "", "", script_file);
+  python_script script(get_id(), provider_->scripts_folder().string(), "", "", script_file);
   std::list<std::string> ops(script_options.begin(), script_options.end());
   if (!script.callFunction("__main__", ops)) {
     nscapi::protobuf::functions::set_response_bad(*response, "Failed to execute __main__");

@@ -2,6 +2,7 @@
 	"module"		: {
 		"title"			: "Check status of NSClient++",
 		"description"	: "Use this module to check the health and status of NSClient++ it self",
+		"category"	: "check",
 		"name"			: "CheckNSCP",
 		"alias"			: "check_nscp",
 		"version"		: "auto"
@@ -19,8 +20,7 @@
 			"description" : "Check the version of NSClient++ which is used."
 			},
 		"check_nscp_update" : { 
-			"description" : "Check if there is a newer version of NSClient++ available on GitHub. The result is cached (default 24 hours) to avoid hitting the GitHub API rate limit.",
-				"experimental" : true
+			"description" : "Check if there is a newer version of NSClient++ available on GitHub. The result is cached (default 24 hours) to avoid hitting the GitHub API rate limit."
 			}
 	},
 

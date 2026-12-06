@@ -5,11 +5,14 @@
 
 #include <atomic>
 #include <facts/host_facts.hpp>
+#include <nscapi/nscapi_diagnostics_helper.hpp>
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
 
+#include "diagnostics_thread.hpp"
 #include "filter_config_object.hpp"
 #include "realtime_thread.hpp"
 
@@ -21,6 +24,10 @@ class CheckSystem : public nscapi::impl::simple_plugin {
   // last check that observed it returns, instead of freeing its buffers under
   // a check that is reading them.
   std::shared_ptr<pdh_thread> collector_;
+  // The services and journal diagnostics ([/settings/system/unix/diagnostics]
+  // services, errors); null while both are off. Published and read
+  // atomically, like the collector.
+  std::shared_ptr<systemd_diagnostics::collector> diagnostics_;
 
   // Configured timezone for `check_uptime`, cached in loadModuleEx (issue #365).
   // See `include/nscp_time.hpp` for the supported value syntax.
@@ -52,6 +59,14 @@ class CheckSystem : public nscapi::impl::simple_plugin {
 
   // Host facts
   void fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response);
+  // Discovery probes (module.json "discovery"): host.software and
+  // host.services, what is installed and running here, which the
+  // recommender reads. Run only when asked.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
+  // Diagnostics ([/settings/system/unix/diagnostics]): copies the collector's
+  // last ranked process sample and what the diagnostics thread last read
+  // from systemctl and the journal; never walks /proc or runs a tool itself.
+  void fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response);
 
   void check_service(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_memory(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
@@ -67,6 +82,8 @@ class CheckSystem : public nscapi::impl::simple_plugin {
   void check_os_updates(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_installed_software(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_hostname(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+  void check_pending_reboot(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+  void check_hardware(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_kernel_memory(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_cpu_frequency(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_temperature(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);

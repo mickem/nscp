@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <boost/filesystem.hpp>
+#include <ctime>
 #include <fstream>
 #include <string>
 
@@ -102,6 +103,34 @@ TEST(CheckFilesCommand, ScansFilesInDirectory) {
   // Default detail-syntax includes "%(count) files"; with three matching
   // files the rendered top message must report all three.
   EXPECT_NE(join_lines(response).find("3"), std::string::npos) << join_lines(response);
+}
+
+TEST(CheckFilesCommand, PathFileAndPathsAddUp) {
+  // path=, its alias file= and the comma separated paths= each used to
+  // replace what the others had named, so a root went unscanned in silence.
+  const ScratchDir one, two, three, four;
+  one.touch("one.txt");
+  two.touch("two.txt");
+  three.touch("three.txt");
+  four.touch("four.txt");
+
+  PB::Commands::QueryRequestMessage::Request request;
+  PB::Commands::QueryResponseMessage::Response response;
+  request.set_command("check_files");
+  request.add_arguments("file=" + one.string());
+  request.add_arguments("path=" + two.string());
+  request.add_arguments("paths=" + three.string() + "," + four.string());
+  request.add_arguments("pattern=*.txt");
+  request.add_arguments("top-syntax=${count}: ${list}");
+  request.add_arguments("ok-syntax=${count}: ${list}");
+  request.add_arguments("detail-syntax=${filename}");
+
+  check_files_command::check(request, &response, check_disk_test_support::unrestricted());
+
+  const std::string text = join_lines(response);
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::OK) << text;
+  EXPECT_EQ(text.find("4: "), 0u) << text;
+  for (const char *name : {"one.txt", "two.txt", "three.txt", "four.txt"}) EXPECT_NE(text.find(name), std::string::npos) << name << " missing from: " << text;
 }
 
 TEST(CheckFilesCommand, MaxDepthZeroSkipsSubdirectories) {
@@ -378,4 +407,40 @@ TEST(CheckFilesCommand, MixedCritWithSummaryDoesNotEmitMutatingWarn) {
   EXPECT_EQ(out.find("Ignoring unsure result"), std::string::npos) << "rendered message should not contain match()'s unsure-result warning "
                                                                       "for summary-only contributions. Got: "
                                                                    << out;
+}
+
+// ============================================================================
+// age takes durations
+// ============================================================================
+
+namespace {
+// check_files over one file last written `seconds_ago`, with the given args.
+PB::Common::ResultCode run_age(const ScratchDir &dir, const std::vector<std::string> &args, std::string &message) {
+  PB::Commands::QueryRequestMessage::Request request;
+  PB::Commands::QueryResponseMessage::Response response;
+  request.set_command("check_files");
+  request.add_arguments("path=" + dir.string());
+  request.add_arguments("pattern=*.log");
+  for (const std::string &a : args) request.add_arguments(a);
+  check_files_command::check(request, &response, check_disk_test_support::unrestricted());
+  message = join_lines(response);
+  return response.result();
+}
+}  // namespace
+
+TEST(CheckFilesCommand, AgeTakesDurations) {
+  // The documented `age > 5m` / `age > 7d`. As a plain int the unit was
+  // refused and the threshold compared against 0: every file fired.
+  const ScratchDir dir;
+  dir.touch("old.log");
+  const fs::path file = fs::path(dir.string()) / "old.log";
+  fs::last_write_time(file, std::time(nullptr) - 2 * 3600);  // written two hours ago
+
+  std::string message;
+  EXPECT_EQ(run_age(dir, {"warning=none", "critical=age > 1h"}, message), PB::Common::ResultCode::CRITICAL) << message;
+  EXPECT_EQ(run_age(dir, {"warning=none", "critical=age > 3h"}, message), PB::Common::ResultCode::OK) << message;
+  EXPECT_EQ(run_age(dir, {"warning=none", "critical=age > 90m"}, message), PB::Common::ResultCode::CRITICAL) << message;
+  EXPECT_EQ(run_age(dir, {"warning=none", "critical=age > 1d"}, message), PB::Common::ResultCode::OK) << message;
+  // A plain number is still seconds.
+  EXPECT_EQ(run_age(dir, {"warning=none", "critical=age > 3600"}, message), PB::Common::ResultCode::CRITICAL) << message;
 }

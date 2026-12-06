@@ -2,6 +2,7 @@
 	"module"		: {
 		"title"			: "MSSQL checker",
 		"description"		: "Check Microsoft SQL Server: connectivity, databases, backups, agent jobs and custom queries.",
+		"category"		: "database",
 		"name"			: "CheckMSSQL",
 		"alias"			: "mssql",
 		"version"		: "auto",
@@ -23,5 +24,10 @@
 		"check_mssql_integrity"		: "Check suspect pages and the age of the last successful DBCC CHECKDB.",
 		"check_mssql_transactions"	: "Check for old or leaked open transactions and long-running requests."
 	},
-	"facts" : true
+	"facts" : true,
+
+	"discovery" : {
+		"mssql.instances"	: { "kind": "detail", "description": "The SQL Server instances installed on this machine, with the server name to connect to; read from the registry, no login used" },
+		"mssql.databases"	: { "kind": "detail", "description": "The databases the configured login can see on the configured server" }
+	}
 }

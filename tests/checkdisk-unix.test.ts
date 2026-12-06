@@ -335,6 +335,173 @@ describeOnLinux("CheckDisk (Unix)", () => {
     expect(out).not.toMatch(/Invalid file specified/i);
   });
 
+  // --- -w / -c short thresholds ----------------------------------------------
+  //
+  // The client-query path hands the tokens over as they are typed, so these
+  // are the real "-w 80 -c 90" a plugin user writes, mixed with key=value.
+
+  it("check_drivesize -w/-c bound free space as a percentage", async () => {
+    // No drive has less than 0% free, every drive has less than 101% free.
+    const ok = await queryWithCode("check_drivesize", ["drive=/", "-w", "0", "-c", "0"]);
+    expect(ok.code).toBe(0);
+    const warn = await queryWithCode("check_drivesize", ["drive=/", "-w", "101", "-c", "0"]);
+    expect(warn.code).toBe(1);
+    const crit = await queryWithCode("check_drivesize", ["drive=/", "-w", "0", "-c", "101%"]);
+    expect(crit.code).toBe(2);
+  });
+
+  it("check_drivesize accepts the short thresholds in front and attached", async () => {
+    const crit = await queryWithCode("check_drivesize", ["-w0", "-c=101", "drive=/"]);
+    expect(crit.code).toBe(2);
+    // A range says its side itself: "~:0" is "more than 0% free".
+    const range = await queryWithCode("check_drivesize", ["-c", "~:0", "drive=/"]);
+    expect(range.code).toBe(2);
+  });
+
+  it("check_drivesize -c only replaces the critical default", async () => {
+    // Read off the thresholds of the performance data, which are those of the
+    // expressions that ran: the default warning (used > 80%) is still there,
+    // and the critical is the "free < 0%" that -c asked for instead of the
+    // default on used. (show-default would not do: it is answered before -c is
+    // applied, and prints the same line whatever -c says.)
+    const r = await queryWithCode("check_drivesize", ["drive=/", "-c", "0"]);
+    expect(r.out).toMatch(/'\/ used %'=\d+%;80;;/);
+    expect(r.out).toMatch(/'\/ free %'=\d+%;;0;/);
+    // And the other way around: -w leaves the default critical (used > 90%).
+    const w = await queryWithCode("check_drivesize", ["drive=/", "-w", "0"]);
+    expect(w.out).toMatch(/'\/ used %'=\d+%;;90;/);
+    expect(w.out).toMatch(/'\/ free %'=\d+%;0;;/);
+  });
+
+  it("check_drivesize refuses a reversed range", async () => {
+    // "20:10" would be "free < 20% or free > 10%": always true.
+    const r = await queryWithCode("check_drivesize", ["drive=/", "-w", "20:10"]);
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/Invalid threshold: 20:10/);
+  });
+
+  it("a -w without a value says so instead of taking the next option", async () => {
+    for (const args of [
+      ["drive=/", "-w", "-c", "0"],
+      ["--drive", "/", "-w", "-c", "0"],
+      ["drive=/", "-c", "0", "-w"],
+      // An unset macro, "-w $ARG1$ drive=/": the drive is not the threshold.
+      ["-w", "drive=/"],
+      ["-w", "drive=/", "-c", "0"],
+    ]) {
+      const r = await queryWithCode("check_drivesize", args);
+      expect(r.code).toBe(3);
+      expect(r.out).toMatch(/Missing value for -w \(use none to remove the threshold\)/);
+    }
+  });
+
+  it("an attached negative short threshold is read as one", async () => {
+    const r = await queryWithCode("check_drivesize", ["drive=/", "-w0", "-c-5:"]);
+    expect(r.out).not.toMatch(/unrecognised|unknown option|Invalid command line|Failed to parse/i);
+    expect(r.code).toBe(0);
+  });
+
+  it("check_drivesize -w takes an expression as it is", async () => {
+    const r = await queryWithCode("check_drivesize", ["drive=/", "-w", "used >= 0", "-c", "0"]);
+    expect(r.code).toBe(1);
+  });
+
+  it("a negative short threshold survives next to dashed arguments", async () => {
+    // "--drive / -c -5:" must not have "-5:" read as an option of its own.
+    const r = await queryWithCode("check_drivesize", ["--drive", "/", "-w", "0", "-c", "-5:"]);
+    expect(r.out).not.toMatch(/unrecognised|unknown option|Invalid command line/i);
+    expect(r.code).toBe(0);
+  });
+
+  it("show-default stays a line that can be edited and passed back", async () => {
+    // With "w=20" in it, editing only warning= would leave the short form
+    // adding the old bound back; the resolved query is show-query's job.
+    const long = await query("check_drivesize", ["show-default"]);
+    expect(long).toMatch(/"warning=used > 80%"/);
+    expect(long).toMatch(/"critical=used > 90%"/);
+    expect(long).not.toMatch(/"w=/);
+    expect(long).not.toMatch(/"c=/);
+    expect(long).not.toMatch(/show-query/);
+  });
+
+  it("show-query prints the query that runs, -w and -c resolved", async () => {
+    const r = await queryWithCode("check_drivesize", ["drive=/", "-w", "25", "-c", "10", "show-query"]);
+    expect(r.code).toBe(0);
+    // One token per expression; -w / -c are folded into warning / critical.
+    expect(r.out).toMatch(/"warning=free < 25%" /);
+    expect(r.out).toMatch(/"critical=free < 10%" /);
+    expect(r.out).not.toMatch(/"w=|"c=|"show-query=|"warn=|"crit=/);
+    // The check's own options are part of the line, so it can be pasted back.
+    expect(r.out).toMatch(/"drive=\/" /);
+    expect(r.out).toMatch(/"top-syntax=[^"]+" /);
+    expect(r.out).toMatch(/"detail-syntax=[^"]+" /);
+    // Nothing was checked: no perfdata, no status.
+    expect(r.out).not.toMatch(/'\/ used'=/);
+  });
+
+  it("show-query with no other arguments is the defaults, resolved", async () => {
+    const r = await queryWithCode("check_drivesize", ["show-query"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/"warning=used > 80%" "critical=used > 90%" /);
+  });
+
+  it("show-query takes the valued form REST passes", async () => {
+    const on = await queryWithCode("check_drivesize", ["drive=/", "show-query=true"]);
+    expect(on.code).toBe(0);
+    expect(on.out).toMatch(/"warning=used > 80%"/);
+    // Switched off it is an ordinary run.
+    const off = await queryWithCode("check_drivesize", ["drive=/", "show-query=false", "warning=used > 101%", "critical=used > 101%"]);
+    expect(off.code).toBe(0);
+    expect(off.out).toMatch(/'\/ used'=/);
+    expect(off.out).not.toMatch(/"warning=/);
+  });
+
+  it("show-query still refuses an invalid expression", async () => {
+    const r = await queryWithCode("check_drivesize", ["drive=/", "warning=no_such_keyword > 1", "show-query"]);
+    expect(r.code).toBe(3);
+    expect(r.out).not.toMatch(/"warning=/);
+  });
+
+  it("show-query is there on a check that bounds count", async () => {
+    const r = await queryWithCode("check_files", [`path=${scratch}`, "-c", "5", "show-query"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/"critical=count > 5" /);
+    expect(r.out).toContain(`"path=${scratch}" `);
+  });
+
+  it("an empty or mis-united short threshold is refused, not guessed at", async () => {
+    const empty = await queryWithCode("check_drivesize", ["drive=/", "w="]);
+    expect(empty.code).toBe(3);
+    expect(empty.out).toMatch(/Missing value for -w/);
+    const unit = await queryWithCode("check_drivesize", ["drive=/", "-w", "10ms"]);
+    expect(unit.code).toBe(3);
+    expect(unit.out).toMatch(/Invalid unit for free: 10ms/);
+  });
+
+  it("check_single_file -w/-c bound the age in seconds, with units", async () => {
+    const file = `file=${path.join(scratch, "big.log")}`;
+    // Written moments ago: not older than an hour, but inside 0s..1h.
+    const ok = await queryWithCode("check_single_file", [file, "-w", "30m", "-c", "1h"]);
+    expect(ok.code).toBe(0);
+    const warn = await queryWithCode("check_single_file", [file, "-w", "@0:1h", "-c", "1h"]);
+    expect(warn.code).toBe(1);
+    const bad = await queryWithCode("check_single_file", [file, "-w", "5x"]);
+    expect(bad.code).toBe(3);
+    expect(bad.out).toMatch(/Invalid duration for age: 5x/);
+  });
+
+  it("check_files -w/-c bound the number of matched files", async () => {
+    // Three files in the scratch folder.
+    const dir = `path=${scratch}`;
+    const ok = await queryWithCode("check_files", [dir, "-w", "3", "-c", "5"]);
+    expect(ok.code).toBe(0);
+    const warn = await queryWithCode("check_files", [dir, "-w", "2", "-c", "5"]);
+    expect(warn.code).toBe(1);
+    // "5:" is "fewer than 5".
+    const crit = await queryWithCode("check_files", [dir, "-w", "2", "-c", "5:"]);
+    expect(crit.code).toBe(2);
+  });
+
   // --- check_single_file ---------------------------------------------------
 
   it("inspects a single file", async () => {
@@ -499,5 +666,71 @@ describeOnLinux("CheckDisk (Unix)", () => {
       "top-syntax=${list}",
     ]);
     expect(out).toMatch(/Unknown byte unit: ZB/);
+  });
+
+  // --- check_smb_client (Windows counter set) ---------------------------------
+
+  it("check_smb_client reports itself unavailable rather than an empty, healthy set", async () => {
+    // The SMB Client Shares counter set is a Windows one. An OK with no shares
+    // would tell a Linux host's operator its mounts are fine; UNKNOWN says the
+    // check cannot see them.
+    const { out, code } = await queryWithCode("check_smb_client", ["warning=none", "critical=none"]);
+    expect(code).toBe(3);
+    expect(out).toMatch(/only available on Windows/);
+  });
+
+  it("check_smb_client still rejects a bad option before saying so", async () => {
+    // The options are parsed before the source is asked, so a typo is
+    // reported as such and not hidden behind the platform message.
+    const { out, code } = await queryWithCode("check_smb_client", ["warning=no_such_keyword > 1"]);
+    expect(code).toBe(3);
+    expect(out).not.toMatch(/only available on Windows/);
+  });
+
+  // --- check_smart -----------------------------------------------------------
+  // CI hosts have virtual disks and may run the agent unprivileged, so these
+  // pin the thresholds and assert the documented contract rather than a verdict.
+
+  /**
+   * A drive the agent could not read (denied, or a read error) makes the whole
+   * check UNKNOWN, naming the drives, with no performance data - it is not
+   * known to be healthy. Asserts that contract when a host produces it.
+   */
+  function expectUnreadableContract(out: string) {
+    expect(out).toMatch(/SMART data could not be read: \/dev\/\S+/);
+    expect(out).not.toMatch(/\|/);
+  }
+
+  it("check_smart lists each readable or unsupported block device's SMART state", async () => {
+    // Leaving denied/error drives out keeps the result deterministic.
+    const { out, code } = await queryWithCode("check_smart", [
+      "filter=smart_state = 'available' or smart_state = 'unsupported'",
+      "warning=none",
+      "critical=none",
+      "empty-state=ok",
+      "top-syntax=${list}",
+      "detail-syntax=${drive}=${smart_state}",
+    ]);
+    expect(code).toBe(0);
+    // A host with no block device at all prints the empty-state message instead.
+    const rows = out.match(/\/dev\/\S+=\w+/g) ?? [];
+    for (const row of rows) expect(row).toMatch(/=(available|unsupported)$/);
+    if (rows.length === 0) expect(out).toMatch(/No drives with SMART data found/);
+  });
+
+  it("check_smart is OK on virtual disks, or UNKNOWN without perfdata on a drive it cannot read", async () => {
+    // Virtual (vd*) disks are dropped by the default filter, so a VM is the
+    // empty state; a host with a SATA/NVMe drive and an unprivileged agent is
+    // UNKNOWN. Never an evaluation error, never a WARNING for an unread drive.
+    const { out, code } = await queryWithCode("check_smart", ["warning=none", "critical=none", "empty-state=ok"]);
+    if (code === 3) return expectUnreadableContract(out);
+    expect(code).toBe(0);
+    expect(out).toMatch(/No drives with SMART data found|\/dev\/\S+/);
+  });
+
+  it("check_smart takes -w / -c as a temperature bound", async () => {
+    const out = await query("check_smart", ["-w", "200", "-c", "250", "show-query"]);
+    expect(out).toMatch(/temperature > 200/);
+    expect(out).toMatch(/temperature > 250/);
   });
 });

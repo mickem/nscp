@@ -28,6 +28,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: state = 'failed' or state = 'offline'
         debug: 'false'
@@ -48,8 +49,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: state = 'pending' or state = 'partial_online'
       fields:
@@ -109,6 +112,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: state = 'down' or state = 'unavailable'
         debug: 'false'
@@ -129,8 +133,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: state = 'partitioned'
       fields:
@@ -190,6 +196,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: state = 'down'
         debug: 'false'
@@ -210,8 +217,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: state = 'paused' or state = 'joining'
       fields:
@@ -271,6 +280,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: state = 'failed'
         debug: 'false'
@@ -291,8 +301,10 @@ windows:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: state = 'initializing' or state = 'pending' or state = 'online_pending' or state = 'offline_pending'
       fields:
@@ -352,6 +364,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: state != 'running' and auto_start != 0
         debug: 'false'
@@ -372,8 +385,10 @@ windows:
         perf-syntax: ${pool}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -400,7 +415,7 @@ windows:
         name: state_id
         short_description: ''
       - generic: false
-        long_description: Seconds since the pool last started
+        long_description: Seconds since the pool last started; takes durations, e.g. uptime < 10m
         name: uptime
         short_description: ''
       info:
@@ -444,6 +459,7 @@ windows:
         perf-syntax: ${queue}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -468,6 +484,35 @@ windows:
       info:
         description: Check HTTP.sys request queues (length, rejections, age).
         experimental: true
+      params:
+      - content_type: 2
+        default_value: '800'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="queue_length > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="queue_length > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: '1000'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="queue_length > N" and
+          replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="queue_length > N" and
+          replaces the default critical.'
     check_iis_sites:
       common_fields:
       - count
@@ -486,6 +531,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: state = 'stopped' and auto_start != 0
         debug: 'false'
@@ -506,8 +552,10 @@ windows:
         perf-syntax: ${site}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -537,7 +585,8 @@ windows:
         name: state
         short_description: ''
       - generic: false
-        long_description: Seconds the site has been up (0 when stopped)
+        long_description: Seconds the site has been up (0 when stopped); takes durations, e.g. uptime
+          < 10m
         name: uptime
         short_description: ''
       info:
@@ -572,6 +621,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -592,8 +642,10 @@ windows:
         perf-syntax: ${pool}_${pid}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -638,6 +690,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: accounting_discards > 0 or log_state in ('missing', 'empty', 'stale')
         debug: 'false'
@@ -658,8 +711,10 @@ windows:
         perf-syntax: nps
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -765,6 +820,7 @@ windows:
         perf-syntax: ${group}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -857,6 +913,36 @@ windows:
         repeatable: false
         required: false
         short_description: Alert on a quiet aggregate window; only supported with group-by=all.
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="decisions >= min_requests
+          and reject_pct > N": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="decisions >= min_requests
+          and reject_pct > N": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: '25'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="discarded > 0 or (decisions
+          >= min_requests and reject_pct > N) or (require_traffic = 1 and requests = 0)": the default
+          critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="discarded > 0 or (decisions
+          >= min_requests and reject_pct > N) or (require_traffic = 1 and requests = 0)": the default
+          critical with its bound moved, the other conditions stay.'
     check_nps_counters:
       common_fields:
       - count
@@ -875,6 +961,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -895,8 +982,10 @@ windows:
         perf-syntax: ${label}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -960,6 +1049,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -980,8 +1070,10 @@ windows:
         perf-syntax: ${label}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1052,6 +1144,7 @@ windows:
         perf-syntax: ${description}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1092,6 +1185,37 @@ windows:
       info:
         description: 'Check Remote Desktop licensing (CAL key packs: issued versus available licenses).'
         experimental: true
+      params:
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="available < N and total_licenses
+          > 0": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="available < N and total_licenses
+          > 0": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="available = 0 and total_licenses
+          > 0 or available < N and total_licenses > 0": the default critical with its bound moved, the
+          other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="available = 0 and total_licenses
+          > 0 or available < N and total_licenses > 0": the default critical with its bound moved, the
+          other conditions stay.'
     check_rds_session_load:
       common_fields:
       - count
@@ -1110,6 +1234,7 @@ windows:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -1130,8 +1255,10 @@ windows:
         perf-syntax: ${session}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1212,6 +1339,7 @@ windows:
         perf-syntax: sessions
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1232,3 +1360,32 @@ windows:
       info:
         description: Check session counts on a session host (active, inactive, total).
         experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="total_sessions > N" and
+          replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="total_sessions > N" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="total_sessions > N" and
+          replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="total_sessions > N"
+          and replaces the default critical.'

@@ -4,6 +4,7 @@
 #include "check_webserver.h"
 
 #include <boost/program_options.hpp>
+#include <check/duration_keyword.hpp>
 #include <memory>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
@@ -12,71 +13,16 @@
 #include <parsers/where/filter_handler_impl.hpp>
 
 #include "check_http_fetch.hpp"
+#include "check_webserver_common.hpp"
 #include "check_webserver_internal.hpp"
 
 namespace po = boost::program_options;
 
 namespace check_net {
 
-namespace {
-
 using namespace check_webserver_internal;
-using check_http_fetch::fetch_options;
-using check_http_fetch::fetch_result;
+using namespace check_webserver_common;
 using check_http_fetch::fetch_status_page;
-
-// Fields every status-page filter record shares. The per-check filter_obj
-// structs derive from this; register_status_vars/fill_status keep the
-// keywords and the fetch_result plumbing in one place.
-struct status_obj {
-  std::string url;
-  std::string host;
-  long long port = 0;
-  long long code = 0;
-  std::string result;
-};
-
-template <class THandler>
-void register_status_vars(THandler &registry) {
-  registry.add_string_var("url", [](auto obj) { return obj->url; }, "Full URL that was requested");
-  registry.add_string_var("host", [](auto obj) { return obj->host; }, "Host part of the URL");
-  registry.add_string_var("result", [](auto obj) { return obj->result; }, "Result of the check: ok, parse_error, http_<code> or error: <message>");
-  registry.add_int_var("port", parsers::where::type_int, [](auto obj) { return obj->port; }, "TCP port that was used");
-  registry.add_int_var("code", parsers::where::type_int, [](auto obj) { return obj->code; }, "HTTP status code of the response");
-}
-
-void fill_status(status_obj &obj, const std::string &url, const fetch_result &r) {
-  obj.url = url;
-  obj.host = r.host;
-  obj.port = r.port;
-  obj.code = r.code;
-  obj.result = r.result;
-}
-
-// Add the connection options shared by all four checks to the option
-// description and wire up the shared defaults.
-void add_fetch_options(po::options_description &desc, std::string *url, const std::string &default_url, fetch_options &opt, const std::string &default_ca) {
-  opt.ca_file = default_ca;
-  // clang-format off
-  desc.add_options()
-    ("url", po::value<std::string>(url)->default_value(default_url), "URL of the status endpoint (http://host[:port]/path or https://...).")
-    ("timeout", po::value<int>(&opt.timeout)->default_value(30)->notifier([](const int value) {
-        // Fetching casts this to unsigned; without the check timeout=-1 would
-        // silently become a ~136-year timeout instead of an error.
-        if (value <= 0) throw po::error("timeout must be a positive number of seconds");
-      }), "Connection/read timeout in seconds.")
-    ("username", po::value<std::string>(&opt.username), "Username for HTTP Basic authentication.")
-    ("password", po::value<std::string>(&opt.password), "Password for HTTP Basic authentication.")
-    ("tls-version", po::value<std::string>(&opt.tls_version)->default_value("tlsv1.2+"),
-        "TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).")
-    ("verify", po::value<std::string>(&opt.verify_mode)->default_value("peer"),
-        "Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate.")
-    ("ca", po::value<std::string>(&opt.ca_file)->default_value(default_ca), "Path to a CA bundle used to verify the server certificate.")
-    ;
-  // clang-format on
-}
-
-}  // namespace
 
 // ---------------------------------------------------------------------------
 // check_apache_status
@@ -103,7 +49,12 @@ struct filter_obj_handler : public native_context {
         .add_int_var("total_workers", parsers::where::type_int, [](auto obj) { return obj->s.busy_workers + obj->s.idle_workers; },
                      "Busy plus idle workers (the currently running worker pool)")
         .add_int_perf("", "", "_total_workers");
-    registry_.add_int_var("uptime", parsers::where::type_int, [](auto obj) { return obj->s.uptime; }, "Server uptime in seconds").add_int_perf("s", "", "_uptime");
+    // Seconds; takes durations (`uptime < 10m`).
+    registry_
+        .add_int_var(
+            "uptime", parsers::where::type_custom_int_1, [](auto obj) { return obj->s.uptime; }, "Server uptime in seconds; takes durations, e.g. uptime < 10m")
+        .add_int_perf("s", "", "_uptime");
+    registry_.add_converter(parsers::where::type_custom_int_1, &duration_keyword::parse_duration<std::shared_ptr<filter_obj> >);
     registry_.add_int_var("total_accesses", parsers::where::type_int, [](auto obj) { return obj->s.total_accesses; }, "Requests served since start")
         .add_int_perf("c", "", "_total_accesses");
     registry_.add_int_var("total_kbytes", parsers::where::type_int, [](auto obj) { return obj->s.total_kbytes; }, "kBytes served since start")
@@ -145,7 +96,11 @@ void check_apache_status(const std::string &default_ca_file, const PB::Commands:
   const fetch_result r = fetch_status_page(ensure_query_param(url, "auto"), opt);
   auto obj = std::make_shared<filter_obj>();
   fill_status(*obj, url, r);
+  // No status data is UNKNOWN with the reason, never a record of zeros: those
+  // would go out as perfdata (a counter "reset" on every graph) and trip any
+  // "below" threshold on values the server never reported.
   if (obj->result == "ok" && !parse_apache_auto(r.body, obj->s)) obj->result = "parse_error";
+  if (obj->result != "ok") return nscapi::protobuf::functions::set_response_bad(*response, url + ": " + obj->result);
   f.match(obj);
 
   filter_helper.post_process(f);
@@ -214,7 +169,11 @@ void check_nginx_status(const std::string &default_ca_file, const PB::Commands::
   const fetch_result r = fetch_status_page(url, opt);
   auto obj = std::make_shared<filter_obj>();
   fill_status(*obj, url, r);
+  // No status data is UNKNOWN with the reason, never a record of zeros: those
+  // would go out as perfdata (a counter "reset" on every graph) and trip any
+  // "below" threshold on values the server never reported.
   if (obj->result == "ok" && !parse_nginx_stub(r.body, obj->s)) obj->result = "parse_error";
+  if (obj->result != "ok") return nscapi::protobuf::functions::set_response_bad(*response, url + ": " + obj->result);
   f.match(obj);
 
   filter_helper.post_process(f);
@@ -282,6 +241,8 @@ void check_phpfpm_status(const std::string &default_ca_file, const PB::Commands:
 
   filter f;
   filter_helper.add_options("listen_queue > 0", "result != 'ok'", "", f.get_filter_syntax(), "unknown");
+  filter_helper.add_short_threshold("listen_queue", modern_filter::shorthand::above, modern_filter::shorthand::unit_plain, "0", "");
+  filter_helper.add_short_critical("${listen_queue} or result != 'ok'");
   filter_helper.add_syntax("${status}: ${list}",
                            "${result}: pool ${pool}: ${active_processes} active, ${idle_processes} idle, ${listen_queue} queued", "${pool}",
                            "No status page fetched", "");
@@ -295,7 +256,11 @@ void check_phpfpm_status(const std::string &default_ca_file, const PB::Commands:
   const fetch_result r = fetch_status_page(url, opt);
   auto obj = std::make_shared<filter_obj>();
   fill_status(*obj, url, r);
+  // No status data is UNKNOWN with the reason, never a record of zeros: those
+  // would go out as perfdata (a counter "reset" on every graph) and trip any
+  // "below" threshold on values the server never reported.
   if (obj->result == "ok" && !parse_phpfpm_status(r.body, obj->s)) obj->result = "parse_error";
+  if (obj->result != "ok") return nscapi::protobuf::functions::set_response_bad(*response, url + ": " + obj->result);
   f.match(obj);
 
   filter_helper.post_process(f);
@@ -339,10 +304,11 @@ struct filter_obj_handler : public native_context {
         .add_int_perf("c", "", "_request_count");
     registry_.add_int_var("error_count", parsers::where::type_int, [](auto obj) { return obj->c.error_count; }, "Requests that ended in an error since start")
         .add_int_perf("c", "", "_error_count");
-    registry_.add_int_var("processing_time", parsers::where::type_int, [](auto obj) { return obj->c.processing_time; }, "Total request processing time in ms since start")
+    registry_.add_int_var("processing_time", duration_keyword::type_milliseconds, [](auto obj) { return obj->c.processing_time; }, "Total request processing time in ms since start")
         .add_int_perf("ms", "", "_processing_time");
-    registry_.add_int_var("max_time", parsers::where::type_int, [](auto obj) { return obj->c.max_time; }, "Slowest request in ms since start")
+    registry_.add_int_var("max_time", duration_keyword::type_milliseconds, [](auto obj) { return obj->c.max_time; }, "Slowest request in ms since start")
         .add_int_perf("ms", "", "_max_time");
+    registry_.add_converter(duration_keyword::type_milliseconds, &duration_keyword::parse_duration_ms<std::shared_ptr<filter_obj>>);
     registry_.add_int_var("bytes_received", parsers::where::type_int, [](auto obj) { return obj->c.bytes_received; }, "Bytes received since start")
         .add_int_perf("B", "", "_bytes_received");
     registry_.add_int_var("bytes_sent", parsers::where::type_int, [](auto obj) { return obj->c.bytes_sent; }, "Bytes sent since start")
@@ -371,6 +337,8 @@ void check_tomcat_status(const std::string &default_ca_file, const PB::Commands:
 
   filter f;
   filter_helper.add_options("thread_usage > 75", "result != 'ok' or thread_usage > 90", "", f.get_filter_syntax(), "unknown");
+  filter_helper.add_short_threshold("thread_usage", modern_filter::shorthand::above, modern_filter::shorthand::unit_percent_number, "75", "90");
+  filter_helper.add_short_critical("result != 'ok' or ${thread_usage}");
   filter_helper.add_syntax("${status}: ${list}", "${connector} ${result}: ${threads_busy}/${threads_max} threads busy", "${connector}",
                            "No connectors found", "");
   add_fetch_options(filter_helper.get_desc(), &url, "http://127.0.0.1:8080/manager/status", opt, default_ca_file);
@@ -385,27 +353,20 @@ void check_tomcat_status(const std::string &default_ca_file, const PB::Commands:
   tomcat_status status;
   std::string result = r.result;
   if (result == "ok" && !parse_tomcat_status_xml(r.body, status)) result = "parse_error";
+  // No status data is UNKNOWN with the reason, never a record of zeros: those
+  // would go out as perfdata (a counter "reset" on every graph) and trip any
+  // "below" threshold on values the server never reported.
+  if (result != "ok") return nscapi::protobuf::functions::set_response_bad(*response, url + ": " + result);
   // A body with zero <connector> elements (e.g. a truncated manager response)
   // never carried the data this check reports; treat it like a parse failure
-  // rather than reporting a degenerate 0/0-threads record as OK.
-  if (result == "ok" && status.connectors.empty()) result = "parse_error";
+  // rather than reporting a degenerate 0/0-threads record.
+  if (status.connectors.empty())
+    return nscapi::protobuf::functions::set_response_bad(*response, url + ": parse_error: no <connector> elements in the status XML");
 
-  if (result == "ok") {
-    for (const tomcat_connector &c : status.connectors) {
-      auto obj = std::make_shared<filter_obj>();
-      fill_status(*obj, url, r);
-      obj->c = c;
-      obj->memory_free = status.memory_free;
-      obj->memory_total = status.memory_total;
-      obj->memory_max = status.memory_max;
-      f.match(obj);
-    }
-  } else {
-    // Fetch or parse failure: emit a single record carrying the failure so
-    // the default critical expression fires.
+  for (const tomcat_connector &c : status.connectors) {
     auto obj = std::make_shared<filter_obj>();
     fill_status(*obj, url, r);
-    obj->result = result;
+    obj->c = c;
     obj->memory_free = status.memory_free;
     obj->memory_total = status.memory_total;
     obj->memory_max = status.memory_max;

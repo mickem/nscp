@@ -140,6 +140,12 @@
             <Component Id="WEBServer" Guid="6B28E09F-E5C3-458F-9C60-E9335AEE44D3" Win64="$(var.Win64)">
               <File Id="WEBServerDLL" Name="WEBServer.dll" DiskId="1" Source="$(var.Source)/modules/WEBServer.dll" Vital="no" />
             </Component>
+            <Component Id="NCPAServer" Guid="27E1C6EA-73AA-4825-8CE3-249A76CD4B5E" Win64="$(var.Win64)">
+              <File Id="NCPAServerDLL" Name="NCPAServer.dll" DiskId="1" Source="$(var.Source)/modules/NCPAServer.dll" Vital="no" />
+            </Component>
+            <Component Id="IcingaAgent" Guid="456D4DAC-7DAE-49C0-BADD-49CB33880496" Win64="$(var.Win64)">
+              <File Id="IcingaAgentDLL" Name="IcingaAgent.dll" DiskId="1" Source="$(var.Source)/modules/IcingaAgent.dll" Vital="no" />
+            </Component>
             <Component Id="NSCA" Guid="C2C9E95A-28A6-4ea0-BF71-73B8CE509369" Win64="$(var.Win64)">
               <File Id="NSCAClientDLL" Name="NSCAClient.dll" DiskId="1" Source="$(var.Source)/modules/NSCAClient.dll" Vital="no" />
               <File Id="NSCAServerDLL" Name="NSCAServer.dll" DiskId="1" Source="$(var.Source)/modules/NSCAServer.dll" Vital="no" />
@@ -196,6 +202,7 @@
               <File Id="ModCheckNet.dll" Name="CheckNet.dll" DiskId="1" Source="$(var.Source)/modules/CheckNet.dll" Vital="no" />
               <File Id="ModCheckDocker.dll" Name="CheckDocker.dll" DiskId="1" Source="$(var.Source)/modules/CheckDocker.dll" Vital="no" />
               <File Id="ModCheckKubernetes.dll" Name="CheckKubernetes.dll" DiskId="1" Source="$(var.Source)/modules/CheckKubernetes.dll" Vital="no" />
+              <File Id="ModCheckProxmox.dll" Name="CheckProxmox.dll" DiskId="1" Source="$(var.Source)/modules/CheckProxmox.dll" Vital="no" />
               <File Id="RemoteModules" Name="remote-modules.zip" DiskId="1" Source="$(var.Source)/modules/remote-modules.zip" Vital="no" />
             </Component>
             <Component Id="LuaScript" Guid="C5A3C7E2-77A0-4BE2-B60D-808F4B14F56F" Win64="$(var.Win64)">
@@ -303,10 +310,26 @@
         <ComponentRef Id="NSClientConfig" />
         <ComponentRef Id="NSClientConfigUser" />
 
-        <?if "$(var.Runtime)" = "dynamic"?>
-        <?if "$(var.HasCRTMergeModule)" = "true"?>
-        <MergeRef Id="VCRedist110"/>
+        <!-- The Visual C++ runtime, in a feature of its own so it can be
+             left out: REMOVE=VCRuntime on a host where Microsoft's
+             redistributable is already installed, and an NSClient++ install
+             or upgrade then never replaces the runtime other software on
+             that host has loaded (GitHub #1776). See VCRuntimeMissing below
+             for what stops that from leaving the agent without a runtime.
+
+             The feature exists in every package so one command line works
+             for a whole fleet - REMOVE of a feature a package does not have
+             is an error - but it is empty, and hidden, where the package
+             installs no runtime: the static legacy build links it in, and
+             there is no ARM64 merge module to carry. -->
+        <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
+        <Feature Id="VCRuntime" Title="Visual C++ runtime" Description="The Microsoft Visual C++ runtime NSClient++ needs. Deselect it only where the Microsoft Visual C++ Redistributable is already installed." Level="1" Absent="allow">
+          <MergeRef Id="VCRedist110"/>
+        </Feature>
+        <?else?>
+        <Feature Id="VCRuntime" Title="Visual C++ runtime" Description="This package installs no Visual C++ runtime." Level="1" Absent="allow" Display="hidden" />
         <?endif?>
+        <?if "$(var.Runtime)" = "dynamic"?>
         <ComponentRef Id="LibCommon"/>
         <ComponentRef Id="LibNSCP"/>
         <?endif?>
@@ -367,6 +390,15 @@
           <?if "$(var.Runtime)" = "dynamic"?>
             <ComponentRef Id="MongooseLibs" />
           <?endif?>
+        </Feature>
+        <Feature Id="NCPAPlugins" Title="NCPA support" Description="NCPA Server Plugin. Serves the Nagios NCPA API (check_ncpa.py and the Nagios XI NCPA wizard)" Level="1" Absent="allow">
+          <ComponentRef Id="NCPAServer" />
+          <?if "$(var.Runtime)" = "dynamic"?>
+            <ComponentRef Id="MongooseLibs" />
+          <?endif?>
+        </Feature>
+        <Feature Id="IcingaAgentPlugin" Title="Icinga 2 agent" Description="Native Icinga 2 agent: connects to an Icinga 2 master or satellite over the cluster protocol and runs the checks it schedules (experimental)" Level="1" Absent="allow">
+          <ComponentRef Id="IcingaAgent" />
         </Feature>
         <Feature Id="NSCAPlugin" Title="NSCA plugin" Description="Plugin to submit passive results to a legacy NSCA server" Level="1" Absent="allow">
           <ComponentRef Id="NSCA" />
@@ -461,6 +493,39 @@
     <CustomAction Id="ScheduleEnrollFleet"	BinaryKey="InstallerHelper" DllEntry="ScheduleEnrollFleet"	Impersonate="yes" Execute="immediate" Return="check" />
     <CustomAction Id="ExecEnrollFleet"		  BinaryKey="InstallerHelper" DllEntry="ExecEnrollFleet"	    Impersonate="no" Execute="deferred" Return="check"  />
 
+    <!-- Deselecting the VCRuntime feature is only safe where something else
+         keeps the runtime in place. If this product is the only one that
+         installed it - a host whose runtime came from an earlier NSClient++ -
+         Windows Installer deletes the runtime as soon as no installed feature
+         claims it, and the agent can no longer start.
+
+         Microsoft's redistributable is what makes it safe: it holds its own
+         claim on the same files, so they stay whatever this product does, and
+         it registers itself under VC\Runtimes\<arch>. The merge module this
+         MSI carries does not write that key, so a runtime that only came from
+         NSClient++ does not satisfy the check.
+
+         Being registered is not enough: every 14.x redistributable since
+         Visual Studio 2015 writes that key, and the agent needs 14.16. Nor is
+         14.16 enough on a host where an earlier NSClient++ raised the shared
+         runtime above the redistributable: the redistributable only keeps the
+         files it shipped, so dropping this product's claim leaves a newer
+         runtime with files missing, for every program on the host. So
+         DetectVCRedist (installer_lib, rule in vcredist.hpp) sets
+         VCREDIST_SUFFICIENT only for Installed = 1, a version of at least
+         14.16, and one at least as new as the runtime in the system folder. A
+         custom action rather than a RegistrySearch, because a search returns
+         the DWORDs as "#1" and "#16", which a condition can neither compare
+         as numbers nor tell from "#0".
+
+         SKIP_VCRUNTIME_CHECK=1 turns the check off, for a host whose runtime
+         is provided some other way. -->
+    <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
+    <Property Id="VCREDIST_ARCH" Value="$(var.arch)" />
+    <CustomAction Id="DetectVCRedist" BinaryKey="InstallerHelper" DllEntry="DetectVCRedist" Impersonate="yes" Execute="immediate" Return="ignore" />
+    <CustomAction Id="VCRuntimeMissing" Error="The Visual C++ runtime feature (VCRuntime) is deselected, but this computer has no Microsoft Visual C++ Redistributable that is version 14.16 or later and at least as new as its Visual C++ runtime. Install or update the redistributable first, or leave the feature selected." />
+    <?endif?>
+
     <CustomAction Id='NeedUninstall'		BinaryKey='InstallerHelper' DllEntry='NeedUninstall'	Impersonate='yes' Execute="immediate" Return="check" />
     <CustomAction Id="PreventDowngrading"	Error="Newer version already installed." />
 
@@ -507,12 +572,31 @@
       <Custom Action="ScheduleRemoveSecrets" After="BackupConfig">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <RemoveExistingProducts After='InstallExecute'></RemoveExistingProducts>
 
-      <Custom Action="DetectTool" After="CostFinalize">NOT (REMOVE ="ALL") AND NOT UILevel=5</Custom>
+      <!-- With a full UI the monitoring-tool and configuration pages run these
+           three - except in fleet mode, which skips those pages (see
+           WixUI_MondoNSCP.wxs), so they run here as on a silent install:
+           ScheduleEnrollFleet needs the CONF_CAN_CHANGE ImportConfig decides. -->
+      <Custom Action="DetectTool" After="CostFinalize">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
       <Custom Action="NeedUninstall" After="FindRelatedProducts">1</Custom>
-      <Custom Action="ApplyTool" After="DetectTool">NOT (REMOVE ="ALL") AND NOT UILevel=5</Custom>
-      <Custom Action="ImportConfig" After="ApplyTool">NOT (REMOVE ="ALL") AND NOT UILevel=5</Custom>
+      <Custom Action="ApplyTool" After="DetectTool">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
+      <Custom Action="ImportConfig" After="ApplyTool">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
 
       <Custom Action="PreventDowngrading" After="FindRelatedProducts">NEWERVERSIONDETECTED</Custom>
+      <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
+      <!-- After CostFinalize, where the feature states are known. It fires
+           when this run is what leaves the product without the feature: the
+           feature is being removed (action state 2), or the product is not
+           installed yet - a fresh install, or an upgrade, which installs a new
+           product - and the feature is not being installed. Not on uninstall,
+           including the old product's own during an upgrade.
+
+           Not on a repair or an unrelated change of a product that already
+           lacks the feature either: nothing about the runtime changes then,
+           and `msiexec /f` takes no properties, so a host installed with
+           SKIP_VCRUNTIME_CHECK=1 could not be repaired at all. -->
+      <Custom Action="DetectVCRedist" After="CostFinalize">NOT (REMOVE ~= "ALL")</Custom>
+      <Custom Action="VCRuntimeMissing" After="DetectVCRedist"><![CDATA[NOT (REMOVE ~= "ALL") AND (&VCRuntime = 2 OR (NOT Installed AND &VCRuntime <> 3)) AND NOT VCREDIST_SUFFICIENT AND NOT (SKIP_VCRUNTIME_CHECK = 1)]]></Custom>
+      <?endif?>
       <!-- Before ScheduleWriteConfig so the deferred halves run in that order
            too: enrollment must succeed (or fail the install) before the
            configuration gains an include for the fleet-managed file, and it

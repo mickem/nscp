@@ -31,6 +31,8 @@ import {
   describeOnWindows,
   describeWithModules,
 } from "@fixtures/index";
+import * as fs from "fs";
+import * as os from "os";
 
 jest.setTimeout(300_000);
 
@@ -108,6 +110,47 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     const load = perfValue(q, "total 5m_total");
     expect(load).toBeGreaterThanOrEqual(0);
     expect(load).toBeLessThanOrEqual(100);
+  });
+
+  // REST has no "-w 80": the short thresholds arrive as the tokens w=80 and
+  // c=90, which is also what the dashed form is rewritten into.
+  it("check_cpu takes the short thresholds w= and c=", async () => {
+    const ok = await executeQuery(key, "check_cpu", { w: "101", c: "101" });
+    expect(ok.result).toBe(OK);
+    // "@0:100" is "inside 0..100", which every sample is; a trailing % is fine.
+    const warn = await executeQuery(key, "check_cpu", { w: "@0:100%", c: "101" });
+    expect(warn.result).toBe(WARNING);
+    const crit = await executeQuery(key, "check_cpu", { w: "101", c: "~:-1" });
+    expect(crit.result).toBe(CRITICAL);
+  });
+
+  it("check_cpu refuses a short threshold with a unit a percentage cannot have", async () => {
+    const q = await executeQuery(key, "check_cpu", { w: "80m" });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/Invalid unit for load: 80m/);
+  });
+
+  it("check_memory short thresholds bound free memory as a percentage", async () => {
+    const ok = await executeQuery(key, "check_memory", { w: "0", c: "0" });
+    expect(ok.result).toBe(OK);
+    const crit = await executeQuery(key, "check_memory", { w: "0", c: "101" });
+    expect(crit.result).toBe(CRITICAL);
+  });
+
+  it("check_uptime short thresholds bound the uptime from below", async () => {
+    // Up for more than a second, less than ten years.
+    const ok = await executeQuery(key, "check_uptime", { w: "1", c: "1" });
+    expect(ok.result).toBe(OK);
+    const crit = await executeQuery(key, "check_uptime", { w: "1", c: "3650d" });
+    expect(crit.result).toBe(CRITICAL);
+  });
+
+  it("check_process short thresholds bound the number of matches", async () => {
+    // Our own process is running: at least one, never a thousand.
+    const ok = await executeQuery(key, "check_process", { process: SELF_EXE, w: "1:", c: "1:" });
+    expect(ok.result).toBe(OK);
+    const crit = await executeQuery(key, "check_process", { process: SELF_EXE, w: "1:", c: "1000:" });
+    expect(crit.result).toBe(CRITICAL);
   });
 
   it("check_cpu evaluates thresholds against the record it rendered", async () => {
@@ -281,6 +324,26 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(time).toBe(user + kernel);
   });
 
+  it("check_process peak_pagefile is never below pagefile (Windows)", async () => {
+    if (!onWindows) return;
+    // pagefile is the current commit charge and peak_pagefile its high-water
+    // mark; the two used to read each other's counter. The never-true warning
+    // only exists to emit both perf values, forced to bytes so they compare.
+    const q = await executeQuery(key, "check_process", {
+      process: SELF_EXE,
+      warning: "pagefile < 0 or peak_pagefile < 0",
+      "perf-config": "*(unit:B)",
+    });
+    expect(q.result).toBe(OK);
+    const perf = Object.entries(perfOf(q));
+    const current = perf.find(([label]) => label.endsWith(" pf_use"))?.[1].value;
+    const peak = perf.find(([label]) => label.endsWith(" ppf_use"))?.[1].value;
+    expect(typeof current).toBe("number");
+    expect(typeof peak).toBe("number");
+    expect(current as number).toBeGreaterThan(0);
+    expect(peak as number).toBeGreaterThanOrEqual(current as number);
+  });
+
   it("check_process rss is an alias for working_set", async () => {
     const q = await executeQuery(key, "check_process", {
       process: SELF_EXE,
@@ -323,6 +386,49 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     // Our process has an owner; both the name and the SID should be non-empty.
     expect(msg).toMatch(/user=\[[^\]]+\]/);
     expect(msg).toMatch(/uid=\[S-\d[-\d]+\]/); // a SID string
+  });
+
+  it("check_process reads a protected process's CPU times through the limited handle (Windows)", async () => {
+    if (!onWindows) return;
+    // csrss.exe is a protected process: even an elevated agent can only open
+    // it with PROCESS_QUERY_LIMITED_INFORMATION. It must still be listed as
+    // started, and the counters that right allows must be real readings: the
+    // creation time (what delta=true matches the collector's CPU% on) used to
+    // be 0 here, and time/handles a 0 that looked like a measurement.
+    const q = await executeQuery(key, "check_process", {
+      process: "csrss.exe",
+      "top-syntax": "${list}",
+      "detail-syntax": "${exe}=${state} time=${time} handles=${handles} created=${creation}",
+    });
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    expect(msg).toMatch(/csrss\.exe=started time=\d+ handles=\d+ created=\S+/i);
+    expect(msg).not.toMatch(/created=0(\s|,|$)/);
+  });
+
+  it("check_process reports unread counters as unknown, not 0 (Windows)", async () => {
+    if (!onWindows) return;
+    // scan-info=false reads no counters at all, so this pins the contract
+    // deterministically: every counter keyword renders unknown, the thresholds
+    // on them do not fire (creation used to read as 1970, which tripped
+    // "creation < -7d"), and they emit no perf data. csrss.exe is a protected
+    // process, opened with the limited right only, so limited is set.
+    const q = await executeQuery(key, "check_process", {
+      process: "csrss.exe",
+      "scan-info": "false",
+      warning: "handles < 1000000",
+      critical: "creation < -7d or working_set < 1G or time < 1000000",
+      "top-syntax": "${list}",
+      "detail-syntax":
+        "${exe}=${state} limited=${limited} handles=${handles} ws=${working_set} time=${time} created=${creation}",
+    });
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    expect(msg).toMatch(
+      /csrss\.exe=started limited=(1|true) handles=unknown ws=unknown time=unknown created=unknown/i,
+    );
+    const labels = Object.keys(perfOf(q)).join(" | ");
+    expect(labels).not.toMatch(/handle count|ws_size|total|creation/);
   });
 
   it("check_process leaves username empty without resolve-owner (Windows)", async () => {
@@ -685,6 +791,169 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(Object.keys(perfOf(q)).length).toBeGreaterThan(0);
   });
 
+  // `total` adds one record that sums the interfaces the filter keeps. It is a
+  // valued option over REST (`total=true`, `total=only`), on both platforms.
+  it("check_network total=true adds a total record that is the sum of the interfaces", async () => {
+    const args = {
+      total: "true",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}=${throughput}",
+    };
+    const q = await pollQuery(
+      key,
+      "check_network",
+      args,
+      (r) => r.result !== UNKNOWN && /total=\d+/.test(messageOf(r)),
+    );
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q)
+      .split(", ")
+      .map((row) => {
+        const at = row.lastIndexOf("=");
+        return { name: row.slice(0, at), throughput: Number(row.slice(at + 1)) };
+      });
+    const total = rows.filter((r) => r.name === "total");
+    const interfaces = rows.filter((r) => r.name !== "total");
+    // One total, after the interfaces it adds up, and at least one of those.
+    expect(total).toHaveLength(1);
+    expect(rows[rows.length - 1].name).toBe("total");
+    expect(interfaces.length).toBeGreaterThan(0);
+    // One snapshot rendered the whole list, so the sum is exact.
+    expect(total[0].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+  });
+
+  it("check_network total=only reports the total alone, of the interfaces the filter keeps", async () => {
+    const base = {
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}:${is_total}",
+    };
+    const only = await pollQuery(
+      key,
+      "check_network",
+      { ...base, total: "only" },
+      (r) => r.result !== UNKNOWN,
+    );
+    expect(only.result).toBe(OK);
+    expect(messageOf(only)).toBe("total:1");
+
+    // The filter is written for interfaces: this one does not keep a record
+    // named "total". It still says what is added up, and the total is reported.
+    const filtered = await executeQuery(key, "check_network", {
+      ...base,
+      total: "only",
+      filter: "name != 'total'",
+    });
+    expect(filtered.result).toBe(OK);
+    expect(messageOf(filtered)).toBe("total:1");
+
+    // With the interfaces listed too, the same filter leaves the total alone.
+    const withRows = await executeQuery(key, "check_network", {
+      ...base,
+      total: "true",
+      filter: "name != 'total'",
+    });
+    expect(messageOf(withRows)).toMatch(/:0, total:1$/);
+  });
+
+  // show-query prints a query that runs as the same check: the filter as it
+  // was written, not the one the total is let through with.
+  it("check_network show-query keeps the written filter beside total", async () => {
+    const q = await executeQuery(key, "check_network", {
+      total: "only",
+      filter: "name != 'no-such-interface'",
+      "show-query": "true",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toContain(`"filter=name != 'no-such-interface'"`);
+    expect(messageOf(q)).toContain(`"total=only"`);
+    expect(messageOf(q)).not.toContain("is_total");
+  });
+
+  // A total of nothing is not a healthy zero: an interface that went away, or
+  // a collector with no data, has to read as it does without `total`.
+  it("check_network reports no total when the filter keeps no interface", async () => {
+    for (const total of ["true", "only"]) {
+      const none = await executeQuery(key, "check_network", {
+        total,
+        warning: "none",
+        critical: "none",
+        filter: "name = 'no-such-interface'",
+        "top-syntax": "${list}",
+        "detail-syntax": "${name}:${is_total}",
+      });
+      expect(none.result).toBe(CRITICAL);
+      expect(messageOf(none)).not.toContain("total:1");
+
+      const allowed = await executeQuery(key, "check_network", {
+        total,
+        warning: "none",
+        critical: "none",
+        filter: "name = 'no-such-interface'",
+        "empty-state": "ok",
+        "top-syntax": "${list}",
+        "detail-syntax": "${name}:${is_total}",
+      });
+      expect(allowed.result).toBe(OK);
+      expect(messageOf(allowed)).not.toContain("total:1");
+    }
+  });
+
+  // A filter that reads no keyword of the interface lets the total through
+  // like any other, so it has to add up what it lists.
+  it("check_network total adds up the interfaces a constant filter lists", async () => {
+    const q = await executeQuery(key, "check_network", {
+      total: "true",
+      warning: "none",
+      critical: "none",
+      filter: "1 = 1",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}=${throughput}",
+    });
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q)
+      .split(", ")
+      .map((row) => {
+        const at = row.lastIndexOf("=");
+        return { name: row.slice(0, at), throughput: Number(row.slice(at + 1)) };
+      });
+    const interfaces = rows.filter((r) => r.name !== "total");
+    expect(interfaces.length).toBeGreaterThan(0);
+    expect(rows[rows.length - 1].name).toBe("total");
+    expect(rows[rows.length - 1].throughput).toBe(interfaces.reduce((sum, r) => sum + r.throughput, 0));
+  });
+
+  it("check_network thresholds apply to the total, and total=false is the check as it was", async () => {
+    const alerting = await executeQuery(key, "check_network", {
+      total: "only",
+      warning: "none",
+      critical: "throughput >= 0",
+      "top-syntax": "${status}: ${list}",
+      "detail-syntax": "${name}",
+    });
+    expect(alerting.result).toBe(CRITICAL);
+    expect(messageOf(alerting)).toContain("total");
+    // Perfdata for the total is labelled by its name.
+    expect(Object.keys(perfOf(alerting)).some((k) => k.startsWith("total"))).toBe(true);
+
+    const plain = await executeQuery(key, "check_network", {
+      total: "false",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${name}:${is_total}",
+    });
+    expect(messageOf(plain)).not.toContain("total:1");
+    expect(messageOf(plain)).toMatch(/:0/);
+
+    const refused = await executeQuery(key, "check_network", { total: "sometimes" });
+    expect(refused.result).toBe(UNKNOWN);
+    expect(messageOf(refused)).toContain("expected true, false or only");
+  });
+
   // --- check_service summary (Windows) ---------------------------------------
 
   // `summary` is a new opt-in boolean (§4.6). Like every REST boolean it must be
@@ -801,18 +1070,21 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(messageOf(q)).toMatch(/No print jobs queued/i);
   });
 
-  // --- check_pending_reboot (Windows) ----------------------------------------
+  // --- check_pending_reboot (Windows and Linux) -------------------------------
 
-  it("check_pending_reboot returns one aggregate row with perf (Windows)", async () => {
-    if (!onWindows) return; // check_pending_reboot is Windows-only (CheckSystem).
+  it("check_pending_reboot returns one aggregate row with perf", async () => {
+    if (onDarwin) return; // no macOS reader yet: the check reports UNKNOWN there.
     // Pin thresholds off so the result is deterministic regardless of the host's
-    // actual reboot state; here we exercise the command and its perfdata.
+    // actual reboot state; here we exercise the command and its perfdata. On
+    // Linux, allow-unreadable keeps a kernel inventory the agent may not read
+    // from turning the result UNKNOWN.
     const q = await executeQuery(key, "check_pending_reboot", {
       warning: "none",
       critical: "none",
+      ...(onLinux ? { "allow-unreadable": "true" } : {}),
     });
     expect(q.result).toBe(OK);
-    expect(messageOf(q)).toMatch(/reboot/i);
+    expect(messageOf(q)).toMatch(/No reboot pending|Reboot required: /);
     const perf = perfOf(q);
     expect(perf["reboot_pending"]).toBeDefined();
     expect(perf["reboot_signals"]).toBeDefined();
@@ -836,9 +1108,9 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(q.result).toBeLessThanOrEqual(CRITICAL);
   });
 
-  it("check_pending_reboot accepts duration thresholds on age over REST (Windows)", async () => {
-    if (!onWindows) return;
-    // age is optional ('unknown' without a timestamped CBS/WU signal) and
+  it("check_pending_reboot accepts duration thresholds on age over REST", async () => {
+    if (onDarwin) return;
+    // age is optional ('unknown' without a timestamped signal) and
     // duration-typed: `3650d` must parse as ten years, not the number 3650 —
     // a plain type_int keyword would silently read it as seconds and fire.
     // No real host has had a reboot pending for a decade, so the result is a
@@ -846,10 +1118,62 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     const q = await executeQuery(key, "check_pending_reboot", {
       warning: "none",
       critical: "pending = 1 and age > 3650d",
+      ...(onLinux ? { "allow-unreadable": "true" } : {}),
     });
     expect(messageOf(q)).not.toMatch(/does not take any arguments/);
     expect(messageOf(q)).not.toMatch(/invalid|error/i);
     expect(q.result).toBe(OK);
+  });
+
+  it("check_pending_reboot exposes the Linux signals and the running kernel (Linux)", async () => {
+    if (!onLinux) return; // marker/kernel/running_kernel are the Linux keywords.
+    // The per-cause bool keywords parse in a threshold, and running_kernel is
+    // uname -r. A signal the agent could not read is 'unknown'. In a
+    // container kernel must stay 0 - never a false positive.
+    const q = await executeQuery(key, "check_pending_reboot", {
+      warning: "none",
+      critical: "none",
+      "allow-unreadable": "true",
+      "detail-syntax":
+        "signals=${signals} marker=${marker} kernel=${kernel} running=${running_kernel} reasons=${reasons}",
+    });
+    expect(messageOf(q)).not.toMatch(/does not take any arguments|failed to parse|exception/i);
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(
+      /signals=[0-2] marker=([01]|unknown) kernel=([01]|unknown) running=\S+ reasons=/,
+    );
+    expect(messageOf(q)).toContain(`running=${os.release()} `);
+    const inContainer = ["/run/systemd/container", "/run/.containerenv", "/.dockerenv"].some((p) =>
+      fs.existsSync(p),
+    );
+    if (inContainer) {
+      expect(messageOf(q)).toContain("kernel=0");
+    }
+    if (!fs.existsSync("/run/reboot-required") && !fs.existsSync("/run/reboot-needed")) {
+      expect(messageOf(q)).toContain("marker=0");
+    }
+  });
+
+  it("check_pending_reboot takes allow-unreadable as a valued boolean over REST (Linux)", async () => {
+    if (!onLinux) return; // the option is Linux-only.
+    // The bool_switch trap: REST passes `allow-unreadable=true` as one token.
+    // With thresholds pinned off the result is OK whatever the host's state.
+    for (const value of ["true", "false"]) {
+      const q = await executeQuery(key, "check_pending_reboot", {
+        warning: "none",
+        critical: "none",
+        "allow-unreadable": value,
+      });
+      expect(messageOf(q)).not.toMatch(/does not take any arguments|failed to parse|exception/i);
+      // false may legitimately be UNKNOWN on a host whose kernel inventory
+      // this agent cannot read; it must then say so.
+      if (q.result === UNKNOWN) {
+        expect(value).toBe("false");
+        expect(messageOf(q)).toMatch(/^Cannot tell whether a reboot is pending: /);
+      } else {
+        expect(q.result).toBe(OK);
+      }
+    }
   });
 
   // --- check_patch_age (Windows) ---------------------------------------------
@@ -864,11 +1188,24 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     // `patches` is the renamed keyword (was `count`, which clashed with the
     // generic summary keyword).
     expect(perf["patch_patches"]).toBeDefined();
-    expect(perf["patch_age"]).toBeDefined();
     expect(perf["patch_missing"]).toBeDefined();
     // A real Windows host has at least one servicing hotfix and none missing.
     expect(perf["patch_patches"].value as number).toBeGreaterThan(0);
     expect(perf["patch_missing"].value as number).toBe(0);
+  });
+
+  it("check_patch_age exposes the age_known flag (Windows)", async () => {
+    if (!onWindows) return;
+    // age is optional ('unknown' when no hotfix carries an install date) and
+    // age_known is the flag for that case. No host has gone 100000 days
+    // unpatched, so this is a deterministic OK whether or not this machine
+    // reports install dates; it proves both keywords parse over REST.
+    const q = await executeQuery(key, "check_patch_age", {
+      warning: "none",
+      critical: "age_known = 1 and age > 100000",
+    });
+    expect(messageOf(q)).not.toMatch(/invalid|error/i);
+    expect(q.result).toBe(OK);
   });
 
   it("check_patch_age is CRITICAL when a required hotfix is absent (Windows)", async () => {
@@ -1056,6 +1393,52 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(q.result).toBe(OK);
   });
 
+  // --- check_hardware (Linux) ------------------------------------------------------
+
+  // A host exposes an SMBIOS identity through /sys/class/dmi/id or the raw
+  // table; a container or microVM has neither, and the check then gives its
+  // documented no-data UNKNOWN rather than an all-empty inventory line.
+  const linuxHasDmi = () =>
+    fs.existsSync("/sys/class/dmi/id") || fs.existsSync("/sys/firmware/dmi/tables/DMI");
+
+  it("check_hardware inventories the machine or reports the no-DMI result (Linux)", async () => {
+    if (!onLinux) return;
+    const q = await executeQuery(key, "check_hardware", {
+      warning: "none",
+      critical: "none",
+      "detail-syntax":
+        "${vendor} ${model} (${chassis}) modules=${modules} memory=${memory} src=${memory_source}",
+    });
+    if (linuxHasDmi()) {
+      expect(q.result).toBe(OK);
+      // modules is 'unknown' unless the agent may read the SMBIOS table (root).
+      expect(messageOf(q)).toMatch(/modules=(\d+|unknown) memory=\S+ src=(smbios|sysfs|none)/);
+      // Perf data only for the complete SMBIOS read: a fallback total or an
+      // unknown module count is not graphed.
+      if (!/modules=\d+ memory=\S+ src=smbios/.test(messageOf(q))) {
+        expect(Object.keys(perfOf(q))).toHaveLength(0);
+      }
+    } else {
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(
+        /No hardware inventory available: this host exposes no DMI\/SMBIOS data/,
+      );
+      expect(Object.keys(perfOf(q))).toHaveLength(0);
+    }
+  });
+
+  it("check_hardware pinned-expectation expressions parse over REST (Linux)", async () => {
+    if (!onLinux || !linuxHasDmi()) return; // the no-DMI result is covered above.
+    // The same policy patterns as on Windows; the optional modules/slots
+    // keywords never trip a numeric threshold while they are 'unknown'.
+    const q = await executeQuery(key, "check_hardware", {
+      warning: "modules > 99999 or slots > 99999",
+      critical: "serial = 'zz_no_such_serial_zz' or chassis like 'zz_no_such_chassis'",
+    });
+    expect(messageOf(q)).not.toMatch(/does not take any arguments|failed to parse|exception/i);
+    expect(q.result).toBe(OK);
+  });
+
   // --- check_printqueue (Windows) --------------------------------------------
 
   it("check_printqueue runs and reports a valid status (Windows)", async () => {
@@ -1157,6 +1540,63 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     });
     expect(messageOf(q)).not.toMatch(/does not take any arguments|invalid|error parsing/i);
     expect(q.result).toBe(OK);
+  });
+
+  // --- check_gpu (Windows) ------------------------------------------------------
+
+  it("check_gpu reports adapters or the documented no-GPU contract (Windows)", async () => {
+    if (!onWindows) return; // check_gpu reads the Windows GPU performance counter sets.
+    // A CI runner or a VM usually has no real GPU: the default filter drops the
+    // software rasteriser and the check lands in its UNKNOWN empty state. A
+    // host older than Windows 10 1709 has no counter sets at all. With a GPU,
+    // thresholds that cannot fire make the verdict independent of its load.
+    const q = await executeQuery(key, "check_gpu", {
+      warning: "utilization > 1000",
+      critical: "utilization > 1000",
+    });
+    if (q.result === UNKNOWN) {
+      expect(messageOf(q)).toMatch(
+        /No GPU adapters found|GPU performance counters are not available|could not be identified through DXGI/,
+      );
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/\d+% busy, .+ dedicated memory used \(\d+%\)/);
+    const loads = Object.entries(perfOf(q)).filter(([label]) => label.endsWith("_utilization"));
+    expect(loads.length).toBeGreaterThan(0);
+    for (const [, entry] of loads) {
+      expect(entry.value as number).toBeGreaterThanOrEqual(0);
+      expect(entry.value as number).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it("check_gpu exposes its keywords for every adapter, software ones included (Windows)", async () => {
+    if (!onWindows) return;
+    // filter=none keeps the Microsoft Basic Render Driver, so the keywords are
+    // rendered from live counters even on a host without a GPU; empty-state=ok
+    // covers the host that has no display adapter at all.
+    const q = await executeQuery(key, "check_gpu", {
+      filter: "none",
+      warning: "none",
+      critical: "none",
+      "empty-state": "ok",
+      "top-syntax": "${list}",
+      "detail-syntax": "type=${adapter_type} luid=${luid} load=${utilization} mem=${dedicated_pct}/${shared_pct} procs=${processes}",
+    });
+    if (q.result === UNKNOWN) {
+      // No counter sets (pre-1709), or DXGI could not name the adapters -
+      // empty-state=ok does not turn either into an OK.
+      expect(messageOf(q)).toMatch(
+        /GPU performance counters are not available|could not be identified through DXGI/,
+      );
+      return;
+    }
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    if (/No GPU adapters found/.test(msg)) return;
+    for (const row of msg.split(", ")) {
+      expect(row).toMatch(/^type=(hardware|software|unknown) luid=0x[0-9A-F]{8}_0x[0-9A-F]{8} load=\d+ mem=\d+\/\d+ procs=\d+$/);
+    }
   });
 
   // --- check_w32time (Windows) -------------------------------------------------
@@ -1449,6 +1889,31 @@ describeOnWindows("CheckSystem check_process delta with the CPU collector (Windo
     expect(cpu).toBeLessThanOrEqual(100);
     expect(msg).toMatch(/user=\d+ kernel=\d+/);
   });
+
+  it("reports a CPU value for a protected process (csrss.exe)", async () => {
+    if (!onWindows) return;
+    // The collector's CPU% is matched to a process by PID and creation time.
+    // A protected process used to have no creation time (it can only be opened
+    // with the limited right), so it never matched and read 0% forever.
+    const q = await pollQuery(
+      key,
+      "check_process",
+      {
+        process: "csrss.exe",
+        delta: "true",
+        "top-syntax": "${list}",
+        "detail-syntax": "${exe} cpu=${time} user=${user} kernel=${kernel}",
+      },
+      (r) => r.result === OK && /cpu=\d+/.test(messageOf(r)),
+    );
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    expect(msg).not.toMatch(/unknown/i);
+    const cpu = Number(/cpu=(\d+)/.exec(msg)?.[1]);
+    expect(cpu).toBeGreaterThanOrEqual(0);
+    expect(cpu).toBeLessThanOrEqual(100);
+    expect(msg).toMatch(/user=\d+ kernel=\d+/);
+  });
 });
 
 describeWithModules("CheckSystem")("CheckSystem check_uptime timezone and max-unit (#365, #452, #590)", () => {
@@ -1513,5 +1978,67 @@ describeWithModules("CheckSystem")("CheckSystem check_uptime timezone and max-un
       expect(out).not.toMatch(/parse|invalid/i);
       expect(code).not.toBe(UNKNOWN);
     });
+  });
+});
+
+describeWithModules("CheckSystem")("CheckSystem show-query (client query)", () => {
+  // show-query is answered by build_filter(), after the check has made its own
+  // changes to the query, and before the collector is read: a one-shot boot
+  // with no samples yet still answers it. The client-query path prints the
+  // raw message, so the line is the whole output.
+  let nscp: NscpInstance;
+
+  async function run(command: string, args: string[]): Promise<{ out: string; code: number }> {
+    const r = await nscp.run(["client", "--module", "CheckSystem", "--boot", "--query", command, ...args], {
+      allowFailure: true,
+    });
+    return { out: r.stdout, code: r.exitCode };
+  }
+
+  beforeAll(() => {
+    nscp = new NscpInstance();
+  });
+
+  it("check_cpu shows its default query with -w / -c resolved", async () => {
+    if (onWindows) return;
+    const { out, code } = await run("check_cpu", ["-w", "70", "show-query"]);
+    expect(code).toBe(OK);
+    expect(out).toContain(`"filter=core = 'total'" `);
+    expect(out).toContain(`"warning=load > 70" `);
+    expect(out).toContain(`"critical=load > 90" `);
+    expect(out).not.toMatch(/"w=|"c=|"show-query=/);
+    // Not run: no collector warm-up message and no perfdata.
+    expect(out).not.toMatch(/collector|=\d+%;/);
+  });
+
+  it("check_cpu shows the filter cores=true removes", async () => {
+    if (onWindows) return;
+    // The check clears its default filter between parsing and building it;
+    // show-query prints what runs, which is no filter at all.
+    const { out, code } = await run("check_cpu", ["cores", "show-query"]);
+    expect(code).toBe(OK);
+    expect(out).toContain(`"filter=none" `);
+    expect(out).not.toContain("core = 'total'");
+    expect(out).toContain(`"cores=true" `);
+    // Pasted back, the line is the same query.
+    const tokens = [...out.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+    const again = await run("check_cpu", [...tokens, "show-query"]);
+    expect(again.code).toBe(OK);
+    expect(again.out.trim()).toBe(out.trim());
+  });
+
+  it("check_cpu show-all is shown as the top-syntax it produces, and round-trips", async () => {
+    if (onWindows) return;
+    // show-all turns the default problem_list into a detail_list. Echoed as
+    // an option next to that syntax, a second run would rewrite it again and
+    // lose the "${status}: " prefix.
+    const { out, code } = await run("check_cpu", ["show-all", "show-query"]);
+    expect(code).toBe(OK);
+    expect(out).toContain('"top-syntax=${status}: ${detail_list}" ');
+    expect(out).not.toContain("show-all");
+    const tokens = [...out.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+    const again = await run("check_cpu", [...tokens, "show-query"]);
+    expect(again.code).toBe(OK);
+    expect(again.out.trim()).toBe(out.trim());
   });
 });

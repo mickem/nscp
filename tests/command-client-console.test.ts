@@ -361,6 +361,62 @@ describe("nscp test console", () => {
     expect(r.exitCode).toBe(0);
   });
 
+  it("finishes a reload that is still running when exit is typed", async () => {
+    // The reload runs on the core's maintenance thread, and shutdown stops
+    // that thread with an interrupt. Every boost join or wait a module makes
+    // while it reloads is an interruption point - CheckSystem joining its
+    // collector is one - so an `exit` landing mid-reload used to abort that
+    // module's reload half way, and the core then purged and loaded it again
+    // under the shutdown: the test above died with an access violation on
+    // Windows when its `exit` happened to land there. The reload is now run
+    // to the end before shutdown proceeds.
+    //
+    // The test above only overlaps a reload by chance: the delayed reload
+    // waits for the maintenance thread's next round, which is the metrics
+    // round, up to ten seconds out. A short metrics interval makes it start
+    // at once, and typing `exit` as soon as the reload is logged puts the
+    // two together deterministically: the reload is then waiting on this
+    // very console (it is a call into CommandClient that never returns while
+    // the console is up), which holds it open until `exit` releases it.
+    await nscp.configure({ "/settings/core": { "metrics interval": "1s" } });
+    try {
+      const overrides: string[] = [];
+      for (const [k, v] of Object.entries(nscp.pathOverrides))
+        overrides.push("--path-override", `${k}=${v}`);
+      const proc = execa(
+        process.env.NSCP_BIN as string,
+        ["test", "--settings", nscp.settingsFile, ...overrides],
+        { cwd: nscp.workDir, all: true, timeout: 60_000, reject: false, env: process.env },
+      );
+      const stdin = proc.stdin;
+      const all = proc.all;
+      if (!stdin || !all) throw new Error("no stdio pipes");
+      let seen = "";
+      const reloading = new Promise<void>((resolve) => {
+        all.on("data", (chunk: Buffer) => {
+          seen += chunk.toString();
+          if (seen.includes("Reloading all modules")) resolve();
+        });
+      });
+      stdin.write("reload\n");
+      await Promise.race([reloading, new Promise((resolve) => setTimeout(resolve, 30_000))]);
+      stdin.write("check_ok message=during-reload\nexit\n");
+      stdin.end();
+      const r = await proc;
+      // What the listener collected, not r.all: once a listener has the
+      // stream flowing, execa's buffer misses what was read before it.
+      const out = seen;
+      expect(out).toContain("Reloading all modules");
+      expect(out).toContain("during-reload");
+      // An interrupted reload shows up as a module refusing to load.
+      expect(out).not.toMatch(/refused to load|Failed to load|Unknown exception in: NSLoadModuleEx/);
+      expect(r.timedOut).toBe(false);
+      expect(r.exitCode).toBe(0);
+    } finally {
+      await nscp.configure({ "/settings/core": { "metrics interval": "10s" } });
+    }
+  });
+
   // Facts are opt-in and nothing in this configuration produces any, so what
   // these cover is the empty-install contract — which is every install until
   // a fact set is enabled: each verb has to say what is going on rather than
@@ -386,6 +442,46 @@ describe("nscp test console", () => {
   it("offers facts in the built-in help", async () => {
     const out = await runConsole("help\nexit\n");
     expect(out).toMatch(/facts \[path\|refresh\]/);
+  });
+
+  // Discovery: the probes the loaded modules answer, or one run now. Which
+  // modules this console has loaded varies by platform, so the listing is
+  // either a list or the "nothing answers" line - never empty output.
+  it("lists the discovery probes, or says nothing answers", async () => {
+    const out = await runConsole("discover\nexit\n");
+    expect(out).toMatch(/Probes:|No loaded module answers any discovery probe\./);
+  });
+
+  it("says so when no loaded module answers a probe", async () => {
+    const out = await runConsole("discover no.such\nexit\n");
+    expect(out).toMatch(/No loaded module answers the probe no\.such \(see: discover\)/);
+  });
+
+  it("says so when the named module does not answer a probe", async () => {
+    const out = await runConsole("discover no.such SomeModule\nexit\n");
+    expect(out).toMatch(/No loaded module SomeModule answers the probe no\.such \(see: discover\)/);
+  });
+
+  it("takes at most a probe and a module", async () => {
+    const out = await runConsole("discover a.b c d\nexit\n");
+    expect(out).toMatch(/Usage: discover \[probe \[module\]\]/);
+  });
+
+  it("offers discover in the built-in help", async () => {
+    const out = await runConsole("help\nexit\n");
+    expect(out).toMatch(/discover \[probe \[module\]\]/);
+  });
+
+  // Diagnostics are off unless `capture diagnostics` is on, which this
+  // configuration leaves alone: the verb says so rather than printing nothing.
+  it("says diagnostics are disabled when capture is off", async () => {
+    const out = await runConsole("diagnostics\nexit\n");
+    expect(out).toMatch(/Diagnostics are disabled/);
+  });
+
+  it("offers diagnostics in the built-in help", async () => {
+    const out = await runConsole("help\nexit\n");
+    expect(out).toMatch(/diagnostics \[section\]/);
   });
 
   it("exits on the exit command instead of running to the timeout", async () => {

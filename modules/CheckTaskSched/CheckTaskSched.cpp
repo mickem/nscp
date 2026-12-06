@@ -10,13 +10,14 @@
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
+#include <nsclient/nsclient_exception.hpp>
 #include <parsers/filter/cli_helper.hpp>
 #include <str/utils.hpp>
 #include <vector>
 
-#include "TaskSched.h"
 #include "filter.hpp"
 #include "task_facts.hpp"
+#include "task_source.hpp"
 
 namespace sh = nscapi::settings_helper;
 namespace po = boost::program_options;
@@ -121,39 +122,22 @@ void CheckTaskSched::check_tasksched(const PB::Commands::QueryRequestMessage::Re
   modern_filter::data_container data;
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
 
-  std::vector<std::string> file_list;
-  std::string files_string;
-  std::string computer, user, domain, password, folder;
-  bool recursive = true, old = false, hidden = false;
-
   filter_type filter;
-  filter_helper.add_options("exit_code != 0", "exit_code < 0", "enabled = 1", filter.get_filter_syntax(), "warning");
-  filter_helper.add_syntax("${status}: ${problem_list}", "${folder}/${title}: ${exit_code} != 0", "${title}", "%(status): No tasks found",
+  filter_helper.add_options(task_source::default_warning(), "exit_code < 0", "enabled = 1", filter.get_filter_syntax(), "warning");
+  filter_helper.add_syntax("${status}: ${problem_list}", task_source::default_detail_syntax(), "${title}", "%(status): No tasks found",
                            "%(status): All tasks are ok");
-  // Emit per-task state and missed-run counters as perfdata by default.
-  // exit_code (lasttaskresult) is already emitted
-  // because it drives the default warn/crit thresholds.
-  filter_helper.set_default_perf_config("extra(task_status;number_of_missed_runs)");
-  // clang-format off
-	filter_helper.get_desc().add_options()
-		("force-old", po::value<bool>(&old)->implicit_value(true)->default_value(false), "The name of the computer that you want to connect to.")
-		("computer", po::value<std::string>(&computer), "The name of the computer that you want to connect to.")
-		("user", po::value<std::string>(&user), "The user name that is used during the connection to the computer.")
-		("domain", po::value<std::string>(&domain), "The domain of the user specified in the user parameter.")
-		("password", po::value<std::string>(&password), "The password that is used to connect to the computer. If the user name and password are not specified, then the current token is used.")
-		("folder", po::value<std::string>(&folder), "The folder in which the tasks to check reside.")
-		("recursive", po::value<bool>(&recursive), "Recurse sub folder (defaults to true).")
-		("hidden", po::value<bool>(&hidden), "Look for hidden tasks.")
-		;
-  // clang-format on
+  // Per-task state (and, on Windows, missed-run counters) as perfdata by
+  // default.
+  filter_helper.set_default_perf_config(task_source::default_perf_config());
+  task_source::options options;
+  task_source::add_options(filter_helper.get_desc(), options);
 
   if (!filter_helper.parse_options()) return;
 
   if (!filter_helper.build_filter(filter)) return;
 
   try {
-    TaskSched query;
-    query.findAll(filter, computer, user, domain, password, folder, recursive, hidden, old);
+    task_source::visit(options, [&filter](const std::shared_ptr<tasksched_filter::filter_obj> &record) { filter.match(record); });
     filter_helper.post_process(filter);
   } catch (const nsclient::nsclient_exception &e) {
     return nscapi::protobuf::functions::set_response_bad(*response, "Failed to fetch tasks: " + e.reason());

@@ -2,6 +2,7 @@
 	"module"		: {
 		"title"			: "Log file checker",
 		"description"	: "File for checking log files and various other forms of updating text files",
+		"category"	: "check",
 		"name"			: "CheckLogFile",
 		"alias"			: "logfile",
 		"version"		: "auto"
@@ -15,6 +16,10 @@
 		"check_logfile" : { 
 			"alias"		: "CheckLogFile",
 			"description" : "Check for errors in log file or generic pattern matching in text files."
+			},
+		"check_csv" : {
+			"description" : "Read a CSV file and check its rows: the number of rows matching a filter, or the value of a single cell.",
+			"experimental" : true
 			}
 	}
 }

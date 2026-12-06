@@ -57,10 +57,42 @@ NSCP_CREATE_TEST(
         # text on screen, so it tests with no core and no terminal either.
         ${NSCP_INCLUDEDIR}/client/facts_renderer.hpp
         ${NSCP_INCLUDEDIR}/client/facts_renderer_test.cpp
+        # So is the diagnostics renderer.
+        ${NSCP_INCLUDEDIR}/client/diagnostics_renderer.hpp
+        ${NSCP_INCLUDEDIR}/client/diagnostics_renderer_test.cpp
+        # And the discovery renderer, which reuses the facts one for records.
+        ${NSCP_INCLUDEDIR}/client/discovery_renderer.hpp
+        ${NSCP_INCLUDEDIR}/client/discovery_renderer_test.cpp
     LIBRARIES
         GTest::gtest_main
         nscp_protobuf
         ${PROTOBUF_LIBRARY}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+# Unit tests for the module class: the settings it registers and the requests
+# commandLineExec declines. The stub core (include/nscapi/test_helpers.hpp)
+# stands in for the daemon; no test starts the console, which reads stdin.
+NSCP_CREATE_TEST(
+    command_client_module_test
+    SOURCES
+        command_client_module_test.cpp
+        "${TARGET}.cpp"
+        console_editor.cpp
+        console_syntax.cpp
+        ${NSCP_INCLUDEDIR}/client/simple_client.cpp
+        ${NSCP_DEF_PLUGIN_CPP}
+    LIBRARIES
+        GTest::gtest_main
+        nscp_client
+        ${NSCP_DEF_PLUGIN_LIB}
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_THREAD_LIBRARY}
+        ${Boost_DATE_TIME_LIBRARY}
+        ${EXTRA_LIBS}
+        replxx
     INCLUDES
         ${NSCP_INCLUDEDIR}
         ${CMAKE_CURRENT_SOURCE_DIR}

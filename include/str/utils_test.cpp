@@ -396,6 +396,17 @@ TEST(str_utils, parse_command_cmd_args_multiple_spaces) {
 }
 
 // ============================================================================
+// Tests for ascii_lower (from utils_no_boost.hpp)
+// ============================================================================
+TEST(str_utils, ascii_lower_lowers_a_to_z) { EXPECT_EQ(str::utils::ascii_lower("C:/Windows/TEMP 42"), "c:/windows/temp 42"); }
+
+TEST(str_utils, ascii_lower_leaves_other_bytes_alone) {
+  // UTF-8 for an upper-case A with a ring: not A-Z, so it stays as it is.
+  EXPECT_EQ(str::utils::ascii_lower("\xC3\x85ke [X]@{Z}"), "\xC3\x85ke [x]@{z}");
+  EXPECT_EQ(str::utils::ascii_lower(""), "");
+}
+
+// ============================================================================
 // Tests for unescape (from utils_no_boost.hpp)
 // ============================================================================
 TEST(str_utils, unescape_newline) { EXPECT_EQ(str::utils::unescape("a\\nb"), "a\nb"); }
@@ -440,6 +451,20 @@ TEST(str_utils, parse_prompt_command_double_quotes_keep_backslash_escapes) {
   EXPECT_EQ(prompt_args("\"path=C:\\\\temp\\\\x\""), (std::vector<std::string>{"path=C:\\temp\\x"}));
   EXPECT_EQ(prompt_args("\"say \\\"hi\\\"\""), (std::vector<std::string>{"say \"hi\""}));
   EXPECT_EQ(prompt_args("a\\ b"), (std::vector<std::string>{"a b"})) << "a bare backslash escapes, as before";
+}
+
+TEST(str_utils, parse_prompt_command_without_backslash_escapes_keeps_backslashes) {
+  // The NCPA server's mode: a backslash is always literal, as with NCPA's own
+  // non-POSIX split on Windows.
+  const auto split = [](const std::string &line) {
+    std::vector<std::string> args;
+    str::utils::parse_prompt_command(line, args, false);
+    return args;
+  };
+  EXPECT_EQ(split("path=C:\\Windows\\Temp"), (std::vector<std::string>{"path=C:\\Windows\\Temp"}));
+  EXPECT_EQ(split("\"path=C:\\Temp\\\" \"pattern=*.log\""), (std::vector<std::string>{"path=C:\\Temp\\", "pattern=*.log"}));
+  EXPECT_EQ(split("a\\ b"), (std::vector<std::string>{"a\\", "b"}));
+  EXPECT_EQ(split("filter=core='total' 'x y'"), (std::vector<std::string>{"filter=core='total'", "x y"}));
 }
 
 TEST(str_utils, parse_prompt_command_single_quotes_are_literal) {

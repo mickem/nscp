@@ -20,6 +20,8 @@ set(SRCS
     check_os_updates.cpp
     check_installed_software.cpp
     check_hostname.cpp
+    check_pending_reboot.cpp
+    check_hardware.cpp
     check_kernel_memory.cpp
     check_memory.cpp
     check_cpu.cpp
@@ -29,7 +31,7 @@ set(SRCS
     check_swap_io.cpp
     check_service.cpp
     check_service_launchd.cpp
-    exec_command.cpp
+    ${NSCP_INCLUDEDIR}/process/exec_command.cpp
     check_process.cpp
     check_pagefile.cpp
     check_cpu_frequency.cpp
@@ -37,6 +39,10 @@ set(SRCS
     check_battery.cpp
     check_network.cpp
     check_process_history.cpp
+    pressure.cpp
+    process_top.cpp
+    diagnostics_systemd.cpp
+    diagnostics_thread.cpp
     system_facts.cpp
     software_facts_unix.cpp
     ${NSCP_INCLUDEDIR}/facts/service_facts.cpp
@@ -57,12 +63,17 @@ if(APPLE)
         process_source_darwin.cpp
         service_source_darwin.cpp
         service_facts_darwin.cpp
+        presence_services_darwin.cpp
         software_source_darwin.cpp
         plist_darwin.cpp
         hardware_source_darwin.cpp
         network_facts_darwin.cpp
         mach_stats_darwin.cpp
         interfaces_darwin.cpp
+        pressure_source_darwin.cpp
+        reboot_source_darwin.cpp
+        process_top_source_darwin.cpp
+        diagnostics_source_darwin.cpp
     )
     set(PLATFORM_TEST_SRCS
         darwin_sources_test.cpp
@@ -81,11 +92,16 @@ else()
         service_source_linux.cpp
         systemd_units_linux.cpp
         service_facts_linux.cpp
+        presence_services_linux.cpp
         software_source_linux.cpp
         hardware_source_linux.cpp
         network_facts_linux.cpp
+        pressure_source_linux.cpp
+        reboot_source_linux.cpp
+        process_top_source_linux.cpp
+        diagnostics_source_linux.cpp
     )
-    set(PLATFORM_TEST_SRCS service_facts_linux_test.cpp systemd_units_linux_test.cpp)
+    set(PLATFORM_TEST_SRCS service_facts_linux_test.cpp systemd_units_linux_test.cpp presence_services_linux_test.cpp)
     set(PLATFORM_LIBS)
 endif()
 set(SRCS ${SRCS} ${PLATFORM_SRCS})
@@ -106,6 +122,8 @@ if(WIN32)
         check_os_updates.h
         check_installed_software.h
         check_hostname.h
+        check_pending_reboot.h
+        check_hardware.h
         check_kernel_memory.h
         check_memory.h
         check_cpu.h
@@ -121,6 +139,8 @@ if(WIN32)
         check_battery.h
         check_network.h
         check_process_history.h
+        pressure.h
+        process_top.h
         collector_source.h
         system_facts.h
         ${NSCP_INCLUDEDIR}/facts/host_facts.hpp
@@ -138,6 +158,7 @@ target_link_libraries(
     ${Boost_REGEX_LIBRARY}
     ${Boost_THREAD_LIBRARY}
     ${Boost_PROGRAM_OPTIONS_LIBRARY}
+    ${Boost_JSON_LIBRARY}
     ${NSCP_DEF_PLUGIN_LIB}
     ${NSCP_FILTER_LIB}
     expression_parser
@@ -157,6 +178,10 @@ NSCP_CREATE_TEST(
         check_installed_software.cpp
         check_hostname_test.cpp
         check_hostname.cpp
+        check_pending_reboot_test.cpp
+        check_pending_reboot.cpp
+        check_hardware_test.cpp
+        check_hardware.cpp
         check_kernel_memory_test.cpp
         check_kernel_memory.cpp
         check_os_version_test.cpp
@@ -166,8 +191,8 @@ NSCP_CREATE_TEST(
         check_service_test.cpp
         check_service.cpp
         check_service_launchd.cpp
-        exec_command.cpp
-        exec_command_test.cpp
+        ${NSCP_INCLUDEDIR}/process/exec_command.cpp
+        ${NSCP_INCLUDEDIR}/process/exec_command_test.cpp
         check_cpu_frequency_test.cpp
         check_cpu_frequency.cpp
         check_network_test.cpp
@@ -191,12 +216,22 @@ NSCP_CREATE_TEST(
         network_facts_unix_test.cpp
         collector_calc.cpp
         collector_calc_test.cpp
+        pressure.cpp
+        pressure_test.cpp
+        process_top.cpp
+        process_top_test.cpp
+        diagnostics_systemd.cpp
+        diagnostics_systemd_test.cpp
         realtime_thread.cpp
         realtime_thread_test.cpp
         realtime_data.cpp
         filter_config_object.cpp
+        filter_config_object_test.cpp
         check_cpu.cpp
         check_memory.cpp
+        check_pagefile.cpp
+        check_network.cpp
+        collector_checks_test.cpp
         ${NSCP_INCLUDEDIR}/facts/host_facts.cpp
         ${NSCP_INCLUDEDIR}/facts/network_facts.cpp
         ${NSCP_INCLUDEDIR}/facts/software_facts.cpp
@@ -205,6 +240,7 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${PLATFORM_SRCS}
         ${PLATFORM_TEST_SRCS}
     LIBRARIES
@@ -218,6 +254,37 @@ NSCP_CREATE_TEST(
         ${Boost_DATE_TIME_LIBRARY}
         ${Boost_PROGRAM_OPTIONS_LIBRARY}
         ${Boost_REGEX_LIBRARY}
+        ${Boost_JSON_LIBRARY}
+        ${PLATFORM_LIBS}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+# Unit tests for the module class: the settings it registers, the collector
+# lifecycle across load/reload/unload, the no-data answers of the collector
+# backed checks, and facts/diagnostics/metrics with everything off. The stub
+# core (include/nscapi/test_helpers.hpp) stands in for the daemon; dontStart
+# keeps the collector from sampling.
+set(CHECK_SYSTEM_MODULE_TEST_SRCS ${SRCS})
+list(FILTER CHECK_SYSTEM_MODULE_TEST_SRCS EXCLUDE REGEX "/module\\.(cpp|hpp|def|rc)$|\\.h$|\\.hpp$")
+NSCP_CREATE_TEST(
+    check_system_module_test
+    SOURCES
+        check_system_module_test.cpp
+        ${CHECK_SYSTEM_MODULE_TEST_SRCS}
+    LIBRARIES
+        GTest::gtest_main
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_REGEX_LIBRARY}
+        ${Boost_THREAD_LIBRARY}
+        ${Boost_CHRONO_LIBRARY}
+        ${Boost_DATE_TIME_LIBRARY}
+        ${Boost_PROGRAM_OPTIONS_LIBRARY}
+        ${Boost_JSON_LIBRARY}
+        ${NSCP_DEF_PLUGIN_LIB}
+        ${NSCP_FILTER_LIB}
+        expression_parser
         ${PLATFORM_LIBS}
     INCLUDES
         ${NSCP_INCLUDEDIR}

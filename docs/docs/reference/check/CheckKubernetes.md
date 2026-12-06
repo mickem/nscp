@@ -74,6 +74,7 @@ Error messages are meant to be acted on:
 **Jump to section:**
 
 * [Sample Commands](#check_kubernetes_samples)
+* [Data sources and privileges](#check_kubernetes_sources)
 * [Command-line Arguments](#check_kubernetes_options)
 * [Filter keywords](#check_kubernetes_filter_keys)
 
@@ -109,6 +110,18 @@ check_kubernetes
 Failed to connect to Kubernetes API server at 'https://127.0.0.1:1' (settings): Failed to connect to 127.0.0.1:1: Connection refused
 ```
 
+
+
+<a id="check_kubernetes_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                       | Provides                                                        | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Notes  |
+|------------------------------------------------------------------------------|-----------------------------------------------------------------|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Kubernetes API `GET /version`, `GET /readyz` and `GET /api/v1/nodes` (paged) | version, platform, api_ready/readyz, node and ready-node counts | *not determined* | Network reachability of the API server over HTTPS (built with OpenSSL)<br>Cluster configuration under `/settings/kubernetes`, resolved in this order: `api server` plus `token`/`token file`; a kubeconfig in JSON form (`kubectl config view --raw --minify -o json`) with a token, tokenFile or client certificate (exec/auth-provider users are not supported); or, in a pod, `KUBERNETES_SERVICE_HOST` plus the mounted service account token `/var/run/secrets/kubernetes.io/serviceaccount/token`<br>Read access, for the agent account, to any token file, kubeconfig or certificate file it is configured with<br>RBAC: `get` on the non-resource URLs `/version` and `/readyz`, and `list` on `nodes` (cluster-scoped) | note 1 |
+
+1. The cluster and credentials come only from settings; no check argument selects the server or token. *Without it:* No usable configuration is UNKNOWN naming what to set; HTTP 401 is UNKNOWN naming the rejected credential, HTTP 403 is UNKNOWN naming the RBAC rule to grant. A 5xx from `/readyz` is reported as the API server not being ready, not as a connection failure.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_kubernetes_options"></a>
@@ -152,10 +165,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_kubernetes_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No cluster information returned                                                |
 | <a id="check_kubernetes_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | Kubernetes ${version} at ${server}: API ${api_ready}, ${nodes_ready}/${nodes} nodes ready |
 | <a id="check_kubernetes_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${server}                                                                                 |
+| <a id="check_kubernetes_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                     |
 | <a id="check_kubernetes_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                           |
+| <a id="check_kubernetes_c"></a>[c](../common-options.md#c)                                                       |                                                                                           |
 | <a id="check_kubernetes_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                           |
 | <a id="check_kubernetes_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                        |
 | <a id="check_kubernetes_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                           |
+| <a id="check_kubernetes_w"></a>[w](../common-options.md#w)                                                       |                                                                                           |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -207,6 +223,7 @@ and `field-selector=` are passed to the API server, e.g.
 **Jump to section:**
 
 * [Sample Commands](#check_nodes_samples)
+* [Data sources and privileges](#check_nodes_sources)
 * [Command-line Arguments](#check_nodes_options)
 * [Filter keywords](#check_nodes_filter_keys)
 
@@ -249,6 +266,18 @@ check_nodes "filter=schedulable = 0" warning=none critical=none "detail-syntax=%
 OK: worker-3=Ready,SchedulingDisabled
 ```
 
+
+
+<a id="check_nodes_sources"></a>
+#### Data sources and privileges
+
+| Source                                     | Provides                                                     | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Notes  |
+|--------------------------------------------|--------------------------------------------------------------|------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Kubernetes API `GET /api/v1/nodes` (paged) | node Ready and pressure conditions, schedulability, capacity | *not determined* | Network reachability of the API server over HTTPS (built with OpenSSL)<br>Cluster configuration under `/settings/kubernetes`, resolved in this order: `api server` plus `token`/`token file`; a kubeconfig in JSON form (`kubectl config view --raw --minify -o json`) with a token, tokenFile or client certificate (exec/auth-provider users are not supported); or, in a pod, `KUBERNETES_SERVICE_HOST` plus the mounted service account token `/var/run/secrets/kubernetes.io/serviceaccount/token`<br>Read access, for the agent account, to any token file, kubeconfig or certificate file it is configured with<br>RBAC: `list` on `nodes` (cluster-scoped) | note 1 |
+
+1. The cluster and credentials come only from settings; no check argument selects the server or token. *Without it:* No usable configuration is UNKNOWN naming what to set; HTTP 401 is UNKNOWN naming the rejected credential, HTTP 403 is UNKNOWN naming the RBAC rule to grant.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_nodes_options"></a>
@@ -302,10 +331,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nodes_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No nodes found                                                                                  |
 | <a id="check_nodes_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}=${node_status}                                                                                     |
 | <a id="check_nodes_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                    |
+| <a id="check_nodes_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                      |
 | <a id="check_nodes_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                            |
+| <a id="check_nodes_c"></a>[c](../common-options.md#c)                                                       |                                                                                                            |
 | <a id="check_nodes_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                            |
 | <a id="check_nodes_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                         |
 | <a id="check_nodes_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                            |
+| <a id="check_nodes_w"></a>[w](../common-options.md#w)                                                       |                                                                                                            |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -388,6 +420,7 @@ while `terminating` still reports the pending deletion.
 **Jump to section:**
 
 * [Sample Commands](#check_pods_samples)
+* [Data sources and privileges](#check_pods_sources)
 * [Command-line Arguments](#check_pods_options)
 * [Filter keywords](#check_pods_filter_keys)
 
@@ -432,6 +465,18 @@ Kubernetes API server at 'https://127.0.0.1:6443' denied GET /api/v1/namespaces/
 
 
 
+<a id="check_pods_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                       | Provides                                             | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Notes  |
+|----------------------------------------------------------------------------------------------|------------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Kubernetes API `GET /api/v1/pods`, or `/api/v1/namespaces/{ns}/pods` per `namespace` (paged) | pod phase, kubectl-style status, readiness, restarts | *not determined* | Network reachability of the API server over HTTPS (built with OpenSSL)<br>Cluster configuration under `/settings/kubernetes`, resolved in this order: `api server` plus `token`/`token file`; a kubeconfig in JSON form (`kubectl config view --raw --minify -o json`) with a token, tokenFile or client certificate (exec/auth-provider users are not supported); or, in a pod, `KUBERNETES_SERVICE_HOST` plus the mounted service account token `/var/run/secrets/kubernetes.io/serviceaccount/token`<br>Read access, for the agent account, to any token file, kubeconfig or certificate file it is configured with<br>RBAC: `list` on `pods` cluster-wide, or in each namespace named with `namespace` | note 1 |
+
+1. The cluster and credentials come only from settings; no check argument selects the server or token. *Without it:* No usable configuration is UNKNOWN naming what to set; HTTP 401 is UNKNOWN naming the rejected credential, HTTP 403 is UNKNOWN naming the RBAC rule to grant.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_pods_options"></a>
 #### Command-line Arguments
 
@@ -445,13 +490,17 @@ Kubernetes API server at 'https://127.0.0.1:6443' denied GET /api/v1/namespaces/
         
         
         
-| Option                         | Default Value | Description                                                                                                                                                                                                            |
-|--------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| namespace                      |               | Only list pods in this namespace (repeatable). Default: all namespaces.                                                                                                                                                |
-| label-selector                 |               | Label selector passed to the API server, e.g. app=web,tier!=cache: filtering happens before the payload is built.                                                                                                      |
-| field-selector                 |               | Field selector passed to the API server, e.g. spec.nodeName=worker-1 or status.phase!=Succeeded.                                                                                                                       |
-| pod                            |               | Name of a pod that must exist (repeatable). Only the named pods take part in the check; a name the API server does not return gets pod_status 'missing'.                                                               |
-| [timeout](#check_pods_timeout) | 30            | Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number. |
+        
+        
+| Option                         | Default Value | Description                                                                                                                                                                                                                                                            |
+|--------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| namespace                      |               | Only list pods in this namespace (repeatable). Default: all namespaces.                                                                                                                                                                                                |
+| label-selector                 |               | Label selector passed to the API server, e.g. app=web,tier!=cache: filtering happens before the payload is built.                                                                                                                                                      |
+| field-selector                 |               | Field selector passed to the API server, e.g. spec.nodeName=worker-1 or status.phase!=Succeeded.                                                                                                                                                                       |
+| pod                            |               | Name of a pod that must exist (repeatable). Only the named pods take part in the check; a name the API server does not return gets pod_status 'missing'.                                                                                                               |
+| [timeout](#check_pods_timeout) | 30            | Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number.                                                 |
+| [w](#check_pods_w)             | 5             | Short form of warning: -w N is the same as warning="phase = 'Pending' or restarts > N": the default warning with its bound moved, the other conditions stay.                                                                                                           |
+| [c](#check_pods_c)             |               | Short form of critical: -c N is the same as critical="phase = 'Failed' or phase = 'Unknown' or pod_status like 'BackOff' or pod_status = 'OOMKilled' or pod_status = 'missing' or restarts > N": the default critical with its bound moved, the other conditions stay. |
 
 
 
@@ -460,6 +509,19 @@ Kubernetes API server at 'https://127.0.0.1:6443' denied GET /api/v1/namespaces/
 Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number.
 
 *Default Value:* `30`
+
+<h5 id="check_pods_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="phase = 'Pending' or restarts > N": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `5`
+
+<h5 id="check_pods_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="phase = 'Failed' or phase = 'Unknown' or pod_status like 'BackOff' or pod_status = 'OOMKilled' or pod_status = 'missing' or restarts > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -486,6 +548,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_pods_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No pods found                                                                                                 |
 | <a id="check_pods_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${namespace}/${name}=${pod_status}                                                                                       |
 | <a id="check_pods_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${namespace}/${name}                                                                                                     |
+| <a id="check_pods_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                    |
 | <a id="check_pods_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                          |
 | <a id="check_pods_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                          |
 | <a id="check_pods_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                       |
@@ -549,6 +612,7 @@ critical.
 **Jump to section:**
 
 * [Sample Commands](#check_workloads_samples)
+* [Data sources and privileges](#check_workloads_sources)
 * [Command-line Arguments](#check_workloads_options)
 * [Filter keywords](#check_workloads_filter_keys)
 
@@ -586,6 +650,18 @@ WARNING: DaemonSet monitoring/node-exporter: 3/4 available, 4 updated, 1 missing
 
 
 
+<a id="check_workloads_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                                                               | Provides                                                 | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Notes  |
+|--------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Kubernetes API `GET /apis/apps/v1/{deployments,statefulsets,daemonsets}`, or the `/namespaces/{ns}/...` form per `namespace` (paged) | desired, ready, available, updated replicas per workload | *not determined* | Network reachability of the API server over HTTPS (built with OpenSSL)<br>Cluster configuration under `/settings/kubernetes`, resolved in this order: `api server` plus `token`/`token file`; a kubeconfig in JSON form (`kubectl config view --raw --minify -o json`) with a token, tokenFile or client certificate (exec/auth-provider users are not supported); or, in a pod, `KUBERNETES_SERVICE_HOST` plus the mounted service account token `/var/run/secrets/kubernetes.io/serviceaccount/token`<br>Read access, for the agent account, to any token file, kubeconfig or certificate file it is configured with<br>RBAC: `list` on `deployments`, `statefulsets` and `daemonsets` in the `apps` group, cluster-wide or in each namespace named | note 1 |
+
+1. The cluster and credentials come only from settings; no check argument selects the server or token. *Without it:* No usable configuration is UNKNOWN naming what to set; HTTP 401 is UNKNOWN naming the rejected credential, HTTP 403 is UNKNOWN naming the RBAC rule to grant.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_workloads_options"></a>
 #### Command-line Arguments
 
@@ -601,6 +677,8 @@ WARNING: DaemonSet monitoring/node-exporter: 3/4 available, 4 updated, 1 missing
         
         
         
+        
+        
 | Option                              | Default Value | Description                                                                                                                                                                                                            |
 |-------------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | namespace                           |               | Only list workloads in this namespace (repeatable). Default: all namespaces.                                                                                                                                           |
@@ -609,6 +687,8 @@ WARNING: DaemonSet monitoring/node-exporter: 3/4 available, 4 updated, 1 missing
 | field-selector                      |               | Field selector passed to the API server, e.g. metadata.name=web.                                                                                                                                                       |
 | workload                            |               | Name of a workload that must exist, as name or namespace/name (repeatable). Only the named workloads take part in the check; one the API server does not return is reported with 0 available of 1 desired.             |
 | [timeout](#check_workloads_timeout) | 30            | Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number. |
+| [w](#check_workloads_w)             | 0             | Short form of warning: -w N is the same as warning="missing > N or updated < desired": the default warning with its bound moved, the other conditions stay.                                                            |
+| [c](#check_workloads_c)             |               | Short form of critical: -c N is the same as critical="missing > N or available = 0 and desired > 0": the default critical with its bound moved, the other conditions stay.                                             |
 
 
 
@@ -617,6 +697,19 @@ WARNING: DaemonSet monitoring/node-exporter: 3/4 available, 4 updated, 1 missing
 Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number.
 
 *Default Value:* `30`
+
+<h5 id="check_workloads_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="missing > N or updated < desired": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `0`
+
+<h5 id="check_workloads_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="missing > N or available = 0 and desired > 0": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -643,6 +736,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_workloads_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No workloads found                        |
 | <a id="check_workloads_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${kind} ${namespace}/${name}=${available}/${desired} |
 | <a id="check_workloads_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${namespace}/${name}                                 |
+| <a id="check_workloads_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                |
 | <a id="check_workloads_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                      |
 | <a id="check_workloads_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                      |
 | <a id="check_workloads_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                   |

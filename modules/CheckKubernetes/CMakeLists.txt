@@ -58,7 +58,7 @@ OPENSSL_LINK_FIX(${TARGET})
 
 target_link_libraries(
     ${TARGET}
-    nscp_json
+    ${Boost_JSON_LIBRARY}
     nscp_net
     ${NSCP_DEF_PLUGIN_LIB}
     ${NSCP_FILTER_LIB}
@@ -79,7 +79,7 @@ NSCP_CREATE_TEST(
     SOURCES
         kube_pod_status_test.cpp
     LIBRARIES
-        nscp_json
+        ${Boost_JSON_LIBRARY}
         GTest::gtest_main
 )
 
@@ -100,9 +100,10 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
     LIBRARIES
-        nscp_json
+        ${Boost_JSON_LIBRARY}
         nscp_net
         GTest::gtest_main
         nscp_protobuf
@@ -114,6 +115,38 @@ NSCP_CREATE_TEST(
         ${Boost_DATE_TIME_LIBRARY}
         ${Boost_PROGRAM_OPTIONS_LIBRARY}
         ${Boost_REGEX_LIBRARY}
+        ${EXTRA_LIBS}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+# Unit tests for the module class: the settings it registers and that every
+# dispatch method resolves the cluster from them, shown with configurations
+# refused before any connection is made. The stub core
+# (include/nscapi/test_helpers.hpp) stands in for the daemon.
+NSCP_CREATE_TEST(
+    check_kubernetes_module_test
+    SOURCES
+        check_kubernetes_module_test.cpp
+        "${TARGET}.cpp"
+        check_cluster.cpp
+        check_pods.cpp
+        check_nodes.cpp
+        check_workloads.cpp
+        ${NSCP_DEF_PLUGIN_CPP}
+        ${NSCP_FILTER_CPP}
+        ${NSCP_INCLUDEDIR}/bytes/base64.c
+    LIBRARIES
+        GTest::gtest_main
+        ${Boost_JSON_LIBRARY}
+        nscp_net
+        ${NSCP_DEF_PLUGIN_LIB}
+        ${NSCP_FILTER_LIB}
+        expression_parser
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_THREAD_LIBRARY}
+        ${Boost_DATE_TIME_LIBRARY}
         ${EXTRA_LIBS}
     INCLUDES
         ${NSCP_INCLUDEDIR}

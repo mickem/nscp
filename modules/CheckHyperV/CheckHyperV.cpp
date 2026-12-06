@@ -19,6 +19,7 @@
 
 #include "check_hyperv_host.hpp"
 #include "check_hyperv_internal.hpp"
+#include "check_hyperv_switches.hpp"
 #include "check_hyperv_vms.hpp"
 #include "hyperv_facts.hpp"
 
@@ -34,6 +35,20 @@ const std::chrono::minutes kHostRetryBackoff(5);
 bool CheckHyperV::loadModuleEx(const std::string &alias, NSCAPI::moduleLoadMode) {
   sh::settings_registry settings(nscapi::settings_proxy::create(get_id(), get_core()));
   settings.set_alias("hyperv", alias);
+
+  bool vm_metrics = false;
+  // clang-format off
+  settings.alias().add_key_to_settings()
+    .add_bool("vm metrics", sh::bool_key(&vm_metrics, false),
+        "VIRTUAL MACHINE METRICS",
+        "Publish per-virtual-machine metrics in the `hyperv` metrics bundle: state, running, heartbeat, uptime, cpu_load, memory_assigned, "
+        "vcpus and snapshots for every VM, plus vms.total and vms.running. They come from a background thread that walks the "
+        "root\\virtualization\\v2 WMI namespace once a minute (the queries check_hyperv_vms runs), whether or not anything reads the "
+        "metrics, so it is off by default and no thread is started while it is off. The host counters (vms.health_ok, "
+        "vms.health_critical, logical_processors, virtual_processors, partitions) are published either way: they are one local PDH "
+        "sample per metrics interval and are not read again for five minutes on a host where they do not exist.")
+    ;
+  // clang-format on
 
   bool facts_vms = false;
   // clang-format off
@@ -54,11 +69,31 @@ bool CheckHyperV::loadModuleEx(const std::string &alias, NSCAPI::moduleLoadMode)
   // every load, a reload included: the core drops a set a producer stops
   // returning, and that is what turning it off means.
   facts_vms_.store(facts_vms);
+  // The same goes for the VM walk, which also owns a thread: off stops the
+  // one a previous load started (and drops its snapshot, so nothing stale is
+  // published); on lets the next fetchMetrics start it, once.
+  vms_.set_enabled(vm_metrics);
   return true;
 }
 bool CheckHyperV::unloadModule() {
-  vms_.stop();
+  vms_.set_enabled(false);
   return true;
+}
+
+vm_refresher::snapshot CheckHyperV::walk_vms(const long long counted_vms, const threads::stop_signal &stop) {
+  const com_helper::mta_scope com;
+  vm_refresher::snapshot next;
+  try {
+    // A signal mid-walk throws wmi_impl::wmi_aborted, a threads::stop_requested
+    // the refresher ends its thread on.
+    next.vms = check_hyperv::check_hyperv_internal::build_records(check_hyperv::fetch_vm_rows(stop.native_handle()));
+    next.usable = check_hyperv::vms_hidden_from_caller(next.vms.size(), counted_vms).empty();
+  } catch (const wmi_impl::wmi_exception &) {
+    // No role or a stopped service; the check reports it where it is visible.
+    next.vms.clear();
+    next.usable = false;
+  }
+  return next;
 }
 
 void CheckHyperV::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {
@@ -114,17 +149,21 @@ void CheckHyperV::check_hyperv_cpu(const PB::Commands::QueryRequestMessage::Requ
 void CheckHyperV::check_hyperv_vms(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   check_hyperv::check_hyperv_vms(request, response);
 }
+void CheckHyperV::check_hyperv_switches(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  check_hyperv::check_hyperv_switches(request, response);
+}
 
-// The host counters are one PDH sample, read every metrics interval. The
-// virtual machines are the last snapshot vm_refresher took on its own thread:
-// nothing on this thread, which collects every module's metrics, waits on the
-// virtualization namespace. The first interval (and any before the first walk
-// finishes) publishes the host only. On a host without the role the counters
-// fail, nothing is published and no log noise is made; the lookup is retried
-// after a backoff, and the refresher is only started once the counters have
-// been read, so an enabled module on the wrong host neither resolves missing
-// counters every interval nor connects to a missing namespace in the
-// background.
+// The host counters are one PDH sample, read every metrics interval whatever
+// `vm metrics` says: two local counter objects, no WMI. The virtual machines
+// are the last snapshot vm_refresher took on its own thread, and only when
+// `vm metrics` is on: nothing on this thread, which collects every module's
+// metrics, waits on the virtualization namespace. The first interval (and any
+// before the first walk finishes) publishes the host only. On a host without
+// the role the counters fail, nothing is published and no log noise is made;
+// the lookup is retried after a backoff, and the refresher is only started
+// once the counters have been read, so an enabled module on the wrong host
+// neither resolves missing counters every interval nor connects to a missing
+// namespace in the background.
 void CheckHyperV::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
   using check_hyperv::check_hyperv_internal::vm_record;
   using nscapi::metrics::describe;
@@ -148,6 +187,7 @@ void CheckHyperV::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
 
   // The count the walk uses to vouch for an empty list is the one just read,
   // so the refresher does not sample PDH a second time on its own thread.
+  // A no-op while `vm metrics` is off, and get() is then null.
   if (have_host) vms_.ensure_started(check_hyperv::counted_vms(host));
   const std::shared_ptr<const vm_refresher::snapshot> snap = vms_.get();
   const bool have_vms = snap && snap->usable;

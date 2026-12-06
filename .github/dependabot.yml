@@ -17,14 +17,38 @@ updates:
       frontend:
         patterns:
           - "*"
+    ignore:
+      # typescript-eslint 8 peers on typescript <6.1.0, so a grouped update that
+      # carries TypeScript 7 fails `npm ci` and takes every other bump in the
+      # group down with it. Drop this once typescript-eslint supports 7.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
-    directory: "/test/rest"
+    directory: "/tests"
     schedule:
       interval: "weekly"
     groups:
       testing:
         patterns:
           - "*"
+    ignore:
+      # ts-jest 29 peers on typescript <7; one unresolvable bump fails `npm
+      # install` for the whole group.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # These majors need Node 22. The regular suites still run on the
+      # distro's Node 18 and the stress harness on Node 20 (see
+      # integration-tests-linux.yml), and execa 6+ is ESM-only while the
+      # harness is CommonJS. Lift together with the Node version.
+      - dependency-name: "execa"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "undici"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "testcontainers"
+        update-types: ["version-update:semver-major"]
+      # Types follow the Node the suites run on, not the newest release.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: pip
     directory: "/build/python"
     schedule:
@@ -33,6 +57,23 @@ updates:
       build:
         patterns:
           - "*"
+    ignore:
+      # mk_pyzip.py packs this runtime into the Python zip the agent ships, so
+      # a protobuf major changes the API users' scripts see (7 removes
+      # FieldDescriptor.label and the float_format options). Take it as a
+      # change of its own, with an upgrade note, not inside a grouped bump.
+      - dependency-name: "protobuf"
+        update-types: ["version-update:semver-major"]
+      # The same requirements file is installed on every build image, and the
+      # oldest of them is Rocky 9 with Python 3.9. mkdocs-material 9.8 needs
+      # Python 3.11 and setuptools 83 needs 3.10, so pip finds no such version
+      # there. mkdocs-material 9.8 also needs Pygments 2.20, and pip cannot
+      # replace the 2.17 that apt installed on Ubuntu 24.04. Lift when Rocky 9
+      # leaves the build matrix or the docs requirements get a file of their own.
+      - dependency-name: "mkdocs-material"
+        versions: [">=9.8"]
+      - dependency-name: "setuptools"
+        versions: [">=83"]
   - package-ecosystem: pip
     directory: "tests/msi"
     schedule:

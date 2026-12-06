@@ -129,7 +129,8 @@ void temperature_data::fetch(const threads::stop_signal *stop) {
         use_fallback_ = true;
       }
     } catch (const wmi_impl::wmi_exception &e) {
-      if (e.get_code() == WBEM_E_INVALID_QUERY || e.get_code() == WBEM_E_NOT_FOUND || e.get_code() == WBEM_E_ACCESS_DENIED) {
+      if (e.get_code() == WBEM_E_INVALID_QUERY || e.get_code() == WBEM_E_INVALID_CLASS || e.get_code() == WBEM_E_NOT_FOUND ||
+          e.get_code() == WBEM_E_ACCESS_DENIED) {
         // ACPI thermal zone not available — switch to performance counter fallback.
         use_fallback_ = true;
       } else {
@@ -141,7 +142,7 @@ void temperature_data::fetch(const threads::stop_signal *stop) {
     try {
       query_perf(tmp, abort_event);
     } catch (const wmi_impl::wmi_exception &e) {
-      if (e.get_code() == WBEM_E_INVALID_QUERY || e.get_code() == WBEM_E_NOT_FOUND) {
+      if (e.get_code() == WBEM_E_INVALID_QUERY || e.get_code() == WBEM_E_INVALID_CLASS || e.get_code() == WBEM_E_NOT_FOUND) {
         fetch_temperature_ = false;
         throw nsclient::nsclient_exception("Failed to fetch temperature metrics (neither ACPI nor performance counter source available), disabling...");
       }
@@ -186,6 +187,7 @@ void check_temperature(const PB::Commands::QueryRequestMessage::Request &request
 
   filter_type filter;
   filter_helper.add_options("temperature > 70", "temperature > 90", "", filter.get_filter_syntax(), "critical");
+  filter_helper.add_short_threshold("temperature", modern_filter::shorthand::above, modern_filter::shorthand::unit_plain, "70", "90");
   filter_helper.add_syntax("${status}: ${list}", "${name}: ${temperature} C", "${name}", "", "%(status): All thermal zones seem ok.");
 
   if (!filter_helper.parse_options()) return;

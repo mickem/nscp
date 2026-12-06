@@ -252,6 +252,11 @@ set(SRCS
     ../libs/onboarding/enroll.cpp
     ../libs/onboarding/state.cpp
     ../libs/onboarding/bundle_crypto.cpp
+    # Boost.JSON compiled in, header-only. The rest of the tree links the
+    # Boost.JSON library instead, but the installer custom actions run inside
+    # msiexec before anything is installed, so they link the static runtime,
+    # a static OpenSSL and a Boost built with system and filesystem only (see
+    # build.md). This is the one place that still needs its own copy.
     ${NSCP_INCLUDEDIR}/json/use_json.cpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
     ${NSCP_INCLUDEDIR}/str/utf8.cpp
@@ -263,6 +268,8 @@ set(SRCS
     # Header only, and free of MSI, so tests/CMakeLists.txt can build
     # nrpe_mode_test.cpp against it on every platform.
     nrpe_mode.hpp
+    # Likewise, for vcredist_test.cpp.
+    vcredist.hpp
     ${NSCP_INCLUDEDIR}/win/service_control.hpp
     ${NSCP_ERROR_CPP}
     ${NSCP_ERROR_HPP}
@@ -287,5 +294,7 @@ target_link_libraries(
     CRYPT32
     ADVAPI32
     Msi.lib
+    # GetFileVersionInfo, for the Visual C++ runtime on disk (DetectVCRedist).
+    Version
 )
 # SET_LIBRARY_OUT_FOLDER_MODULE(${TARGET})

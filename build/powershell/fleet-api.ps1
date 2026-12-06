@@ -20,6 +20,40 @@
     an HTTP error response.
 #>
 
+# Fill the NSCLIENT_FLEET_* variables from a local config file, so the fleet
+# server url and its API keys need not be set in every shell:
+#
+#     build/powershell/.fleet-config.json      (gitignored)
+#     { "server": "https://fleet.example.com", "apiKey": "nsk_...", "syncApiKey": "nsk_..." }
+#
+# Copy fleet-config.example.json to start one; NSCLIENT_FLEET_CONFIG points at
+# a file elsewhere. A variable that is already set wins over the file (and an
+# explicit parameter over both, in the scripts that call this). The values go
+# into the process environment, which is how the runners already hand the key
+# to their child processes - never on a command line.
+function Import-FleetConfig {
+    param([string]$Path = $env:NSCLIENT_FLEET_CONFIG)
+    if (-not $Path) { $Path = Join-Path $PSScriptRoot ".fleet-config.json" }
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    try {
+        $config = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    }
+    catch {
+        throw "Could not read the fleet config '$Path' - it must be JSON shaped like fleet-config.example.json: $($_.Exception.Message)"
+    }
+    $variables = [ordered]@{
+        server     = "NSCLIENT_FLEET_SERVER"
+        apiKey     = "NSCLIENT_FLEET_API_KEY"
+        syncApiKey = "NSCLIENT_FLEET_SYNC_API_KEY"
+    }
+    foreach ($name in $variables.Keys) {
+        $value = "$($config.$name)"
+        if ($value -and -not [Environment]::GetEnvironmentVariable($variables[$name])) {
+            [Environment]::SetEnvironmentVariable($variables[$name], $value)
+        }
+    }
+}
+
 # Ignore an untrusted/self-signed fleet certificate for the rest of this process.
 # PowerShell 7 takes -SkipCertificateCheck per call; 5.1 has no such parameter, so
 # the only lever is the process-wide validation callback. Both are one-way for the
@@ -90,6 +124,9 @@ function Invoke-FleetApi {
         ErrorAction = "Stop"
     }
     if ($ApiKey) { $params.Headers = @{ Authorization = "Bearer $ApiKey" } }
+    # A write without a body (POST /api/hosts) still says it is JSON: the
+    # server refuses one without `Content-Type: application/json` (HTTP 415).
+    if ($null -eq $Body -and $Method -notin @("Get", "Delete", "Head")) { $Body = @{} }
     if ($null -ne $Body) {
         # -Depth: the default (2) silently truncates nested structures like a
         # bundle's config_json; 5.1 also needs the charset spelled out or
@@ -124,6 +161,63 @@ function Invoke-FleetApi {
     # that list through as a whole, and `$group.id` is every id at once. Pipe
     # it so the elements come out one by one, as the callers expect.
     return $response | ForEach-Object { $_ }
+}
+
+<#
+.SYNOPSIS
+    Upload a bundle zip (POST /api/bundles, multipart): the path for a bundle
+    that carries scripts, which the compose endpoint cannot build.
+.DESCRIPTION
+    Returns the bundle the server stored (id, name, version), as compose
+    does. Goes through HttpClient rather than Invoke-RestMethod: 5.1 has no
+    -Form, and building the multipart body by hand is what the two versions
+    least agree on.
+#>
+function Invoke-FleetBundleUpload {
+    param(
+        [Parameter(Mandatory)][string]$FleetServer,
+        [Parameter(Mandatory)][string]$ApiKey,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][byte[]]$Bundle,
+        [switch]$SkipCertificateCheck,
+        [int]$TimeoutSec = 120
+    )
+    Set-FleetCertificateCheck -Skip ([bool]$SkipCertificateCheck)
+    Add-Type -AssemblyName System.Net.Http
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    if ($SkipCertificateCheck -and $PSVersionTable.PSVersion.Major -ge 6) {
+        $handler.ServerCertificateCustomValidationCallback = [System.Net.Http.HttpClientHandler]::DangerousAcceptAnyServerCertificateValidator
+    }
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $form = New-Object System.Net.Http.MultipartFormDataContent
+    $uri = "$($FleetServer.TrimEnd('/'))/api/bundles"
+    try {
+        $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+        $client.DefaultRequestHeaders.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", $ApiKey)
+        $form.Add((New-Object System.Net.Http.StringContent($Name)), "name")
+        $form.Add((New-Object System.Net.Http.StringContent($Version)), "version")
+        $form.Add((New-Object System.Net.Http.StringContent("plain")), "format")
+        $file = New-Object System.Net.Http.ByteArrayContent(, $Bundle)
+        $file.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse("application/zip")
+        $form.Add($file, "bundle", "$Name-$Version.zip")
+        $response = $client.PostAsync($uri, $form).GetAwaiter().GetResult()
+        $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        if (-not $response.IsSuccessStatusCode) {
+            $status = [int]$response.StatusCode
+            $hint = switch ($status) {
+                401 { " (the API key is unknown, revoked, or its owner was deleted)" }
+                403 { " (the key's owner lacks the right for this call, or the tenant is at a tier limit; the body below says which)" }
+                default { "" }
+            }
+            throw "POST $uri : HTTP $status$hint`n$text"
+        }
+        return $text | ConvertFrom-Json
+    }
+    finally {
+        $form.Dispose()
+        $client.Dispose()
+    }
 }
 
 # Fail fast, before spending ten minutes creating a VM that then cannot enroll.
@@ -332,12 +426,12 @@ function Get-FleetHosts {
 
 <#
 .SYNOPSIS
-    Read and validate nagios/passive-checks.json, the service catalog shared by
-    every stage of the Nagios turn-key flow.
+    Read and validate a passive-checks.json (nagios/ or icinga/), the service
+    catalog shared by every stage of a turn-key monitoring flow.
 .OUTPUTS
     An object with Services (name/command objects), Interval ("300s") and
     IntervalSeconds. Throws on anything the carriers could not represent: the
-    names become scheduler section names, NRDP service names, Nagios
+    names become scheduler section names, NRDP or Icinga service names, Nagios
     service_descriptions and lines in a plain text list.
 #>
 function Read-PassiveCheckCatalog {
@@ -359,6 +453,163 @@ function Read-PassiveCheckCatalog {
         Interval        = "$($catalog.interval)"
         IntervalSeconds = [int]$Matches[1]
     }
+}
+
+<#
+.SYNOPSIS
+    Read the agent-mode check catalog (icinga/agent-checks.json).
+.DESCRIPTION
+    Like the passive catalog, with one addition: a service may carry
+    "arguments", a list of NSClient++ tokens ("warning=load > 80") the Icinga
+    master sends along with the query.
+.OUTPUTS
+    An object with Services (name, command, arguments), Interval and
+    IntervalSeconds.
+#>
+function Read-AgentCheckCatalog {
+    param([Parameter(Mandatory)][string]$Path)
+    $catalog = Read-PassiveCheckCatalog -Path $Path
+    foreach ($service in $catalog.Services) {
+        foreach ($argument in @($service.arguments | Where-Object { $null -ne $_ })) {
+            if ($argument -isnot [string] -or $argument -match "[`r`n]") {
+                throw "$Path : service '$($service.name)' has an argument that is not a single-line string."
+            }
+        }
+    }
+    $catalog
+}
+
+<#
+.SYNOPSIS
+    Read the catalog of the "explained Icinga alerts" flow
+    (icinga/explained-checks.json).
+.OUTPUTS
+    An object with Interval ("60s"), IntervalSeconds, Fault (the schedule the
+    gate breaks), ServiceNames (every schedule but host_check) and Schedules:
+    Name, Windows and Linux (the command per OS), BrokenWindows and BrokenLinux
+    (the command that makes the check fail; empty unless the entry has one).
+    Throws on a command that would not survive the trip to nsclient.ini - it
+    passes through a single-quoted shell variable and an unquoted native
+    argument, so quotes, backticks and line breaks are refused.
+#>
+function Read-ExplainedCheckCatalog {
+    param([Parameter(Mandatory)][string]$Path)
+    $catalog = Get-Content -Path $Path -Raw | ConvertFrom-Json
+    if ("$($catalog.interval)" -notmatch '^(\d+)s$') {
+        throw "$Path : interval '$($catalog.interval)' must be a number of seconds like '60s'."
+    }
+    $seconds = [int]$Matches[1]
+    $perOs = {
+        param($value, [string]$os)
+        if ($null -eq $value) { return "" }
+        if ($value -is [string]) { return $value }
+        return "$($value.$os)"
+    }
+    $schedules = @(foreach ($entry in @($catalog.schedules)) {
+            if ("$($entry.name)" -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+                throw "$Path : schedule name '$($entry.name)' is not a plain identifier (letters, digits, '.', '_', '-')."
+            }
+            $row = [pscustomobject]@{
+                Name          = "$($entry.name)"
+                Windows       = (& $perOs $entry.command "windows")
+                Linux         = (& $perOs $entry.command "linux")
+                BrokenWindows = (& $perOs $entry.broken "windows")
+                BrokenLinux   = (& $perOs $entry.broken "linux")
+            }
+            if (-not $row.Windows -or -not $row.Linux) { throw "$Path : schedule '$($row.Name)' needs a command for windows and for linux." }
+            foreach ($command in $row.Windows, $row.Linux, $row.BrokenWindows, $row.BrokenLinux) {
+                if ($command -match "['`"``\r\n]") { throw "$Path : a command of schedule '$($row.Name)' contains a quote, backtick or line break." }
+            }
+            $row
+        })
+    if ($schedules.Count -eq 0) { throw "$Path has no schedules." }
+    $fault = "$($catalog.fault)"
+    $faulty = $schedules | Where-Object { $_.Name -eq $fault } | Select-Object -First 1
+    if (-not $faulty -or -not $faulty.BrokenWindows -or -not $faulty.BrokenLinux) {
+        throw "$Path : 'fault' must name a schedule that has a 'broken' command for windows and for linux."
+    }
+    [pscustomobject]@{
+        Schedules       = $schedules
+        ServiceNames    = @($schedules | ForEach-Object { $_.Name } | Where-Object { $_ -ne "host_check" })
+        Fault           = $fault
+        Interval        = "$($catalog.interval)"
+        IntervalSeconds = $seconds
+    }
+}
+
+<#
+.SYNOPSIS
+    Let this process talk to one Icinga 2 API whose certificate cannot be
+    verified from here, and return a function-free handle for Invoke-IcingaApi.
+.DESCRIPTION
+    The Icinga VM's certificate is issued by its own CA, for its node name.
+    PowerShell 7 skips the check per call. On 5.1 the only lever is the
+    process-wide validation callback, and a blanket "accept everything" there
+    would also stop the script verifying the fleet server it sends an API key
+    to - so the callback accepts a failed validation for that one host only.
+.OUTPUTS
+    An object with Base (the url without a trailing slash) and Auth (the
+    Authorization header value).
+#>
+function New-IcingaApi {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][string]$User,
+        [Parameter(Mandatory)][string]$Password
+    )
+    $base = $Url.TrimEnd('/')
+    if ($base -notmatch '/v1$') { $base = "$base/v1" }
+    if ($PSVersionTable.PSVersion.Major -lt 6) {
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+        if (-not ("IcingaTrustOneHost" -as [type])) {
+            # Compiled, not a scriptblock: .NET may run the validation on a
+            # thread with no runspace (see Set-FleetCertificateCheck).
+            Add-Type -TypeDefinition @"
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class IcingaTrustOneHost {
+    public static string Host = "";
+    public static bool Accept(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors) {
+        if (errors == SslPolicyErrors.None) { return true; }
+        HttpWebRequest request = sender as HttpWebRequest;
+        return request != null && Host.Length > 0 &&
+            string.Equals(request.RequestUri.Host, Host, System.StringComparison.OrdinalIgnoreCase);
+    }
+}
+"@
+        }
+        [IcingaTrustOneHost]::Host = ([uri]$base).Host
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback =
+        [System.Delegate]::CreateDelegate([System.Net.Security.RemoteCertificateValidationCallback], [IcingaTrustOneHost], "Accept")
+    }
+    [pscustomobject]@{
+        Base = $base
+        Auth = "Basic " + [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("${User}:$Password"))
+    }
+}
+
+# GET from the Icinga 2 API of New-IcingaApi; returns the `results` array.
+# Icinga answers a request without an Accept header with a 400. A 404 (no such
+# object) comes back as an empty array, since "not there yet" is what every
+# caller polls for.
+function Invoke-IcingaApi {
+    param([Parameter(Mandatory)]$Api, [Parameter(Mandatory)][string]$Path)
+    $params = @{
+        Uri         = "$($Api.Base)$Path"
+        Headers     = @{ Authorization = $Api.Auth; Accept = "application/json" }
+        TimeoutSec  = 30
+        ErrorAction = "Stop"
+    }
+    if ($PSVersionTable.PSVersion.Major -ge 6) { $params.SkipCertificateCheck = $true }
+    try { $response = Invoke-RestMethod @params }
+    catch {
+        $status = 0
+        if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+        if ($status -eq 404) { return @() }
+        throw "GET $($Api.Base)$Path failed: $($_.Exception.Message)"
+    }
+    return @($response.results | ForEach-Object { $_ })
 }
 
 <#
@@ -387,6 +638,47 @@ function Read-NagiosPwdFile {
         NrdpUrl        = "$($values['NRDP URL'])"
         NrdpToken      = "$($values['NRDP Token'])"
         FleetServer    = "$($values['Fleet Server'])"
+    }
+}
+
+<#
+.SYNOPSIS
+    Parse the .icinga.pwd file written by setup-icinga-machine.ps1.
+.OUTPUTS
+    An object with PublicIp, IcingaUrl, AdminUser, AdminPassword, AgentUser,
+    AgentPassword, FleetServer, Endpoint and Fingerprint (missing lines come
+    back empty).
+#>
+function Read-IcingaPwdFile {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path $Path)) {
+        throw "Icinga credentials file '$Path' does not exist - run setup-icinga-machine.ps1 first, or pass the values explicitly."
+    }
+    $values = @{}
+    foreach ($line in Get-Content -Path $Path) {
+        if ($line -match '^([^:]+):\s*(.*)$') {
+            $values[$Matches[1].Trim()] = $Matches[2].Trim()
+        }
+    }
+    [pscustomobject]@{
+        PublicIp      = "$($values['Public IP'])"
+        IcingaUrl     = "$($values['Icinga URL'])"
+        AdminUser     = "$($values['Icinga Admin User'])"
+        AdminPassword = "$($values['Icinga Admin Password'])"
+        AgentUser     = "$($values['Icinga Agent User'])"
+        AgentPassword = "$($values['Icinga Agent Password'])"
+        FleetServer   = "$($values['Fleet Server'])"
+        # Agent mode (setup-icinga-agent-sync.ps1): the master's endpoint
+        # name and the SHA-256 fingerprint of its certificate.
+        Endpoint      = "$($values['Icinga Endpoint'])"
+        Fingerprint   = "$($values['Icinga Fingerprint'])"
+        # The explained-alerts flow (setup-icinga-explained-alerts.ps1): the
+        # API user its agents submit with, and the VM itself for RunCommand.
+        ExplainUser     = "$($values['Explained Agent User'])"
+        ExplainPassword = "$($values['Explained Agent Password'])"
+        NodeName        = "$($values['Icinga Node Name'])"
+        VmName          = "$($values['VM Name'])"
+        ResourceGroup   = "$($values['Resource Group'])"
     }
 }
 

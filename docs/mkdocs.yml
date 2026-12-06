@@ -58,69 +58,78 @@ nav:
       - Performance Counters (PDH): scenarios/counters.md
       - SQL Server Monitoring: scenarios/sql-server.md
       - Kubernetes Cluster Monitoring: scenarios/kubernetes.md
+      - Proxmox VE Monitoring: scenarios/proxmox.md
       - Network Checks: scenarios/network-checks.md
       - Host Security Posture: scenarios/security-posture.md
       - Active Directory & Identity: scenarios/active-directory.md
       - Active Monitoring with NRPE: scenarios/nrpe.md
       - Passive Monitoring (NSCA/NRDP): scenarios/passive-monitoring-nsca.md
       - Passive Monitoring (NSCA-NG): scenarios/passive-monitoring-nsca-ng.md
+      - Native Icinga 2 Agent: scenarios/icinga-agent.md
+      - Migrating from the Icinga 2 Windows Agent: scenarios/migrating-from-icinga-agent.md
       - Passive Monitoring (Icinga 2): scenarios/passive-monitoring-icinga.md
       - Passive Monitoring (Graphite): scenarios/passive-monitoring-graphite.md
       - Polled Passive Checks (Nagios Core): scenarios/nagios-result-cache.md
       - Mod-Gearman (Naemon / Nagios Core): scenarios/mod-gearman.md
       - Checkmk Agent Integration: scenarios/check-mk.md
       - Prometheus Scraping: scenarios/prometheus.md
+      - Explaining Alerts with a Local LLM (Fleet): scenarios/fleet-llm-enrichment.md
       - External Scripts: scenarios/external-scripts.md
+      - Configuration Management (Fleet): scenarios/fleet-config-management.md
   - Reference:
       - Reference: reference/index.md
       - Common options: reference/common-options.md
+      - Data sources and privileges: reference/data-sources.md
       - Check commands:
         - CheckDisk: reference/check/CheckDisk.md
         - CheckDocker: reference/check/CheckDocker.md
-        - CheckExternalScripts: reference/check/CheckExternalScripts.md
-        - CheckEventLog (Windows): reference/windows/CheckEventLog.md
         - CheckHelpers: reference/check/CheckHelpers.md
         - CheckKubernetes: reference/check/CheckKubernetes.md
         - CheckLogFile: reference/check/CheckLogFile.md
         - CheckMySQL: reference/check/CheckMySQL.md
         - CheckNet: reference/check/CheckNet.md
         - CheckNSCP: reference/check/CheckNSCP.md
+        - CheckProxmox: reference/check/CheckProxmox.md
         - CheckSecurity: reference/check/CheckSecurity.md
         - CheckSystem: reference/check/CheckSystem.md
+        - CheckTaskSched: reference/check/CheckTaskSched.md
         - CheckActiveDirectory (Windows): reference/windows/CheckActiveDirectory.md
+        - CheckEventLog (Windows): reference/windows/CheckEventLog.md
+        - CheckHyperV (Windows): reference/windows/CheckHyperV.md
         - CheckMSSQL (Windows): reference/windows/CheckMSSQL.md
         - CheckWindowsApps (Windows): reference/windows/CheckWindowsApps.md
-        - CheckHyperV (Windows): reference/windows/CheckHyperV.md
-        - CheckTaskSched (Windows): reference/windows/CheckTaskSched.md
         - CheckWMI (Windows): reference/windows/CheckWMI.md
       - Clients & Servers:
-        - WEBServer: reference/generic/WEBServer.md
-        - NRPEServer: reference/client/NRPEServer.md
-        - NRPEClient: reference/client/NRPEClient.md
-        - NSClientServer: reference/windows/NSClientServer.md
-        - NSCAServer: reference/client/NSCAServer.md
-        - NSCAClient: reference/client/NSCAClient.md
-        - NSCANgClient: reference/client/NSCANgClient.md
-        - NSCPClient: reference/client/NSCPClient.md
-        - NRDPClient: reference/client/NRDPClient.md
-        - IcingaClient: reference/client/IcingaClient.md
-        - GearmanClient: reference/client/GearmanClient.md
-        - SMTPClient: reference/client/SMTPClient.md
-        - GraphiteClient: reference/client/GraphiteClient.md
-        - SyslogClient: reference/client/SyslogClient.md
-        - CollectdClient: reference/client/CollectdClient.md
-        - Op5Client: reference/client/Op5Client.md
-        - ElasticClient: reference/client/ElasticClient.md
         - CheckMKClient: reference/client/CheckMKClient.md
         - CheckMKServer: reference/client/CheckMKServer.md
+        - CollectdClient: reference/client/CollectdClient.md
+        - ElasticClient: reference/client/ElasticClient.md
+        - GearmanClient: reference/client/GearmanClient.md
+        - GraphiteClient: reference/client/GraphiteClient.md
+        - IcingaAgent: reference/client/IcingaAgent.md
+        - IcingaClient: reference/client/IcingaClient.md
+        - NCPAServer: reference/client/NCPAServer.md
+        - NRDPClient: reference/client/NRDPClient.md
+        - NRPEClient: reference/client/NRPEClient.md
+        - NRPEServer: reference/client/NRPEServer.md
+        - NSCAClient: reference/client/NSCAClient.md
+        - NSCANgClient: reference/client/NSCANgClient.md
+        - NSCAServer: reference/client/NSCAServer.md
+        - NSCPClient: reference/client/NSCPClient.md
+        - Op5Client: reference/client/Op5Client.md
+        - SMTPClient: reference/client/SMTPClient.md
+        - SyslogClient: reference/client/SyslogClient.md
+        - WEBServer: reference/generic/WEBServer.md
+        - NSClientServer (Windows): reference/windows/NSClientServer.md
       - Helper modules:
-        - Scheduler: reference/generic/Scheduler.md
-        - SimpleFileWriter: reference/generic/SimpleFileWriter.md
+        - CheckExternalScripts: reference/check/CheckExternalScripts.md
         - CommandClient: reference/generic/CommandClient.md
-        - SimpleCache: reference/generic/SimpleCache.md
-        - PythonScript: reference/generic/PythonScript.md
-        - LUAScript: reference/generic/LUAScript.md
         - DotnetPlugins: reference/generic/DotnetPlugins.md
+        - LUAScript: reference/generic/LUAScript.md
+        - PythonScript: reference/generic/PythonScript.md
+        - Scheduler: reference/generic/Scheduler.md
+        - SimpleCache: reference/generic/SimpleCache.md
+        - SimpleFileWriter: reference/generic/SimpleFileWriter.md
   - Extending:
       - Overview: extending/index.md
       - Python Scripts: extending/python.md
@@ -136,7 +145,10 @@ nav:
       - Scripts: api/rest/scripts.md
       - Logs: api/rest/logs.md
       - Facts: api/rest/facts.md
+      - Discovery: api/rest/discovery.md
       - Results: api/rest/results.md
+      - Failed checks: api/rest/failures.md
+      - Diagnostics: api/rest/diagnostics.md
       - Legacy API: api/rest/legacy.md
   - FAQ: faq.md
 

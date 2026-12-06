@@ -3,29 +3,34 @@
 
 #include "ServerBeastImpl.h"
 
+#include <openssl/ssl.h>
+
+#include <algorithm>
 #include <boost/algorithm/string/case_conv.hpp>
-#include <boost/algorithm/string/trim.hpp>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/detached.hpp>
 #include <boost/asio/dispatch.hpp>
 #include <boost/asio/error.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/spawn.hpp>
 #include <boost/asio/ssl/stream.hpp>
+#include <boost/asio/strand.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <boost/beast/ssl.hpp>
-#include <openssl/ssl.h>
 #include <boost/thread/thread.hpp>
 #include <boost/version.hpp>
-#include <nsclient/nsclient_exception.hpp>
 #include <chrono>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <net/tls_versions.hpp>
+#include <nsclient/nsclient_exception.hpp>
 #include <string>
 #include <threads/guarded_io_context.hpp>
 #include <utility>
-
-#include <net/tls_versions.hpp>
 
 #include "Helpers.h"
 #include "Request.h"
@@ -44,12 +49,13 @@ namespace {
 // the legacy spawn(ex, fn, attributes) overload, which has no completion
 // token, so passing asio::detached there fails to compile. Centralize the
 // difference here; every spawn in this file is a fire-and-forget coroutine.
-template <typename Fn>
-void spawn_detached(asio::io_context& ioc, Fn&& fn) {
+// `ctx` is the io_context or an executor (a connection's strand).
+template <typename Context, typename Fn>
+void spawn_detached(Context&& ctx, Fn&& fn) {
 #if BOOST_VERSION >= 108000
-  asio::spawn(ioc, std::forward<Fn>(fn), asio::detached);
+  asio::spawn(std::forward<Context>(ctx), std::forward<Fn>(fn), asio::detached);
 #else
-  asio::spawn(ioc, std::forward<Fn>(fn));
+  asio::spawn(std::forward<Context>(ctx), std::forward<Fn>(fn));
 #endif
 }
 
@@ -60,9 +66,9 @@ struct BindEndpoint {
 };
 
 // Parse the mongoose-style bind URL ("https://0.0.0.0:8443",
-// "http://127.0.0.1:8080" or a bare "host:port"). IPv6 bracket syntax
-// is not supported — the existing wrapper never emits it. Throws
-// nsclient_exception on malformed input (caller catches and logs).
+// "http://127.0.0.1:8080", a bare "host:port", or an IPv6 address in
+// brackets: "[::1]:5693", as mongoose takes it). Throws nsclient_exception on
+// malformed input (caller catches and logs).
 BindEndpoint parse_bind(const std::string& bind) {
   BindEndpoint ep;
   std::string s = bind;
@@ -76,6 +82,15 @@ BindEndpoint parse_bind(const std::string& bind) {
   }
   const auto slash = s.find('/');
   if (slash != std::string::npos) s.erase(slash);
+  std::string bracketed_host;
+  if (!s.empty() && s[0] == '[') {
+    const auto close = s.find(']');
+    if (close == std::string::npos) throw nsclient::nsclient_exception("Invalid bind '" + bind + "': unterminated '['");
+    bracketed_host = s.substr(1, close - 1);
+    if (bracketed_host.empty()) throw nsclient::nsclient_exception("Invalid bind '" + bind + "': empty address in brackets");
+    s.erase(0, close + 1);
+    if (!s.empty() && s[0] != ':') throw nsclient::nsclient_exception("Invalid bind '" + bind + "': expected ':' after ']'");
+  }
   const auto colon = s.rfind(':');
   if (colon == std::string::npos) {
     ep.host = s;
@@ -101,6 +116,7 @@ BindEndpoint parse_bind(const std::string& bind) {
     }
     ep.port = static_cast<unsigned short>(port_value);
   }
+  if (!bracketed_host.empty()) ep.host = bracketed_host;
   if (ep.host.empty()) ep.host = "0.0.0.0";
   return ep;
 }
@@ -221,13 +237,13 @@ ServerBeastImpl::~ServerBeastImpl() {
   controllers_.clear();
 }
 
-void ServerBeastImpl::setSsl(std::string& certificate, std::string& key) {
-  if (thread_) {
+bool ServerBeastImpl::setSsl(std::string& certificate, std::string& key) {
+  if (!threads_.empty()) {
     // ssl_ctx_ is built once in start() from the then-current PEM
     // strings. Mutating cert_pem_/key_pem_ now wouldn't reach the live
     // SSL context. Refuse to silently mislead the caller.
     logger_->log_error("setSsl() called after start() — ignored; restart the server to apply a new certificate");
-    return;
+    return false;
   }
   try {
     auto cert_and_key = cert_loader::load_certificates(certificate, key);
@@ -235,7 +251,13 @@ void ServerBeastImpl::setSsl(std::string& certificate, std::string& key) {
     key_pem_ = std::move(cert_and_key.second);
   } catch (const nsclient::nsclient_exception& e) {
     logger_->log_error("Failed to load certificates: " + e.reason());
+    cert_pem_.clear();
+    key_pem_.clear();
+    ssl_failed_ = true;
+    return false;
   }
+  ssl_failed_ = cert_pem_.empty() || key_pem_.empty();
+  return !ssl_failed_;
 }
 
 void ServerBeastImpl::registerController(Controller* controller) {
@@ -243,8 +265,38 @@ void ServerBeastImpl::registerController(Controller* controller) {
   controllers_.push_back(controller);
 }
 
+void ServerBeastImpl::setWorkerThreads(const std::size_t threads) {
+  if (!threads_.empty()) {
+    logger_->log_error("setWorkerThreads() called after start() — ignored; restart the server to apply");
+    return;
+  }
+  worker_threads_ = threads == 0 ? 1 : threads;
+}
+
+void ServerBeastImpl::setThreadReporting(const std::string& thread_name, thread_reporter reporter) {
+  if (!threads_.empty()) {
+    logger_->log_error("setThreadReporting() called after start() — ignored; restart the server to apply");
+    return;
+  }
+  thread_name_ = thread_name;
+  thread_reporter_ = std::move(reporter);
+}
+
+bool ServerBeastImpl::isServerThread() const {
+  const std::lock_guard<std::mutex> lock(thread_ids_mu_);
+  return thread_ids_.count(boost::this_thread::get_id()) > 0;
+}
+
+void ServerBeastImpl::setAcceptFilter(accept_filter filter) {
+  if (!threads_.empty()) {
+    logger_->log_error("setAcceptFilter() called after start() — ignored; restart the server to apply");
+    return;
+  }
+  accept_filter_ = std::move(filter);
+}
+
 void ServerBeastImpl::setBodyLimit(std::size_t bytes) {
-  if (thread_) {
+  if (!threads_.empty()) {
     logger_->log_error("setBodyLimit() called after start() — ignored; restart the server to apply");
     return;
   }
@@ -252,7 +304,7 @@ void ServerBeastImpl::setBodyLimit(std::size_t bytes) {
 }
 
 void ServerBeastImpl::setTlsOptions(const std::string& tls_version, const std::string& ciphers) {
-  if (thread_) {
+  if (!threads_.empty()) {
     logger_->log_error("setTlsOptions() called after start() — ignored; restart the server to apply");
     return;
   }
@@ -343,14 +395,23 @@ void ServerBeastImpl::dispatch(const http::request<http::string_body>& req, http
   }
 }
 
-void ServerBeastImpl::start(const std::string& bind) {
-  if (thread_) {
+bool ServerBeastImpl::start(const std::string& bind) {
+  if (!threads_.empty()) {
     // Already running — refuse a concurrent double-start. (A start() after a
-    // matching stop() is fine and supported: stop() clears thread_, and the
+    // matching stop() is fine and supported: stop() clears threads_, and the
     // run-state reset below re-arms the io_context so the instance can be
     // unloaded/reloaded.)
     logger_->log_error("start() called on an already-started server — ignored");
-    return;
+    return false;
+  }
+
+  if (ssl_failed_) {
+    // TLS was asked for and could not be set up. Starting anyway would serve
+    // the same port in cleartext - credentials included - which is never
+    // what a caller that called setSsl() wants.
+    logger_->log_error("TLS was requested for " + bind +
+                       " but the certificate could not be loaded; refusing to serve plain HTTP. The listener has NOT been started.");
+    return false;
   }
 
   BindEndpoint ep;
@@ -358,7 +419,7 @@ void ServerBeastImpl::start(const std::string& bind) {
     ep = parse_bind(bind);
   } catch (const nsclient::nsclient_exception& e) {
     logger_->log_error(e.reason());
-    return;
+    return false;
   }
 
   // TLS is driven by "did setSsl() load a cert" — matches the mongoose
@@ -374,7 +435,7 @@ void ServerBeastImpl::start(const std::string& bind) {
   if (use_tls_) {
     if (cert_pem_.empty() || key_pem_.empty()) {
       logger_->log_error("TLS requested for " + bind + " but no certificate/key was set");
-      return;
+      return false;
     }
     // asio's tlsv12_server pins *both* ends of the range to TLS 1.2, so this
     // listener could never negotiate TLS 1.3 - on every DEB/RPM build, where
@@ -386,24 +447,24 @@ void ServerBeastImpl::start(const std::string& bind) {
     long max_version = 0;
     std::string version_error;
     if (!resolve_tls_range(tls_version_, min_version, max_version, version_error)) {
-      logger_->log_error(version_error + ". The WEB server has NOT been started.");
-      return;
+      logger_->log_error(version_error + ". The listener has NOT been started.");
+      return false;
     }
     ssl_ctx_ = std::make_unique<asio::ssl::context>(asio::ssl::context::tls_server);
     ssl_ctx_->set_options(asio::ssl::context::default_workarounds | asio::ssl::context::no_sslv2 | asio::ssl::context::no_sslv3 | asio::ssl::context::single_dh_use);
     if (SSL_CTX_set_min_proto_version(ssl_ctx_->native_handle(), min_version) != 1 ||
         SSL_CTX_set_max_proto_version(ssl_ctx_->native_handle(), max_version) != 1) {
-      logger_->log_error("Failed to apply tls version '" + tls_version_ + "': rejected by this OpenSSL build. The WEB server has NOT been started.");
+      logger_->log_error("Failed to apply tls version '" + tls_version_ + "': rejected by this OpenSSL build. The listener has NOT been started.");
       ssl_ctx_.reset();
-      return;
+      return false;
     }
     if (!ciphers_.empty() && SSL_CTX_set_cipher_list(ssl_ctx_->native_handle(), ciphers_.c_str()) != 1) {
       // Refuse rather than fall back: a cipher list that OpenSSL rejects
       // leaves the default suite set in place, which is the opposite of what
       // an operator narrowing it asked for.
-      logger_->log_error("Failed to apply the configured allowed ciphers: rejected by this OpenSSL build. The WEB server has NOT been started.");
+      logger_->log_error("Failed to apply the configured allowed ciphers: rejected by this OpenSSL build. The listener has NOT been started.");
       ssl_ctx_.reset();
-      return;
+      return false;
     }
     try {
       ssl_ctx_->use_certificate_chain(asio::buffer(cert_pem_));
@@ -411,7 +472,7 @@ void ServerBeastImpl::start(const std::string& bind) {
     } catch (const std::exception& e) {
       logger_->log_error(std::string("Failed to install certificate: ") + e.what());
       ssl_ctx_.reset();
-      return;
+      return false;
     }
   }
 
@@ -419,7 +480,7 @@ void ServerBeastImpl::start(const std::string& bind) {
   const auto address = asio::ip::make_address(ep.host, ec);
   if (ec) {
     logger_->log_error("Invalid bind address '" + ep.host + "': " + ec.message());
-    return;
+    return false;
   }
   const tcp::endpoint endpoint(address, ep.port);
 
@@ -428,27 +489,27 @@ void ServerBeastImpl::start(const std::string& bind) {
   if (ec) {
     logger_->log_error("Failed to open acceptor: " + ec.message());
     acceptor_.reset();
-    return;
+    return false;
   }
   acceptor_->set_option(asio::socket_base::reuse_address(true), ec);
   acceptor_->bind(endpoint, ec);
   if (ec) {
     logger_->log_error("Failed to bind " + bind + ": " + ec.message());
     acceptor_.reset();
-    return;
+    return false;
   }
   acceptor_->listen(asio::socket_base::max_listen_connections, ec);
   if (ec) {
     logger_->log_error("Failed to listen on " + bind + ": " + ec.message());
     acceptor_.reset();
-    return;
+    return false;
   }
 
   // (Re)initialize the per-run io_context state so the instance can be
   // restarted after a stop() (e.g. plugin unload/reload). A previous run
   // left ioc_ run-to-completion, the work guard released, and stopping_ set;
   // undo all three before spawning the new accept loop. Safe here because the
-  // guard above guarantees no run() is in flight (thread_ is null/joined).
+  // guard above guarantees no run() is in flight (threads_ is empty/joined).
   stopping_ = false;
   ioc_.restart();
   work_guard_ = std::make_unique<asio::executor_work_guard<asio::io_context::executor_type>>(ioc_.get_executor());
@@ -465,10 +526,23 @@ void ServerBeastImpl::start(const std::string& bind) {
   // fails, the server keeps serving. What re-entering cannot bring back is
   // the accept loop itself, which is why spawn_accept_loop() guards that
   // separately.
+  //
+  // With more than one thread every one of them runs the same io_context, so
+  // a handler that blocks (a check, an external script) holds up only its own
+  // thread; the accept loop and the other sessions keep going on the rest.
+  // The guard line is worded by the thread helpers and handed to the reporter
+  // as is; by default it goes to this server's logger.
   const WebLoggerPtr log = logger_;
-  thread_ = threads::start_guarded_thread(
-      "web server", [this, log] { threads::run_io_context_guarded("web server", ioc_, [log](const std::string& message) { log->log_error(message); }); },
-      [log](const std::string& message) { log->log_error(message); });
+  const thread_reporter report = thread_reporter_ ? thread_reporter_ : thread_reporter([log](const std::string& message) { log->log_error(message); });
+  const std::string name = thread_name_;
+  for (std::size_t i = 0; i < worker_threads_; ++i) {
+    threads_.push_back(threads::start_guarded_thread(name, [this, name, report] { threads::run_io_context_guarded(name, ioc_, report); }, report));
+    // Registered one by one: a handler can run on the first thread before the
+    // last is started, and must already find itself.
+    const std::lock_guard<std::mutex> lock(thread_ids_mu_);
+    thread_ids_.insert(threads_.back()->get_id());
+  }
+  return true;
 }
 
 void ServerBeastImpl::spawn_accept_loop() {
@@ -502,7 +576,11 @@ void ServerBeastImpl::spawn_accept_loop() {
 void ServerBeastImpl::accept_loop(const asio::yield_context& yield) {
   while (!stopping_) {
     boost::system::error_code aec;
-    tcp::socket socket(ioc_);
+    // Each connection on a strand of its own. With one thread running ioc_
+    // that changes nothing; with several (setWorkerThreads) it is what keeps a
+    // session's timeout handler from closing the socket on one thread while
+    // its read completes on another.
+    tcp::socket socket(asio::make_strand(ioc_));
     acceptor_->async_accept(socket, yield[aec]);
     if (aec) {
       // operation_aborted is the normal stop() path (the acceptor was
@@ -518,45 +596,187 @@ void ServerBeastImpl::accept_loop(const asio::yield_context& yield) {
     boost::system::error_code rec;
     const auto re = socket.remote_endpoint(rec);
     if (!rec) remote = re.address().to_string();
+    // Refused hosts are dropped here, before the handshake and before any of
+    // the request machinery is spent on them.
+    if (accept_filter_ && (rec || !accept_filter_(remote))) {
+      boost::system::error_code ignored;
+      socket.close(ignored);
+      continue;
+    }
 
     // Each connection is handled in its own coroutine so one slow client
     // never holds up the accept side.
+    const auto session_executor = socket.get_executor();
     if (use_tls_) {
-      spawn_detached(ioc_, [this, sock = std::move(socket), remote](const asio::yield_context& y) mutable { run_tls_session(std::move(sock), remote, y); });
+      spawn_detached(session_executor,
+                     [this, sock = std::move(socket), remote](const asio::yield_context& y) mutable { run_tls_session(std::move(sock), remote, y); });
     } else {
-      spawn_detached(ioc_, [this, sock = std::move(socket), remote](const asio::yield_context& y) mutable { run_plain_session(std::move(sock), remote, y); });
+      spawn_detached(session_executor,
+                     [this, sock = std::move(socket), remote](const asio::yield_context& y) mutable { run_plain_session(std::move(sock), remote, y); });
     }
   }
 }
 
-void ServerBeastImpl::run_tls_session(tcp::socket socket, std::string remote_ip, const asio::yield_context& yield) {
-  try {
-    asio::ssl::stream<beast::tcp_stream> stream(beast::tcp_stream(std::move(socket)), *ssl_ctx_);
-    boost::system::error_code sec;
-    beast::get_lowest_layer(stream).expires_after(std::chrono::seconds(30));
-    stream.async_handshake(asio::ssl::stream_base::server, yield[sec]);
-    if (sec) return;
+namespace {
 
-    beast::flat_buffer buffer;
-    // Explicit parser so the per-request body cap is visible and tunable
-    // (Beast's default body_limit is 1 MiB; we make it explicit +
-    // configurable via setBodyLimit()).
+// The closer stop() calls for one connection: hop onto the connection's
+// strand - the only place its socket may be touched - and close it if the
+// session is waiting on the client there. `weak` because the session may have
+// ended between stop() taking the closer and the hop landing; then there is
+// nothing to close.
+template <class Stream>
+std::function<void()> make_connection_closer(const std::shared_ptr<ServerBeastImpl::connection_state<Stream>>& state) {
+  std::weak_ptr<ServerBeastImpl::connection_state<Stream>> weak(state);
+  auto executor = beast::get_lowest_layer(state->stream).get_executor();
+  return [weak, executor] {
+    asio::post(executor, [weak] {
+      const auto live = weak.lock();
+      if (!live || !live->idle) return;
+      // tcp_stream::close() cancels the pending read as well; the session
+      // sees operation_aborted and returns.
+      beast::get_lowest_layer(live->stream).close();
+    });
+  };
+}
+
+}  // namespace
+
+std::uint64_t ServerBeastImpl::track_connection(std::function<void()> closer) {
+  const std::lock_guard<std::mutex> lock(connections_mu_);
+  const std::uint64_t id = next_connection_id_++;
+  connections_.emplace(id, std::move(closer));
+  return id;
+}
+
+void ServerBeastImpl::forget_connection(const std::uint64_t id) {
+  const std::lock_guard<std::mutex> lock(connections_mu_);
+  connections_.erase(id);
+}
+
+void ServerBeastImpl::close_idle_connections() {
+  // Copied out so the closers run outside the lock: each is a post(), which
+  // does not block, but a session ending on another thread wants the lock to
+  // forget itself and there is no reason to make it wait.
+  std::vector<std::function<void()>> closers;
+  {
+    const std::lock_guard<std::mutex> lock(connections_mu_);
+    closers.reserve(connections_.size());
+    for (const auto& entry : connections_) closers.push_back(entry.second);
+  }
+  for (const auto& closer : closers) closer();
+}
+
+template <class Stream>
+void ServerBeastImpl::serve_connection(const std::shared_ptr<connection_state<Stream>>& state, const std::string& remote_ip, const bool is_ssl,
+                                       const asio::yield_context& yield) {
+  Stream& stream = state->stream;
+  // One buffer for the whole connection: what the client sent past the end
+  // of one request (the start of the next, pipelined) is already in it, and
+  // a fresh buffer per request would lose those bytes.
+  beast::flat_buffer buffer;
+  boost::system::error_code ec;
+  for (;;) {
+    // stop() may have run while the previous answer was being written; a
+    // connection it found busy then is not closed for it, it is told here.
+    if (stopping_) return;
+    // A parser serves one message, so each request gets its own; the cap is
+    // per request for the same reason.
     http::request_parser<http::string_body> parser;
     parser.body_limit(body_limit_);
-    beast::get_lowest_layer(stream).expires_after(std::chrono::seconds(30));
-    http::async_read(stream, buffer, parser, yield[sec]);
-    if (sec) return;
-    http::request<http::string_body> req = parser.release();
+    state->idle = true;
+    beast::get_lowest_layer(stream).expires_after(kClientTimeout);
+    http::async_read(stream, buffer, parser, yield[ec]);
+    state->idle = false;
+    if (ec == http::error::body_limit) {
+      reject_oversized(stream, parser, remote_ip, is_ssl, yield);
+      return;
+    }
+    // EOF (the client is done with the connection), the idle timeout, or the
+    // close stop() posted: none of them is anything to log.
+    if (ec) return;
+    const http::request<http::string_body> req = parser.release();
 
     http::response<http::string_body> res;
     res.version(req.version());
-    res.keep_alive(false);
-    dispatch(req, res, remote_ip, /*is_ssl=*/true);
+    dispatch(req, res, remote_ip, is_ssl);
+    // Keep the connection for the client's next request when it asked to
+    // (HTTP/1.1 unless it said `Connection: close`; HTTP/1.0 only if it said
+    // `keep-alive`) and the server is not on its way down. Decided after
+    // dispatch(), so a stop() that landed during a slow handler closes this
+    // connection with the answer rather than leaving the client to find out
+    // on its next request. keep_alive() on the response writes the matching
+    // Connection header, so the client knows which it got.
+    const bool keep_alive = req.keep_alive() && !stopping_;
+    res.keep_alive(keep_alive);
+    beast::get_lowest_layer(stream).expires_after(kClientTimeout);
+    if (req.method() == http::verb::head) {
+      // No controller tells HEAD from GET, so `res` carries the body the
+      // route would send. HEAD promises the header of that answer -
+      // Content-Length included - and no body, and on a kept connection the
+      // body would be read by the client as the start of its next answer.
+      http::response_serializer<http::string_body> serializer(res);
+      http::async_write_header(stream, serializer, yield[ec]);
+    } else {
+      http::async_write(stream, res, yield[ec]);
+    }
+    if (ec || !keep_alive) return;
+  }
+}
 
-    beast::get_lowest_layer(stream).expires_after(std::chrono::seconds(30));
-    http::async_write(stream, res, yield[sec]);
-    beast::get_lowest_layer(stream).expires_after(std::chrono::seconds(5));
-    stream.async_shutdown(yield[sec]);  // graceful TLS close (ignore errors)
+template <class Stream>
+void ServerBeastImpl::reject_oversized(Stream& stream, const http::request_parser<http::string_body>& parser, const std::string& remote_ip, const bool is_ssl,
+                                       const asio::yield_context& yield) {
+  std::size_t suppressed = 0;
+  if (oversized_log_.should_log(remote_ip, suppressed)) logger_->log_error(Helpers::request_too_large_log(remote_ip, body_limit_, suppressed));
+  // The parser refuses on the Content-Length, before the body, so the header
+  // is complete and its version is the one to answer in. A chunked body is
+  // refused when it grows past the cap, which leaves the header complete too.
+  http::response<http::string_body> res{http::status::payload_too_large, parser.get().version()};
+  res.set(http::field::content_type, "text/plain");
+  for (const auto& header : Helpers::security_headers(is_ssl)) res.set(header.first, header.second);
+  res.keep_alive(false);
+  res.body() = Helpers::request_too_large_body(body_limit_);
+  res.prepare_payload();
+  boost::system::error_code ec;
+  beast::get_lowest_layer(stream).expires_after(kClientTimeout);
+  http::async_write(stream, res, yield[ec]);
+  if (ec) return;
+  // The body the answer refused is still arriving, and closing a socket that
+  // holds unread bytes makes the kernel send a reset instead of a FIN - which
+  // on the client's side can discard the 413 before it has been read. Stop
+  // sending, then read and drop what the client has in flight for a moment,
+  // long enough for it to see the answer and hang up (that EOF ends the
+  // loop), but not for as long as it cares to keep sending.
+  boost::system::error_code ignored;
+  beast::get_lowest_layer(stream).socket().shutdown(tcp::socket::shutdown_send, ignored);
+  beast::get_lowest_layer(stream).expires_after(std::chrono::seconds(2));
+  char discard[4096];
+  while (!ec) stream.async_read_some(asio::buffer(discard), yield[ec]);
+}
+
+void ServerBeastImpl::run_tls_session(tcp::socket socket, std::string remote_ip, const asio::yield_context& yield) {
+  try {
+    using tls_stream = asio::ssl::stream<beast::tcp_stream>;
+    const auto state = std::make_shared<connection_state<tls_stream>>(beast::tcp_stream(std::move(socket)), *ssl_ctx_);
+    const connection_registration registration(*this, make_connection_closer(state));
+    // Registered after stop() went through the registry: its closer will not
+    // come, and the handshake below would wait kClientTimeout for a peer
+    // stop() is not interested in. The same check serve_connection() makes
+    // before each read, for the same reason.
+    if (stopping_) return;
+    boost::system::error_code sec;
+    // Waiting on the client, like a read: a peer that connects and never
+    // speaks must not hold up stop() either.
+    state->idle = true;
+    beast::get_lowest_layer(state->stream).expires_after(kClientTimeout);
+    state->stream.async_handshake(asio::ssl::stream_base::server, yield[sec]);
+    state->idle = false;
+    if (sec) return;
+
+    serve_connection(state, remote_ip, /*is_ssl=*/true, yield);
+
+    beast::get_lowest_layer(state->stream).expires_after(std::chrono::seconds(5));
+    state->stream.async_shutdown(yield[sec]);  // graceful TLS close (ignore errors)
   } catch (const std::exception& e) {
     logger_->log_error(std::string("TLS session error: ") + e.what());
   }
@@ -564,32 +784,20 @@ void ServerBeastImpl::run_tls_session(tcp::socket socket, std::string remote_ip,
 
 void ServerBeastImpl::run_plain_session(tcp::socket socket, std::string remote_ip, const asio::yield_context& yield) {
   try {
-    beast::tcp_stream stream(std::move(socket));
-    boost::system::error_code sec;
-    beast::flat_buffer buffer;
-    http::request_parser<http::string_body> parser;
-    parser.body_limit(body_limit_);
-    stream.expires_after(std::chrono::seconds(30));
-    http::async_read(stream, buffer, parser, yield[sec]);
-    if (sec) return;
-    http::request<http::string_body> req = parser.release();
+    const auto state = std::make_shared<connection_state<beast::tcp_stream>>(std::move(socket));
+    const connection_registration registration(*this, make_connection_closer(state));
 
-    http::response<http::string_body> res;
-    res.version(req.version());
-    res.keep_alive(false);
-    dispatch(req, res, remote_ip, /*is_ssl=*/false);
+    serve_connection(state, remote_ip, /*is_ssl=*/false, yield);
 
-    stream.expires_after(std::chrono::seconds(30));
-    http::async_write(stream, res, yield[sec]);
     boost::system::error_code shutdown_ec;
-    stream.socket().shutdown(tcp::socket::shutdown_send, shutdown_ec);
+    state->stream.socket().shutdown(tcp::socket::shutdown_send, shutdown_ec);
   } catch (const std::exception& e) {
     logger_->log_error(std::string("Session error: ") + e.what());
   }
 }
 
 void ServerBeastImpl::stop() {
-  if (!thread_) return;
+  if (threads_.empty()) return;
   stopping_ = true;
 
   // Drain naturally — DO NOT call `ioc_.stop()`. Calling stop() while a
@@ -603,9 +811,11 @@ void ServerBeastImpl::stop() {
   //      operation_aborted → the accept coroutine returns.
   //   2. Drop the work guard → the io_context loses its artificial
   //      keep-alive.
-  //   3. Active per-connection coroutines complete on their own (read
-  //      EOF when the client closes, write completion, or the 30s
-  //      expires_after deadline at the worst).
+  //   3. Per-connection coroutines that are waiting on their client - for
+  //      a handshake, or for the next request on a kept-alive connection -
+  //      are closed by close_idle_connections() below. The rest complete on
+  //      their own: write completion, or the kClientTimeout deadline at the
+  //      worst.
   //   4. ioc_.run() exits naturally with no pending operations, so
   //      ~io_context() has nothing left to destroy.
   //
@@ -623,6 +833,10 @@ void ServerBeastImpl::stop() {
       acceptor_->close(ec);
     }
   });
+  // After stopping_ is set: a session that is busy when its closer lands
+  // reads stopping_ when it comes back for the next request, so nothing is
+  // left waiting out its idle timeout either way.
+  close_idle_connections();
   if (work_guard_) work_guard_->reset();
 
   // Stopping the server from the thread that runs it: a request handler took a
@@ -631,14 +845,30 @@ void ServerBeastImpl::stop() {
   // which throws rather than returning, and the throw would escape a
   // destructor further up. Let it go instead: the acceptor is closed and the
   // work guard dropped, so run() returns as soon as this handler does.
-  if (thread_->get_id() == boost::this_thread::get_id()) {
-    thread_->detach();
-    thread_.reset();
+  //
+  // With several threads none of them may be joined in that case either: the
+  // others keep running the io_context until it has no work left, and the
+  // handler that called us is work until it returns - so they would wait on
+  // it while it waits on them. Each returns once the last handler does.
+  const bool from_own_thread = isServerThread();
+  if (from_own_thread) {
+    // Leave acceptor_ and ssl_ctx_ alone: the other threads are still running
+    // the io_context, and a session accepted just before the acceptor closed
+    // would otherwise build its TLS stream on a null context. The object itself
+    // must outlive those threads too, which is why a caller on a server thread
+    // frees it through stop_and_release() rather than a delete.
+    for (const std::shared_ptr<boost::thread>& thread : threads_) thread->detach();
+    threads_.clear();
+    const std::lock_guard<std::mutex> lock(thread_ids_mu_);
+    thread_ids_.clear();
     return;
   }
-
-  thread_->join();
-  thread_.reset();
+  for (const std::shared_ptr<boost::thread>& thread : threads_) thread->join();
+  threads_.clear();
+  {
+    const std::lock_guard<std::mutex> lock(thread_ids_mu_);
+    thread_ids_.clear();
+  }
   acceptor_.reset();
   ssl_ctx_.reset();
 }

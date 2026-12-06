@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <check/path_access_policy.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 
@@ -29,4 +30,8 @@ class CheckSecurity : public nscapi::impl::simple_plugin {
   void check_group_members(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_activation(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_file_security(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+
+ private:
+  // Which paths a caller may have check_file_security describe; [/settings/security].
+  check::access::path_policy file_access_;
 };

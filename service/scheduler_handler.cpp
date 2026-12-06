@@ -38,14 +38,47 @@ void scheduler::handle_settings() {
 }
 void scheduler::handle_metrics() { mainClient->process_metrics(); }
 void scheduler::handle_facts() { mainClient->process_facts("scheduled"); }
+void scheduler::handle_diagnostics() { mainClient->process_diagnostics(); }
 
 void scheduler::start() {
   tasks.set_handler(this);
   tasks.start();
 }
+namespace {
+// How long shutdown waits for a maintenance task that is still running. The
+// task is let finish rather than interrupted - interrupting a module reload
+// half way is how a shutdown came to unload a module in the middle of it -
+// but a service stop is a maintenance operation, often with nobody watching,
+// and must complete even if a task has genuinely hung. One that has is named
+// in the log and left running while the shutdown goes on without it.
+const boost::posix_time::seconds stop_timeout(30);
+}  // namespace
+
 void scheduler::stop() {
-  tasks.stop();
+  tasks.stop(stop_timeout);
   tasks.unset_handler();
+}
+
+std::string scheduler::describe(const simple_scheduler::task &item) {
+  const schedule_metadata data = get(item.id);
+  switch (data.source) {
+    case schedule_metadata::MODULE: {
+      const nsclient::core::plugin_manager::plugin_type plugin = mainClient->get_plugin_manager()->find_plugin(data.plugin_id);
+      return "the schedule of " + (plugin ? plugin->get_alias_or_name() : "module " + str::xtos(data.plugin_id));
+    }
+    case schedule_metadata::SETTINGS:
+      return "the settings maintenance";
+    case schedule_metadata::METRICS:
+      return "a metrics round";
+    case schedule_metadata::FACTS:
+      return "a facts round";
+    case schedule_metadata::DIAGNOSTICS:
+      return "a diagnostics round";
+    case schedule_metadata::RELOAD:
+      return "a reload of " + data.info;
+    default:
+      return item.tag + "(" + str::xtos(item.id) + ")";
+  }
 }
 
 boost::posix_time::seconds parse_interval(const std::string &str) {
@@ -81,6 +114,9 @@ bool scheduler::handle_schedule(simple_scheduler::task item) {
     return true;
   } else if (current_metadata.source == schedule_metadata::FACTS) {
     handle_facts();
+    return true;
+  } else if (current_metadata.source == schedule_metadata::DIAGNOSTICS) {
+    handle_diagnostics();
     return true;
   } else if (current_metadata.source == schedule_metadata::RELOAD) {
     handle_reload(current_metadata);

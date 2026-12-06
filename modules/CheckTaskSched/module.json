@@ -1,7 +1,8 @@
 {
 	"module"		: {
-		"title"			: "Task shedule checker",
+		"title"			: "Task schedule checker",
 		"description"		: "Check status of your scheduled jobs.",
+		"category"		: "check",
 		"name"			: "CheckTaskSched",
 		"alias"			: "tasksched",
 		"version"		: "auto"

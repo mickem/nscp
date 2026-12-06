@@ -36,6 +36,7 @@ See [Supported platforms](supported-platforms.md) for the Windows and Linux vers
   - [On-disk layout (LAYOUT)](#on-disk-layout-layout)
   - [Features](#features)
   - [Silent install](#silent-install)
+  - [Visual C++ runtime](#visual-c-runtime)
   - [Debugging](#debugging)
 - [Specifying your monitoring tool](#specifying-your-monitoring-tool)
 - [Enrolling with a fleet server](#enrolling-with-a-fleet-server)
@@ -364,7 +365,7 @@ kernel interfaces rather than portable code:
 | `CheckDisk`       | Enumerates mounts through `<mntent.h>` and reads `/proc/diskstats`       | `check_drivesize`, `check_mount`, `check_disk_io`, `check_disk_health`, and the storage facts. `check_files`, `check_single_file` and `check_disk_write` are portable code, but they ship inside the same module |
 | `CheckLogFile`    | Its real-time mode watches files with `inotify`                          | `check_logfile` (itself portable, but in the same module) and the real-time log filters |
 
-`CheckSystem` is built and carries all 21 of its Linux commands, the host,
+`CheckSystem` is built and carries all 23 of its Linux commands, the host,
 network and software facts, the real-time filters and the system metrics. Its
 data comes from sysctl, the Mach host statistics, libproc, IOKit and
 `launchctl` instead of procfs, and a few values have no Darwin counterpart.
@@ -383,6 +384,7 @@ rather than a zero that was never measured:
 | `check_kernel_stats`          | Only the `threads` row. `type=ctxt` and `type=processes` are UNKNOWN: Darwin keeps no unprivileged count of context switches or forks.                                                                                                   |
 | `check_load`                  | `procs_running` is `unknown`; `procs_total` is the thread count.                                                                                                                                                                         |
 | `check_temperature`, `check_cpu_frequency` | Always UNKNOWN. The sensors and per-core clocks are reachable only through private, version-specific interfaces.                                                                                                               |
+| `check_pending_reboot`, `check_hardware` | Always UNKNOWN: there is no macOS reader for them yet.                                                                                                                                                                                   |
 | `check_memory`                | `cached` counts file-backed and purgeable pages as free. Swap is created on demand, so its total can be 0.                                                                                                                                 |
 
 The process counters are the one gap an operator can close. The launchd job
@@ -528,9 +530,9 @@ the SBOM and, where the upstream project publishes one, the upstream
 checksum:
 
 ```
-curl -sSfLO https://github.com/openssl/openssl/releases/download/openssl-3.5.8/openssl-3.5.8.tar.gz
-sha256sum openssl-3.5.8.tar.gz
-curl -sSfL https://github.com/openssl/openssl/releases/download/openssl-3.5.8/openssl-3.5.8.tar.gz.sha256
+curl -sSfLO https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+sha256sum openssl-3.5.10.tar.gz
+curl -sSfL https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz.sha256
 ```
 
 | Component                                          | Where upstream publishes the checksum                                                                                   |
@@ -655,6 +657,7 @@ A list of all the MSI options can be found below.
 | OP5_HOSTGROUPS      | Additional hostgroups to add to the host.                                                                               |
 | OP5_CONTACTGROUP    | Additional contactgroups to add to the host.                                                                            |
 | NO_SERVICE          | Set to 1 to disable installing the service (then you can manually create and activate the service when needed)          |
+| SKIP_VCRUNTIME_CHECK | Set to 1 to let the `VCRuntime` feature be deselected on a machine without a suitable Microsoft Visual C++ Redistributable. See [Visual C++ runtime](#visual-c-runtime) |
 | TLS_VERSION         | The TLS version to use (1.0, 1.1, 1.2, *1.3*)                                                                           |
 | TLS_VERIFY_MODE     | The TLS verify mode to use (none, *peer*, fail_if_no_peer_cert)                                                         |
 | TLS_CA              | The CA file to use for TLS connections (defaults to the Windows ROOT store)                                             |
@@ -775,10 +778,13 @@ NSClient++ consists of the following features most which can be disabled when do
 | CheckMK           | Check MK support       | Experimental support for check_mk server and clients                                      |
 | ElasticPlugin     | Elastic Search support | Support for submitting metrics to elastic                                                 |
 | NSCPlugins        | check_nt support       | NSClient Server Plugin. Support for the old NSClient protocol (check_nt)                  |
+| NCPAPlugins       | NCPA support           | NCPA Server Plugin. Serves the Nagios NCPA API (check_ncpa.py and the XI NCPA wizard)     |
+| IcingaAgentPlugin | Icinga 2 agent         | Native Icinga 2 agent: runs the checks an Icinga 2 master schedules on it (experimental)  |
 | PythonScript      | Python Scripting       | Allows running INTERNAL scripts written in Python                                         |
 | SampleScripts     | Scripts                | Scripts for checking and testing various aspects of your computer and NSClient++          |
 | Shortcuts         | Shortcuts              | Main Service shortcuts                                                                    |
 | WEBPlugins        | WEB Server             | NSClient WEB Server. Use this to administrate or check NSClient via a browser or REST API |
+| VCRuntime         | Visual C++ runtime     | The Microsoft Visual C++ runtime the agent needs. Deselect it only where the Microsoft redistributable is installed, see [Visual C++ runtime](#visual-c-runtime) |
 | OP5Monitoring     | OP5 Monitoring         | Scripts/config for the op5 monitoring system.                                             |
 
 The NSCA-NG client (`NSCANgClient`) is not an installer feature. A few
@@ -800,6 +806,136 @@ Python script binaries.
 ```
 msiexec /qn /l* log.txt /i NSCP-0.4.3.50-x64.msi INSTALLLOCATION=c:\FooBar CONFIGURATION_TYPE=registry://HKEY_LOCAL_MACHINE/software/NSClient++ ADDLOCAL=ALL REMOVE=PythonScript
 ```
+
+### Visual C++ runtime {#visual-c-runtime}
+
+NSClient++ is built with Microsoft Visual C++ and needs its runtime
+(`vcruntime140.dll`, `msvcp140.dll` and their siblings) on the machine. What
+each package needs, and what it installs, differs:
+
+| Package        | Runtime the agent needs               | Runtime the MSI installs                                              |
+|----------------|---------------------------------------|-----------------------------------------------------------------------|
+| x64 and Win32  | 14.16 or newer (built with `v141`)    | **14.44.35211.0**, as a merge module                                  |
+| ARM64          | 14.44 or newer (built with `v143`)    | None: install the [ARM64 redistributable](https://aka.ms/vs/17/release/vc_redist.arm64.exe) first |
+| Legacy (XP)    | None: the runtime is linked in        | None                                                                  |
+
+The version is not chosen by the project: the merge module is the one Visual
+Studio 2022 provides on the build machine, so it has moved whenever Visual
+Studio was updated there, and it is much newer than the agent needs:
+
+| Releases         | x64 MSI     | Win32 MSI   |
+|------------------|-------------|-------------|
+| 0.9.8 and later  | 14.44.35211 | 14.44.35211 |
+| 0.9.7            | 14.44.35208 | 14.44.35208 |
+| 0.6.12 – 0.9.6   | 14.42.34438 | 14.42.34438 |
+| 0.6.1.0 – 0.6.11 | 14.42.34433 | 14.42.34433 |
+| 0.6.0.1          | 14.38.33130 | 14.38.33130 |
+| 0.6.0.0          | 14.36.32532 | 14.38.33130 |
+
+"And later" is up to 0.27.0, the newest release when this was written. To
+read the version from any other MSI, extract the package and look at the file
+version:
+
+```
+msiexec /a NSCP-<version>-x64.msi /qn TARGETDIR=C:\tmp\nscp
+Get-ChildItem C:\tmp\nscp -Recurse -Filter vcruntime140.dll | ForEach-Object { $_.VersionInfo.FileVersion }
+```
+
+On Linux, `msiinfo export NSCP-<version>-x64.msi File` from `msitools` lists
+the same version next to each runtime DLL.
+
+#### Why the installer can touch other applications
+
+Since Visual Studio 2015 there is a single Visual C++ runtime, version 14.x,
+shared by every program on the machine: one copy per architecture in
+`System32` (and `SysWOW64` for 32-bit programs). A newer runtime runs programs
+built for an older one, so the newest version installed wins.
+
+The MSI therefore only replaces the runtime when the machine has an **older**
+one than the MSI carries. A machine that already has that version or newer is
+left alone, and nothing else on it is affected.
+
+When the runtime does have to be replaced, other running programs have the old
+files loaded. Windows Installer's Restart Manager then closes those programs
+to replace the files. In an interactive install it asks first; in a silent
+install (`/qn`, `/quiet`) there is nobody to ask. On a server where a critical
+process uses the Visual C++ runtime, plan for that in one of these ways:
+
+* **Leave the runtime out of the NSClient++ install.** Install the
+  [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe)
+  yourself (`vc_redist.x86.exe` for the Win32 package), in a maintenance
+  window of your own, and then deselect the `VCRuntime` feature. Any version
+  from 14.16 up will do on a machine that has no newer runtime yet:
+
+    ```
+    msiexec /qn /i NSCP-<version>-x64.msi ADDLOCAL=ALL REMOVE=VCRuntime
+    ```
+
+    The installer then never writes to the shared runtime, on this install or
+    on a later upgrade that deselects the feature again. The choice is not
+    remembered: an upgrade run without `REMOVE=VCRuntime` installs the bundled
+    runtime as before.
+
+    The installer refuses this (exit code 1603) unless the machine has a
+    redistributable that is version 14.16 or later **and** at least as new as
+    the Visual C++ runtime already on it, and says so in the log:
+
+    ```
+    The Visual C++ runtime feature (VCRuntime) is deselected, but this computer has no Microsoft Visual C++ Redistributable that is version 14.16 or later and at least as new as its Visual C++ runtime. Install or update the redistributable first, or leave the feature selected.
+    ```
+
+    That is deliberate, and each half has a reason:
+
+    * **A redistributable has to be there.** If NSClient++ is the only thing
+      that installed the runtime, which is the case on a machine where an
+      earlier NSClient++ brought it, Windows removes the runtime as soon as
+      NSClient++ stops claiming it, and the agent can no longer start. The
+      redistributable keeps its own claim on the files, so with it installed
+      they stay.
+    * **14.16 or later.** Every redistributable since Visual Studio 2015
+      registers itself the same way, but the agent needs 14.16.
+    * **At least as new as the runtime on the machine.** An earlier NSClient++
+      may already have raised the shared runtime above the redistributable's
+      version, see the table above. The redistributable only keeps the files
+      it shipped itself, and a newer runtime consists of more files. Letting
+      go of NSClient++'s claim would then delete just the extra ones and leave
+      a runtime that no longer loads, for every program on the machine. On
+      such a machine, bring the redistributable up to the runtime's version
+      first. A redistributable of exactly the version on the machine replaces
+      nothing and closes nothing, since the files are already that version; it
+      only takes over the claim. A newer one is an ordinary runtime update,
+      to be done in a maintenance window.
+
+    The log lines starting `Visual C++ runtime in the system folder` and
+    `Visual C++ Redistributable for` show what the installer found.
+
+    The check is made when the feature is left out of an install or an
+    upgrade, and when it is removed from an installed product. It is not made
+    again on a repair (`msiexec /f`) or an unrelated change of a product
+    already installed without it. `SKIP_VCRUNTIME_CHECK=1` turns it off, for a
+    machine whose runtime is provided some other way.
+
+    The ARM64 and legacy packages accept `REMOVE=VCRuntime` too, so one
+    command line works for a whole fleet, but they install no runtime either
+    way.
+* **Install a runtime at least as new as the bundled one first.** Without
+  deselecting anything: once the redistributable on the machine is at least
+  the version the MSI carries, the NSClient++ install no longer touches it. A
+  runtime installed by the redistributable is also kept up to date by Windows
+  Update, which one installed by the MSI is not.
+* **Defer the replacement to the next reboot.** Turn the Restart Manager off
+  for this install, so no program is closed and the files in use are replaced
+  when the machine next restarts:
+
+    ```
+    msiexec /qn /i NSCP-<version>-x64.msi MSIRESTARTMANAGERCONTROL=Disable REBOOT=ReallySuppress
+    ```
+
+    The agent itself starts straight away, on the runtime that is already
+    there. `REBOOT=ReallySuppress` stops the installer from restarting the
+    machine on its own; the installation then ends with exit code 3010
+    ("restart required") rather than 0, which deployment tools need to accept
+    as success.
 
 ### Debugging
 
@@ -908,21 +1044,29 @@ verification error that says nothing about the token; see
 [Give the agents something to trust](fleet.md#step-2-give-the-agents-something-to-trust) for how to get the file out of
 the fleet server.
 
-**Enrolling as part of a real install.** The fleet properties combine with the rest of the command line as usual:
+**Enrolling as part of a real install.** The fleet properties combine with the properties that decide *what is
+installed and where* as usual:
 
 ```batch
 msiexec /qn /l*v install.log /i NSCP-<version>-x64.msi ^
   ADDLOCAL=ALL REMOVE=PythonScript ^
   LAYOUT=modern ^
-  ALLOWED_HOSTS=10.0.0.0/8 ^
   FLEET_SERVER=https://fleet.example.internal:8443 ^
   FLEET_TOKEN=<bootstrap-token> ^
   FLEET_CA=C:\ProgramData\fleet-ca.pem ^
   FLEET_HOSTNAME=web01.example.internal
 ```
 
-Keep that local part small: whatever the fleet server sends after the first sync is the configuration you actually
-maintain, and a value set locally here [wins over the fleet-managed one](fleet.md#step-5-send-it-some-configuration).
+**A fleet install writes no local configuration.** With `FLEET_SERVER` given, the only thing the installer adds to
+`nsclient.ini` is the `[/includes] fleet` line: no modules from the monitoring-tool profile, no `allowed hosts`, no
+generated password and no NRPE preset - everything comes from the fleet server. A value set locally would
+[win over the fleet-managed one](fleet.md#step-5-send-it-some-configuration) and make the server's setting look
+ignored. The configuration properties (`ALLOWED_HOSTS`, `NSCLIENT_PWD`, `CONF_SET`, `CONF_INCLUDES`, `NRPEMODE`,
+`CERTIFICATE_KEY`, `NSCA_*`, `OP5_*`) are therefore ignored in fleet mode, with a warning in the install log for each
+one passed; set them on the fleet server instead. An interactive install with `FLEET_SERVER` on the command line skips
+the monitoring-tool and configuration pages altogether and only asks what to install. The certificate files
+from `CERTIFICATE`/`CERTIFICATE_KEY`/`CERTIFICATE_CA` are still installed. Re-enrolling a host that already has a
+configuration leaves that configuration as it is.
 
 **From PowerShell.** PowerShell parses the arguments before `msiexec` sees them, so pass them as an array and wait for
 the exit code rather than assuming it worked:

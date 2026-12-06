@@ -61,24 +61,39 @@ signal. Add thresholds when needed, e.g. alert after a restart
 (`warning=uptime < 1h`) or pin the expected major version
 (`critical=version not like '16.'`).
 
-Connection options shared by all CheckMSSQL commands: `server` (host,
-`host\INSTANCE` or `host,port`), `database`, `user`/`password` (leave both empty
-for Windows integrated authentication as the NSClient++ service account),
-`driver`, `connection-string` (raw override), `timeout` (login),
-`query-timeout`, `trust-cert` and `encrypt`. Defaults come from the
-`/settings/mssql` section, so credentials can be configured once in
-`nsclient.ini` instead of per check.
+Connection options shared by all CheckMSSQL commands: `target` (a server listed
+under `[/settings/mssql/targets]`), `server` (host, `host\INSTANCE` or
+`host,port`), `database`, `user`/`password`, `driver`,
+`timeout` (login), `query-timeout`, `trust-cert` and `encrypt`. Defaults come
+from the `/settings/mssql` section, so the connection and its credentials can
+be configured once in `nsclient.ini` instead of per check.
+
+A request either uses that configured connection or describes its own, never
+a mix. Without `server`, `driver`, `encrypt` or `trust-cert` it connects as
+configured - the configured SQL login, the configured `connection string`, or,
+with neither, Windows integrated authentication as the NSClient++ service
+account - and may only pick the database, the timeouts, a SQL login of its own
+(not an empty one, which would mean the service account), or another server the
+operator listed under `[/settings/mssql/targets]` with `target=<name>`. Naming
+any of those four describes a connection of the request's own, which must name
+its `server=` (plain `host`, `host\INSTANCE` or `host,port`), bring its own
+`user=` and `password=`, and is reached over TCP only (a named pipe would
+authenticate over SMB as the service account): the configured credentials, and
+integrated authentication, are never used for a server the caller chose. A raw
+connection string is a setting only (`connection string` in `/settings/mssql`),
+since it picks its own authentication.
 
 The ODBC driver is auto-detected (newest installed *ODBC Driver NN for SQL
 Server* first, falling back to the legacy `SQL Server` driver that ships with
 Windows). On the modern drivers `TrustServerCertificate=yes` is added by
-default since most instances run with a self-signed certificate; use
-`trust-cert=false` (and optionally `encrypt=yes`) when the server has a
-properly trusted certificate.
+default since most instances run with a self-signed certificate; set
+`trust server certificate = false` (and optionally `encrypt = yes`) under
+`/settings/mssql` when the server has a properly trusted certificate.
 
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_samples)
+* [Data sources and privileges](#check_mssql_sources)
 * [Command-line Arguments](#check_mssql_options)
 * [Filter keywords](#check_mssql_filter_keys)
 
@@ -130,14 +145,27 @@ OK: DBSRV01: SQL Server 16.0.4265.3 RTM Developer Edition (64-bit), uptime 144s
 
 
 
+<a id="check_mssql_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                           | Provides                                             | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Notes  |
+|----------|------------------------------------------------------------------|------------------------------------------------------|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | `SERVERPROPERTY(...)` and DMV `sys.dm_os_sys_info` over ODBC/TDS | server_name, version, product_level, edition, uptime | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`VIEW SERVER STATE` (`sys.dm_os_sys_info`) | note 1 |
+
+1. *Without it:* Connection failure is UNKNOWN `Failed to connect to SQL Server '<server>': <ODBC diagnostic>`; a query failure is UNKNOWN `Query failed: ...`
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_target"></a>
+<a id="check_mssql_server"></a>
 <a id="check_mssql_database"></a>
 <a id="check_mssql_user"></a>
 <a id="check_mssql_password"></a>
 <a id="check_mssql_driver"></a>
-<a id="check_mssql_connection-string"></a>
 <a id="check_mssql_encrypt"></a>
 
         
@@ -150,26 +178,20 @@ OK: DBSRV01: SQL Server 16.0.4265.3 RTM Developer Edition (64-bit), uptime 144s
         
         
         
-| Option                                      | Default Value | Description                                                                                                    |
-|---------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                    |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                        |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                    |               | Password for the SQL login.                                                                                    |
-| driver                                      |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                           |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                     |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+| Option                                      | Default Value | Description                                                                                                                                                                                                                |
+|---------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                      |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                      |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                    |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                        |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                    |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                      |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                     |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
-
-<h5 id="check_mssql_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_timeout">timeout:</h5>
 
@@ -185,7 +207,7 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
 
@@ -214,10 +236,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No server information returned                                            |
 | <a id="check_mssql_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${server_name}: SQL Server ${version} ${product_level} ${edition}, uptime ${uptime}s |
 | <a id="check_mssql_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${server_name}                                                                       |
+| <a id="check_mssql_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                |
 | <a id="check_mssql_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                      |
+| <a id="check_mssql_c"></a>[c](../common-options.md#c)                                                       |                                                                                      |
 | <a id="check_mssql_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                      |
 | <a id="check_mssql_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                   |
 | <a id="check_mssql_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                      |
+| <a id="check_mssql_w"></a>[w](../common-options.md#w)                                                       |                                                                                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -271,6 +296,7 @@ Rights: `VIEW SERVER STATE`.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_availability_groups_samples)
+* [Data sources and privileges](#check_mssql_availability_groups_sources)
 * [Command-line Arguments](#check_mssql_availability_groups_options)
 * [Filter keywords](#check_mssql_availability_groups_filter_keys)
 
@@ -323,14 +349,27 @@ CRITICAL: No availability groups found
 
 
 
+<a id="check_mssql_availability_groups_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                                       | Provides                                                                    | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Notes  |
+|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | Catalog views `sys.availability_groups`, `sys.availability_replicas` and DMVs `sys.dm_hadr_availability_replica_states`, `sys.dm_hadr_database_replica_states` over ODBC/TDS | replica role, connected state, health, sync state, redo and log-send queues | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`VIEW SERVER STATE`<br>Always On availability groups configured on the instance | note 1 |
+
+1. *Without it:* An instance with no availability groups returns OK `No availability groups found`.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_availability_groups_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_availability_groups_target"></a>
+<a id="check_mssql_availability_groups_server"></a>
 <a id="check_mssql_availability_groups_database"></a>
 <a id="check_mssql_availability_groups_user"></a>
 <a id="check_mssql_availability_groups_password"></a>
 <a id="check_mssql_availability_groups_driver"></a>
-<a id="check_mssql_availability_groups_connection-string"></a>
 <a id="check_mssql_availability_groups_encrypt"></a>
 
         
@@ -343,26 +382,20 @@ CRITICAL: No availability groups found
         
         
         
-| Option                                                          | Default Value | Description                                                                                                    |
-|-----------------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_availability_groups_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                                        |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                                            |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                                        |               | Password for the SQL login.                                                                                    |
-| driver                                                          |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                               |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_availability_groups_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_availability_groups_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_availability_groups_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                                         |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+| Option                                                          | Default Value | Description                                                                                                                                                                                                                |
+|-----------------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                                          |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                                          |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                                        |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                                            |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                                        |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                                          |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_availability_groups_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_availability_groups_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_availability_groups_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                                         |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
-
-<h5 id="check_mssql_availability_groups_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_availability_groups_timeout">timeout:</h5>
 
@@ -378,7 +411,7 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_availability_groups_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
 
@@ -407,10 +440,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_availability_groups_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No availability groups found                                                              |
 | <a id="check_mssql_availability_groups_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${health}                                                                                   |
 | <a id="check_mssql_availability_groups_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                              |
+| <a id="check_mssql_availability_groups_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                |
 | <a id="check_mssql_availability_groups_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                      |
+| <a id="check_mssql_availability_groups_c"></a>[c](../common-options.md#c)                                                       |                                                                                                      |
 | <a id="check_mssql_availability_groups_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                      |
 | <a id="check_mssql_availability_groups_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                   |
 | <a id="check_mssql_availability_groups_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                      |
+| <a id="check_mssql_availability_groups_w"></a>[w](../common-options.md#w)                                                       |                                                                                                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -476,6 +512,7 @@ or T-SQL); snapshot-only solutions that bypass it will show as never backed up.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_backup_samples)
+* [Data sources and privileges](#check_mssql_backup_sources)
 * [Command-line Arguments](#check_mssql_backup_options)
 * [Filter keywords](#check_mssql_backup_filter_keys)
 
@@ -541,14 +578,27 @@ OK: All 2 databases have recent backups|'master_full_age'=248s;259200;0 'msdb_fu
 
 
 
+<a id="check_mssql_backup_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                    | Provides                                                      | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Notes  |
+|----------|---------------------------------------------------------------------------|---------------------------------------------------------------|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | Catalog view `sys.databases` LEFT JOIN `msdb.dbo.backupset` over ODBC/TDS | full_age, diff_age, log_age, recovery_model (tempdb excluded) | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`SELECT` on `msdb.dbo.backupset` (or `sysadmin`) | note 1 |
+
+1. *Without it:* A permission failure on msdb is UNKNOWN `Query failed: ...`
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_backup_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_backup_target"></a>
+<a id="check_mssql_backup_server"></a>
 <a id="check_mssql_backup_database"></a>
 <a id="check_mssql_backup_user"></a>
 <a id="check_mssql_backup_password"></a>
 <a id="check_mssql_backup_driver"></a>
-<a id="check_mssql_backup_connection-string"></a>
 <a id="check_mssql_backup_encrypt"></a>
 
         
@@ -563,20 +613,24 @@ OK: All 2 databases have recent backups|'master_full_age'=248s;259200;0 'msdb_fu
         
         
         
-| Option                                                     | Default Value | Description                                                                                                                                                                                      |
-|------------------------------------------------------------|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [include-copy-only](#check_mssql_backup_include-copy-only) | false         | Count COPY_ONLY backups when computing the ages. Excluded by default: an ad-hoc copy-only backup does not belong to the scheduled restore chain, so counting it would hide a failing backup job. |
-| [include-snapshot](#check_mssql_backup_include-snapshot)   | false         | Count snapshot (VSS/third-party agent) backups when computing the ages. Excluded by default for the same reason.                                                                                 |
-| [server](#check_mssql_backup_server)                       | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                                                                                                      |
-| database                                                   |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                |
-| user                                                       |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication.                                                                                   |
-| password                                                   |               | Password for the SQL login.                                                                                                                                                                      |
-| driver                                                     |               | ODBC driver to use (default: newest installed SQL Server driver).                                                                                                                                |
-| connection-string                                          |               | Raw ODBC connection string; overrides all other connection options.                                                                                                                              |
-| [timeout](#check_mssql_backup_timeout)                     | 10            | Connection (login) timeout in seconds.                                                                                                                                                           |
-| [query-timeout](#check_mssql_backup_query-timeout)         | 30            | Query timeout in seconds.                                                                                                                                                                        |
-| [trust-cert](#check_mssql_backup_trust-cert)               | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                                                                                                             |
-| encrypt                                                    |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                                                                                                     |
+        
+        
+| Option                                                     | Default Value | Description                                                                                                                                                                                                                |
+|------------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [include-copy-only](#check_mssql_backup_include-copy-only) | false         | Count COPY_ONLY backups when computing the ages. Excluded by default: an ad-hoc copy-only backup does not belong to the scheduled restore chain, so counting it would hide a failing backup job.                           |
+| [include-snapshot](#check_mssql_backup_include-snapshot)   | false         | Count snapshot (VSS/third-party agent) backups when computing the ages. Excluded by default for the same reason.                                                                                                           |
+| target                                                     |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                                     |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                                   |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                                       |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                                   |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                                     |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_backup_timeout)                     | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_backup_query-timeout)         | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_backup_trust-cert)               | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                                    |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_backup_w)                                 | 3d            | Short form of warning: -w N is the same as warning="full_age > N" and replaces the default warning.                                                                                                                        |
+| [c](#check_mssql_backup_c)                                 | 7d            | Short form of critical: -c N is the same as critical="full_age < 0 or full_age > N": the default critical with its bound moved, the other conditions stay.                                                                 |
 
 
 
@@ -592,12 +646,6 @@ Count snapshot (VSS/third-party agent) backups when computing the ages. Excluded
 
 *Default Value:* `false`
 
-<h5 id="check_mssql_backup_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
-
 <h5 id="check_mssql_backup_timeout">timeout:</h5>
 
 Connection (login) timeout in seconds.
@@ -612,9 +660,25 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_backup_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
+
+<h5 id="check_mssql_backup_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="full_age > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `3d`
+
+<h5 id="check_mssql_backup_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="full_age < 0 or full_age > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `7d`
 
 
 **Common options:**
@@ -641,6 +705,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_backup_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No databases found                                    |
 | <a id="check_mssql_backup_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: last full backup ${full_age}s ago                       |
 | <a id="check_mssql_backup_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                          |
+| <a id="check_mssql_backup_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                            |
 | <a id="check_mssql_backup_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                  |
 | <a id="check_mssql_backup_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                  |
 | <a id="check_mssql_backup_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                               |
@@ -709,6 +774,7 @@ Rights: `VIEW SERVER STATE`.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_blocking_samples)
+* [Data sources and privileges](#check_mssql_blocking_sources)
 * [Command-line Arguments](#check_mssql_blocking_options)
 * [Filter keywords](#check_mssql_blocking_filter_keys)
 
@@ -753,14 +819,25 @@ so the orphaned-transaction warning correctly stays quiet while the generic
 
 
 
+<a id="check_mssql_blocking_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                               | Provides                                                         | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+|----------|----------------------------------------------------------------------|------------------------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Windows  | DMVs `sys.dm_exec_requests` and `sys.dm_exec_sessions` over ODBC/TDS | blocked sessions, blocking session and login, wait time and type | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`VIEW SERVER STATE` |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_blocking_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_blocking_target"></a>
+<a id="check_mssql_blocking_server"></a>
 <a id="check_mssql_blocking_database"></a>
 <a id="check_mssql_blocking_user"></a>
 <a id="check_mssql_blocking_password"></a>
 <a id="check_mssql_blocking_driver"></a>
-<a id="check_mssql_blocking_connection-string"></a>
 <a id="check_mssql_blocking_encrypt"></a>
 
         
@@ -773,26 +850,24 @@ so the orphaned-transaction warning correctly stays quiet while the generic
         
         
         
-| Option                                               | Default Value | Description                                                                                                    |
-|------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_blocking_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                             |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                                 |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                             |               | Password for the SQL login.                                                                                    |
-| driver                                               |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                    |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_blocking_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_blocking_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_blocking_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                              |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+        
+        
+| Option                                               | Default Value | Description                                                                                                                                                                                                                |
+|------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                               |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                               |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                             |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                                 |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                             |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                               |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_blocking_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_blocking_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_blocking_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                              |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_blocking_w)                         | 30            | Short form of warning: -w N is the same as warning="wait_time > N" and replaces the default warning.                                                                                                                       |
+| [c](#check_mssql_blocking_c)                         | 300           | Short form of critical: -c N is the same as critical="wait_time > N" and replaces the default critical.                                                                                                                    |
 
 
-
-<h5 id="check_mssql_blocking_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_blocking_timeout">timeout:</h5>
 
@@ -808,9 +883,25 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_blocking_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
+
+<h5 id="check_mssql_blocking_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="wait_time > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `30`
+
+<h5 id="check_mssql_blocking_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="wait_time > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `300`
 
 
 **Common options:**
@@ -837,6 +928,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_blocking_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No blocked sessions                                                                                       |
 | <a id="check_mssql_blocking_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${database}/${login} blocked by session ${blocking_session_id} (${blocking_login}) for ${wait_time}s on ${wait_type} |
 | <a id="check_mssql_blocking_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${session_id}                                                                                                        |
+| <a id="check_mssql_blocking_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                |
 | <a id="check_mssql_blocking_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                      |
 | <a id="check_mssql_blocking_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                      |
 | <a id="check_mssql_blocking_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                   |
@@ -885,13 +977,27 @@ cold or thrashing cache.
 
 The check returns one row per instance.
 
-Any counter reads `-1` when unavailable on the instance or reset during the
+Any counter except `latch_wait_ms` reads `-1` when unavailable on the instance or reset during the
 sampling window. Guard low-value
 thresholds with `>= 0` so missing data does not become a false low-value alert.
 Use a separate `= -1` condition if missing data should alert.
 
-All counters are emitted as **perfdata by default** (no threshold needed) —
-this check is primarily a graphing source. There are **no default alert
+`latch_wait_ms` is the average time, in whole milliseconds, that a latch request
+which had to wait spent waiting. It is computed over the same sampling window
+from `Average Latch Wait Time (ms)` and its base counter, and reads `0` when no
+latch request waited during the window — unlike the hit ratio it never falls
+back to the average since instance start, which would keep reporting an old
+incident. A sustained high value points at contention on in-memory structures
+(typically `tempdb` allocation pages or a hot index page); read it next to
+`check_mssql_waits`. When the latch counters are unavailable or were reset
+during the window it has no value rather than `-1`: it renders as `unknown`,
+emits no perfdata and compares false against every number, so a threshold such
+as `latch_wait_ms > 10` needs no guard. Add `or latch_wait_ms = 'unknown'` if
+missing data should alert.
+
+All counters except `latch_wait_ms` are emitted as **perfdata by default** (no
+threshold needed) — this check is primarily a graphing source.
+`latch_wait_ms` joins the perfdata as soon as a threshold references it. There are **no default alert
 thresholds** because healthy values scale with hardware and workload: page
 life expectancy scales with buffer pool size (the old "300 seconds" rule
 predates large-RAM servers; a common modern rule is 300s per 4 GB of buffer
@@ -901,6 +1007,7 @@ starting points:
 ```
 check_mssql_counters "warning=(hit_ratio >= 0 and hit_ratio < 95) or (page_life_expectancy >= 0 and page_life_expectancy < 300)" "critical=(hit_ratio >= 0 and hit_ratio < 85) or (page_life_expectancy >= 0 and page_life_expectancy < 60)"
 check_mssql_counters "warning=deadlocks > 0.1" "critical=lazy_writes > 20"
+check_mssql_counters "warning=latch_wait_ms > 10" "critical=latch_wait_ms > 100"
 ```
 
 Rights: `VIEW SERVER STATE`.
@@ -908,6 +1015,7 @@ Rights: `VIEW SERVER STATE`.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_counters_samples)
+* [Data sources and privileges](#check_mssql_counters_sources)
 * [Command-line Arguments](#check_mssql_counters_options)
 * [Filter keywords](#check_mssql_counters_filter_keys)
 
@@ -948,14 +1056,27 @@ OK: hit ratio 100%, PLE 4102s, 0 batches/s, 0 compilations/s, 0 lazy writes/s, 0
 
 
 
+<a id="check_mssql_counters_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                         | Provides                                                                                            | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Notes  |
+|----------|--------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | DMV `sys.dm_os_performance_counters` over ODBC/TDS, sampled twice in one batch | Buffer Manager, SQL Statistics, Locks and Latches counters (hit ratio, page life expectancy, rates) | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`VIEW SERVER STATE` | note 1 |
+
+1. Read through SQL Server, not through Windows PDH, so no local performance-counter access is involved.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_counters_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_counters_target"></a>
+<a id="check_mssql_counters_server"></a>
 <a id="check_mssql_counters_database"></a>
 <a id="check_mssql_counters_user"></a>
 <a id="check_mssql_counters_password"></a>
 <a id="check_mssql_counters_driver"></a>
-<a id="check_mssql_counters_connection-string"></a>
 <a id="check_mssql_counters_encrypt"></a>
 
         
@@ -968,26 +1089,20 @@ OK: hit ratio 100%, PLE 4102s, 0 batches/s, 0 compilations/s, 0 lazy writes/s, 0
         
         
         
-| Option                                               | Default Value | Description                                                                                                    |
-|------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_counters_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                             |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                                 |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                             |               | Password for the SQL login.                                                                                    |
-| driver                                               |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                    |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_counters_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_counters_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_counters_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                              |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+| Option                                               | Default Value | Description                                                                                                                                                                                                                |
+|------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                               |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                               |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                             |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                                 |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                             |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                               |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_counters_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_counters_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_counters_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                              |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
-
-<h5 id="check_mssql_counters_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_counters_timeout">timeout:</h5>
 
@@ -1003,7 +1118,7 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_counters_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
 
@@ -1032,10 +1147,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_counters_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No performance counters found                                                                                                                                                               |
 | <a id="check_mssql_counters_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | hit ratio ${hit_ratio}%, PLE ${page_life_expectancy}s, ${batch_requests} batches/s, ${compilations} compilations/s, ${lazy_writes} lazy writes/s, ${lock_waits} lock waits/s, ${deadlocks} deadlocks/s |
 | <a id="check_mssql_counters_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | mssql                                                                                                                                                                                                  |
+| <a id="check_mssql_counters_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                                                                  |
 | <a id="check_mssql_counters_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                                                                        |
+| <a id="check_mssql_counters_c"></a>[c](../common-options.md#c)                                                       |                                                                                                                                                                                                        |
 | <a id="check_mssql_counters_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                                                                        |
 | <a id="check_mssql_counters_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                                                                     |
 | <a id="check_mssql_counters_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                                                                                                        |
+| <a id="check_mssql_counters_w"></a>[w](../common-options.md#w)                                                       |                                                                                                                                                                                                        |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1044,16 +1162,17 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_mssql_counters_filter_keys"></a>
 #### Filter keywords
 
-| Option               | Description                                                                                     |
-|----------------------|-------------------------------------------------------------------------------------------------|
-| batch_requests       | Batch requests per second (-1 if unavailable)                                                   |
-| compilations         | SQL compilations per second (-1 if unavailable)                                                 |
-| deadlocks            | Deadlocks per second across all lock types (-1 if unavailable)                                  |
-| hit_ratio            | Buffer cache hit ratio in percent over the sampling window (-1 if unavailable)                  |
-| lazy_writes          | Lazy writer pages flushed per second, sustained values mean memory pressure (-1 if unavailable) |
-| lock_waits           | Lock requests per second that had to wait (-1 if unavailable)                                   |
-| page_life_expectancy | Seconds a page stays in the buffer pool without being referenced (-1 if unavailable)            |
-| recompilations       | SQL re-compilations per second (-1 if unavailable)                                              |
+| Option               | Description                                                                                                                                                                                                                                                                  |
+|----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| batch_requests       | Batch requests per second (-1 if unavailable)                                                                                                                                                                                                                                |
+| compilations         | SQL compilations per second (-1 if unavailable)                                                                                                                                                                                                                              |
+| deadlocks            | Deadlocks per second across all lock types (-1 if unavailable)                                                                                                                                                                                                               |
+| hit_ratio            | Buffer cache hit ratio in percent over the sampling window (-1 if unavailable)                                                                                                                                                                                               |
+| latch_wait_ms        | Average time in whole milliseconds a latch request that had to wait spent waiting, over the sampling window; 0 when no latch request waited. 'unknown' when the counters are unavailable; every numeric comparison is then false, so test `latch_wait_ms = 'unknown'` for it |
+| lazy_writes          | Lazy writer pages flushed per second, sustained values mean memory pressure (-1 if unavailable)                                                                                                                                                                              |
+| lock_waits           | Lock requests per second that had to wait (-1 if unavailable)                                                                                                                                                                                                                |
+| page_life_expectancy | Seconds a page stays in the buffer pool without being referenced (-1 if unavailable)                                                                                                                                                                                         |
+| recompilations       | SQL re-compilations per second (-1 if unavailable)                                                                                                                                                                                                                           |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -1118,6 +1237,7 @@ the per-file volume lookups.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_databases_samples)
+* [Data sources and privileges](#check_mssql_databases_sources)
 * [Command-line Arguments](#check_mssql_databases_options)
 * [Filter keywords](#check_mssql_databases_filter_keys)
 
@@ -1189,14 +1309,31 @@ OK: All 5 databases are ONLINE|'appdb_data_headroom'=96468992B;-1;0 'master_data
 
 
 
+<a id="check_mssql_databases_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                     | Provides                               | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                              | Notes  |
+|----------|------------------------------------------------------------|----------------------------------------|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | Catalog view `sys.databases` over ODBC/TDS                 | name, state, recovery_model, read_only | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance |        |
+| Windows  | `DBCC SQLPERF(LOGSPACE)`                                   | log_used_pct                           | *not determined* | `VIEW SERVER STATE`                                                                                                                                                                                                                                                                                                                                                                                                                                   | note 1 |
+| Windows  | Catalog view `sys.master_files` (data and log files)       | data/log size and growth limits        | *not determined* |                                                                                                                                                                                                                                                                                                                                                                                                                                                       |        |
+| Windows  | DMF `sys.dm_os_volume_stats`, joined to `sys.master_files` | data_headroom, log_headroom            | *not determined* | `VIEW SERVER STATE`                                                                                                                                                                                                                                                                                                                                                                                                                                   | note 2 |
+
+1. *Without it:* If the command is denied or fails, log_used_pct is -1 and the check continues.
+2. Only queried when a headroom keyword is used in the filter or thresholds. *Without it:* If the volume query fails, the check falls back to file sizes only and the headroom keywords are -1.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_databases_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_databases_target"></a>
+<a id="check_mssql_databases_server"></a>
 <a id="check_mssql_databases_database"></a>
 <a id="check_mssql_databases_user"></a>
 <a id="check_mssql_databases_password"></a>
 <a id="check_mssql_databases_driver"></a>
-<a id="check_mssql_databases_connection-string"></a>
 <a id="check_mssql_databases_encrypt"></a>
 
         
@@ -1209,26 +1346,24 @@ OK: All 5 databases are ONLINE|'appdb_data_headroom'=96468992B;-1;0 'master_data
         
         
         
-| Option                                                | Default Value | Description                                                                                                    |
-|-------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_databases_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                              |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                                  |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                              |               | Password for the SQL login.                                                                                    |
-| driver                                                |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                     |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_databases_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_databases_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_databases_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                               |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+        
+        
+| Option                                                | Default Value | Description                                                                                                                                                                                                                |
+|-------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                                |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                                |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                              |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                                  |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                              |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                                |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_databases_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_databases_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_databases_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                               |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_databases_w)                         |               | Short form of warning: -w N is the same as warning="state = 'RESTORING' or state = 'RECOVERING' or state = 'OFFLINE' or log_used_pct > N": the default warning with its bound moved, the other conditions stay.            |
+| [c](#check_mssql_databases_c)                         |               | Short form of critical: -c N is the same as critical="state = 'SUSPECT' or state = 'EMERGENCY' or state = 'RECOVERY_PENDING' or log_used_pct > N": the default critical with its bound moved, the other conditions stay.   |
 
 
-
-<h5 id="check_mssql_databases_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_databases_timeout">timeout:</h5>
 
@@ -1244,9 +1379,21 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_databases_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
+
+<h5 id="check_mssql_databases_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="state = 'RESTORING' or state = 'RECOVERING' or state = 'OFFLINE' or log_used_pct > N": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mssql_databases_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="state = 'SUSPECT' or state = 'EMERGENCY' or state = 'RECOVERY_PENDING' or log_used_pct > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -1273,6 +1420,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_databases_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No databases found                                          |
 | <a id="check_mssql_databases_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${state}                                                      |
 | <a id="check_mssql_databases_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                |
+| <a id="check_mssql_databases_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                  |
 | <a id="check_mssql_databases_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                        |
 | <a id="check_mssql_databases_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                        |
 | <a id="check_mssql_databases_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                     |
@@ -1343,6 +1491,7 @@ Rights: `SELECT` on `msdb.dbo.suspect_pages`; `sysadmin` for `checkdb_age`.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_integrity_samples)
+* [Data sources and privileges](#check_mssql_integrity_sources)
 * [Command-line Arguments](#check_mssql_integrity_options)
 * [Filter keywords](#check_mssql_integrity_filter_keys)
 
@@ -1387,14 +1536,30 @@ turning the whole check UNKNOWN.
 
 
 
+<a id="check_mssql_integrity_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                           | Provides      | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                              | Notes  |
+|----------|----------------------------------------------------------------------------------|---------------|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | Catalog view `sys.databases` over ODBC/TDS (online databases, tempdb excluded)   | database list | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance |        |
+| Windows  | `msdb.dbo.suspect_pages`                                                         | suspect_pages | *not determined* | `SELECT` on `msdb.dbo.suspect_pages`                                                                                                                                                                                                                                                                                                                                                                                                                  | note 1 |
+| Windows  | `DBCC DBINFO ... WITH TABLERESULTS` per database (field `dbi_dbccLastKnownGood`) | checkdb_age   | *not determined* | `sysadmin` server role (for `DBCC DBINFO`)                                                                                                                                                                                                                                                                                                                                                                                                            | note 2 |
+
+1. *Without it:* If msdb is unreadable (no msdb user, Azure SQL Database), suspect_pages is -1 for every database.
+2. Run as one server-side batch; if that is refused, one `DBCC DBINFO` per database is issued instead. *Without it:* A database whose DBCC DBINFO is denied or fails reports checkdb_age -2; the default thresholds do not alert on it.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_integrity_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_integrity_target"></a>
+<a id="check_mssql_integrity_server"></a>
 <a id="check_mssql_integrity_database"></a>
 <a id="check_mssql_integrity_user"></a>
 <a id="check_mssql_integrity_password"></a>
 <a id="check_mssql_integrity_driver"></a>
-<a id="check_mssql_integrity_connection-string"></a>
 <a id="check_mssql_integrity_encrypt"></a>
 
         
@@ -1407,26 +1572,24 @@ turning the whole check UNKNOWN.
         
         
         
-| Option                                                | Default Value | Description                                                                                                    |
-|-------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_integrity_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                              |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                                  |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                              |               | Password for the SQL login.                                                                                    |
-| driver                                                |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                     |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_integrity_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_integrity_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_integrity_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                               |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+        
+        
+| Option                                                | Default Value | Description                                                                                                                                                                                                                |
+|-------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                                |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                                |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                              |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                                  |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                              |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                                |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_integrity_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_integrity_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_integrity_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                               |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_integrity_w)                         | 14d           | Short form of warning: -w N is the same as warning="checkdb_age > N or checkdb_age = -1": the default warning with its bound moved, the other conditions stay.                                                             |
+| [c](#check_mssql_integrity_c)                         |               | Short form of critical: -c N is the same as critical="checkdb_age > N or suspect_pages > 0": the default critical with its bound moved, the other conditions stay.                                                         |
 
 
-
-<h5 id="check_mssql_integrity_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_integrity_timeout">timeout:</h5>
 
@@ -1442,9 +1605,24 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_integrity_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
+
+<h5 id="check_mssql_integrity_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="checkdb_age > N or checkdb_age = -1": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `14d`
+
+<h5 id="check_mssql_integrity_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="checkdb_age > N or suspect_pages > 0": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
 
 
 **Common options:**
@@ -1471,6 +1649,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_integrity_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No databases found                                        |
 | <a id="check_mssql_integrity_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: checkdb age ${checkdb_age}s, ${suspect_pages} suspect pages |
 | <a id="check_mssql_integrity_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                              |
+| <a id="check_mssql_integrity_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                |
 | <a id="check_mssql_integrity_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                      |
 | <a id="check_mssql_integrity_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                      |
 | <a id="check_mssql_integrity_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                   |
@@ -1528,6 +1707,7 @@ with the `Query failed:` prefix and the ODBC diagnostic.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_jobs_samples)
+* [Data sources and privileges](#check_mssql_jobs_sources)
 * [Command-line Arguments](#check_mssql_jobs_options)
 * [Filter keywords](#check_mssql_jobs_filter_keys)
 
@@ -1586,14 +1766,27 @@ OK: No enabled SQL Agent jobs found
 
 
 
+<a id="check_mssql_jobs_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                         | Provides                                                  | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Notes  |
+|----------|------------------------------------------------------------------------------------------------|-----------------------------------------------------------|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | SQL Server Agent tables `msdb.dbo.sysjobs`, `sysjobhistory` and `sysjobactivity` over ODBC/TDS | job name, enabled, last run status and age, running state | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>Membership in the msdb role `SQLAgentReaderRole` (or `sysadmin`)<br>SQL Server Agent for any jobs to exist | note 1 |
+
+1. *Without it:* A permission failure on msdb is UNKNOWN `Query failed: ...`; with no enabled jobs the result is OK `No enabled SQL Agent jobs found`
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_jobs_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_jobs_target"></a>
+<a id="check_mssql_jobs_server"></a>
 <a id="check_mssql_jobs_database"></a>
 <a id="check_mssql_jobs_user"></a>
 <a id="check_mssql_jobs_password"></a>
 <a id="check_mssql_jobs_driver"></a>
-<a id="check_mssql_jobs_connection-string"></a>
 <a id="check_mssql_jobs_encrypt"></a>
 
         
@@ -1606,26 +1799,20 @@ OK: No enabled SQL Agent jobs found
         
         
         
-| Option                                           | Default Value | Description                                                                                                    |
-|--------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_jobs_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                         |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                             |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                         |               | Password for the SQL login.                                                                                    |
-| driver                                           |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_jobs_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_jobs_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_jobs_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                          |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+| Option                                           | Default Value | Description                                                                                                                                                                                                                |
+|--------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                           |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                           |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                         |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                             |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                         |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                           |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_jobs_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_jobs_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_jobs_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                          |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
-
-<h5 id="check_mssql_jobs_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_jobs_timeout">timeout:</h5>
 
@@ -1641,7 +1828,7 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_jobs_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
 
@@ -1670,10 +1857,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_jobs_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No enabled SQL Agent jobs found                  |
 | <a id="check_mssql_jobs_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${last_run_status}                                 |
 | <a id="check_mssql_jobs_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                     |
+| <a id="check_mssql_jobs_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                       |
 | <a id="check_mssql_jobs_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                             |
+| <a id="check_mssql_jobs_c"></a>[c](../common-options.md#c)                                                       |                                                             |
 | <a id="check_mssql_jobs_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                             |
 | <a id="check_mssql_jobs_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                          |
 | <a id="check_mssql_jobs_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                             |
+| <a id="check_mssql_jobs_w"></a>[w](../common-options.md#w)                                                       |                                                             |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1734,6 +1924,7 @@ monitoring login over `sa`.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_query_samples)
+* [Data sources and privileges](#check_mssql_query_sources)
 * [Command-line Arguments](#check_mssql_query_options)
 * [Filter keywords](#check_mssql_query_filter_keys)
 
@@ -1785,15 +1976,28 @@ UNKNOWN: Query returned no result set (the statement produced no columns)
 
 
 
+<a id="check_mssql_query_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                               | Provides                                          | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Notes  |
+|----------|------------------------------------------------------|---------------------------------------------------|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | User-supplied T-SQL (`query`) executed over ODBC/TDS | one row per result row, every column as a keyword | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>Whatever database permissions the query itself needs | note 1 |
+
+1. Runs in the login's default database unless `database` is set; bounded by `query-timeout` (default 30s). *Without it:* A statement that returns no columns is UNKNOWN `Query returned no result set ...`; a SQL error is UNKNOWN `Query failed: ...`
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_query_options"></a>
 #### Command-line Arguments
 
 <a id="check_mssql_query_query"></a>
+<a id="check_mssql_query_target"></a>
+<a id="check_mssql_query_server"></a>
 <a id="check_mssql_query_database"></a>
 <a id="check_mssql_query_user"></a>
 <a id="check_mssql_query_password"></a>
 <a id="check_mssql_query_driver"></a>
-<a id="check_mssql_query_connection-string"></a>
 <a id="check_mssql_query_encrypt"></a>
 
         
@@ -1807,27 +2011,21 @@ UNKNOWN: Query returned no result set (the statement produced no columns)
         
         
         
-| Option                                            | Default Value | Description                                                                                                    |
-|---------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| query                                             |               | The T-SQL query to execute.                                                                                    |
-| [server](#check_mssql_query_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                          |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                              |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                          |               | Password for the SQL login.                                                                                    |
-| driver                                            |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                 |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_query_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_query_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_query_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                           |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+| Option                                            | Default Value | Description                                                                                                                                                                                                                |
+|---------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| query                                             |               | The T-SQL query to execute.                                                                                                                                                                                                |
+| target                                            |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                            |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                          |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                              |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                          |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                            |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_query_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_query_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_query_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                           |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
 
 
-
-<h5 id="check_mssql_query_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_query_timeout">timeout:</h5>
 
@@ -1843,7 +2041,7 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_query_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
 
@@ -1872,10 +2070,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_query_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |               |
 | <a id="check_mssql_query_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | %(line)       |
 | <a id="check_mssql_query_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         |               |
+| <a id="check_mssql_query_show-query"></a>[show-query](../common-options.md#show-query)                            | false         |
 | <a id="check_mssql_query_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |               |
+| <a id="check_mssql_query_c"></a>[c](../common-options.md#c)                                                       |               |
 | <a id="check_mssql_query_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |               |
 | <a id="check_mssql_query_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1            |
 | <a id="check_mssql_query_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |               |
+| <a id="check_mssql_query_w"></a>[w](../common-options.md#w)                                                       |               |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1921,6 +2122,7 @@ permission failure on the DMVs themselves surfaces as UNKNOWN with the
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_sessions_samples)
+* [Data sources and privileges](#check_mssql_sessions_sources)
 * [Command-line Arguments](#check_mssql_sessions_options)
 * [Filter keywords](#check_mssql_sessions_filter_keys)
 
@@ -1969,14 +2171,27 @@ OK: appdb/app: 3 sessions (3 running)|'appdb/app_sessions'=3;100;0
 
 
 
+<a id="check_mssql_sessions_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                  | Provides                                                              | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Notes  |
+|----------|-------------------------------------------------------------------------|-----------------------------------------------------------------------|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | DMVs `sys.dm_exec_sessions` and `sys.dm_exec_connections` over ODBC/TDS | sessions, running, idle, connections, max_idle per database and login | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`VIEW SERVER STATE` to see sessions other than its own | note 1 |
+
+1. *Without it:* Without `VIEW SERVER STATE` only the monitoring session itself is visible.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_sessions_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_sessions_target"></a>
+<a id="check_mssql_sessions_server"></a>
 <a id="check_mssql_sessions_database"></a>
 <a id="check_mssql_sessions_user"></a>
 <a id="check_mssql_sessions_password"></a>
 <a id="check_mssql_sessions_driver"></a>
-<a id="check_mssql_sessions_connection-string"></a>
 <a id="check_mssql_sessions_encrypt"></a>
 
         
@@ -1989,26 +2204,24 @@ OK: appdb/app: 3 sessions (3 running)|'appdb/app_sessions'=3;100;0
         
         
         
-| Option                                               | Default Value | Description                                                                                                    |
-|------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_sessions_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                             |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                                 |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                             |               | Password for the SQL login.                                                                                    |
-| driver                                               |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                    |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_sessions_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_sessions_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_sessions_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                              |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+        
+        
+| Option                                               | Default Value | Description                                                                                                                                                                                                                |
+|------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                               |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                               |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                             |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                                 |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                             |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                               |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_sessions_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_sessions_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_sessions_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                              |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_sessions_w)                         |               | Short form of warning: -w N is the same as warning="sessions > N" and replaces the default warning.                                                                                                                        |
+| [c](#check_mssql_sessions_c)                         |               | Short form of critical: -c N is the same as critical="sessions > N" and replaces the default critical.                                                                                                                     |
 
 
-
-<h5 id="check_mssql_sessions_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_sessions_timeout">timeout:</h5>
 
@@ -2024,9 +2237,21 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_sessions_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
+
+<h5 id="check_mssql_sessions_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="sessions > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mssql_sessions_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="sessions > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -2053,6 +2278,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_sessions_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No user sessions found                  |
 | <a id="check_mssql_sessions_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${sessions} sessions (${running} running) |
 | <a id="check_mssql_sessions_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                            |
+| <a id="check_mssql_sessions_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                              |
 | <a id="check_mssql_sessions_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                    |
 | <a id="check_mssql_sessions_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                    |
 | <a id="check_mssql_sessions_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                 |
@@ -2119,6 +2345,7 @@ Rights: `VIEW SERVER STATE` (the `volume_free` keyword additionally uses
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_tempdb_samples)
+* [Data sources and privileges](#check_mssql_tempdb_sources)
 * [Command-line Arguments](#check_mssql_tempdb_options)
 * [Filter keywords](#check_mssql_tempdb_filter_keys)
 
@@ -2160,14 +2387,28 @@ OK: tempdb 24% used of 603979776B (version store 0B, user 144310272B, internal 0
 
 
 
+<a id="check_mssql_tempdb_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                             | Provides                                                  | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Notes  |
+|----------|--------------------------------------------------------------------|-----------------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | DMV `tempdb.sys.dm_db_file_space_usage` over ODBC/TDS              | size, free, version_store, user_objects, internal_objects | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`VIEW SERVER STATE` |        |
+| Windows  | DMF `sys.dm_os_volume_stats` joined to `tempdb.sys.database_files` | volume_free                                               | *not determined* | `VIEW SERVER STATE`                                                                                                                                                                                                                                                                                                                                                                                                                                                          | note 1 |
+
+1. *Without it:* If the volume query fails, volume_free is -1 and the check continues.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_tempdb_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_tempdb_target"></a>
+<a id="check_mssql_tempdb_server"></a>
 <a id="check_mssql_tempdb_database"></a>
 <a id="check_mssql_tempdb_user"></a>
 <a id="check_mssql_tempdb_password"></a>
 <a id="check_mssql_tempdb_driver"></a>
-<a id="check_mssql_tempdb_connection-string"></a>
 <a id="check_mssql_tempdb_encrypt"></a>
 
         
@@ -2180,26 +2421,24 @@ OK: tempdb 24% used of 603979776B (version store 0B, user 144310272B, internal 0
         
         
         
-| Option                                             | Default Value | Description                                                                                                    |
-|----------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_tempdb_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                           |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                               |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                           |               | Password for the SQL login.                                                                                    |
-| driver                                             |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                  |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_tempdb_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_tempdb_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_tempdb_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                            |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+        
+        
+| Option                                             | Default Value | Description                                                                                                                                                                                                                |
+|----------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                             |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                             |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                           |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                               |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                           |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                             |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_tempdb_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_tempdb_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_tempdb_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                            |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_tempdb_w)                         |               | Short form of warning: -w N is the same as warning="used_pct > N" and replaces the default warning.                                                                                                                        |
+| [c](#check_mssql_tempdb_c)                         |               | Short form of critical: -c N is the same as critical="used_pct > N" and replaces the default critical.                                                                                                                     |
 
 
-
-<h5 id="check_mssql_tempdb_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_tempdb_timeout">timeout:</h5>
 
@@ -2215,9 +2454,21 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_tempdb_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
+
+<h5 id="check_mssql_tempdb_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="used_pct > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mssql_tempdb_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="used_pct > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -2244,6 +2495,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_tempdb_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No tempdb information returned                                                                                    |
 | <a id="check_mssql_tempdb_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | tempdb ${used_pct}% used of ${size}B (version store ${version_store}B, user ${user_objects}B, internal ${internal_objects}B) |
 | <a id="check_mssql_tempdb_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | tempdb                                                                                                                       |
+| <a id="check_mssql_tempdb_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                        |
 | <a id="check_mssql_tempdb_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                              |
 | <a id="check_mssql_tempdb_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                              |
 | <a id="check_mssql_tempdb_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                           |
@@ -2312,6 +2564,7 @@ Rights: `VIEW SERVER STATE`.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_transactions_samples)
+* [Data sources and privileges](#check_mssql_transactions_sources)
 * [Command-line Arguments](#check_mssql_transactions_options)
 * [Filter keywords](#check_mssql_transactions_filter_keys)
 
@@ -2360,14 +2613,27 @@ CRITICAL: 1/2 open transactions (appdb/sa session 54 idle in transaction for 349
 
 
 
+<a id="check_mssql_transactions_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                      | Provides                                                                    | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Notes  |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | DMVs `sys.dm_tran_session_transactions`, `sys.dm_tran_active_transactions`, `sys.dm_exec_sessions` and `sys.dm_exec_requests` over ODBC/TDS | open user transactions with age, idle flag, current request age and command | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`VIEW SERVER STATE` | note 1 |
+
+1. The check's own session (`@@SPID`) is excluded.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_transactions_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_transactions_target"></a>
+<a id="check_mssql_transactions_server"></a>
 <a id="check_mssql_transactions_database"></a>
 <a id="check_mssql_transactions_user"></a>
 <a id="check_mssql_transactions_password"></a>
 <a id="check_mssql_transactions_driver"></a>
-<a id="check_mssql_transactions_connection-string"></a>
 <a id="check_mssql_transactions_encrypt"></a>
 
         
@@ -2380,26 +2646,24 @@ CRITICAL: 1/2 open transactions (appdb/sa session 54 idle in transaction for 349
         
         
         
-| Option                                                   | Default Value | Description                                                                                                    |
-|----------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_transactions_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                                 |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                                     |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                                 |               | Password for the SQL login.                                                                                    |
-| driver                                                   |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                        |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_transactions_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_transactions_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_transactions_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                                  |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+        
+        
+| Option                                                   | Default Value | Description                                                                                                                                                                                                                |
+|----------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                                   |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                                   |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                                 |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                                     |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                                 |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                                   |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_transactions_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_transactions_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_transactions_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                                  |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_transactions_w)                         | 30m           | Short form of warning: -w N is the same as warning="transaction_age > N or is_idle = 1 and transaction_age > 300": the default warning with its bound moved, the other conditions stay.                                    |
+| [c](#check_mssql_transactions_c)                         | 2h            | Short form of critical: -c N is the same as critical="transaction_age > N" and replaces the default critical.                                                                                                              |
 
 
-
-<h5 id="check_mssql_transactions_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_transactions_timeout">timeout:</h5>
 
@@ -2415,9 +2679,25 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_transactions_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
+
+<h5 id="check_mssql_transactions_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="transaction_age > N or is_idle = 1 and transaction_age > 300": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `30m`
+
+<h5 id="check_mssql_transactions_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="transaction_age > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `2h`
 
 
 **Common options:**
@@ -2444,6 +2724,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_transactions_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No open transactions                                                              |
 | <a id="check_mssql_transactions_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | session ${session_id} (${database}/${login}) open for ${transaction_age}s (idle: ${is_idle}) |
 | <a id="check_mssql_transactions_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${session_id}                                                                                |
+| <a id="check_mssql_transactions_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                        |
 | <a id="check_mssql_transactions_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                              |
 | <a id="check_mssql_transactions_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                              |
 | <a id="check_mssql_transactions_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                           |
@@ -2524,6 +2805,7 @@ Rights: `VIEW SERVER STATE`.
 **Jump to section:**
 
 * [Sample Commands](#check_mssql_waits_samples)
+* [Data sources and privileges](#check_mssql_waits_sources)
 * [Command-line Arguments](#check_mssql_waits_options)
 * [Filter keywords](#check_mssql_waits_filter_keys)
 
@@ -2560,14 +2842,26 @@ OK: 0 runnable tasks on 16 schedulers, 0 queued; waits ms/s: cpu 0, io 0, log 29
 
 
 
+<a id="check_mssql_waits_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                 | Provides                                          | Privilege        | Requires                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+|----------|--------------------------------------------------------|---------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Windows  | DMV `sys.dm_os_schedulers` over ODBC/TDS               | schedulers, runnable_tasks, work_queue, workers   | *not determined* | SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)<br>Network reachability of the instance named by `server` (default `localhost`)<br>Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance<br>`VIEW SERVER STATE` |
+| Windows  | DMV `sys.dm_os_wait_stats`, sampled twice in one batch | wait time per category (ms/s) and signal_wait_pct | *not determined* | `VIEW SERVER STATE`                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mssql_waits_options"></a>
 #### Command-line Arguments
 
+<a id="check_mssql_waits_target"></a>
+<a id="check_mssql_waits_server"></a>
 <a id="check_mssql_waits_database"></a>
 <a id="check_mssql_waits_user"></a>
 <a id="check_mssql_waits_password"></a>
 <a id="check_mssql_waits_driver"></a>
-<a id="check_mssql_waits_connection-string"></a>
 <a id="check_mssql_waits_encrypt"></a>
 
         
@@ -2580,26 +2874,24 @@ OK: 0 runnable tasks on 16 schedulers, 0 queued; waits ms/s: cpu 0, io 0, log 29
         
         
         
-| Option                                            | Default Value | Description                                                                                                    |
-|---------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------|
-| [server](#check_mssql_waits_server)               | localhost     | SQL Server to connect to: host, host\INSTANCE or host,port.                                                    |
-| database                                          |               | Database (initial catalog) to connect to (default: the login's default database).                              |
-| user                                              |               | SQL login to authenticate with; leave empty (together with password) to use Windows integrated authentication. |
-| password                                          |               | Password for the SQL login.                                                                                    |
-| driver                                            |               | ODBC driver to use (default: newest installed SQL Server driver).                                              |
-| connection-string                                 |               | Raw ODBC connection string; overrides all other connection options.                                            |
-| [timeout](#check_mssql_waits_timeout)             | 10            | Connection (login) timeout in seconds.                                                                         |
-| [query-timeout](#check_mssql_waits_query-timeout) | 30            | Query timeout in seconds.                                                                                      |
-| [trust-cert](#check_mssql_waits_trust-cert)       | true          | Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).                           |
-| encrypt                                           |               | Force connection encryption on or off: yes or no (modern ODBC drivers only).                                   |
+        
+        
+| Option                                            | Default Value | Description                                                                                                                                                                                                                |
+|---------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| target                                            |               | A server listed in [/settings/mssql/targets] to connect to with the configured login, instead of the configured server.                                                                                                    |
+| server                                            |               | SQL Server to connect to: host, host\INSTANCE or host,port, over TCP (default: the server configured in /settings/mssql). Naming it requires user and password; for another server with the configured login, use target=. |
+| database                                          |               | Database (initial catalog) to connect to (default: the login's default database).                                                                                                                                          |
+| user                                              |               | SQL login to authenticate with, instead of the configured one; must not be empty. Required with server, driver, encrypt or trust-cert.                                                                                     |
+| password                                          |               | Password for the SQL login.                                                                                                                                                                                                |
+| driver                                            |               | ODBC driver to use (default: the configured one, else the newest installed SQL Server driver). Naming it requires user and password.                                                                                       |
+| [timeout](#check_mssql_waits_timeout)             | 10            | Connection (login) timeout in seconds.                                                                                                                                                                                     |
+| [query-timeout](#check_mssql_waits_query-timeout) | 30            | Query timeout in seconds.                                                                                                                                                                                                  |
+| [trust-cert](#check_mssql_waits_trust-cert)       | true          | Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.                         |
+| encrypt                                           |               | Connection encryption: yes, no, mandatory, optional or strict (ODBC Driver 11 and newer; strict needs 18). Naming it requires user and password.                                                                           |
+| [w](#check_mssql_waits_w)                         |               | Short form of warning: -w N is the same as warning="signal_wait_pct > N" and replaces the default warning.                                                                                                                 |
+| [c](#check_mssql_waits_c)                         |               | Short form of critical: -c N is the same as critical="signal_wait_pct > N" and replaces the default critical.                                                                                                              |
 
 
-
-<h5 id="check_mssql_waits_server">server:</h5>
-
-SQL Server to connect to: host, host\INSTANCE or host,port.
-
-*Default Value:* `localhost`
 
 <h5 id="check_mssql_waits_timeout">timeout:</h5>
 
@@ -2615,9 +2907,21 @@ Query timeout in seconds.
 
 <h5 id="check_mssql_waits_trust-cert">trust-cert:</h5>
 
-Trust the server certificate (TrustServerCertificate=yes, modern ODBC drivers only).
+Trust the server certificate without validating it (TrustServerCertificate=yes, modern ODBC drivers only; default: the configured trust server certificate). Naming it requires user and password.
 
 *Default Value:* `true`
+
+<h5 id="check_mssql_waits_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="signal_wait_pct > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_mssql_waits_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="signal_wait_pct > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -2644,6 +2948,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mssql_waits_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No scheduler information returned                                                                                                                                                                               |
 | <a id="check_mssql_waits_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${runnable_tasks} runnable tasks on ${schedulers} schedulers, ${work_queue} queued; waits ms/s: cpu ${cpu_waits}, io ${io_waits}, log ${log_waits}, lock ${lock_waits}, memory ${memory_waits}, signal ${signal_wait_pct}% |
 | <a id="check_mssql_waits_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | mssql                                                                                                                                                                                                                      |
+| <a id="check_mssql_waits_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                                                                                      |
 | <a id="check_mssql_waits_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                                                                                            |
 | <a id="check_mssql_waits_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                                                                                            |
 | <a id="check_mssql_waits_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                                                                                         |
@@ -2677,26 +2982,29 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ## Configuration
 
-| Path / Section                                  | Description |
-|-------------------------------------------------|-------------|
-| [/settings/mssql](#/settings/mssql)             |             |
-| [/settings/mssql/facts](#/settings/mssql/facts) |             |
+| Path / Section                                  | Description        |
+|-------------------------------------------------|--------------------|
+| [/settings/mssql](#/settings/mssql)             |                    |
+| [/settings/mssql/facts](#/settings/mssql/facts) |                    |
+| [/settings/mssql/targets](#sql-server-targets)  | SQL SERVER TARGETS |
 
 
 ### /settings/mssql <a id="/settings/mssql"></a>
 
 
 
-| Key                                     | Default Value | Description       |
-|-----------------------------------------|---------------|-------------------|
-| [connection string](#connection-string) |               | CONNECTION STRING |
-| [database](#database)                   |               | DATABASE          |
-| [driver](#odbc-driver)                  |               | ODBC DRIVER       |
-| [hostname](#sql-server)                 | localhost     | SQL SERVER        |
-| [password](#sql-password)               |               | SQL PASSWORD      |
-| [query timeout](#query-timeout)         | 30            | QUERY TIMEOUT     |
-| [timeout](#login-timeout)               | 10            | LOGIN TIMEOUT     |
-| [user](#sql-user)                       |               | SQL USER          |
+| Key                                                   | Default Value | Description              |
+|-------------------------------------------------------|---------------|--------------------------|
+| [connection string](#connection-string)               |               | CONNECTION STRING        |
+| [database](#database)                                 |               | DATABASE                 |
+| [driver](#odbc-driver)                                |               | ODBC DRIVER              |
+| [encrypt](#encrypt)                                   |               | ENCRYPT                  |
+| [hostname](#sql-server)                               | localhost     | SQL SERVER               |
+| [password](#sql-password)                             |               | SQL PASSWORD             |
+| [query timeout](#query-timeout)                       | 30            | QUERY TIMEOUT            |
+| [timeout](#login-timeout)                             | 10            | LOGIN TIMEOUT            |
+| [trust server certificate](#trust-server-certificate) | true          | TRUST SERVER CERTIFICATE |
+| [user](#sql-user)                                     |               | SQL USER                 |
 
 
 ```ini
@@ -2705,6 +3013,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 hostname=localhost
 query timeout=30
 timeout=10
+trust server certificate=true
 ```
 
 #### CONNECTION STRING <a id="/settings/mssql/connection string"></a>
@@ -2766,6 +3075,27 @@ ODBC driver used to connect; leave empty to auto-detect the newest installed SQL
 [/settings/mssql]
 # ODBC DRIVER
 driver=
+```
+
+#### ENCRYPT <a id="/settings/mssql/encrypt"></a>
+
+Connection encryption (Encrypt=; modern ODBC drivers only): yes, no, mandatory, optional or, for ODBC Driver 18, strict. Empty leaves the driver's default. A request that sets encrypt= must bring its own user and password.
+
+
+| Key            | Description                         |
+|----------------|-------------------------------------|
+| Path:          | [/settings/mssql](#/settings/mssql) |
+| Key:           | encrypt                             |
+| Advanced:      | Yes (means it is not commonly used) |
+| Default value: | _N/A_                               |
+
+
+**Sample:**
+
+```
+[/settings/mssql]
+# ENCRYPT
+encrypt=
 ```
 
 #### SQL SERVER <a id="/settings/mssql/hostname"></a>
@@ -2850,6 +3180,27 @@ Connection (login) timeout in seconds.
 timeout=10
 ```
 
+#### TRUST SERVER CERTIFICATE <a id="/settings/mssql/trust server certificate"></a>
+
+Accept the server's TLS certificate without validating it (TrustServerCertificate=yes; modern ODBC drivers only). On by default because ODBC Driver 18 encrypts by default and SQL Server's self-generated certificate does not validate; turn it off once the instance has a certificate the agent trusts, so a host impersonating the server cannot collect the login. A request that sets trust-cert= describes its own connection and must bring its own user and password.
+
+
+| Key            | Description                         |
+|----------------|-------------------------------------|
+| Path:          | [/settings/mssql](#/settings/mssql) |
+| Key:           | trust server certificate            |
+| Advanced:      | Yes (means it is not commonly used) |
+| Default value: | `true`                              |
+
+
+**Sample:**
+
+```
+[/settings/mssql]
+# TRUST SERVER CERTIFICATE
+trust server certificate=true
+```
+
 #### SQL USER <a id="/settings/mssql/user"></a>
 
 SQL login used to authenticate; leave user and password empty to use Windows integrated authentication.
@@ -2926,3 +3277,15 @@ Collect the \`mssql.databases\` fact set: one record per database the login may 
 # MSSQL DATABASES FACTS
 mssql.databases=false
 ```
+
+### SQL SERVER TARGETS <a id="/settings/mssql/targets"></a>
+
+Other SQL Servers the checks may connect to with the connection configured above, as <name> = <server> (host, host\INSTANCE or host,port). A request selects one with target=<name>; the login - the configured SQL login, or Windows integrated authentication as the agent's account - driver and certificate settings are the ones configured above. A request that names a server= of its own instead has to bring its own user and password.
+
+
+This is a section of objects. This means that you will create objects below this point by adding sections which all look the same.
+
+
+
+
+

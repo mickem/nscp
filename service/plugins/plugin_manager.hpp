@@ -8,11 +8,14 @@
 #include <boost/optional.hpp>
 #include <boost/thread/mutex.hpp>
 #include <boost/thread/recursive_mutex.hpp>
+#include <cstdint>
 #include <functional>
 #include <list>
 #include <map>
 #include <memory>
 #include <nscapi/protobuf/command.hpp>
+#include <nscapi/protobuf/diagnostics.hpp>
+#include <nscapi/protobuf/discovery.hpp>
 #include <nscapi/protobuf/metrics.hpp>
 #include <nsclient/logger/logger.hpp>
 #include <set>
@@ -21,6 +24,8 @@
 #include "../channels.hpp"
 #include "../commands.hpp"
 #include "../fact_repository.hpp"
+#include "../failed_check_store.hpp"
+#include "../metrics_snapshot.hpp"
 #include "../path_manager.hpp"
 #include "../permissions.hpp"
 #include "../routers.hpp"
@@ -68,10 +73,38 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   simple_plugins_list metrics_fetchers_;
   simple_plugins_list metrics_submitters_;
   simple_plugins_list facts_fetchers_;
+  simple_plugins_list diagnostics_fetchers_;
+  // Modules that answer discovery probes (NSFetchDiscovery). Walked only when
+  // an administrator asks; nothing here runs on a schedule.
+  simple_plugins_list discovery_fetchers_;
+  // The probes running right now, by name: one run of a probe at a time, so
+  // a caller that repeats a request cannot stack up connections or directory
+  // walks behind the first one.
+  boost::mutex discovery_running_mutex_;
+  std::set<std::string> discovery_running_;
+  // The probe-name clashes already logged (probe=modules), so each is warned
+  // about once rather than on every listing. Guarded by the mutex above.
+  std::set<std::string> discovery_clashes_logged_;
+  // The section names each diagnostics producer returned on its last good
+  // round, by plugin id: when a fetch fails, those are the sections reported
+  // with the error. Only touched by the diagnostics round (one maintenance
+  // thread at a time), but guarded all the same.
+  boost::mutex diagnostics_names_mutex_;
+  std::map<unsigned int, std::vector<std::string> > diagnostics_names_;
   // Where the fact sets producers return are stored. Handed over by the core
   // at boot; null in the tests and in any build path that never boots facts,
   // where a facts round is simply a no-op.
   fact_repository_instance facts_;
+  // Where every non-OK check result is recorded on its way back to the caller
+  // (see execute_query). Handed over by the core at boot, like facts_; null in
+  // the tests and in any path that never boots it, where recording is a no-op.
+  failed_check_store_instance failures_;
+  // The core's latest metrics snapshot, which a failure is recorded with when
+  // the log captures metrics. Null in the tests, like failures_.
+  metrics_snapshot_store_instance snapshots_;
+  // The core's latest diagnostics snapshot, attached the same way when the
+  // log captures diagnostics. Null in the tests.
+  diagnostics_snapshot_store_instance diagnostics_;
   // The last error reported for each fact set, so a producer that cannot
   // collect something logs the reason once rather than every round. Guarded by
   // its own mutex: the facts round runs on the scheduler pool.
@@ -101,7 +134,13 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   virtual ~plugin_manager();
 
   plugin_cache *get_plugin_cache() { return &plugin_cache_; }
+  // The loaded plugins, by id. What find_plugin() resolves against; exposed
+  // like the other registries so a test can put a mock plugin in it.
+  master_plugin_list *get_plugin_list() { return &plugin_list_; }
   commands *get_commands() { return &commands_; }
+  // The modules that answer discovery probes; exposed so a test can put a
+  // mock plugin in it, like the registries above.
+  simple_plugins_list *get_discovery_fetchers() { return &discovery_fetchers_; }
   channels *get_channels() { return &channels_; }
   event_subscribers *get_event_subscribers() { return &event_subscribers_; }
   permissions *get_permissions() { return &permissions_; }
@@ -112,6 +151,13 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // policies without restarting the service. See
   // docs/design/core-permissions.md for the wire format.
   void load_permissions();
+  // (Re)load [/settings/core] disabled checks into the command registry.
+  void load_disabled_checks();
+
+ private:
+  std::string report_missing_commands(const std::string &prefix, const std::list<std::string> &commands);
+
+ public:
 
   void set_path(boost::filesystem::path path);
 
@@ -139,11 +185,19 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
     bool drained;
   };
   std::vector<walk_closing> close_walks(unsigned long plugin_id);
+  // Shared body of only_load_module() and probe_module().
+  plugin_type open_module(const std::string &module, const std::string &alias, bool &loaded, bool probe);
 
  public:
   void prepare_shutdown_plugins();
   void stop_plugins();
   plugin_type only_load_module(const std::string &module, const std::string &alias, bool &loaded);
+  // Opens a module only to read what it says about itself (name, description,
+  // flags) for a listing; the instance is thrown away by the caller. Logs as
+  // "Inspecting module" rather than "Loading module", and does not take a
+  // plugin id: the instance carries plugin_interface::no_plugin_id, so a
+  // listing leaves no gap in the ids of the modules that are really loaded.
+  plugin_type probe_module(const std::string &module, bool &loaded);
 
   plugin_type find_plugin(const unsigned int plugin_id);
   // Whether the calling thread is inside a call the core dispatched into a
@@ -173,6 +227,25 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // feed non-plugin consumers from the same snapshot.
   PB::Metrics::MetricsMessage process_metrics(PB::Metrics::MetricsBundle bundle);
 
+  // Ask every diagnostics producer for the sections it holds and return them
+  // together, each stamped with the module that produced it. Uncapped: the
+  // core's round applies the caps (diagnostics_round.hpp). A module whose
+  // fetch fails costs its own sections, which come back with `error` set,
+  // never the round.
+  PB::Diagnostics::DiagnosticsMessage collect_diagnostics();
+  bool has_diagnostics_fetchers() { return !diagnostics_fetchers_.empty(); }
+
+  // Fold one producer's answer into `out`. `fetched` is false, with
+  // `failure` saying why, when the call itself failed. On success every
+  // section is stamped with `source` and `names` becomes what it returned;
+  // on any failure (the call, an unreadable answer, or the module reporting
+  // its whole fetch failed) the sections in `names` - what it returned last
+  // time - are added with the error instead, or one section named after the
+  // module when there is no last time. Static, so the contract between a
+  // module and the core is tested directly.
+  static void apply_diagnostics_response(const std::string &source, bool fetched, const std::string &response, const std::string &failure,
+                                         std::int64_t now, std::vector<std::string> &names, PB::Diagnostics::DiagnosticsMessage &out);
+
   // Run one facts round: ask every producer what it has and apply what comes
   // back. `reason` is what the producers see (startup, scheduled, reload or
   // manual), so an expensive collector can decide to hand back its last
@@ -188,6 +261,36 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // nothing for a feature nobody can use.
   bool has_facts_fetchers() { return !facts_fetchers_.empty(); }
 
+  // Discovery: LIST the probes the loaded modules answer, or RUN one by name.
+  // A serialised PB::Discovery::DiscoveryRequestMessage in (empty reads as
+  // LIST), a serialised DiscoveryResponseMessage out. A RUN goes to the one
+  // module that declares the probe, or - when several do - to the one the
+  // request names by instance (alias) or module name; several and none named
+  // is answered `ambiguous` with the candidates, never guessed. A probe
+  // already running on that module answers `busy` rather than queueing.
+  // Nothing the probe returns is kept.
+  std::string query_discovery(const std::string &request);
+  // One probe a loaded module declares, stamped with the module and the
+  // instance (alias) that declares it.
+  struct discovery_declaration {
+    unsigned int plugin_id;
+    PB::Discovery::Probe probe;
+  };
+  // A discovery module that could not say which probes it answers, and why.
+  struct discovery_unreachable {
+    std::string module;
+    std::string instance;
+    std::string reason;
+  };
+  // Ask every discovery module which probes it answers.
+  void list_discovery_declarations(std::vector<discovery_declaration> &declared, std::vector<discovery_unreachable> &unreachable);
+  // Log, once per clash, a probe name that more than one *module* declares.
+  // The same module loaded under two aliases is not a clash.
+  void warn_about_probe_clashes(const std::vector<discovery_declaration> &declared);
+  // The same, for the modules loaded now: called when modules are loaded, so
+  // an out-of-tree module's clash is reported when it arrives.
+  void check_probe_clashes();
+
   // The module names (not the aliases) of every loaded plugin, in load order
   // and with a module loaded twice listed twice: the `agent` fact set is what
   // sorts and folds them.
@@ -196,6 +299,15 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // The repository facts rounds write to. Also what lets unloading a module
   // take its fact sets with it.
   void set_fact_repository(const fact_repository_instance &facts) { facts_ = facts; }
+
+  // The failed-check log execute_query records into.
+  void set_failed_check_store(const failed_check_store_instance &failures) { failures_ = failures; }
+  failed_check_store_instance get_failed_check_store() const { return failures_; }
+  // Where the latest metrics snapshot is read from when a failure is recorded.
+  void set_metrics_snapshot_store(const metrics_snapshot_store_instance &snapshots) { snapshots_ = snapshots; }
+  // Where the latest diagnostics snapshot is read from when a failure is
+  // recorded.
+  void set_diagnostics_snapshot_store(const diagnostics_snapshot_store_instance &diagnostics) { diagnostics_ = diagnostics; }
 
   // Apply one producer's response to `facts`: the sets it returned, the ones
   // it explicitly removed and the ones it says it could not collect.
@@ -278,6 +390,10 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // the unknown-caller case explicitly.
   static std::string extract_subject_from_header(const PB::Common::Header &header, plugin_cache *cache);
 
+  // Failed-check log hooks, called from execute_query (see the definitions).
+  void record_failures(const PB::Commands::QueryRequestMessage &request, const PB::Commands::QueryResponseMessage &response, const std::string &subject);
+  void record_dispatch_failure(const plugin_type &plugin, const PB::Commands::QueryRequestMessage &request, const std::string &subject);
+
   // The subscribers an event message is delivered to: each one that listens
   // for any line's event, once, in the order first seen. A message carries a
   // line per record (a real-time filter sends one per CPU core, say) and every
@@ -295,6 +411,10 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
     return boost::ends_with(file.string(), ".so");
 #endif
   }
+  // A ".zip module": an archive carrying a module.json, which find_file() and
+  // only_load_module() load as a zip_plugin. Kept apart from is_module(), whose
+  // callers (the boot-time module listing) mean a native shared library.
+  static bool is_module_bundle(const boost::filesystem::path &file) { return boost::algorithm::ends_with(file.string(), ".zip"); }
   static boost::filesystem::path get_filename(boost::filesystem::path folder, std::string module);
   static std::string file_to_module(const boost::filesystem::path &file) {
     std::string str = file.string();

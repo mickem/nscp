@@ -33,6 +33,11 @@ import ModuleSettings from "../components/ModuleSettings.tsx";
 import NscpAlert from "../components/atoms/NscpAlert.tsx";
 import Trail from "../components/atoms/Trail.tsx";
 import ExperimentalChip, { EXPERIMENTAL_TOOLTIP } from "../components/atoms/ExperimentalChip.tsx";
+import { getModulePage } from "../modules/registry.ts";
+
+const EXPERT_TOOLTIP =
+  "Show every setting the module registers, advanced ones included, as the schema describes it, " +
+  "without the tailored layout.";
 
 export default function Module() {
   const { id = "" } = useParams();
@@ -47,7 +52,12 @@ export default function Module() {
   const [enableModule] = useEnableModuleMutation();
   const [disableModule] = useDisableModuleMutation();
   const [busy, setBusy] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  // Expert mode is chosen per module: on by default only for a module that
+  // has no tailored page, where the generic form is all there is.
+  const hasPage = getModulePage(id) !== undefined;
+  const [expertByModule, setExpertByModule] = useState<Record<string, boolean>>({});
+  const expert = expertByModule[id] ?? !hasPage;
+  const setExpert = (on: boolean) => setExpertByModule((m) => ({ ...m, [id]: on }));
   const hideDefaults = useAppSelector((state) => state.dashboard.hideDefaults);
 
   const isFetching =
@@ -61,24 +71,27 @@ export default function Module() {
   const myQueries = queries?.filter(
     (query) => query.plugin === id && !isLegacyCheckAlias(query.name),
   );
-  const myAliases = aliases?.filter((alias) => alias.plugin === id && !isLegacyCheckAlias(alias.name));
+  const myAliases = aliases?.filter(
+    (alias) => alias.plugin === id && !isLegacyCheckAlias(alias.name),
+  );
   const relevantSettings =
     settings?.filter(
       (setting) =>
-        (showAdvanced || !setting.is_advanced_key) &&
-        !setting.is_sample_key &&
-        !setting.is_template_key,
+        (expert || !setting.is_advanced_key) && !setting.is_sample_key && !setting.is_template_key,
     ) || [];
   const mySettings = relevantSettings.filter((setting) => setting.plugins.includes(id));
+  // A module whose checks take everything as arguments registers nothing:
+  // no form, no expert mode, nothing to filter.
+  const noSettings =
+    !hasPage &&
+    settings !== undefined &&
+    !settings.some(
+      (s) => s.plugins.includes(id) && !s.is_sample_key && !s.is_template_key,
+    );
 
   const onRefresh = () => {
     dispatch(
-      nsclientApi.util.invalidateTags([
-        "Module",
-        "Queries",
-        "Aliases",
-        "SettingsDescriptions",
-      ]),
+      nsclientApi.util.invalidateTags(["Module", "Queries", "Aliases", "SettingsDescriptions"]),
     );
   };
 
@@ -121,26 +134,34 @@ export default function Module() {
       <Toolbar>
         <Trail trail={[{ link: "/modules", title: "Modules" }]} title={module?.title || id} />
         <Spacing />
-        <FormControlLabel
-          control={
-            <Switch
-              size="small"
-              checked={showAdvanced}
-              onChange={(e) => setShowAdvanced(e.target.checked)}
+        {!noSettings && (
+          <Tooltip title={EXPERT_TOOLTIP} arrow describeChild>
+            <FormControlLabel
+              control={
+                <Switch
+                  size="small"
+                  checked={expert}
+                  onChange={(e) => setExpert(e.target.checked)}
+                />
+              }
+              label="Expert mode"
             />
-          }
-          label="Show advanced"
-        />
-        <FormControlLabel
-          control={
-            <Switch
-              size="small"
-              checked={hideDefaults}
-              onChange={(e) => dispatch(setHideDefaults(e.target.checked))}
-            />
-          }
-          label="Hide defaults"
-        />
+          </Tooltip>
+        )}
+        {/* Filters only the generic settings form: the one in expert mode,
+            and the only one a module without a page of its own has. */}
+        {(expert || !hasPage) && !noSettings && (
+          <FormControlLabel
+            control={
+              <Switch
+                size="small"
+                checked={hideDefaults}
+                onChange={(e) => dispatch(setHideDefaults(e.target.checked))}
+              />
+            }
+            label="Hide defaults"
+          />
+        )}
         <RefreshButton onRefresh={onRefresh} />
       </Toolbar>
       <Card>
@@ -190,14 +211,17 @@ export default function Module() {
         </CardActions>
       </Card>
       {!module?.loaded && (
-        <NscpAlert severity="warning" text="Cannot show queries and settings for unloaded modules." />
+        <NscpAlert
+          severity="warning"
+          text="Cannot show checks and settings for unloaded modules."
+        />
       )}
 
       {myQueries && myQueries.length > 0 && (
         <Card>
           <CardContent>
             <Typography gutterBottom sx={{ color: "text.secondary", fontSize: 14 }}>
-              Queries provided by this module
+              Checks provided by this module
             </Typography>
             <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, paddingBottom: 2 }}>
               {myQueries?.map((query) => (
@@ -243,7 +267,37 @@ export default function Module() {
           </CardContent>
         </Card>
       )}
-      <ModuleSettings settings={mySettings} moduleId={id} showAdvanced={showAdvanced} />
+      {module?.loaded && expert && hasPage && (
+        <NscpAlert
+          severity="info"
+          text="Expert mode: every setting this module registers, advanced ones included, without the tailored layout."
+          actionTitle="Back to the tailored page"
+          onClick={() => setExpert(false)}
+        />
+      )}
+      {module?.loaded && noSettings && (
+        <NscpAlert
+          severity="info"
+          text="This module has no settings: its checks take everything they need as arguments."
+        />
+      )}
+      {module?.loaded && expert && !hasPage && !noSettings && (
+        <NscpAlert
+          severity="info"
+          text="This module has no tailored settings page yet, so every setting it registers is shown as the schema describes it, advanced ones included."
+        />
+      )}
+      {/* An unloaded module cannot be configured from here, in either view: its
+          page would read and write settings nothing is using. */}
+      {module?.loaded && !noSettings && (
+        <ModuleSettings
+          key={id}
+          settings={mySettings}
+          moduleId={id}
+          expert={expert}
+          onExpertMode={() => setExpert(true)}
+        />
+      )}
     </Stack>
   );
 }

@@ -19,11 +19,11 @@ A quick reference for all available queries (check commands) in the CheckNSCP mo
 
 A list of all available queries (check commands)
 
-| Command                                                  | Description                                                                                                                                              |
-|----------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [check_nscp](#check_nscp)                                | Check the internal health of NSClient++.                                                                                                                 |
-| [check_nscp_update](#check_nscp_update) *(experimental)* | Check if there is a newer version of NSClient++ available on GitHub. The result is cached (default 24 hours) to avoid hitting the GitHub API rate limit. |
-| [check_nscp_version](#check_nscp_version)                | Check the version of NSClient++ which is used.                                                                                                           |
+| Command                                   | Description                                                                                                                                              |
+|-------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [check_nscp](#check_nscp)                 | Check the internal health of NSClient++.                                                                                                                 |
+| [check_nscp_update](#check_nscp_update)   | Check if there is a newer version of NSClient++ available on GitHub. The result is cached (default 24 hours) to avoid hitting the GitHub API rate limit. |
+| [check_nscp_version](#check_nscp_version) | Check the version of NSClient++ which is used.                                                                                                           |
 
 ### check_nscp
 
@@ -96,6 +96,7 @@ agent that has never crashed.
 **Jump to section:**
 
 * [Sample Commands](#check_nscp_samples)
+* [Data sources and privileges](#check_nscp_sources)
 * [Command-line Arguments](#check_nscp_options)
 * [Filter keywords](#check_nscp_filter_keys)
 
@@ -194,13 +195,30 @@ agent is OK|'nscp_crashes'=0;0;0 'nscp_errors'=0;0;0
 
 
 
+<a id="check_nscp_sources"></a>
+#### Data sources and privileges
+
+| Source                                                         | Provides                                  | Privilege        | Notes  |
+|----------------------------------------------------------------|-------------------------------------------|------------------|--------|
+| Crash archive folder (`archive folder` in `[/settings/crash]`) | crashes, last_crash, crash_age            | *not determined* | note 1 |
+| Agent's own log stream and process state                       | errors, last_error, uptime, version, date | none             |        |
+
+1. A missing or unreadable folder counts as no crashes.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_nscp_options"></a>
 #### Command-line Arguments
 
         
+        
+        
 | Option                           | Default Value | Description                                                                                                                                               |
 |----------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [max-unit](#check_nscp_max-unit) | w             | Largest time unit used to render ${uptime} and ${crash_age}: s|m|h|d|w (default: w). For a 6-week uptime, w=>'6w 0d 00:00', d=>'42d 00:00', h=>'1008:00'. |
+| [w](#check_nscp_w)               |               | Short form of warning: -w CRASHES,ERRORS is the same as warning="crashes > CRASHES or errors > ERRORS" and replaces the default warning.                  |
+| [c](#check_nscp_c)               | 0,0           | Short form of critical: -c CRASHES,ERRORS is the same as critical="crashes > CRASHES or errors > ERRORS" and replaces the default critical.               |
 
 
 
@@ -209,6 +227,21 @@ agent is OK|'nscp_crashes'=0;0;0 'nscp_errors'=0;0;0
 Largest time unit used to render ${uptime} and ${crash_age}: s|m|h|d|w (default: w). For a 6-week uptime, w=>'6w 0d 00:00', d=>'42d 00:00', h=>'1008:00'.
 
 *Default Value:* `w`
+
+<h5 id="check_nscp_w">w:</h5>
+
+Short form of warning: -w CRASHES,ERRORS is the same as warning="crashes > CRASHES or errors > ERRORS" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+
+<h5 id="check_nscp_c">c:</h5>
+
+Short form of critical: -c CRASHES,ERRORS is the same as critical="crashes > CRASHES or errors > ERRORS" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+Takes one value per keyword, separated by commas; one that is left out keeps its default.
+
+*Default Value:* `0,0`
 
 
 **Common options:**
@@ -235,6 +268,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nscp_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                                            |
 | <a id="check_nscp_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${crashes} crash(es), ${errors} error(s), uptime ${uptime} |
 | <a id="check_nscp_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | nscp                                                       |
+| <a id="check_nscp_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                      |
 | <a id="check_nscp_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                            |
 | <a id="check_nscp_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                            |
 | <a id="check_nscp_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                         |
@@ -261,12 +295,6 @@ This command also accepts the standard [help options](../common-options.md#stand
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_nscp_update
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Check if there is a newer version of NSClient++ available on GitHub. The result is cached (default 24 hours) to avoid hitting the GitHub API rate limit.
 
@@ -315,6 +343,7 @@ check_nscp_update "warn=update_available = 1" "crit=error != ''"
 **Jump to section:**
 
 * [Sample Commands](#check_nscp_update_samples)
+* [Data sources and privileges](#check_nscp_update_sources)
 * [Command-line Arguments](#check_nscp_update_options)
 * [Filter keywords](#check_nscp_update_filter_keys)
 
@@ -379,6 +408,17 @@ up to the cache lifetime.
 
 
 
+<a id="check_nscp_update_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                                                                 | Provides                                                                | Privilege | Requires                                                                                                                                                                                 |
+|----------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------|-----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| GitHub releases API over HTTPS (default `https://api.github.com/repos/mickem/nscp/releases`), cached for `cache hours` (24 by default) | latest_version, update_available, versions_behind, release date and URL | none      | HTTPS access to `api.github.com` or the configured mirror<br>OpenSSL in the build for TLS; certificates verified against `${ca-path}` by default (`ca` in the module settings overrides) |
+| Agent's own version string                                                                                                             | version                                                                 | none      |                                                                                                                                                                                          |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_nscp_update_options"></a>
 #### Command-line Arguments
 
@@ -406,10 +446,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nscp_update_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                        |
 | <a id="check_nscp_update_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${version} (latest: ${latest_version}) |
 | <a id="check_nscp_update_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | version                                |
+| <a id="check_nscp_update_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                  |
 | <a id="check_nscp_update_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                        |
+| <a id="check_nscp_update_c"></a>[c](../common-options.md#c)                                                       |                                        |
 | <a id="check_nscp_update_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                        |
 | <a id="check_nscp_update_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                     |
 | <a id="check_nscp_update_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                        |
+| <a id="check_nscp_update_w"></a>[w](../common-options.md#w)                                                       |                                        |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -473,6 +516,7 @@ crashes, logged errors, uptime — see [`check_nscp`](#check_nscp).
 **Jump to section:**
 
 * [Sample Commands](#check_nscp_version_samples)
+* [Data sources and privileges](#check_nscp_version_sources)
 * [Command-line Arguments](#check_nscp_version_options)
 * [Filter keywords](#check_nscp_version_filter_keys)
 
@@ -525,6 +569,16 @@ OK: 0.18.1 (2026-08-14)
 
 
 
+<a id="check_nscp_version_sources"></a>
+#### Data sources and privileges
+
+| Source                     | Privilege |
+|----------------------------|-----------|
+| Agent's own version string | none      |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_nscp_version_options"></a>
 #### Command-line Arguments
 
@@ -552,10 +606,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nscp_version_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                      |
 | <a id="check_nscp_version_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${version} (${date}) |
 | <a id="check_nscp_version_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | version              |
+| <a id="check_nscp_version_show-query"></a>[show-query](../common-options.md#show-query)                            | false                |
 | <a id="check_nscp_version_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                      |
+| <a id="check_nscp_version_c"></a>[c](../common-options.md#c)                                                       |                      |
 | <a id="check_nscp_version_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                      |
 | <a id="check_nscp_version_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                   |
 | <a id="check_nscp_version_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                      |
+| <a id="check_nscp_version_w"></a>[w](../common-options.md#w)                                                       |                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.

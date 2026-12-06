@@ -61,6 +61,7 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_status_test.cpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_submit_test.cpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/settings_functions_test.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/protobuf/failures_test.cpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/settings_functions.hpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_convert.cpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_copy.cpp
@@ -83,6 +84,7 @@ NSCP_CREATE_TEST(
     SOURCES
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options_test.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_response.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
     LIBRARIES
         GTest::gtest_main
@@ -105,6 +107,7 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
         ${NSCP_INCLUDEDIR}/str/constant_time_test.cpp
         ${NSCP_INCLUDEDIR}/str/saturate_test.cpp
+        ${NSCP_INCLUDEDIR}/str/ascii_test.cpp
     LIBRARIES
         GTest::gtest_main
     INCLUDES
@@ -171,6 +174,39 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
 )
 
+# The return-code, report-mode and log-level helpers every plugin links
+# (include/nscapi/nscapi_helper.cpp).
+NSCP_CREATE_TEST(
+    nscapi_helper_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper_test.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
+# nscapi::settings_proxy and the alias definitions (nscapi/command_alias.hpp),
+# driven through the stub core in nscapi/test_helpers.hpp.
+NSCP_CREATE_TEST(
+    nscapi_settings_core_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/nscapi/settings/proxy_core_test.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/command_alias_test.cpp
+        # The Windows plugin_api DLL does not export the settings_helper
+        # symbols command_object::read() needs, so compile them in (see
+        # graphite_module_test). Nor the utf8 helpers command_alias.hpp logs
+        # through.
+        ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
+        ${NSCP_INCLUDEDIR}/str/utf8.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${NSCP_DEF_PLUGIN_LIB}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
 NSCP_CREATE_TEST(
     settings_filter_test
     SOURCES
@@ -208,6 +244,8 @@ if(OPENSSL_FOUND)
         SOURCES
             ${NSCP_INCLUDEDIR}/net/net_test.cpp
             ${NSCP_INCLUDEDIR}/net/payload_limits_test.cpp
+            ${NSCP_INCLUDEDIR}/net/web_server_limits_test.cpp
+            ${NSCP_INCLUDEDIR}/net/connection_log_throttle_test.cpp
             ${NSCP_INCLUDEDIR}/net/pinger_test.cpp
             ${NSCP_INCLUDEDIR}/net/http/client_test.cpp
             ${NSCP_INCLUDEDIR}/net/http/proxy_config_test.cpp
@@ -302,6 +340,17 @@ NSCP_CREATE_TEST(
     LIBRARIES
         GTest::gtest_main
         ${Boost_DATE_TIME_LIBRARY}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
+NSCP_CREATE_TEST(
+    csv_parser_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/parsers/csv/csv_parser_test.cpp
+        ${NSCP_INCLUDEDIR}/parsers/csv/csv_parser.hpp
+    LIBRARIES
+        GTest::gtest_main
     INCLUDES
         ${NSCP_INCLUDEDIR}
 )
@@ -450,6 +499,9 @@ NSCP_CREATE_TEST(
     cli_helper_test
     SOURCES
         ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper_test.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/threshold_shorthand_test.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/total_row_test.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
@@ -476,6 +528,57 @@ NSCP_CREATE_TEST(
     SOURCES
         ${NSCP_INCLUDEDIR}/parsers/filter/filter_matrix_test.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
+        ${NSCP_INCLUDEDIR}/str/utf8.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${PLUGIN_API_TARGET}
+        nscp_protobuf
+        nscp_where_filter
+        perfconfig_parser
+        expression_parser
+        ${Boost_PROGRAM_OPTIONS_LIBRARY}
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_REGEX_LIBRARY}
+        ${Boost_DATE_TIME_LIBRARY}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
+# The duration converters: units on keywords that count seconds or milliseconds.
+NSCP_CREATE_TEST(
+    duration_keyword_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/check/duration_keyword_test.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
+        ${NSCP_INCLUDEDIR}/str/utf8.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${PLUGIN_API_TARGET}
+        nscp_protobuf
+        nscp_where_filter
+        perfconfig_parser
+        expression_parser
+        ${Boost_PROGRAM_OPTIONS_LIBRARY}
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_REGEX_LIBRARY}
+        ${Boost_DATE_TIME_LIBRARY}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
+# Errors raised while the records are evaluated end the check UNKNOWN.
+NSCP_CREATE_TEST(
+    evaluation_errors_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/parsers/filter/evaluation_errors_test.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
@@ -499,6 +602,7 @@ NSCP_CREATE_TEST(
     SOURCES
         ${NSCP_INCLUDEDIR}/parsers/filter/filter_rendering_test.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
@@ -676,7 +780,7 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
         ${NSCP_CLIENT_CPP}
     LIBRARIES
-        nscp_json
+        ${Boost_JSON_LIBRARY}
         GTest::gtest_main
         ${NSCP_DEF_PLUGIN_LIB}
         ${Boost_THREAD_LIBRARY}
@@ -803,6 +907,18 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
 )
 
+# The Checkmk agent line formats the native checks' `fetch-only` modes share
+# (include/check/check_mk_format.hpp): header-only, pinned once here.
+NSCP_CREATE_TEST(
+    check_mk_format_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/check/check_mk_format_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
 NSCP_CREATE_TEST(
     access_policy_test
     SOURCES
@@ -811,6 +927,34 @@ NSCP_CREATE_TEST(
         GTest::gtest_main
         ${Boost_FILESYSTEM_LIBRARY}
         ${Boost_REGEX_LIBRARY}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
+# The `script root` resolver shared by every script-carrying module
+# (include/scripts/script_root.hpp): header-only, so it is pinned here rather
+# than once per module.
+NSCP_CREATE_TEST(
+    script_root_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/scripts/script_root_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${Boost_FILESYSTEM_LIBRARY}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
+# The script-file sandbox behind `nscp lua|py list/show/delete` and the
+# /api/v2/scripts endpoints (include/scripts/script_files.hpp): header-only and
+# shared by LUAScript and PythonScript, so pinned once here.
+NSCP_CREATE_TEST(
+    script_files_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/scripts/script_files_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${Boost_FILESYSTEM_LIBRARY}
     INCLUDES
         ${NSCP_INCLUDEDIR}
 )
@@ -952,6 +1096,9 @@ NSCP_CREATE_TEST(
     client_command_line_parser_test
     SOURCES
         ${NSCP_INCLUDEDIR}/client/command_line_parser_test.cpp
+        # How a target takes its keys from its parent (nscapi_targets.cpp is
+        # in plugin_api, linked below).
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_targets_test.cpp
         ${NSCP_CLIENT_CPP}
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         # Compiled in rather than taken from plugin_api: the Windows plugin_api
@@ -975,6 +1122,19 @@ NSCP_CREATE_TEST(
     installer_nrpe_mode_test
     SOURCES
         ${CMAKE_SOURCE_DIR}/installer_lib/nrpe_mode_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${CMAKE_SOURCE_DIR}/installer_lib
+)
+
+# Whether the registered Visual C++ Redistributable lets the installer's
+# VCRuntime feature be deselected. Same arrangement as above: the decision
+# lives in a header free of MSI and the registry.
+NSCP_CREATE_TEST(
+    installer_vcredist_test
+    SOURCES
+        ${CMAKE_SOURCE_DIR}/installer_lib/vcredist_test.cpp
     LIBRARIES
         GTest::gtest_main
     INCLUDES

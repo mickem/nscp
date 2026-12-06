@@ -12,3 +12,14 @@ account — `socket`, `plugin dir` and `defaults file` — are configured only i
 load a plugin or read a file it chooses. Credentials can be kept out of
 `nsclient.ini` entirely via `defaults file` pointing at a permission-protected
 my.cnf-style file.
+
+A request either uses the configured connection or describes its own, never
+a mix. Without `host=`, `port=` or `tls=` it connects as configured (host or
+socket, user and password or defaults file) and may only pick the database, the
+timeouts, credentials of its own, or another server the operator listed under
+`[/settings/mysql/targets]` (`<name> = <host>[:<port>]`) with `target=<name>`.
+Naming any of those three describes a connection of the request's own, which
+must name its `host=` and bring its own `user=` and `password=`, and gets
+neither the configured socket nor the defaults file -
+otherwise anyone able to run a check could have the configured password sent to
+a server of their choosing.

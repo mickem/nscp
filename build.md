@@ -21,14 +21,36 @@ If you want to produce debug builds and/or w32 some adjustments will be required
 
 You need the following tools installed on your machine and in your path:
 
-* Visual Studio (Community Edition is fine)
-    * In addition, you need to enable the following modules (to get support for XP) in the installer
-        * Microsoft.VisualStudio.Component.VC.v141.x86.x64
+* Visual Studio 2022 (Community Edition is fine)
+    * In addition, you need to enable the following components in the installer:
+        * Microsoft.VisualStudio.Component.VC.v141.x86.x64 (the v141 toolset)
         * Microsoft.VisualStudio.Component.VC.v141.ATL
-        * Microsoft.VisualStudio.Component.WinXP
+        * Microsoft.VisualStudio.Component.WinXP (only for the XP-compatible
+          [Win32 static build](#win32-version-static-link))
 * CMake
 * 7zip
 * Perl (I use strawberry perl)
+
+### Compiler and toolset
+
+The code is C++17. What matters is the MSVC **toolset**, not the Visual Studio
+version: Visual Studio installs older toolsets as optional components, so the
+v141 (Visual Studio 2017) compiler can be installed into Visual Studio 2017,
+2019 or 2022. CI is pinned to the `windows-2022` runner image because the
+newer Visual Studio 2026 image ships none of v141, v141_xp or the Windows 8.1
+SDK. These are the toolsets the pipelines use:
+
+| Build                                    | Toolset                        | `vcvarsall` version | Workflow                     |
+|------------------------------------------|--------------------------------|---------------------|------------------------------|
+| x64 / x86                                | `v141`                         | `14.1`              | `build-windows.yml`          |
+| ARM64                                    | `v143` (v141 cannot target it) | `14.4`              | `build-windows.yml`          |
+| Legacy XP (x86 / x64, static runtime)    | `v141_xp` + Windows 8.1 SDK    | `14.1`              | `build-windows-legacy.yml`   |
+
+All of them use the `"Visual Studio 17"` (Visual Studio 2022) CMake generator.
+Every dependency is built with the same toolset as the code that links it:
+static libraries built with a newer toolset than the one linking them are not
+supported. The instructions below cover x64 with `v141` and the XP-compatible
+Win32 build with `v141_xp`; for ARM64 see `build-windows.yml`.
 
 ## Dependencies
 
@@ -49,7 +71,7 @@ and its location is pointed to from `build.cmake`.
 
 | Dependency                                                                                     | Used for                                     | Debian/Ubuntu package                           | Windows                                                      |
 |------------------------------------------------------------------------------------------------|----------------------------------------------|-------------------------------------------------|--------------------------------------------------------------|
-| C++17 toolchain                                                                                | compiling                                    | `build-essential`                               | Visual Studio (v141_xp toolset)                              |
+| C++17 toolchain                                                                                | compiling                                    | `build-essential`                               | Visual Studio 2022 (v141 toolset, see [Compiler and toolset](#compiler-and-toolset)) |
 | CMake ≥ 3.10                                                                                   | build system                                 | `cmake`                                         | CMake                                                        |
 | Boost (system, filesystem, thread, regex, date_time, program_options, chrono, json, container) | core runtime, filtering, JSON, threading     | `libboost-all-dev`                              | built from source                                            |
 | Protocol Buffers (library + `protoc`)                                                          | every cross-module message                   | `libprotobuf-dev`, `protobuf-compiler`          | built from source                                            |
@@ -178,8 +200,8 @@ To make things smooth we will define a few environment variables we can use:
 set SOURCE_ROOT=FOLDER WHERE YOU CLONED THE GIT REPO
 set BUILD_FOLDER=WHERE TO BUILD EVERYTHING, NORMALLY AN EMPTY FOLDER
 set NSCP_VERSION=NORMALLY READ FROM GIT
-# Ensure we configure Visual Studio to use 14.16 (v141_xp) which is the toolset which support building XP binaries
-"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=14.16
+# Set up the v141 (14.1) toolset environment, the one the x64 release build uses
+"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=14.1
 mkdir %BUILD_FOLDER%
 mkdir %BUILD_FOLDER%\nscp
 ```
@@ -188,10 +210,10 @@ mkdir %BUILD_FOLDER%\nscp
 
 #### Open SSL
 
-Run the following commands in a Visual Studio Command Prompt (2015 x64 Native):
+Run the following commands in the command prompt set up under Environment above (x64, v141):
 
 ```commandline
-SET OPENSSL_VERSION=3.5.8
+SET OPENSSL_VERSION=3.5.10
 cd %BUILD_FOLDER%
 curl -L https://github.com/openssl/openssl/releases/download/openssl-%OPENSSL_VERSION%/openssl-%OPENSSL_VERSION%.tar.gz --output openssl-%OPENSSL_VERSION%.tar.gz
 7z x openssl-%OPENSSL_VERSION%.tar.gz
@@ -226,7 +248,7 @@ nmake
 
 #### Boost
 
-Run the following commands in a Visual Studio Command Prompt (2015 x64 Native):
+Run the following commands in the command prompt set up under Environment above (x64, v141):
 
 ```commandline
 SET BOOST_VERSION=1.86.0
@@ -256,7 +278,7 @@ curl -L https://github.com/protocolbuffers/protobuf/releases/download/v%PROTOBUF
 cd %BUILD_FOLDER%\protobuf-%PROTOBUF_VERSION%
 mkdir build
 cd %BUILD_FOLDER%\protobuf-%PROTOBUF_VERSION%\build
-cmake -DBUILD_SHARED_LIBS=TRUE -G "Visual Studio 17" -T v141_xp -A x64 ..
+cmake -DBUILD_SHARED_LIBS=TRUE -G "Visual Studio 17" -T v141 -A x64 ..
 
 msbuild libprotobuf.vcxproj /p:Configuration=Release /p:Platform=x64
 msbuild libprotobuf.vcxproj /p:Configuration=Debug /p:Platform=x64
@@ -317,7 +339,7 @@ del tinyxml.zip
 Mongoose does not require building instead we need to download and configure where the build system can find it.
 
 ```commandline
-SET MONGOOSE_VERSION=7.23
+SET MONGOOSE_VERSION=7.24
 cd %BUILD_FOLDER%
 curl -L https://github.com/cesanta/mongoose/archive/refs/tags/%MONGOOSE_VERSION%.zip --output mongoose-%MONGOOSE_VERSION%.zip
 7z x mongoose-%MONGOOSE_VERSION%.zip
@@ -401,7 +423,7 @@ leaves `CheckMySQL` out entirely.
 cd %BUILD_FOLDER%
 mkdir installer_lib
 cd installer_lib 
-cmake %SOURCE_ROOT%/installer_lib -T v141 -G "Visual Studio 18" -A x64 -DBOOST_ROOT=%BUILD_FOLDER%\boost_%BOOST_VERSION_%_static -DBOOST_LIBRARYDIR=%BUILD_FOLDER%\boost_%BOOST_VERSION_%_static/stage/lib -DOPENSSL_ROOT_DIR=%BUILD_FOLDER%\openssl-%OPENSSL_VERSION%-static -DBUILD_VERSION=%NSCP_VERSION% 
+cmake %SOURCE_ROOT%/installer_lib -T v141 -G "Visual Studio 17" -A x64 -DBOOST_ROOT=%BUILD_FOLDER%\boost_%BOOST_VERSION_%_static -DBOOST_LIBRARYDIR=%BUILD_FOLDER%\boost_%BOOST_VERSION_%_static/stage/lib -DOPENSSL_ROOT_DIR=%BUILD_FOLDER%\openssl-%OPENSSL_VERSION%-static -DBUILD_VERSION=%NSCP_VERSION% 
 msbuild installer_lib.sln /p:Configuration=Release /p:Platform=x64
 ```
 
@@ -454,11 +476,16 @@ SET(MARIADB_ROOT_DIR "BUILD_FOLDER/mariadb-connector-c-VERSION/install")
 cd %BUILD_FOLDER%
 mkdir nscp
 cd nscp
-cmake %SOURCE_ROOT% -T v141_xp -G "Visual Studio 17" -A x64 -DBUILD_VERSION=%NSCP_VERSION%
+cmake %SOURCE_ROOT% -T v141 -G "Visual Studio 17" -A x64 -DBUILD_VERSION=%NSCP_VERSION%
 msbuild nscp.sln /p:Configuration=Release /p:Platform=x64
 ```
 
 ## Win32 version (static link)
+
+This is the XP-compatible build the legacy packages are made with
+(`build-windows-legacy.yml`): the `v141_xp` toolset, the Windows 8.1 SDK and a
+statically linked runtime. The regular x86 release package is built like the
+x64 one above, with `v141` and `-A Win32`.
 
 ### Environment
 
@@ -468,18 +495,18 @@ To make things smooth we will define a few environment variables we can use:
 set SOURCE_ROOT=FOLDER WHERE YOU CLONED THE GIT REPO
 set BUILD_FOLDER=WHERE TO BUILD EVERYTHING, NORMALLY AN EMPTY FOLDER
 set NSCP_VERSION=NORMALLY READ FROM GIT
-# Ensure we configure Visual Studio to use 14.16 (v141_xp) which is the toolset which support building XP binaries
-"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat" x86 -vcvars_ver=14.16
+# Set up the v141 (14.1) toolset environment; the build itself targets v141_xp, the XP-compatible variant
+"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat" x86 -vcvars_ver=14.1
 ```
 
 ### Libraries
 
 #### Open SSL
 
-Run the following commands in a Visual Studio Command Prompt (2015 x64 Native):
+Run the following commands in the command prompt set up under Environment above (x86, v141_xp):
 
 ```commandline
-SET OPENSSL_VERSION=3.5.8
+SET OPENSSL_VERSION=3.5.10
 cd %BUILD_FOLDER%
 curl -L https://github.com/openssl/openssl/releases/download/openssl-%OPENSSL_VERSION%/openssl-%OPENSSL_VERSION%.tar.gz --output openssl-%OPENSSL_VERSION%.tar.gz
 7z x openssl-%OPENSSL_VERSION%.tar.gz
@@ -493,7 +520,7 @@ cd ..
 
 #### Boost
 
-Run the following commands in a Visual Studio Command Prompt (2015 x64 Native):
+Run the following commands in the command prompt set up under Environment above (x86, v141_xp):
 
 ```commandline
 SET BOOST_VERSION=1.83.0
@@ -506,7 +533,7 @@ xcopy boost_%BOOST_VERSION_% boost_%BOOST_VERSION_%_static /E /I
 
 cd %BUILD_FOLDER%\boost_%BOOST_VERSION_%_static
 call bootstrap.bat
-b2.exe --layout=system address-model=32 toolset=msvc-14.1 variant=release link=static runtime-link=static warnings=off define=BOOST_USE_WINAPI_VERSION=0x501 define=BOOST_NO_CXX17_HDR_SHARED_MUTEX -d0 --with-system --with-filesystem --with-thread --with-regex --with-date_time --with-program_options --with-python --with-chrono
+b2.exe --layout=system address-model=32 toolset=msvc-14.1 variant=release link=static runtime-link=static warnings=off define=BOOST_USE_WINAPI_VERSION=0x501 define=BOOST_NO_CXX17_HDR_SHARED_MUTEX -d0 --with-system --with-filesystem --with-thread --with-regex --with-date_time --with-program_options --with-python --with-chrono --with-json --with-container
 cd ..
 ```
 
@@ -591,7 +618,7 @@ cd %BUILD_FOLDER%
 mkdir installer_lib
 cd installer_lib 
 cmake %SOURCE_ROOT%/installer_lib -T v141_xp -G "Visual Studio 17" -A Win32 -DBOOST_ROOT=%BUILD_FOLDER%\boost_%BOOST_VERSION_%_static -DBOOST_LIBRARYDIR=%BUILD_FOLDER%\boost_%BOOST_VERSION_%_static/stage/lib -DOPENSSL_ROOT_DIR=%BUILD_FOLDER%\openssl-%OPENSSL_VERSION% -DBUILD_VERSION=%NSCP_VERSION% 
-msbuild installer_lib.sln /p:Configuration=Release /p:Platform=x64
+msbuild installer_lib.sln /p:Configuration=Release /p:Platform=Win32
 ```
 
 ### Build google test
@@ -1246,12 +1273,17 @@ An opt-in Jest harness under `tests/stress/` (`*.stress.ts`, its own
 the scheduler-throughput half of `test_python.py`, neither of which ran
 anywhere. Each scenario loads one agent for a configurable window and **passes
 or fails on invariants, not on a throughput bar**: zero failed requests and zero
-lost submissions, `check_ok` answered within 2 s after the load stops, RSS at
-the end within 20 % of RSS after warm-up and a flat thread count (the leak
-canary), and a log with no `terminated by an uncaught exception` and no
-`Failed to` lines. Throughput, latency percentiles and the RSS/thread samples
-are recorded to `tests/stress/results/<scenario>.json` for a baseline to grow
-from.
+lost submissions, `check_ok` answered within 2 s after the load stops, the RSS
+peak over the last 5 s of the load within 20 % of the peak over the first 5 s
+after warm-up and a flat thread count (the leak canary), and a log with no
+`terminated by an uncaught exception` and no `Failed to` lines. Throughput,
+latency percentiles and the RSS/thread samples are recorded to
+`tests/stress/results/<scenario>.json` for a baseline to grow from.
+
+The harness needs Python 3.8+ on the `PATH` besides Node: the NRPE and NSCA
+floods have their connections made by a small standard-library helper
+(`tests/stress/lib/socket_pump.py`), because Node's own loopback `connect()`
+crashes now and then on Windows (libuv #5106; see `tests/README.md`).
 
 ```bash
 cd tests
@@ -1266,11 +1298,17 @@ NSCP_STRESS_DURATION=1800 npm run test:stress                    # a soak
 | `NSCP_STRESS_DURATION`      | `60`    | Seconds of load per scenario                                |
 | `NSCP_STRESS_CONCURRENCY`   | `32`    | Parallel workers, one connection each                       |
 | `NSCP_STRESS_RPS`           | `0`     | Requests per second across all workers; `0` is unbounded    |
-| `NSCP_STRESS_RSS_TOLERANCE` | `20`    | Percent RSS may grow from warm-up to end before failing     |
+| `NSCP_STRESS_RSS_TOLERANCE` | `20`    | Percent the RSS peak may grow from warm-up to end before failing |
 | `NSCP_STRESS_SCHEDULES`     | `1000`  | Schedules the scheduler scenarios install (200 for scheduler-slow-neighbour) |
 | `NSCP_STRESS_SLOW_MS`       | `8000`  | How long each slow check in the engine scenarios runs       |
 | `NSCP_STRESS_NRPE_PORT`     | `15666` | NRPE port of the engine scenarios                           |
 | `NSCP_STRESS_WEB_PORT`      | `8443`  | REST port of the engine scenarios; move it off 8443 where an installed agent holds that |
+| `NSCP_STRESS_NSCA_PORT`     | `15667` | NSCA port of `passive-flood`                                |
+| `NSCP_STRESS_NSCA_CIPHER`   | `aes256`| Cipher `passive-flood` submits with: none, xor, aes128, aes192 or aes256 |
+| `NSCP_STRESS_RELOAD_EVERY`  | `5`     | Seconds between two reload rounds of `reload-soak`          |
+| `NSCP_STRESS_SOCKETS`       | `python`| Who makes the NRPE/NSCA flood connections: the Python socket pump, or `node` (crashes now and then on Windows, libuv #5106) |
+| `NSCP_STRESS_PUMPS`         | `4`     | Socket pump processes the requests are spread over          |
+| `NSCP_STRESS_PYTHON`        | `python`/`python3` | Interpreter for the socket pump (`python` on Windows, `python3` elsewhere) |
 
 Besides the REST flood and the scheduler load, three scenarios drive every
 check engine at once - C++ modules, an external process, Python, Lua, and the
@@ -1279,14 +1317,29 @@ socket server runs a worker pool: `slow-check-isolation` (a slow check in every
 engine at once, every other path probed meanwhile), `mixed-flood` (a flood with
 slow checks running behind it) and `scheduler-slow-neighbour` (quick schedules
 next to slow ones). They pass when no check ever waits for another engine's
-slow one. Over REST it still does: the web server runs every request on one
-thread, which `slow-check-isolation` records as an expected failure.
+slow one, over REST as well: the web server serves requests on its `threads`
+pool.
+
+Two more drive the wire protocols from TypeScript clients, so a request costs
+the runner no process spawn: `nrpe-flood` (NRPE v2 in the clear and over
+mutual TLS against the server's cert mode, every answer checked against its
+own request's token) and `passive-flood` (NSCA submissions into NSCAServer,
+every one read back from the result cache under its own key with its own
+status and message). `reload-soak` runs the REST flood and a scheduler load
+while CheckHelpers, the Scheduler and LUAScript are reloaded in turn every
+few seconds, each round preceded by a settings write over REST and complete
+only once the reload is seen to apply - the loadModuleEx re-entry rule under
+load. It runs for three minutes by default; `NSCP_STRESS_DURATION=1800` makes
+it a soak.
 
 The scenarios are never part of `npm test` or a pull request build; what they
 found is pinned in the regular `engine-concurrency.test.ts`. The sanitizer job
 (`tests-sanitizers.yml`) runs `rest-flood`, `scheduler-load`,
 `slow-check-isolation` and `mixed-flood` for a minute each against the
-ASan/UBSan build after ctest, which is where leaks and races actually show. See
+ASan/UBSan build after ctest, which is where leaks and races actually show.
+`stress-tests.yml` runs every scenario against a fresh Ubuntu package once a
+week and on demand, with the window, the scenario subset and a Windows run as
+its inputs, and uploads `tests/stress/results/` as an artifact. See
 `tests/README.md` for the scenario list.
 
 ### Live / remote acceptance tests

@@ -18,9 +18,12 @@ set(SRCS
     check_domain_parse.cpp
     check_domain_fetch.cpp
     check_http.cpp
+    check_http_fetch.cpp
     check_http_json.cpp
     check_webserver.cpp
     check_webserver_parse.cpp
+    check_jvm.cpp
+    check_jvm_parse.cpp
     check_nsclient_web_online.cpp
     check_nsclient_web_online_parse.cpp
     check_connections.cpp
@@ -47,6 +50,8 @@ if(WIN32)
         check_http_internal.hpp
         check_webserver.h
         check_webserver_internal.hpp
+        check_webserver_common.hpp
+        check_jvm_internal.hpp
         check_nsclient_web_online.h
         check_connections.h
         check_ntp_offset.h
@@ -63,7 +68,7 @@ NSCP_DEBUG_SYMBOLS(${TARGET})
 target_link_libraries(
     ${TARGET}
     nscp_net
-    nscp_json
+    ${Boost_JSON_LIBRARY}
     ${Boost_FILESYSTEM_LIBRARY}
     ${Boost_REGEX_LIBRARY}
     ${Boost_CHRONO_LIBRARY}
@@ -111,22 +116,43 @@ NSCP_CREATE_TEST(
         check_radius_test.cpp
         check_domain_test.cpp
         check_domain_parse.cpp
+        check_domain.cpp
+        check_domain_fetch.cpp
         check_http_json_test.cpp
         check_http_json.cpp
         check_webserver_test.cpp
+        check_jvm_test.cpp
+        check_tcp_test.cpp
+        check_tcp.cpp
+        check_http_test.cpp
+        check_http.cpp
+        check_http_fetch.cpp
+        check_webserver.cpp
+        check_jvm.cpp
+        check_nsclient_web_online.cpp
+        check_dns_test.cpp
+        check_dns.cpp
+        check_connections_test.cpp
+        check_connections.cpp
+        ${NSCP_INCLUDEDIR}/bytes/base64.c
         check_starttls.cpp
         check_net_cert.cpp
         check_webserver_parse.cpp
+        check_jvm_parse.cpp
         filter.cpp
         check_nsclient_web_online_parse.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${NSCP_INCLUDEDIR}/str/utf8.cpp
     LIBRARIES
         GTest::gtest_main
         nscp_protobuf
-        nscp_json
+        # check_tcp.cpp: the TLS method/verify parsers and certificate readers.
+        nscp_net
+        ${Boost_CHRONO_LIBRARY}
+        ${Boost_JSON_LIBRARY}
         ${NSCP_FILTER_LIB}
         expression_parser
         ${PLUGIN_API_TARGET}
@@ -140,3 +166,84 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
+
+# check_nsclient_web_online driven against a listener on 127.0.0.1. Its own
+# target because it links the HTTP client (nscp_net), which the pure parser
+# tests in check_net_test do not need.
+NSCP_CREATE_TEST(
+    check_nsclient_web_online_test
+    SOURCES
+        check_nsclient_web_online_test.cpp
+        check_nsclient_web_online.cpp
+        check_nsclient_web_online_parse.cpp
+        ${NSCP_INCLUDEDIR}/bytes/base64.c
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
+        ${NSCP_INCLUDEDIR}/str/utf8.cpp
+    LIBRARIES
+        GTest::gtest_main
+        nscp_protobuf
+        nscp_net
+        ${Boost_JSON_LIBRARY}
+        ${PLUGIN_API_TARGET}
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_THREAD_LIBRARY}
+        ${Boost_CHRONO_LIBRARY}
+        ${Boost_DATE_TIME_LIBRARY}
+        ${CHECK_NET_TEST_SSL_LIBRARIES}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+# Unit tests for the module class: loadModuleEx, check_ping's own argument
+# validation, and that every dispatch method reaches its check. Every request
+# is refused before anything is sent, so the test never touches the network.
+NSCP_CREATE_TEST(
+    check_net_module_test
+    SOURCES
+        check_net_module_test.cpp
+        "${TARGET}.cpp"
+        filter.cpp
+        check_tcp.cpp
+        check_starttls.cpp
+        check_net_cert.cpp
+        check_dns.cpp
+        check_domain.cpp
+        check_domain_parse.cpp
+        check_domain_fetch.cpp
+        check_http.cpp
+        check_http_json.cpp
+        check_http_fetch.cpp
+        check_webserver.cpp
+        check_webserver_parse.cpp
+        check_jvm.cpp
+        check_jvm_parse.cpp
+        check_nsclient_web_online.cpp
+        check_nsclient_web_online_parse.cpp
+        check_connections.cpp
+        check_ntp_offset.cpp
+        check_radius.cpp
+        ${NSCP_INCLUDEDIR}/bytes/base64.c
+        ${NSCP_DEF_PLUGIN_CPP}
+        ${NSCP_FILTER_CPP}
+    LIBRARIES
+        GTest::gtest_main
+        nscp_net
+        ${Boost_JSON_LIBRARY}
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_REGEX_LIBRARY}
+        ${Boost_THREAD_LIBRARY}
+        ${Boost_CHRONO_LIBRARY}
+        ${Boost_DATE_TIME_LIBRARY}
+        ${Boost_PROGRAM_OPTIONS_LIBRARY}
+        ${NSCP_DEF_PLUGIN_LIB}
+        ${NSCP_FILTER_LIB}
+        expression_parser
+        ${CHECK_NET_TEST_SSL_LIBRARIES}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)
+if(WIN32 AND TARGET check_net_module_test)
+    target_link_libraries(check_net_module_test iphlpapi ws2_32)
+endif()

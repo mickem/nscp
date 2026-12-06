@@ -243,6 +243,7 @@ events. Without a bookmark the check falls back to the time-window `scan-range`
 **Jump to section:**
 
 * [Sample Commands](#check_eventlog_samples)
+* [Data sources and privileges](#check_eventlog_sources)
 * [Command-line Arguments](#check_eventlog_options)
 * [Filter keywords](#check_eventlog_filter_keys)
 
@@ -344,6 +345,20 @@ OK: Event log seems fine
 
 
 
+<a id="check_eventlog_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                       | Provides                                                    | Privilege        | Requires                               | Notes  |
+|----------|------------------------------------------------------------------------------|-------------------------------------------------------------|------------------|----------------------------------------|--------|
+| Windows  | Windows Event Log API (`EvtQuery`/`EvtNext`/`EvtRender`, `EvtFormatMessage`) | events of the channels named in `file=`                     | conditional      | Windows Event Log (`EventLog`) service | note 1 |
+| Windows  | Legacy `OpenEventLog`/`ReadEventLog`                                         | events, when the Vista+ `wevtapi` functions are unavailable | *not determined* |                                        | note 2 |
+
+1. Depends on the channel: Application and System are readable without elevation, the Security channel needs Administrator/LocalSystem (`SeSecurityPrivilege`). Channels are also held against `log access` in `[/settings/eventlog]`. *Without it:* The check fails with "Failed to open &lt;channel&gt;: &lt;error&gt;" (or "Channel &lt;channel&gt; not found").
+2. *Without it:* "Could not open the '&lt;log&gt;' event log: &lt;error&gt;"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_eventlog_options"></a>
 #### Command-line Arguments
 
@@ -418,10 +433,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_eventlog_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${file} ${source} (${message})                 |
 | <a id="check_eventlog_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${file}_${source}                              |
 | <a id="check_eventlog_unique-index"></a>[unique-index](../common-options.md#unique-index)                      |                                                |
+| <a id="check_eventlog_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                          |
 | <a id="check_eventlog_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                |
+| <a id="check_eventlog_c"></a>[c](../common-options.md#c)                                                       |                                                |
 | <a id="check_eventlog_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                |
 | <a id="check_eventlog_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                             |
 | <a id="check_eventlog_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                |
+| <a id="check_eventlog_w"></a>[w](../common-options.md#w)                                                       |                                                |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -461,6 +479,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 | Path / Section                                                      | Description                   |
 |---------------------------------------------------------------------|-------------------------------|
 | [/settings/eventlog](#eventlog)                                     | Eventlog                      |
+| [/settings/eventlog/diagnostics](#/settings/eventlog/diagnostics)   |                               |
 | [/settings/eventlog/logs](#predefined-event-logs)                   | PREDEFINED EVENT LOGS         |
 | [/settings/eventlog/real-time](#real-time-eventlog-monitoring)      | Real-time eventlog monitoring |
 | [/settings/eventlog/real-time/filters](#real-time-eventlog-filters) | Real-time eventlog filters    |
@@ -609,6 +628,63 @@ Set this to use a specific syntax string for all commands (that don't specify on
 [/settings/eventlog]
 # Default syntax
 syntax=
+```
+
+### /settings/eventlog/diagnostics <a id="/settings/eventlog/diagnostics"></a>
+
+
+
+| Key                         | Default Value | Description      |
+|-----------------------------|---------------|------------------|
+| [errors](#event-log-errors) | false         | EVENT LOG ERRORS |
+| [services](#service-events) | false         | SERVICE EVENTS   |
+
+
+```ini
+# 
+[/settings/eventlog/diagnostics]
+errors=false
+services=false
+```
+
+#### EVENT LOG ERRORS <a id="/settings/eventlog/diagnostics/errors"></a>
+
+Produce the eventlog.errors diagnostics table: the last critical and error events written to the Application and System logs, with when, which log, the source, the event id, the level and the message - the message is event text, which applications fill with whatever they like. Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is on. Turns on what it needs: a subscription of its own to both logs, separate from the real-time filters (it works whether or not those are enabled). Each event is rendered once, as it is written, and the last 50 are kept; at start the table is filled from the last ten minutes of the logs.
+
+
+| Key            | Description                                                       |
+|----------------|-------------------------------------------------------------------|
+| Path:          | [/settings/eventlog/diagnostics](#/settings/eventlog/diagnostics) |
+| Key:           | errors                                                            |
+| Default value: | `false`                                                           |
+
+
+**Sample:**
+
+```
+[/settings/eventlog/diagnostics]
+# EVENT LOG ERRORS
+errors=false
+```
+
+#### SERVICE EVENTS <a id="/settings/eventlog/diagnostics/services"></a>
+
+Produce the services.events diagnostics table: the service control manager's events for a service that terminated unexpectedly or with an error (System log, ids 7031, 7034 and 7024), with when, the service's name, the event id and the message. Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is on. Turns on a subscription of its own to the System log; the last 50 events are kept, and at start the table is filled from the last ten minutes. The services that are in trouble right now (services.problems) come from CheckSystem: [/settings/system/windows/diagnostics] services.
+
+
+| Key            | Description                                                       |
+|----------------|-------------------------------------------------------------------|
+| Path:          | [/settings/eventlog/diagnostics](#/settings/eventlog/diagnostics) |
+| Key:           | services                                                          |
+| Default value: | `false`                                                           |
+
+
+**Sample:**
+
+```
+[/settings/eventlog/diagnostics]
+# SERVICE EVENTS
+services=false
 ```
 
 ### PREDEFINED EVENT LOGS <a id="/settings/eventlog/logs"></a>

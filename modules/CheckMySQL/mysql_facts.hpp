@@ -14,6 +14,9 @@ namespace nscapi {
 namespace facts {
 class response;
 }
+namespace discovery {
+class response;
+}
 }  // namespace nscapi
 
 // The `mysql` fact set: which MySQL-compatible server this module is pointed
@@ -106,5 +109,10 @@ snapshot gather(const selection &what, const mysql_client::query_runner &run);
 // Add the `mysql` set, with the parts of `snap` that `what` selects, to
 // `out`. `taken_at` stamps when the values were read.
 void publish(const selection &what, const snapshot &snap, std::time_t taken_at, nscapi::facts::response &out);
+
+// The `mysql.databases` discovery probe's answer: one record per database,
+// named as the fact set names it, with no cap - a probe answer is not kept
+// in the facts document, so it is not bound by its size.
+void describe_databases(const std::vector<database> &databases, nscapi::discovery::response &out);
 
 }  // namespace mysql_facts

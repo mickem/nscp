@@ -33,6 +33,7 @@ nsclient::core::dll_plugin::dll_plugin(const unsigned int id, const boost::files
       fGetName(nullptr),
       fGetVersion(nullptr),
       fGetFlags(nullptr),
+      fGetCategory(nullptr),
       fGetDescription(nullptr),
       fHasCommandHandler(nullptr),
       fHasMessageHandler(nullptr),
@@ -47,6 +48,8 @@ nsclient::core::dll_plugin::dll_plugin(const unsigned int id, const boost::files
       fRouteMessage(nullptr),
       fFetchMetrics(nullptr),
       fFetchFacts(nullptr),
+      fFetchDiagnostics(nullptr),
+      fFetchDiscovery(nullptr),
       fSubmitMetrics(nullptr),
       fOnEvent(nullptr) {
   load_dll();
@@ -280,6 +283,25 @@ bool nsclient::core::dll_plugin::is_experimental() {
   return (flags & NSCAPI::module_flags::experimental) != 0;
 }
 /**
+ * What kind of module this is, as declared in its module.json.
+ *
+ * Reported through the optional NSGetModuleCategory export; like the flags it
+ * never throws, and a module without it (or one that fails to answer) simply
+ * has no category.
+ *
+ * @return the category, or an empty string
+ */
+std::string nsclient::core::dll_plugin::get_category() {
+  if (!isLoaded() || fGetCategory == nullptr) return "";
+  std::vector<char> buffer(256, '\0');
+  try {
+    if (fGetCategory(buffer.data(), static_cast<unsigned int>(buffer.size() - 1)) != NSCAPI::api_return_codes::isSuccess) return "";
+  } catch (...) {
+    return "";
+  }
+  return buffer.data();
+}
+/**
  * Returns true if the plug in has a command handler.
  * @return true if the plug in has a command handler.
  * @throws NSPluginException if the module is not loaded.
@@ -468,6 +490,48 @@ NSCAPI::nagiosReturn nsclient::core::dll_plugin::fetchFacts(const char *request_
   }
 }
 
+NSCAPI::nagiosReturn nsclient::core::dll_plugin::fetchDiagnostics(std::string &response) {
+  if (!isLoaded() || !loaded_ || fFetchDiagnostics == nullptr) throw plugin_exception(get_alias_or_name(), "Library is not loaded");
+  char *buffer = nullptr;
+  unsigned int len = 0;
+  NSCAPI::nagiosReturn ret = NSCAPI::api_return_codes::hasFailed;
+  {
+    dispatch_lock dispatch(*this);
+    if (!dispatch.entered()) throw plugin_exception(get_alias_or_name(), "Library is unloading");
+    try {
+      ret = fFetchDiagnostics(get_id(), &buffer, &len);
+    } catch (...) {
+      throw plugin_exception(get_alias_or_name(), "Unhanded exception in fFetchDiagnostics.");
+    }
+  }
+  if (buffer != nullptr) {
+    response = std::string(buffer, len);
+    deleteBuffer(&buffer);
+  }
+  return ret;
+}
+
+NSCAPI::nagiosReturn nsclient::core::dll_plugin::fetchDiscovery(const std::string &request, std::string &response) {
+  if (!isLoaded() || !loaded_ || fFetchDiscovery == nullptr) throw plugin_exception(get_alias_or_name(), "Library is not loaded");
+  char *buffer = nullptr;
+  unsigned int len = 0;
+  NSCAPI::nagiosReturn ret = NSCAPI::api_return_codes::hasFailed;
+  {
+    dispatch_lock dispatch(*this);
+    if (!dispatch.entered()) throw plugin_exception(get_alias_or_name(), "Library is unloading");
+    try {
+      ret = fFetchDiscovery(get_id(), request.c_str(), static_cast<unsigned int>(request.size()), &buffer, &len);
+    } catch (...) {
+      throw plugin_exception(get_alias_or_name(), "Unhanded exception in fFetchDiscovery.");
+    }
+  }
+  if (buffer != nullptr) {
+    response = std::string(buffer, len);
+    deleteBuffer(&buffer);
+  }
+  return ret;
+}
+
 NSCAPI::nagiosReturn nsclient::core::dll_plugin::submitMetrics(const std::string &request) {
   return submitMetrics(request.c_str(), static_cast<unsigned int>(request.size()));
 }
@@ -584,6 +648,7 @@ void nsclient::core::dll_plugin::unload_dll() {
   fGetName = nullptr;
   fGetVersion = nullptr;
   fGetFlags = nullptr;
+  fGetCategory = nullptr;
   fGetDescription = nullptr;
   fHasCommandHandler = nullptr;
   fHasMessageHandler = nullptr;
@@ -599,6 +664,8 @@ void nsclient::core::dll_plugin::unload_dll() {
   fHandleSchedule = nullptr;
   fFetchMetrics = nullptr;
   fFetchFacts = nullptr;
+  fFetchDiagnostics = nullptr;
+  fFetchDiscovery = nullptr;
   fSubmitMetrics = nullptr;
   fOnEvent = nullptr;
   module_.unload_library();
@@ -654,6 +721,7 @@ void nsclient::core::dll_plugin::loadRemoteProcs_(void) {
     // Optional: modules built before module flags existed do not export this,
     // which simply means they declare no flags.
     fGetFlags = (nscapi::plugin_api::lpGetFlags)module_.load_proc("NSGetModuleFlags");
+    fGetCategory = (nscapi::plugin_api::lpGetCategory)module_.load_proc("NSGetModuleCategory");
 
     fGetDescription = (nscapi::plugin_api::lpGetDescription)module_.load_proc("NSGetModuleDescription");
     if (!fGetDescription) throw plugin_exception(get_alias_or_name(), "Could not load NSGetModuleDescription");
@@ -685,6 +753,11 @@ void nsclient::core::dll_plugin::loadRemoteProcs_(void) {
     fHandleSchedule = (nscapi::plugin_api::lpHandleSchedule)module_.load_proc("NSHandleSchedule");
     fFetchMetrics = (nscapi::plugin_api::lpFetchMetrics)module_.load_proc("NSFetchMetrics");
     fFetchFacts = (nscapi::plugin_api::lpFetchFacts)module_.load_proc("NSFetchFacts");
+    // Optional, like NSFetchFacts: a module built before diagnostics existed
+    // does not export it and is simply not asked.
+    fFetchDiagnostics = (nscapi::plugin_api::lpFetchDiagnostics)module_.load_proc("NSFetchDiagnostics");
+    // Optional too: only a module that declares discovery probes exports it.
+    fFetchDiscovery = (nscapi::plugin_api::lpFetchDiscovery)module_.load_proc("NSFetchDiscovery");
     fSubmitMetrics = (nscapi::plugin_api::lpSubmitMetrics)module_.load_proc("NSSubmitMetrics");
     fOnEvent = (nscapi::plugin_api::lpOnEvent)module_.load_proc("NSOnEvent");
   } catch (plugin_exception &e) {

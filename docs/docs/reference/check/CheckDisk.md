@@ -29,27 +29,24 @@ A quick reference for all available queries (check commands) in the CheckDisk mo
 
 A list of all available queries (check commands)
 
-| Command                                                  | Description                                                                                                                                                       |
-|----------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [check_disk_health](#check_disk_health) *(experimental)* | Combined per-drive health check (free space + I/O metrics).                                                                                                       |
-| [check_disk_io](#check_disk_io) *(experimental)*         | Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).                                                                                   |
-| [check_disk_write](#check_disk_write) *(experimental)*   | Verify that a disk is writable by creating a test file, writing to it, reading it back and deleting it.                                                           |
-| [check_drivesize](#check_drivesize)                      | Check the size (free-space) of a drive or volume.                                                                                                                 |
-| [check_files](#check_files)                              | Check various aspects of a file and/or folder.                                                                                                                    |
-| [check_mount](#check_mount) *(experimental)*             | Check that a filesystem is mounted with the expected fstype and options.                                                                                          |
-| [check_shadowcopy](#check_shadowcopy) *(experimental)*   | Check VSS shadow-copy (Volume Shadow Copy) recency, count and shadow-storage usage per volume. Windows only.                                                      |
-| [check_share](#check_share) *(experimental)*             | Check Windows SMB shares: list them, or verify that specific required shares exist. Windows only.                                                                 |
-| [check_single_file](#check_single_file) *(experimental)* | Check various aspects of a single file (size, age, line count, version, ...). Simpler alternative to check_files when you only need to inspect one specific file. |
-| [check_storagepool](#check_storagepool) *(experimental)* | Check Storage Spaces pool health and capacity. Windows only.                                                                                                      |
-| [check_uncpath](#check_uncpath) *(experimental)*         | Check free space on a UNC path (server share), with optional alternate credentials.                                                                               |
+| Command                                                      | Description                                                                                                                                                                 |
+|--------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [check_disk_health](#check_disk_health)                      | Combined per-drive health check (free space + I/O metrics).                                                                                                                 |
+| [check_disk_io](#check_disk_io)                              | Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).                                                                                             |
+| [check_disk_write](#check_disk_write) *(experimental)*       | Verify that a disk is writable by creating a test file, writing to it, reading it back and deleting it.                                                                     |
+| [check_drivesize](#check_drivesize)                          | Check the size (free-space) of a drive or volume.                                                                                                                           |
+| [check_files](#check_files)                                  | Check various aspects of a file and/or folder.                                                                                                                              |
+| [check_largest_files](#check_largest_files) *(experimental)* | Find the largest files (or folders) beneath a folder. Reads the NTFS Master File Table on Windows when it can.                                                              |
+| [check_mount](#check_mount) *(experimental)*                 | Check that a filesystem is mounted with the expected fstype and options.                                                                                                    |
+| [check_shadowcopy](#check_shadowcopy) *(experimental)*       | Check VSS shadow-copy (Volume Shadow Copy) recency, count and shadow-storage usage per volume. Windows only.                                                                |
+| [check_share](#check_share) *(experimental)*                 | Check Windows SMB shares: list them, or verify that specific required shares exist. Windows only.                                                                           |
+| [check_single_file](#check_single_file)                      | Check various aspects of a single file (size, age, line count, version, ...). Simpler alternative to check_files when you only need to inspect one specific file.           |
+| [check_smart](#check_smart) *(experimental)*                 | Check SMART health and predictive-failure attributes of physical drives (reallocated/pending sectors, uncorrectable errors, SSD wear, temperature).                         |
+| [check_smb_client](#check_smb_client) *(experimental)*       | Check the SMB client side of remote shares: read/write latency, credit stalls and queued requests per share, from the SMB Client Shares performance counters. Windows only. |
+| [check_storagepool](#check_storagepool) *(experimental)*     | Check Storage Spaces pool health and capacity. Windows only.                                                                                                                |
+| [check_uncpath](#check_uncpath) *(experimental)*             | Check free space on a UNC path (server share), with optional alternate credentials.                                                                                         |
 
 ### check_disk_health
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Combined per-drive health check (free space + I/O metrics).
 
@@ -94,6 +91,7 @@ is over 80% busy, or a physical disk reports `Warning` health; and CRITICAL belo
 **Jump to section:**
 
 * [Sample Commands](#check_disk_health_samples)
+* [Data sources and privileges](#check_disk_health_sources)
 * [Command-line Arguments](#check_disk_health_options)
 * [Filter keywords](#check_disk_health_filter_keys)
 
@@ -135,6 +133,25 @@ Device-state keywords (populated on `has_device = 1` rows): `friendly_name`,
 
 
 
+<a id="check_disk_health_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                       | Provides                                                                                               | Privilege        | Requires                                                                                                                               | Notes  |
+|----------|----------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------|------------------|----------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | WMI `Win32_PerfFormattedData_PerfDisk_LogicalDisk` / `Win32_PerfRawData_PerfDisk_LogicalDisk`, sampled by the CheckDisk background collector | I/O keywords (percent_disk_time, queue_length, latency, ...)                                           | *not determined* | Windows Management Instrumentation (`Winmgmt`) service                                                                                 | note 1 |
+| Windows  | `GetLogicalDriveStrings`, `GetDriveType` and `GetDiskFreeSpaceEx`, sampled by the collector                                                  | space keywords (size, free, used, free_pct, used_pct, user_free) for fixed, remote and RAM-disk drives | *not determined* |                                                                                                                                        | note 2 |
+| Windows  | WMI `MSFT_PhysicalDisk` and `MSFT_Disk` (`root\Microsoft\Windows\Storage`), queried per check                                                | device rows: health, media type, serial, friendly name, offline, read-only                             | *not determined* | Windows Management Instrumentation (`Winmgmt`) service<br>Storage Management WMI provider (`root\Microsoft\Windows\Storage` namespace) | note 3 |
+| Linux    | `/proc/diskstats`, sampled by the CheckDisk background collector                                                                             | I/O keywords (percent_disk_time, queue_length, latency, ...)                                           | none             |                                                                                                                                        | note 1 |
+| Linux    | `/proc/mounts` + `statvfs`, sampled by the collector; backing device resolved through `/sys/class/block/<dev>/slaves`                        | space keywords (size, free, used, free_pct, used_pct, user_free)                                       | none             |                                                                                                                                        | note 4 |
+
+1. *Without it:* Returns "Collector not started" when the module's collector is not running.
+2. A drive `GetDiskFreeSpaceEx` cannot query is left out of the sample.
+3. *Without it:* No device rows; space and I/O rows are still reported.
+4. There are no device-state rows on Linux.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_disk_health_options"></a>
 #### Command-line Arguments
 
@@ -162,10 +179,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_disk_health_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                                                                                                                     |
 | <a id="check_disk_health_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${free_pct} free, ${percent_disk_time}% busy, q=${queue_length} iops=${iops}                                               |
 | <a id="check_disk_health_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                                             |
+| <a id="check_disk_health_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                               |
 | <a id="check_disk_health_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                     |
+| <a id="check_disk_health_c"></a>[c](../common-options.md#c)                                                       |                                                                                                                                     |
 | <a id="check_disk_health_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                     |
 | <a id="check_disk_health_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                  |
 | <a id="check_disk_health_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                                     |
+| <a id="check_disk_health_w"></a>[w](../common-options.md#w)                                                       |                                                                                                                                     |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -214,12 +234,6 @@ This command also accepts the standard [help options](../common-options.md#stand
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_disk_io
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
 
@@ -306,6 +320,7 @@ check_disk_io "perf-config=percent_disk_time(suffix:_busy)"
 **Jump to section:**
 
 * [Sample Commands](#check_disk_io_samples)
+* [Data sources and privileges](#check_disk_io_sources)
 * [Command-line Arguments](#check_disk_io_options)
 * [Filter keywords](#check_disk_io_filter_keys)
 
@@ -349,8 +364,45 @@ OK: All disk I/O seems ok.
 
 
 
+<a id="check_disk_io_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                        | Provides                                                                            | Privilege        | Requires                                               | Notes  |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|------------------|--------------------------------------------------------|--------|
+| Windows  | WMI `Win32_PerfFormattedData_PerfDisk_LogicalDisk` and `Win32_PerfRawData_PerfDisk_LogicalDisk` (`root\CIMV2`), sampled by the CheckDisk background collector | per logical disk throughput, IOPS, queue length, busy/idle time, split I/O, latency | *not determined* | Windows Management Instrumentation (`Winmgmt`) service | note 1 |
+| Linux    | `/proc/diskstats`, sampled by the CheckDisk background collector                                                                                              | per block device throughput, IOPS, queue length, busy time, latency                 | none             |                                                        | note 1 |
+
+1. *Without it:* Returns "Collector not started" when the module's collector is not running.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_disk_io_options"></a>
 #### Command-line Arguments
+
+        
+        
+| Option                | Default Value | Description                                                                                                     |
+|-----------------------|---------------|-----------------------------------------------------------------------------------------------------------------|
+| [w](#check_disk_io_w) | 80            | Short form of warning: -w N is the same as warning="percent_disk_time > N" and replaces the default warning.    |
+| [c](#check_disk_io_c) | 95            | Short form of critical: -c N is the same as critical="percent_disk_time > N" and replaces the default critical. |
+
+
+
+<h5 id="check_disk_io_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="percent_disk_time > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `80`
+
+<h5 id="check_disk_io_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="percent_disk_time > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `95`
+
 
 **Common options:**
 
@@ -376,6 +428,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_disk_io_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                                                                                                      |
 | <a id="check_disk_io_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${percent_disk_time}% busy, read=${read_bytes_per_sec}B/s write=${write_bytes_per_sec}B/s q=${queue_length} |
 | <a id="check_disk_io_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                              |
+| <a id="check_disk_io_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                |
 | <a id="check_disk_io_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                      |
 | <a id="check_disk_io_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                      |
 | <a id="check_disk_io_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                   |
@@ -455,6 +508,7 @@ performance data.
 **Jump to section:**
 
 * [Sample Commands](#check_disk_write_samples)
+* [Data sources and privileges](#check_disk_write_sources)
 * [Command-line Arguments](#check_disk_write_options)
 * [Filter keywords](#check_disk_write_filter_keys)
 
@@ -511,6 +565,20 @@ OK: /data/nscp-write-test.dat: wrote and read back 1048576 bytes in 9ms
 
 
 
+<a id="check_disk_write_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                            | Provides                                         | Privilege   | Notes  |
+|----------|-------------------------------------------------------------------------------------------------------------------|--------------------------------------------------|-------------|--------|
+| Windows  | Test file at `file=`: exclusive create (`_sopen_s` with `_O_EXCL`), write, flush and `_commit`, read back, delete | write_time, total_time, size, issues, has_issues | conditional | note 1 |
+| Linux    | Test file at `file=`: exclusive create (`fopen` mode `wbx`), write, `fflush` + `fsync`, read back, `remove`       | write_time, total_time, size, issues, has_issues | conditional | note 2 |
+
+1. Needs create, write and delete permission in the target folder for the agent's account. Paths are also held against `file access` in `[/settings/disk]`. *Without it:* The failing step is recorded in `issues` (e.g. "failed to create file: ..."), which is CRITICAL by default.
+2. Needs create, write and delete permission in the target directory for the agent's account. Paths are also held against `file access` in `[/settings/disk]`. *Without it:* The failing step is recorded in `issues` (e.g. "failed to create file: ..."), which is CRITICAL by default.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_disk_write_options"></a>
 #### Command-line Arguments
 
@@ -520,11 +588,15 @@ OK: /data/nscp-write-test.dat: wrote and read back 1048576 bytes in 9ms
         
         
         
-| Option                         | Default Value | Description                                                                                  |
-|--------------------------------|---------------|----------------------------------------------------------------------------------------------|
-| file                           |               | The test file to create (must not already exist; it is deleted after the test).              |
-| path                           |               | Alias for file.                                                                              |
-| [size](#check_disk_write_size) | 1k            | The amount of data to write, in bytes or with a byte unit (e.g. 512, 4k, 1M). Maximum is 1M. |
+        
+        
+| Option                         | Default Value | Description                                                                                                                                                         |
+|--------------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| file                           |               | The test file to create (must not already exist; it is deleted after the test).                                                                                     |
+| path                           |               | Alias for file.                                                                                                                                                     |
+| [size](#check_disk_write_size) | 1k            | The amount of data to write, in bytes or with a byte unit (e.g. 512, 4k, 1M). Maximum is 1M.                                                                        |
+| [w](#check_disk_write_w)       |               | Short form of warning: -w N is the same as warning="total_time > N*1000" and replaces the default warning.                                                          |
+| [c](#check_disk_write_c)       |               | Short form of critical: -c N is the same as critical="total_time > N*1000 or has_issues = 1": the default critical with its bound moved, the other conditions stay. |
 
 
 
@@ -533,6 +605,20 @@ OK: /data/nscp-write-test.dat: wrote and read back 1048576 bytes in 9ms
 The amount of data to write, in bytes or with a byte unit (e.g. 512, 4k, 1M). Maximum is 1M.
 
 *Default Value:* `1k`
+
+<h5 id="check_disk_write_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="total_time > N*1000" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+
+<h5 id="check_disk_write_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="total_time > N*1000 or has_issues = 1": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
 
 
 **Common options:**
@@ -559,6 +645,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_disk_write_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No write test performed |
 | <a id="check_disk_write_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | %(path): %(message)     |
 | <a id="check_disk_write_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | %(path)                 |
+| <a id="check_disk_write_show-query"></a>[show-query](../common-options.md#show-query)                            | false                   |
 | <a id="check_disk_write_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                         |
 | <a id="check_disk_write_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                         |
 | <a id="check_disk_write_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                      |
@@ -685,9 +772,48 @@ The collector can be tuned or disabled under `/settings/disk`:
 (disabling `disk_free` disables trends too, since they ride on the same
 fetch). Without a collector the keywords stay at their no-value forms.
 
+#### A sudden jump (`used_change_1h`, `used_change_24h`)
+
+`full_in` and `rate` describe a trend; a runaway log, a dump or a backup
+written to the wrong volume is a step, and the regression smooths it over.
+`used_change_1h` and `used_change_24h` are the step itself: how many bytes of
+used space the drive gained over the last hour and the last day, negative when
+space was freed. Thresholds take size units:
+
+```
+check_drivesize "warn=used_change_1h > 2G" "crit=used_change_1h > 10G"
+```
+
+Both come from a second, small history the collector keeps per drive, in
+memory only: one sample a minute for the last hour and one an hour for the
+last day, spaced on a monotonic clock. A value is the latest sample's used
+bytes minus those of the newest sample at least the window old — two real
+readings, nothing interpolated — so the hour covers 60 to 70 minutes and the
+day 24 to 26 hours. They describe the drive as of the collector's last sample
+(10 seconds old at the default `collection interval`), not the instant the
+check runs.
+
+**Until a full window of history exists the value is `unknown`.** That is an
+hour (a day) after the agent started, or after the drive appeared or changed
+size. A settings reload keeps the history; a restart starts it over, since
+nothing is persisted. While it is `unknown` the
+keyword fires no threshold in either direction and emits no perfdata, exactly
+like `rate`; `filter=used_change_1h = 'unknown'` selects the drives that have
+no value yet. A gap in the collector's sampling longer than the slack (10
+minutes for the hour, 2 hours for the day) makes the value `unknown` again
+rather than stretch it over a longer period than its name says. Without the
+collector — a one-shot `nscp client` query, or `disable = disk_free` — both
+are always `unknown`.
+
+With `total=true` the total row adds up the changes of the drives that have
+one. The same values are published as the `disk.free.<drive>.used_change_1h`
+and `used_change_24h` metrics, which are absent (rather than 0) for as long as
+the keywords are `unknown`.
+
 **Jump to section:**
 
 * [Sample Commands](#check_drivesize_samples)
+* [Data sources and privileges](#check_drivesize_sources)
 * [Command-line Arguments](#check_drivesize_options)
 * [Filter keywords](#check_drivesize_filter_keys)
 
@@ -878,7 +1004,65 @@ no projection at all:
 check_drivesize "warn=trend_span < 1h" "crit=full_in < 12h"
 check_drivesize "filter=full_in = 'never'"
 ```
+**Alert on a sudden jump in used space (`used_change_1h`, `used_change_24h`):**
 
+```
+check_drivesize "warn=used_change_1h > 2G" "crit=used_change_1h > 10G"
+OK All 3 drive(s) are ok
+```
+
+An agent that has not been running for an hour yet has no value, renders
+`unknown` and fires no threshold:
+
+```
+check_drivesize drive=c: "detail-syntax=${drive} ${used}/${size} used, last hour ${used_change_1h}, last day ${used_change_24h}" "top-syntax=${status}: ${list}" "warning=used_change_1h > 1G" "critical=used_change_1h > 5G"
+OK: c: 1.171TB/1.818TB used, last hour unknown, last day unknown
+```
+
+An hour after the agent started, the same check on a drive that gained just
+over a gigabyte in that hour (the day is still `unknown`):
+
+```
+check_drivesize drive=c: "detail-syntax=${drive} ${used}/${size} used, last hour ${used_change_1h}, last day ${used_change_24h}" "top-syntax=${status}: ${list}" "warning=used_change_1h > 1G" "critical=used_change_1h > 5G"
+WARNING: c: 1.173TB/1.818TB used, last hour +1.048GB, last day unknown|'c: used_change_1h'=1124917248B;1073741824;5368709120
+```
+
+Perfdata is in bytes, and only for the drives that have a value:
+
+```
+check_drivesize "warn=used_change_1h > 2G" "crit=used_change_1h > 10G"
+OK All 3 drive(s) are ok|'C:\ used_change_1h'=1124917248B;2147483648;10737418240 'D:\ used_change_1h'=0B;2147483648;10737418240
+```
+
+List the drives that have no hour of history yet:
+
+```
+check_drivesize drive=c: "filter=used_change_1h = 'unknown'" "top-syntax=${count} drive(s) without an hour of history: ${list}" "detail-syntax=${drive}"
+1 drive(s) without an hour of history: c:|'c: used'=1.17094TB;1.45469;1.63653;0;1.81837 'c: used %'=64%;80;90;0;100
+```
+
+
+
+<a id="check_drivesize_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                      | Provides                                                                    | Privilege        | Notes  |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------|------------------|--------|
+| Windows  | Volume enumeration: `GetLogicalDriveStrings`, `FindFirstVolume`/`FindNextVolume`, `GetVolumePathNamesForVolumeName`, `GetVolumeInformation` | drive list, letter, id, name, file system, `GetDriveType` type              | *not determined* |        |
+| Windows  | `DeviceIoControl` (`IOCTL_STORAGE_GET_HOTPLUG_INFO`, `IOCTL_STORAGE_GET_MEDIA_TYPES_EX`) on the volume                                      | media type, removable, hotplug, mounted, readable, writable, erasable flags | *not determined* | note 1 |
+| Windows  | `GetDiskFreeSpaceEx`                                                                                                                        | size, free, used, user_free and their percentages                           | conditional      | note 2 |
+| Windows  | CheckDisk background collector (used-space history)                                                                                         | full_in, rate, trend_span, trend_samples, used_change_1h, used_change_24h   | *not determined* | note 3 |
+| Linux    | `/proc/mounts` (fallback `/etc/mtab`) via `getmntent_r`                                                                                     | drive list, device, mount point, file system, type                          | none             | note 4 |
+| Linux    | `statvfs`                                                                                                                                   | size, free, used, user_free, inode counts, writable                         | none             | note 5 |
+| Linux    | CheckDisk background collector (used-space history)                                                                                         | full_in, rate, trend_span, trend_samples, used_change_1h, used_change_24h   | *not determined* | note 3 |
+
+1. The volume is opened with no access rights requested (device query only).
+2. Needs read access to the volume root; `ERROR_ACCESS_DENIED` is handled as its own case. *Without it:* A volume that answers access denied is marked not readable/writable and drops out of the default filter; the other drives are still checked.
+3. *Without it:* The keywords have no value (`never`/`unknown`) when the collector is not running or `disk_free`/`trend` is in its `disable` list.
+4. Pseudo and image filesystems (proc, sysfs, tmpfs, overlay, squashfs, ...) are skipped when enumerating all drives.
+5. *Without it:* A mount `statvfs` cannot reach reports zero sizes and is marked not readable/writable; a `drive=` path that fails `statvfs` is reported as not found.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_drivesize_options"></a>
@@ -890,6 +1074,8 @@ check_drivesize "filter=full_in = 'never'"
     <a id="check_drivesize_exclude"></a>
     <a id="check_drivesize_require"></a>
     <a id="check_drivesize_mandatory-drives"></a>
+
+
 
 
 
@@ -913,6 +1099,8 @@ check_drivesize "filter=full_in = 'never'"
     | [total](#check_drivesize_total)                         | false         | Include the total of all matching drives                                                                                                                                                                                                                                                                                                                                                      |
     | [ignore-missing](#check_drivesize_ignore-missing)       | false         | Silently skip drives named with drive= that do not exist, instead of failing the whole check. Intended for optional mounts. Implies empty-state=ok, so a check whose drives are all missing reports OK rather than UNKNOWN (pass empty-state= to choose a different one). Drives listed in require= are unaffected: those are still CRITICAL when absent, which is the point of listing them. |
     | [trend-window](#check_drivesize_trend-window)           | 24h           | Lookback window for the full_in/rate trend keywords (e.g. 2h, 24h, 7d). A long window measures the net growth across cleanup cycles; a short one catches something filling the disk right now. Bounded by the collector's trend retention (default 7d).                                                                                                                                       |
+    | [w](#check_drivesize_w)                                 | 20            | Short form of warning: -w N is the same as warning="free < N%" and replaces the default warning.                                                                                                                                                                                                                                                                                              |
+    | [c](#check_drivesize_c)                                 | 10            | Short form of critical: -c N is the same as critical="free < N%" and replaces the default critical.                                                                                                                                                                                                                                                                                           |
 
 
 
@@ -953,6 +1141,22 @@ check_drivesize "filter=full_in = 'never'"
 
     *Default Value:* `24h`
 
+    <h5 id="check_drivesize_w">w:</h5>
+
+    Short form of warning: -w N is the same as warning="free < N%" and replaces the default warning.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+    A number without a unit is a percentage; a size (10G) is used as written.
+
+    *Default Value:* `20`
+
+    <h5 id="check_drivesize_c">c:</h5>
+
+    Short form of critical: -c N is the same as critical="free < N%" and replaces the default critical.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+    A number without a unit is a percentage; a size (10G) is used as written.
+
+    *Default Value:* `10`
+
 
     **Common options:**
 
@@ -978,6 +1182,7 @@ check_drivesize "filter=full_in = 'never'"
     | <a id="check_drivesize_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No drives found             |
     | <a id="check_drivesize_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${drive_or_name}: ${used}/${size} used |
     | <a id="check_drivesize_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${drive_or_id}                         |
+    | <a id="check_drivesize_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                  |
     | <a id="check_drivesize_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                        |
     | <a id="check_drivesize_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                        |
     | <a id="check_drivesize_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                     |
@@ -995,6 +1200,8 @@ check_drivesize "filter=full_in = 'never'"
 
 
 
+
+
     | Option                                            | Default Value | Description                                                                                                                                                                                                                                                               |
     |---------------------------------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | [drive](#check_drivesize_drive)                   |               | The drives to check.                                                                                                                                                                                                                                                      |
@@ -1002,6 +1209,8 @@ check_drivesize "filter=full_in = 'never'"
     | [total](#check_drivesize_total)                   | false         | Include the total of all matching drives                                                                                                                                                                                                                                  |
     | [ignore-missing](#check_drivesize_ignore-missing) | false         | Silently skip drives named with drive= that do not exist, instead of failing the whole check. Intended for optional mounts. Implies empty-state=ok, so a check whose drives are all missing reports OK rather than UNKNOWN (pass empty-state= to choose a different one). |
     | [trend-window](#check_drivesize_trend-window)     | 24h           | Lookback window for the full_in/rate trend keywords (e.g. 2h, 24h, 7d). A long window measures the net growth across cleanup cycles; a short one catches something filling the disk right now. Bounded by the collector's trend retention (default 7d).                   |
+    | [w](#check_drivesize_w)                           | 20            | Short form of warning: -w N is the same as warning="free < N%" and replaces the default warning.                                                                                                                                                                          |
+    | [c](#check_drivesize_c)                           | 10            | Short form of critical: -c N is the same as critical="free < N%" and replaces the default critical.                                                                                                                                                                       |
 
 
 
@@ -1029,6 +1238,22 @@ check_drivesize "filter=full_in = 'never'"
 
     *Default Value:* `24h`
 
+    <h5 id="check_drivesize_w">w:</h5>
+
+    Short form of warning: -w N is the same as warning="free < N%" and replaces the default warning.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+    A number without a unit is a percentage; a size (10G) is used as written.
+
+    *Default Value:* `20`
+
+    <h5 id="check_drivesize_c">c:</h5>
+
+    Short form of critical: -c N is the same as critical="free < N%" and replaces the default critical.
+    Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+    A number without a unit is a percentage; a size (10G) is used as written.
+
+    *Default Value:* `10`
+
 
     **Common options:**
 
@@ -1054,6 +1279,7 @@ check_drivesize "filter=full_in = 'never'"
     | <a id="check_drivesize_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No drives found             |
     | <a id="check_drivesize_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${drive_or_name}: ${used}/${size} used |
     | <a id="check_drivesize_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${drive_or_id}                         |
+    | <a id="check_drivesize_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                  |
     | <a id="check_drivesize_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                        |
     | <a id="check_drivesize_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                        |
     | <a id="check_drivesize_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                     |
@@ -1068,96 +1294,100 @@ check_drivesize "filter=full_in = 'never'"
 
 === "Windows"
 
-    | Option          | Description                                                                                                                                                                                                                                                                                                                                 |
-    |-----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-    | convert_bytes() | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.                                                                                                                                                                                                                                    |
-    | drive           | Technical name of drive                                                                                                                                                                                                                                                                                                                     |
-    | drive_or_id     | Drive letter if present if not use id                                                                                                                                                                                                                                                                                                       |
-    | drive_or_name   | Drive letter if present if not use name                                                                                                                                                                                                                                                                                                     |
-    | erasable        | 1 (true) if drive is erasable                                                                                                                                                                                                                                                                                                               |
-    | filesystem      | Filesystem name as reported by the OS (e.g. NTFS, FAT32, exFAT, ReFS)                                                                                                                                                                                                                                                                       |
-    | flags           | String representation of flags                                                                                                                                                                                                                                                                                                              |
-    | format_bytes()  | Format a number as a human-readable byte string.                                                                                                                                                                                                                                                                                            |
-    | format_number() | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                                                                                                                                                                                                                                        |
-    | free            | Shorthand for total_free (Number of free bytes)                                                                                                                                                                                                                                                                                             |
-    | free_pct        | Shorthand for total_free_pct (% free space)                                                                                                                                                                                                                                                                                                 |
-    | fs              | Shorthand alias for filesystem                                                                                                                                                                                                                                                                                                              |
-    | full_in         | Estimated seconds until the drive is full at the current growth rate, projected from the current free space. Thresholds take durations (full_in < 12h, full_in < 5d); renders as a duration ('3d 04:00'), or 'never' (and no threshold fires) while the drive is shrinking or no trend exists yet. Window set by trend-window (default 24h) |
-    | hotplug         | 1 (true) if drive is hotplugable                                                                                                                                                                                                                                                                                                            |
-    | id              | Drive or id of drive                                                                                                                                                                                                                                                                                                                        |
-    | letter          | Letter the drive is mountedd on                                                                                                                                                                                                                                                                                                             |
-    | media_type      | Get the media type                                                                                                                                                                                                                                                                                                                          |
-    | mounted         | Check if a drive is mounted                                                                                                                                                                                                                                                                                                                 |
-    | name            | Descriptive name of drive                                                                                                                                                                                                                                                                                                                   |
-    | rate            | Growth of used space in bytes/day over the trend window, signed (negative = emptying); renders auto-scaled ('12.3MB/day'), or 'unknown' until enough history exists                                                                                                                                                                         |
-    | readable        | 1 (true) if drive is readable                                                                                                                                                                                                                                                                                                               |
-    | removable       | 1 (true) if drive is removable                                                                                                                                                                                                                                                                                                              |
-    | scale()         | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)).                                                                                                                                                                                                                          |
-    | size            | Total size of drive                                                                                                                                                                                                                                                                                                                         |
-    | total_free      | Number of free bytes                                                                                                                                                                                                                                                                                                                        |
-    | total_free_pct  | % free space                                                                                                                                                                                                                                                                                                                                |
-    | total_used      | Number of used bytes                                                                                                                                                                                                                                                                                                                        |
-    | total_used_pct  | % used space                                                                                                                                                                                                                                                                                                                                |
-    | trend_samples   | Number of samples behind the trend estimate                                                                                                                                                                                                                                                                                                 |
-    | trend_span      | Seconds of history behind the trend estimate (0 = no data); use e.g. warn=trend_span < 1h to assert data sufficiency                                                                                                                                                                                                                        |
-    | type            | Type of drive                                                                                                                                                                                                                                                                                                                               |
-    | used            | Number of used bytes                                                                                                                                                                                                                                                                                                                        |
-    | used_pct        | Shorthand for total_used_pct (% used space)                                                                                                                                                                                                                                                                                                 |
-    | user_free       | Free space available to user (which runs NSClient++)                                                                                                                                                                                                                                                                                        |
-    | user_free_pct   | % free space available to user                                                                                                                                                                                                                                                                                                              |
-    | user_used       | Number of used bytes (related to user)                                                                                                                                                                                                                                                                                                      |
-    | user_used_pct   | % used space available to user                                                                                                                                                                                                                                                                                                              |
-    | writable        | 1 (true) if drive is writable                                                                                                                                                                                                                                                                                                               |
+    | Option          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    |-----------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | convert_bytes() | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.                                                                                                                                                                                                                                                                                                                                                                                                        |
+    | drive           | Technical name of drive                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+    | drive_or_id     | Drive letter if present if not use id                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+    | drive_or_name   | Drive letter if present if not use name                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+    | erasable        | 1 (true) if drive is erasable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | filesystem      | Filesystem name as reported by the OS (e.g. NTFS, FAT32, exFAT, ReFS)                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+    | flags           | String representation of flags                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | format_bytes()  | Format a number as a human-readable byte string.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+    | format_number() | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | free            | Shorthand for total_free (Number of free bytes)                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+    | free_pct        | Shorthand for total_free_pct (% free space)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | fs              | Shorthand alias for filesystem                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | full_in         | Estimated seconds until the drive is full at the current growth rate, projected from the current free space. Thresholds take durations (full_in < 12h, full_in < 5d); renders as a duration ('3d 04:00'), or 'never' (and no threshold fires) while the drive is shrinking or no trend exists yet. Window set by trend-window (default 24h)                                                                                                                                                                     |
+    | hotplug         | 1 (true) if drive is hotplugable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+    | id              | Drive or id of drive                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | letter          | Letter the drive is mountedd on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+    | media_type      | Get the media type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+    | mounted         | Check if a drive is mounted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | name            | Descriptive name of drive                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+    | rate            | Growth of used space in bytes/day over the trend window, signed (negative = emptying); renders auto-scaled ('12.3MB/day'), or 'unknown' until enough history exists                                                                                                                                                                                                                                                                                                                                             |
+    | readable        | 1 (true) if drive is readable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | removable       | 1 (true) if drive is removable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | scale()         | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)).                                                                                                                                                                                                                                                                                                                                                                                              |
+    | size            | Total size of drive                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+    | total_free      | Number of free bytes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | total_free_pct  | % free space                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | total_used      | Number of used bytes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | total_used_pct  | % used space                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | trend_samples   | Number of samples behind the trend estimate                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | trend_span      | Seconds of history behind the trend estimate (0 = no data); use e.g. warn=trend_span < 1h to assert data sufficiency                                                                                                                                                                                                                                                                                                                                                                                            |
+    | type            | Type of drive                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | used            | Number of used bytes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | used_change_1h  | Change in used bytes over the last hour, signed (negative = space was freed), as of the collector's last sample: the latest reading minus the newest one at least an hour old (so it covers 60 to 70 minutes). Renders auto-scaled with a sign ('+1.5GB'), or 'unknown' - and no threshold fires - until the collector has a sample an hour old (an hour after the agent started, or the drive appeared or changed size); always unknown without the collector. Thresholds take size units: used_change_1h > 1G |
+    | used_change_24h | Change in used bytes over the last 24 hours, signed (negative = space was freed): the latest reading minus the newest one at least a day old (so it covers 24 to 26 hours). 'unknown' - and no threshold fires - until the collector has a sample a day old. Thresholds take size units: used_change_24h > 10G                                                                                                                                                                                                  |
+    | used_pct        | Shorthand for total_used_pct (% used space)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | user_free       | Free space available to user (which runs NSClient++)                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | user_free_pct   | % free space available to user                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | user_used       | Number of used bytes (related to user)                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+    | user_used_pct   | % used space available to user                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | writable        | 1 (true) if drive is writable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 === "Linux"
 
-    | Option          | Description                                                                                                                                                                                                                                                                                                                                 |
-    |-----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-    | convert_bytes() | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.                                                                                                                                                                                                                                    |
-    | drive           | Technical name of drive (mount point)                                                                                                                                                                                                                                                                                                       |
-    | drive_or_id     | Mount point if present if not use device                                                                                                                                                                                                                                                                                                    |
-    | drive_or_name   | Mount point if present if not use device                                                                                                                                                                                                                                                                                                    |
-    | erasable        | 1 (true) if drive is erasable                                                                                                                                                                                                                                                                                                               |
-    | filesystem      | Filesystem type as reported by the OS (e.g. ext4, xfs, btrfs, nfs)                                                                                                                                                                                                                                                                          |
-    | flags           | String representation of flags                                                                                                                                                                                                                                                                                                              |
-    | format_bytes()  | Format a number as a human-readable byte string.                                                                                                                                                                                                                                                                                            |
-    | format_number() | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                                                                                                                                                                                                                                        |
-    | free            | Shorthand for total_free (Number of free bytes)                                                                                                                                                                                                                                                                                             |
-    | free_pct        | Shorthand for total_free_pct (% free space)                                                                                                                                                                                                                                                                                                 |
-    | fs              | Shorthand alias for filesystem                                                                                                                                                                                                                                                                                                              |
-    | full_in         | Estimated seconds until the drive is full at the current growth rate, projected from the current free space. Thresholds take durations (full_in < 12h, full_in < 5d); renders as a duration ('3d 04:00'), or 'never' (and no threshold fires) while the drive is shrinking or no trend exists yet. Window set by trend-window (default 24h) |
-    | hotplug         | 1 (true) if drive is hotplugable                                                                                                                                                                                                                                                                                                            |
-    | id              | Drive or id of drive (device)                                                                                                                                                                                                                                                                                                               |
-    | inodes_free     | Number of free inodes                                                                                                                                                                                                                                                                                                                       |
-    | inodes_free_pct | % free inodes                                                                                                                                                                                                                                                                                                                               |
-    | inodes_total    | Total number of inodes on the filesystem                                                                                                                                                                                                                                                                                                    |
-    | inodes_used     | Number of used inodes                                                                                                                                                                                                                                                                                                                       |
-    | inodes_used_pct | % used inodes                                                                                                                                                                                                                                                                                                                               |
-    | letter          | Letter the drive is mounted on (always empty on Unix)                                                                                                                                                                                                                                                                                       |
-    | media_type      | Get the media type                                                                                                                                                                                                                                                                                                                          |
-    | mounted         | Check if a drive is mounted                                                                                                                                                                                                                                                                                                                 |
-    | name            | Descriptive name of drive (device)                                                                                                                                                                                                                                                                                                          |
-    | rate            | Growth of used space in bytes/day over the trend window, signed (negative = emptying); renders auto-scaled ('12.3MB/day'), or 'unknown' until enough history exists                                                                                                                                                                         |
-    | readable        | 1 (true) if drive is readable                                                                                                                                                                                                                                                                                                               |
-    | removable       | 1 (true) if drive is removable                                                                                                                                                                                                                                                                                                              |
-    | scale()         | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)).                                                                                                                                                                                                                          |
-    | size            | Total size of drive                                                                                                                                                                                                                                                                                                                         |
-    | total_free      | Number of free bytes                                                                                                                                                                                                                                                                                                                        |
-    | total_free_pct  | % free space                                                                                                                                                                                                                                                                                                                                |
-    | total_used      | Number of used bytes                                                                                                                                                                                                                                                                                                                        |
-    | total_used_pct  | % used space                                                                                                                                                                                                                                                                                                                                |
-    | trend_samples   | Number of samples behind the trend estimate                                                                                                                                                                                                                                                                                                 |
-    | trend_span      | Seconds of history behind the trend estimate (0 = no data); use e.g. warn=trend_span < 1h to assert data sufficiency                                                                                                                                                                                                                        |
-    | type            | Type of drive                                                                                                                                                                                                                                                                                                                               |
-    | used            | Number of used bytes                                                                                                                                                                                                                                                                                                                        |
-    | used_pct        | Shorthand for total_used_pct (% used space)                                                                                                                                                                                                                                                                                                 |
-    | user_free       | Free space available to user (which runs NSClient++)                                                                                                                                                                                                                                                                                        |
-    | user_free_pct   | % free space available to user                                                                                                                                                                                                                                                                                                              |
-    | user_used       | Number of used bytes (related to user)                                                                                                                                                                                                                                                                                                      |
-    | user_used_pct   | % used space available to user                                                                                                                                                                                                                                                                                                              |
-    | writable        | 1 (true) if drive is writable                                                                                                                                                                                                                                                                                                               |
+    | Option          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    |-----------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | convert_bytes() | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.                                                                                                                                                                                                                                                                                                                                                                                                        |
+    | drive           | Technical name of drive (mount point)                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+    | drive_or_id     | Mount point if present if not use device                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+    | drive_or_name   | Mount point if present if not use device                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+    | erasable        | 1 (true) if drive is erasable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | filesystem      | Filesystem type as reported by the OS (e.g. ext4, xfs, btrfs, nfs)                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+    | flags           | String representation of flags                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | format_bytes()  | Format a number as a human-readable byte string.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+    | format_number() | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | free            | Shorthand for total_free (Number of free bytes)                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+    | free_pct        | Shorthand for total_free_pct (% free space)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | fs              | Shorthand alias for filesystem                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | full_in         | Estimated seconds until the drive is full at the current growth rate, projected from the current free space. Thresholds take durations (full_in < 12h, full_in < 5d); renders as a duration ('3d 04:00'), or 'never' (and no threshold fires) while the drive is shrinking or no trend exists yet. Window set by trend-window (default 24h)                                                                                                                                                                     |
+    | hotplug         | 1 (true) if drive is hotplugable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+    | id              | Drive or id of drive (device)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | inodes_free     | Number of free inodes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+    | inodes_free_pct | % free inodes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | inodes_total    | Total number of inodes on the filesystem                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+    | inodes_used     | Number of used inodes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+    | inodes_used_pct | % used inodes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | letter          | Letter the drive is mounted on (always empty on Unix)                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+    | media_type      | Get the media type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+    | mounted         | Check if a drive is mounted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | name            | Descriptive name of drive (device)                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+    | rate            | Growth of used space in bytes/day over the trend window, signed (negative = emptying); renders auto-scaled ('12.3MB/day'), or 'unknown' until enough history exists                                                                                                                                                                                                                                                                                                                                             |
+    | readable        | 1 (true) if drive is readable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | removable       | 1 (true) if drive is removable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | scale()         | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)).                                                                                                                                                                                                                                                                                                                                                                                              |
+    | size            | Total size of drive                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+    | total_free      | Number of free bytes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | total_free_pct  | % free space                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | total_used      | Number of used bytes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | total_used_pct  | % used space                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | trend_samples   | Number of samples behind the trend estimate                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | trend_span      | Seconds of history behind the trend estimate (0 = no data); use e.g. warn=trend_span < 1h to assert data sufficiency                                                                                                                                                                                                                                                                                                                                                                                            |
+    | type            | Type of drive                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+    | used            | Number of used bytes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | used_change_1h  | Change in used bytes over the last hour, signed (negative = space was freed), as of the collector's last sample: the latest reading minus the newest one at least an hour old (so it covers 60 to 70 minutes). Renders auto-scaled with a sign ('+1.5GB'), or 'unknown' - and no threshold fires - until the collector has a sample an hour old (an hour after the agent started, or the drive appeared or changed size); always unknown without the collector. Thresholds take size units: used_change_1h > 1G |
+    | used_change_24h | Change in used bytes over the last 24 hours, signed (negative = space was freed): the latest reading minus the newest one at least a day old (so it covers 24 to 26 hours). 'unknown' - and no threshold fires - until the collector has a sample a day old. Thresholds take size units: used_change_24h > 10G                                                                                                                                                                                                  |
+    | used_pct        | Shorthand for total_used_pct (% used space)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | user_free       | Free space available to user (which runs NSClient++)                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | user_free_pct   | % free space available to user                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | user_used       | Number of used bytes (related to user)                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+    | user_used_pct   | % used space available to user                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | writable        | 1 (true) if drive is writable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -1207,6 +1437,7 @@ file itself) and [`check_drivesize`](#check_drivesize) (for optional mounts).
 **Jump to section:**
 
 * [Sample Commands](#check_files_samples)
+* [Data sources and privileges](#check_files_sources)
 * [Command-line Arguments](#check_files_options)
 * [Filter keywords](#check_files_filter_keys)
 
@@ -1292,6 +1523,25 @@ No files found
 
 
 
+<a id="check_files_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                     | Provides                                                             | Privilege        | Requires                                                                  | Notes  |
+|----------|--------------------------------------------------------------------------------------------|----------------------------------------------------------------------|------------------|---------------------------------------------------------------------------|--------|
+| Windows  | Directory walk with `FindFirstFile`/`FindNextFile` (`GetFileAttributes` on the start path) | file list, name, path, size, creation/access/write times, attributes | conditional      |                                                                           | note 1 |
+| Windows  | File contents (`fopen`)                                                                    | line_count, md5/sha1/sha256/sha384/sha512 checksums                  | conditional      | OpenSSL in the build for the checksum keywords (they are empty otherwise) | note 2 |
+| Windows  | `GetFileVersionInfo`                                                                       | version                                                              | *not determined* |                                                                           |        |
+| Linux    | Directory walk with `boost::filesystem::directory_iterator` plus `stat`/`lstat`            | file list, name, path, size, times, type                             | conditional      |                                                                           | note 3 |
+| Linux    | File contents (`fopen`)                                                                    | line_count, md5/sha1/sha256/sha384/sha512 checksums                  | conditional      | OpenSSL in the build for the checksum keywords (they are empty otherwise) | note 4 |
+
+1. The agent's account must be able to list each scanned folder. Paths are also held against `file access` in `[/settings/disk]`. *Without it:* A start path that does not exist or cannot be read is reported as missing (UNKNOWN unless `ignore-missing=true`).
+2. Needs read access to each matched file; only read when one of these keywords is used.
+3. The agent's account must be able to search and list each scanned folder; symbolic links are skipped. Paths are also held against `file access` in `[/settings/disk]`. *Without it:* A start path that does not exist or cannot be read is reported as missing (UNKNOWN unless `ignore-missing=true`); a subfolder that cannot be opened is logged and skipped.
+4. Needs read access to each matched file; only read when one of these keywords is used. `version` is always empty on Linux.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_files_options"></a>
 #### Command-line Arguments
 
@@ -1368,10 +1618,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_files_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No files found                                               |
 | <a id="check_files_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}                                                      |
 | <a id="check_files_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                      |
+| <a id="check_files_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                        |
 | <a id="check_files_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                              |
+| <a id="check_files_c"></a>[c](../common-options.md#c)                                                       |                                                              |
 | <a id="check_files_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                              |
 | <a id="check_files_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                           |
 | <a id="check_files_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                              |
+| <a id="check_files_w"></a>[w](../common-options.md#w)                                                       |                                                              |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1380,37 +1633,360 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_files_filter_keys"></a>
 #### Filter keywords
 
-| Option          | Description                                                     |
-|-----------------|-----------------------------------------------------------------|
-| access          | Last access time                                                |
-| access_l        | Last access time (local time)                                   |
-| access_u        | Last access time (UTC)                                          |
-| age             | Seconds since file was last written                             |
-| average_size    | Average matched file size (aggregate; use on the total object)  |
-| creation        | When file was created                                           |
-| creation_l      | When file was created (local time)                              |
-| creation_u      | When file was created (UTC)                                     |
-| extension       | The filename extension                                          |
-| file            | The name of the file                                            |
-| filename        | The name of the file                                            |
-| folder_count    | Number of matched folders (aggregate; use on the total object)  |
-| largest_size    | Largest matched file size (aggregate; use on the total object)  |
-| line_count      | Number of lines in the file (text files)                        |
-| md5_checksum    | MD5 checksum of the file content (hex)                          |
-| name            | The name of the file                                            |
-| path            | Path of file                                                    |
-| sha1_checksum   | SHA-1 checksum of the file content (hex)                        |
-| sha256_checksum | SHA-256 checksum of the file content (hex)                      |
-| sha384_checksum | SHA-384 checksum of the file content (hex)                      |
-| sha512_checksum | SHA-512 checksum of the file content (hex)                      |
-| size            | File size                                                       |
-| smallest_size   | Smallest matched file size (aggregate; use on the total object) |
-| type            | Type of item (file or dir)                                      |
-| version         | Windows exe/dll file version (empty on Unix)                    |
-| write           | Alias for written                                               |
-| written         | When file was last written to                                   |
-| written_l       | When file was last written  to (local time)                     |
-| written_u       | When file was last written  to (UTC)                            |
+| Option          | Description                                                         |
+|-----------------|---------------------------------------------------------------------|
+| access          | Last access time                                                    |
+| access_l        | Last access time (local time)                                       |
+| access_u        | Last access time (UTC)                                              |
+| age             | Seconds since file was last written; takes durations, e.g. age > 7d |
+| average_size    | Average matched file size (aggregate; use on the total object)      |
+| creation        | When file was created                                               |
+| creation_l      | When file was created (local time)                                  |
+| creation_u      | When file was created (UTC)                                         |
+| extension       | The filename extension                                              |
+| file            | The name of the file                                                |
+| filename        | The name of the file                                                |
+| folder_count    | Number of matched folders (aggregate; use on the total object)      |
+| largest_size    | Largest matched file size (aggregate; use on the total object)      |
+| line_count      | Number of lines in the file (text files)                            |
+| md5_checksum    | MD5 checksum of the file content (hex)                              |
+| name            | The name of the file                                                |
+| path            | Path of file                                                        |
+| sha1_checksum   | SHA-1 checksum of the file content (hex)                            |
+| sha256_checksum | SHA-256 checksum of the file content (hex)                          |
+| sha384_checksum | SHA-384 checksum of the file content (hex)                          |
+| sha512_checksum | SHA-512 checksum of the file content (hex)                          |
+| size            | File size                                                           |
+| smallest_size   | Smallest matched file size (aggregate; use on the total object)     |
+| type            | Type of item (file or dir)                                          |
+| version         | Windows exe/dll file version (empty on Unix)                        |
+| write           | Alias for written                                                   |
+| written         | When file was last written to                                       |
+| written_l       | When file was last written  to (local time)                         |
+| written_u       | When file was last written  to (UTC)                                |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_largest_files
+
+!!! warning "Experimental"
+
+    This check command is experimental: it works, but its options, filter keywords
+    and output may change in a future release. Please try it and report
+    anything that does not behave the way you expect.
+
+Find the largest files (or folders) beneath a folder. Reads the NTFS Master File Table on Windows when it can.
+
+#### About `check_largest_files`
+
+`check_largest_files` answers "what is eating this disk?". Point it at a folder
+with `path=` and it returns the `top` largest files beneath it, largest first.
+With `type=folders` it ranks folders instead, each by the recursive total of
+everything beneath it.
+
+* `top` (default 10) is how many entries come back.
+* `min-size` (for instance `100M`) leaves out anything smaller. In folder mode
+  it applies to the folder totals.
+* `pattern` (for instance `*.log`) only counts files whose name matches. In
+  folder mode it decides which files count towards the totals.
+* `folder-depth` (folder mode, default 1) decides which folders are ranked:
+  `1` ranks the direct children of `path`, `N` ranks every folder down to N
+  levels below it, and `-1` ranks every folder at any depth. Totals are always
+  recursive, so with `-1` a parent always outranks its own children.
+* `timeout` (default 30 seconds, `0` for no limit) bounds the whole check. A
+  scan that runs out of time is aborted and returns `timeout-state` (default
+  UNKNOWN), whatever the thresholds say about the part it saw: a scan that did
+  not finish cannot say which entries are the largest. The message still lists
+  the best of what it saw, followed by
+  `(scan timed out after Ns; the result is partial)`. When `method=auto` tried
+  the Master File Table first and had to walk instead, the walk only gets what
+  is left of the time, and the message says why the table could not be used.
+
+With no thresholds the check is OK and simply lists what it found. Thresholds
+apply to each ranked entry, so `warning=size > 10G` warns as soon as any of the
+`top` entries is larger than 10 GB. A size threshold also produces perfdata, one
+value per entry and named after its path. Sizes are logical file sizes, as a
+directory listing shows them. Alternate data streams are not counted.
+
+#### How it scans (`method`)
+
+| `method` | What it does |
+|----------|--------------|
+| `auto` (default) | Reads the NTFS Master File Table when it can, and walks the folder tree otherwise. |
+| `mft` | Reads the Master File Table, and fails (UNKNOWN, with the reason) when it cannot. |
+| `walk` | Always walks the folder tree. |
+
+Reading the **Master File Table** (Windows only) means one sequential read of
+every file record on the volume, rather than a directory listing per folder. On
+a large volume that is the difference between seconds and many minutes. It
+needs a local NTFS volume and administrator rights to open the volume for raw
+reads. The service account has those rights; an interactive `nscp test` that
+is not elevated does not, and `auto` then walks instead. ReFS, FAT and exFAT
+volumes and network shares are always walked. The legacy Windows XP build
+leaves the Master File Table reader out: it always walks, and `method=mft`
+returns UNKNOWN there.
+
+Some things to know about the MFT scan:
+
+* It reads the **whole volume's** table, however small the folder you asked
+  about. That takes seconds, and memory while the scan runs: about 20 bytes
+  per file on the volume (about 35 with `type=folders`), so a few hundred MB
+  for a volume of ten million files. For a small folder, `method=walk` is
+  faster.
+* It sees the table **as written to disk**. NTFS writes changes to the table
+  lazily, so a file created or grown in the last few seconds may not show up
+  yet.
+* A **hard-linked** file is counted once, under whichever of its links lies
+  inside `path` (and matches `pattern`, when one is given). A walk counts it once per link. That is why a walk of
+  `C:\Windows` puts `WinSxS` and `System32` well above their real disk usage:
+  most of `System32` is hard links into `WinSxS`.
+
+On **Linux** there is no filesystem-independent equivalent of the Master File
+Table to read, so the check always walks, using `fts(3)`. `method=mft` returns
+UNKNOWN there.
+
+#### Links, junctions and mount points
+
+Neither method follows a link. On Windows every reparse point that stands in
+for another path is skipped: symbolic links, junctions, volume mount points and
+WSL links. Deduplicated and cloud-backed files are reparse points too, but they
+are real files and are counted. On Linux symbolic links are skipped, and so are
+other filesystems mounted beneath `path`, unless you set
+`same-filesystem=false`.
+
+Folders the agent cannot open are skipped, and their contents are left out of
+the totals.
+
+#### Access control
+
+`path` is held against `file access` in `[/settings/disk]`, the same gate as
+`check_files` (see [Restricting what a check may read](../../concepts/check-access.md)).
+Only the root is checked. Since neither scan follows a link, everything reported
+lies beneath a root that passed.
+
+**Jump to section:**
+
+* [Sample Commands](#check_largest_files_samples)
+* [Data sources and privileges](#check_largest_files_sources)
+* [Command-line Arguments](#check_largest_files_options)
+* [Filter keywords](#check_largest_files_filter_keys)
+
+
+<a id="check_largest_files_samples"></a>
+#### Sample Commands
+
+**The five largest files under a folder**
+
+```
+check_largest_files path=C:\Windows top=5
+OK: C:\Windows\Installer\638c1ee.msi (639.852MB), C:\Windows\Installer\5f92.msi (376.047MB), C:\Windows\System32\Microsoft-Edge-WebView\msedge.dll (327.746MB), C:\Windows\WinSxS\amd64_microsoft-edge-webview_31bf3856ad364e35_10.0.26100.9711_none_2e9083253adbaceb\msedge.dll (327.746MB), C:\Windows\WinSxS\amd64_microsoft-edge-webview_31bf3856ad364e35_10.0.26100.9444_none_2eb3af6f3ac0f200\msedge.dll (325.891MB)
+```
+
+**The largest folders directly under a folder**
+
+```
+check_largest_files path=C:\Windows type=folders top=5
+OK: C:\Windows\WinSxS (17.753GB), C:\Windows\System32 (10.008GB), C:\Windows\Installer (5.893GB), C:\Windows\assembly (3.502GB), C:\Windows\SystemApps (1.36GB)
+```
+
+This was a walk, which counts a hard-linked file once per link (see
+*How it scans* above).
+
+**Alert on large log files**
+
+```
+check_largest_files path=C:\Windows top=3 pattern=*.log "warning=size > 10M" "critical=size > 100M"
+CRITICAL: C:\Windows\Logs\CBS\CbsPersist_20261020173512.log (320.883MB), C:\Windows\Logs\CBS\CbsPersist_20261025144928.log (16.392MB), C:\Windows\debug\WIA\wiatrace.bak.log (16MB)|'C:\Windows\Logs\CBS\CbsPersist_20261020173512.log'=320.88317MB;10;100 'C:\Windows\Logs\CBS\CbsPersist_20261025144928.log'=16.39163MB;10;100 'C:\Windows\debug\WIA\wiatrace.bak.log'=16.00015MB;10;100
+```
+
+**Warn when a folder grows (Linux)**
+
+```
+check_largest_files path=/usr type=folders top=3 "warning=size > 1G" "critical=size > 5G"
+WARNING: /usr/lib (1.258GB), /usr/share (403.404MB), /usr/bin (222.715MB)|'/usr/lib'=1.25844GB;1;5 '/usr/share'=0.39394GB;1;5 '/usr/bin'=0.21749GB;1;5
+```
+
+**Rank folders at every depth, with their file counts**
+
+```
+check_largest_files path=C:\Windows\System32 type=folders folder-depth=-1 top=3 "detail-syntax=${path}: ${size} in ${file_count} files"
+OK: C:\Windows\System32\DriverStore: 4.945GB in 10816 files, C:\Windows\System32\DriverStore\FileRepository: 4.942GB in 9856 files, C:\Windows\System32\DriverStore\FileRepository\nv_dispig.inf_amd64_cc526ccc3287f5cd: 2.675GB in 360 files
+```
+
+**A compact, ranked list**
+
+```
+check_largest_files path=C:\Windows top=3 "detail-syntax=${rank}. ${name} ${size}"
+OK: 1. 638c1ee.msi 639.852MB, 2. 5f92.msi 376.047MB, 3. msedge.dll 327.746MB
+```
+
+**Nothing above the minimum size**
+
+```
+check_largest_files path=/var/log top=3 pattern=*.log min-size=1M
+OK: No files found
+```
+
+**Insisting on the Master File Table without the rights to read it**
+
+```
+check_largest_files path=C:\Windows method=mft
+Unable to read the MFT for C:\Windows: unable to open the volume for reading (this needs administrator rights): 5: Access is denied.
+```
+
+
+
+<a id="check_largest_files_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                          | Provides                                                                                   | Privilege   | Notes  |
+|----------|-----------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|-------------|--------|
+| Windows  | NTFS Master File Table: raw volume handle (`CreateFileW` on `\\?\Volume{...}`) and `FSCTL_GET_NTFS_VOLUME_DATA` | file and folder sizes with `method=auto` (default) or `method=mft`                         | elevated    | note 1 |
+| Windows  | Directory walk with `FindFirstFileEx`                                                                           | file and folder sizes on ReFS/FAT/exFAT, network shares, unelevated runs, or `method=walk` | conditional | note 2 |
+| Linux    | Directory walk with `fts(3)` (`FTS_PHYSICAL`, `FTS_XDEV`)                                                       | file and folder sizes                                                                      | conditional | note 3 |
+
+1. Only for a folder on a local NTFS volume; the legacy XP build has no MFT reader. *Without it:* `auto` falls back to the directory walk; `method=mft` fails with "Unable to read the MFT for &lt;path&gt;: ..." (opening the volume "needs administrator rights").
+2. Needs list access to the folders walked. Name-surrogate reparse points (links, junctions) are not followed. Paths are also held against `file access` in `[/settings/disk]`. *Without it:* "Unable to read folder &lt;path&gt;: &lt;error&gt;" when the root cannot be opened.
+3. Needs search and list access to the folders walked; stays on the root's filesystem and does not follow symbolic links. Paths are also held against `file access` in `[/settings/disk]`. *Without it:* "Unable to read folder &lt;path&gt;: &lt;error&gt;" when the root cannot be read.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_largest_files_options"></a>
+#### Command-line Arguments
+
+<a id="check_largest_files_path"></a>
+<a id="check_largest_files_min-size"></a>
+<a id="check_largest_files_pattern"></a>
+
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+| Option                                                  | Default Value | Description                                                                                                                                                                                                                                        |
+|---------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| path                                                    |               | The folder to scan, for instance C:\ or /var.                                                                                                                                                                                                      |
+| [type](#check_largest_files_type)                       | files         | What to rank: files (the largest files anywhere beneath path) or folders (the folders beneath path with the largest recursive total).                                                                                                              |
+| [top](#check_largest_files_top)                         | 10            | How many files (or folders) to return, largest first.                                                                                                                                                                                              |
+| min-size                                                |               | Ignore anything smaller than this, for instance 100M or 1G (K, M, G and T are powers of 1024). In folder mode it applies to the folder totals.                                                                                                     |
+| pattern                                                 |               | Only count files whose name matches this mask, for instance *.log (* and ? are wildcards; case insensitive on Windows). In folder mode it selects the files that count towards the totals.                                                         |
+| [folder-depth](#check_largest_files_folder-depth)       | 1             | Folder mode: which folders are ranked. 1 ranks the direct children of path, N ranks every folder down to N levels below it and -1 every folder at any depth. Totals are always recursive.                                                          |
+| [timeout](#check_largest_files_timeout)                 | 30            | Abort the scan after this many seconds and return timeout-state (UNKNOWN by default), with what was found so far in the message. 0 means no limit.                                                                                                 |
+| [timeout-state](#check_largest_files_timeout-state)     | unknown       | The status to return when the scan timed out: ok, warning, critical or unknown. It replaces whatever the partial result would have been, since a scan that did not finish cannot say what the largest entries are.                                 |
+| [method](#check_largest_files_method)                   | auto          | How to scan. auto reads the NTFS Master File Table when it can (Windows, a local NTFS volume and administrator rights) and walks the folder tree otherwise; mft insists on the Master File Table and fails without it; walk always walks the tree. |
+| [same-filesystem](#check_largest_files_same-filesystem) | true          | Do not descend into other filesystems mounted beneath path (Linux). On Windows a mounted volume is a reparse point and is never entered.                                                                                                           |
+| [w](#check_largest_files_w)                             |               | Short form of warning: -w N is the same as warning="size > N" and replaces the default warning.                                                                                                                                                    |
+| [c](#check_largest_files_c)                             |               | Short form of critical: -c N is the same as critical="size > N" and replaces the default critical.                                                                                                                                                 |
+
+
+
+<h5 id="check_largest_files_type">type:</h5>
+
+What to rank: files (the largest files anywhere beneath path) or folders (the folders beneath path with the largest recursive total).
+
+*Default Value:* `files`
+
+<h5 id="check_largest_files_top">top:</h5>
+
+How many files (or folders) to return, largest first.
+
+*Default Value:* `10`
+
+<h5 id="check_largest_files_folder-depth">folder-depth:</h5>
+
+Folder mode: which folders are ranked. 1 ranks the direct children of path, N ranks every folder down to N levels below it and -1 every folder at any depth. Totals are always recursive.
+
+*Default Value:* `1`
+
+<h5 id="check_largest_files_timeout">timeout:</h5>
+
+Abort the scan after this many seconds and return timeout-state (UNKNOWN by default), with what was found so far in the message. 0 means no limit.
+
+*Default Value:* `30`
+
+<h5 id="check_largest_files_timeout-state">timeout-state:</h5>
+
+The status to return when the scan timed out: ok, warning, critical or unknown. It replaces whatever the partial result would have been, since a scan that did not finish cannot say what the largest entries are.
+
+*Default Value:* `unknown`
+
+<h5 id="check_largest_files_method">method:</h5>
+
+How to scan. auto reads the NTFS Master File Table when it can (Windows, a local NTFS volume and administrator rights) and walks the folder tree otherwise; mft insists on the Master File Table and fails without it; walk always walks the tree.
+
+*Default Value:* `auto`
+
+<h5 id="check_largest_files_same-filesystem">same-filesystem:</h5>
+
+Do not descend into other filesystems mounted beneath path (Linux). On Windows a mounted volume is a reparse point and is never entered.
+
+*Default Value:* `true`
+
+<h5 id="check_largest_files_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="size > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_largest_files_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="size > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                              | Default Value             |
+|---------------------------------------------------------------------------------------------------------------------|---------------------------|
+| <a id="check_largest_files_filter"></a>[filter](../common-options.md#filter)                                        |                           |
+| <a id="check_largest_files_warning"></a>[warning](../common-options.md#warning)                                     |                           |
+| <a id="check_largest_files_warn"></a>[warn](../common-options.md#warn)                                              |                           |
+| <a id="check_largest_files_critical"></a>[critical](../common-options.md#critical)                                  |                           |
+| <a id="check_largest_files_crit"></a>[crit](../common-options.md#crit)                                              |                           |
+| <a id="check_largest_files_ok"></a>[ok](../common-options.md#ok)                                                    |                           |
+| <a id="check_largest_files_debug"></a>[debug](../common-options.md#debug)                                           | false                     |
+| <a id="check_largest_files_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                     |
+| <a id="check_largest_files_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | ok                        |
+| <a id="check_largest_files_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                           |
+| <a id="check_largest_files_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                     |
+| <a id="check_largest_files_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                         |
+| <a id="check_largest_files_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}        |
+| <a id="check_largest_files_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               |                           |
+| <a id="check_largest_files_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No files found |
+| <a id="check_largest_files_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path} (${size})         |
+| <a id="check_largest_files_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                   |
+| <a id="check_largest_files_show-query"></a>[show-query](../common-options.md#show-query)                            | false                     |
+| <a id="check_largest_files_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                           |
+| <a id="check_largest_files_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                           |
+| <a id="check_largest_files_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                        |
+| <a id="check_largest_files_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                           |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_largest_files_filter_keys"></a>
+#### Filter keywords
+
+| Option     | Description                                                   |
+|------------|---------------------------------------------------------------|
+| file_count | Number of files counted in a folder's total (1 for a file)    |
+| name       | Name of the file or folder (the last path element)            |
+| path       | Full path of the file or folder                               |
+| rank       | Position in the list, 1 being the largest                     |
+| size       | Size in bytes: the file's size, or a folder's recursive total |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -1451,6 +2027,7 @@ fstype/options mismatch is WARNING out of the box; override `warning=` /
 **Jump to section:**
 
 * [Sample Commands](#check_mount_samples)
+* [Data sources and privileges](#check_mount_sources)
 * [Command-line Arguments](#check_mount_options)
 * [Filter keywords](#check_mount_filter_keys)
 
@@ -1502,6 +2079,16 @@ OK: mounts are as expected
 
 
 
+<a id="check_mount_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                | Provides                             | Privilege |
+|----------|-------------------------------------------------------|--------------------------------------|-----------|
+| Linux    | `/proc/mounts` (fallback `/etc/mtab`) via `getmntent` | mount point, device, fstype, options | none      |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_mount_options"></a>
 #### Command-line Arguments
 
@@ -1545,10 +2132,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_mount_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | check_mount found nothing matching this filter |
 | <a id="check_mount_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | mount ${mount} ${issues}                       |
 | <a id="check_mount_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${mount}                                       |
+| <a id="check_mount_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                          |
 | <a id="check_mount_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                |
+| <a id="check_mount_c"></a>[c](../common-options.md#c)                                                       |                                                |
 | <a id="check_mount_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                |
 | <a id="check_mount_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                             |
 | <a id="check_mount_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                |
+| <a id="check_mount_w"></a>[w](../common-options.md#w)                                                       |                                                |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1608,6 +2198,7 @@ configured as "unbounded", which makes `used_pct` inert by design.
 **Jump to section:**
 
 * [Sample Commands](#check_shadowcopy_samples)
+* [Data sources and privileges](#check_shadowcopy_sources)
 * [Command-line Arguments](#check_shadowcopy_options)
 * [Filter keywords](#check_shadowcopy_filter_keys)
 
@@ -1673,8 +2264,48 @@ OK: \\?\Volume{4c2b...}\: 12 copies, newest 2026-07-11 07:00:03 UTC
 
 
 
+<a id="check_shadowcopy_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                   | Provides                                       | Privilege        | Requires                                               | Notes  |
+|----------|------------------------------------------|------------------------------------------------|------------------|--------------------------------------------------------|--------|
+| Windows  | WMI `Win32_ShadowCopy` (`root\CIMV2`)    | copies, newest, newest_date per volume         | *not determined* | Windows Management Instrumentation (`Winmgmt`) service | note 1 |
+| Windows  | WMI `Win32_ShadowStorage` (`root\CIMV2`) | used, allocated, max_size, used_pct per volume | *not determined* | Windows Management Instrumentation (`Winmgmt`) service | note 2 |
+
+1. *Without it:* WMI errors are swallowed: no rows, so the check returns its empty state (OK by default).
+2. *Without it:* Shadow-storage keywords stay empty for the volume.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_shadowcopy_options"></a>
 #### Command-line Arguments
+
+        
+        
+| Option                   | Default Value | Description                                                                                          |
+|--------------------------|---------------|------------------------------------------------------------------------------------------------------|
+| [w](#check_shadowcopy_w) | 26h           | Short form of warning: -w N is the same as warning="newest > N" and replaces the default warning.    |
+| [c](#check_shadowcopy_c) | 50h           | Short form of critical: -c N is the same as critical="newest > N" and replaces the default critical. |
+
+
+
+<h5 id="check_shadowcopy_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="newest > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `26h`
+
+<h5 id="check_shadowcopy_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="newest > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `50h`
+
 
 **Common options:**
 
@@ -1700,6 +2331,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_shadowcopy_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No shadow copies found                            |
 | <a id="check_shadowcopy_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${volume}: ${copies} copies, newest ${newest_date}           |
 | <a id="check_shadowcopy_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${volume}                                                    |
+| <a id="check_shadowcopy_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                        |
 | <a id="check_shadowcopy_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                              |
 | <a id="check_shadowcopy_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                              |
 | <a id="check_shadowcopy_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                           |
@@ -1723,7 +2355,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | newest          | Seconds since the newest shadow copy (-1 if unknown); threshold with durations, e.g. newest > 26h                  |
 | newest_date     | Timestamp of the newest shadow copy on this volume (UTC)                                                           |
 | scale()         | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)). |
-| used            | Shadow storage used on this volume in bytes                                                                        |
+| used            | Shadow storage used on this volume in bytes (takes units, e.g. used > 10G)                                         |
 | used_pct        | Percentage of the shadow-storage maximum in use (0 when max_size is unbounded)                                     |
 | volume          | Volume the shadow copies belong to (VolumeName device path)                                                        |
 
@@ -1765,6 +2397,7 @@ share.
 **Jump to section:**
 
 * [Sample Commands](#check_share_samples)
+* [Data sources and privileges](#check_share_sources)
 * [Command-line Arguments](#check_share_options)
 * [Filter keywords](#check_share_filter_keys)
 
@@ -1823,6 +2456,18 @@ OK: All 2 share(s) ok.
 
 
 
+<a id="check_share_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                           | Provides                              | Privilege        | Requires                                               | Notes  |
+|----------|----------------------------------|---------------------------------------|------------------|--------------------------------------------------------|--------|
+| Windows  | WMI `Win32_Share` (`root\CIMV2`) | name, path, description, type, exists | *not determined* | Windows Management Instrumentation (`Winmgmt`) service | note 1 |
+
+1. *Without it:* WMI errors are swallowed: no shares are listed, so every `share=` is reported missing.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_share_options"></a>
 #### Command-line Arguments
 
@@ -1860,10 +2505,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_share_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No shares found                             |
 | <a id="check_share_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name} (type=${type}, path=${path}, exists=${exists}) |
 | <a id="check_share_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                |
+| <a id="check_share_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                  |
 | <a id="check_share_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                        |
+| <a id="check_share_c"></a>[c](../common-options.md#c)                                                       |                                                        |
 | <a id="check_share_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                        |
 | <a id="check_share_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                     |
 | <a id="check_share_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                        |
+| <a id="check_share_w"></a>[w](../common-options.md#w)                                                       |                                                        |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1884,12 +2532,6 @@ This command also accepts the standard [help options](../common-options.md#stand
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_single_file
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Check various aspects of a single file (size, age, line count, version, ...). Simpler alternative to check_files when you only need to inspect one specific file.
 
@@ -1940,6 +2582,7 @@ The same option exists on [`check_files`](#check_files) (for scan paths) and
 **Jump to section:**
 
 * [Sample Commands](#check_single_file_samples)
+* [Data sources and privileges](#check_single_file_sources)
 * [Command-line Arguments](#check_single_file_options)
 * [Filter keywords](#check_single_file_filter_keys)
 
@@ -2005,6 +2648,25 @@ File not found (ignored): /tmp/no-such-report.csv
 
 
 
+<a id="check_single_file_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                             | Provides                                            | Privilege        | Requires                                                                  | Notes  |
+|----------|----------------------------------------------------|-----------------------------------------------------|------------------|---------------------------------------------------------------------------|--------|
+| Windows  | `FindFirstFile` on the named file                  | name, path, size, times, attributes                 | conditional      |                                                                           | note 1 |
+| Windows  | File contents (`fopen`)                            | line_count, md5/sha1/sha256/sha384/sha512 checksums | conditional      | OpenSSL in the build for the checksum keywords (they are empty otherwise) | note 2 |
+| Windows  | `GetFileVersionInfo`                               | version                                             | *not determined* |                                                                           |        |
+| Linux    | `stat` on the named file (follows a symbolic link) | name, path, size, times                             | conditional      |                                                                           | note 3 |
+| Linux    | File contents (`fopen`)                            | line_count, md5/sha1/sha256/sha384/sha512 checksums | conditional      | OpenSSL in the build for the checksum keywords (they are empty otherwise) | note 4 |
+
+1. Needs access to the file's folder for the agent's account. Paths are also held against `file access` in `[/settings/disk]`. *Without it:* "File not found: &lt;path&gt;" (or OK with `ignore-missing=true`).
+2. Needs read access to the file; only read when one of these keywords is used.
+3. Needs search access to the file's folders for the agent's account. Paths are also held against `file access` in `[/settings/disk]`. *Without it:* "File not found: &lt;path&gt;" (or OK with `ignore-missing=true`).
+4. Needs read access to the file; only read when one of these keywords is used. `version` is always empty on Linux.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_single_file_options"></a>
 #### Command-line Arguments
 
@@ -2014,11 +2676,15 @@ File not found (ignored): /tmp/no-such-report.csv
         
         
         
+        
+        
 | Option                                              | Default Value | Description                                                                                                                                                                                    |
 |-----------------------------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | file                                                |               | The file to check.                                                                                                                                                                             |
 | path                                                |               | Alias for file.                                                                                                                                                                                |
 | [ignore-missing](#check_single_file_ignore-missing) | false         | Return OK instead of failing when the file does not exist. Intended for files that are legitimately absent some of the time, such as a lock file or a report that is only written after a run. |
+| [w](#check_single_file_w)                           |               | Short form of warning: -w N is the same as warning="age > N" and replaces the default warning.                                                                                                 |
+| [c](#check_single_file_c)                           |               | Short form of critical: -c N is the same as critical="age > N" and replaces the default critical.                                                                                              |
 
 
 
@@ -2027,6 +2693,20 @@ File not found (ignored): /tmp/no-such-report.csv
 Return OK instead of failing when the file does not exist. Intended for files that are legitimately absent some of the time, such as a lock file or a report that is only written after a run.
 
 *Default Value:* `false`
+
+<h5 id="check_single_file_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="age > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+
+<h5 id="check_single_file_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="age > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
 
 
 **Common options:**
@@ -2053,6 +2733,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_single_file_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No file inspected                      |
 | <a id="check_single_file_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | %(filename) (size=%(size), age=%(age)) |
 | <a id="check_single_file_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | %(filename)                            |
+| <a id="check_single_file_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                  |
 | <a id="check_single_file_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                        |
 | <a id="check_single_file_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                        |
 | <a id="check_single_file_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                     |
@@ -2065,37 +2746,584 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_single_file_filter_keys"></a>
 #### Filter keywords
 
-| Option          | Description                                                     |
-|-----------------|-----------------------------------------------------------------|
-| access          | Last access time                                                |
-| access_l        | Last access time (local time)                                   |
-| access_u        | Last access time (UTC)                                          |
-| age             | Seconds since file was last written                             |
-| average_size    | Average matched file size (aggregate; use on the total object)  |
-| creation        | When file was created                                           |
-| creation_l      | When file was created (local time)                              |
-| creation_u      | When file was created (UTC)                                     |
-| extension       | The filename extension                                          |
-| file            | The name of the file                                            |
-| filename        | The name of the file                                            |
-| folder_count    | Number of matched folders (aggregate; use on the total object)  |
-| largest_size    | Largest matched file size (aggregate; use on the total object)  |
-| line_count      | Number of lines in the file (text files)                        |
-| md5_checksum    | MD5 checksum of the file content (hex)                          |
-| name            | The name of the file                                            |
-| path            | Path of file                                                    |
-| sha1_checksum   | SHA-1 checksum of the file content (hex)                        |
-| sha256_checksum | SHA-256 checksum of the file content (hex)                      |
-| sha384_checksum | SHA-384 checksum of the file content (hex)                      |
-| sha512_checksum | SHA-512 checksum of the file content (hex)                      |
-| size            | File size                                                       |
-| smallest_size   | Smallest matched file size (aggregate; use on the total object) |
-| type            | Type of item (file or dir)                                      |
-| version         | Windows exe/dll file version (empty on Unix)                    |
-| write           | Alias for written                                               |
-| written         | When file was last written to                                   |
-| written_l       | When file was last written  to (local time)                     |
-| written_u       | When file was last written  to (UTC)                            |
+| Option          | Description                                                         |
+|-----------------|---------------------------------------------------------------------|
+| access          | Last access time                                                    |
+| access_l        | Last access time (local time)                                       |
+| access_u        | Last access time (UTC)                                              |
+| age             | Seconds since file was last written; takes durations, e.g. age > 7d |
+| average_size    | Average matched file size (aggregate; use on the total object)      |
+| creation        | When file was created                                               |
+| creation_l      | When file was created (local time)                                  |
+| creation_u      | When file was created (UTC)                                         |
+| extension       | The filename extension                                              |
+| file            | The name of the file                                                |
+| filename        | The name of the file                                                |
+| folder_count    | Number of matched folders (aggregate; use on the total object)      |
+| largest_size    | Largest matched file size (aggregate; use on the total object)      |
+| line_count      | Number of lines in the file (text files)                            |
+| md5_checksum    | MD5 checksum of the file content (hex)                              |
+| name            | The name of the file                                                |
+| path            | Path of file                                                        |
+| sha1_checksum   | SHA-1 checksum of the file content (hex)                            |
+| sha256_checksum | SHA-256 checksum of the file content (hex)                          |
+| sha384_checksum | SHA-384 checksum of the file content (hex)                          |
+| sha512_checksum | SHA-512 checksum of the file content (hex)                          |
+| size            | File size                                                           |
+| smallest_size   | Smallest matched file size (aggregate; use on the total object)     |
+| type            | Type of item (file or dir)                                          |
+| version         | Windows exe/dll file version (empty on Unix)                        |
+| write           | Alias for written                                                   |
+| written         | When file was last written to                                       |
+| written_l       | When file was last written  to (local time)                         |
+| written_u       | When file was last written  to (UTC)                                |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_smart
+
+!!! warning "Experimental"
+
+    This check command is experimental: it works, but its options, filter keywords
+    and output may change in a future release. Please try it and report
+    anything that does not behave the way you expect.
+
+Check SMART health and predictive-failure attributes of physical drives (reallocated/pending sectors, uncorrectable errors, SSD wear, temperature).
+
+Checks the SMART health of every physical drive: the drive's own pass/fail
+verdict plus the attributes that give early warning of disk loss — reallocated,
+pending and uncorrectable sectors, NVMe media errors and spare capacity, SSD
+wear and temperature. One row is reported per drive.
+
+The data is read natively, with no `smartctl` or vendor tool installed:
+
+| Platform | Drive type | How it is read |
+|----------|------------|----------------|
+| Windows  | SATA/ATA   | `SMART_RCV_DRIVE_DATA` / `SMART_SEND_DRIVE_COMMAND` on `\\.\PhysicalDriveN` (`source=ioctl`) |
+| Windows  | NVMe       | `IOCTL_STORAGE_QUERY_PROPERTY` for the SMART / Health Information log page (Windows 10 / Server 2016 and later) |
+| Windows  | Anything the IOCTLs cannot reach | `MSStorageDriver_FailurePredictStatus` / `...Data` / `...Thresholds` in `root\WMI` (`source=wmi`) |
+| Linux    | SATA/ATA on a libata port | `SG_IO` with an ATA PASS-THROUGH(16) command (`source=sg_io`) |
+| Linux    | NVMe       | `NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (`source=nvme_ioctl`) |
+
+#### Privileges
+
+Reading SMART needs an elevated agent: the Windows service (LocalSystem) has
+that by default. On Linux the ATA path needs `CAP_SYS_RAWIO` and the NVMe path
+`CAP_SYS_ADMIN`, which in practice means running the agent as root.
+
+#### Drives that cannot be read
+
+A drive the filter keeps but whose SMART could not be read - `smart_state=denied`
+(the agent is not elevated) or `error` (the read failed) - has not been checked,
+so the check gives no verdict on it: the whole result is **UNKNOWN**, naming each
+such drive and why, and carries **no performance data** (its counters would only
+be placeholders). This holds next to drives that were read, too: the unread one
+may be the failing one. A `filter` that excludes the drive takes it out of the
+result like any other.
+
+#### Drives without SMART
+
+Virtual disks (virtio, Hyper-V, Storage Spaces), hardware RAID volumes and SAS
+disks have no ATA or NVMe SMART to read; they get `smart_state=unsupported`. A
+hypervisor's emulated disk is recognised by its model (`Msft Virtual Disk`,
+`Virtual HD`, `VMware`, `QEMU`, `VBOX`, Xen, virtio) as well as by its bus, since
+a Hyper-V Gen1 or VMware disk sits on an emulated ATA or SCSI bus. On Windows a
+disk on any bus other than ATA/SATA or NVMe (USB, SD, SAS, iSCSI, RAID) is still
+asked, since some drivers pass SMART through, but a failure there - including
+failing to open the disk - is `unsupported` rather than `error` or `denied`;
+only an ATA/SATA or NVMe drive that cannot be opened or read makes the check
+UNKNOWN. The
+default filter (`smart_state != 'unsupported'`) drops them, so a virtual machine
+lands in the empty state — `UNKNOWN: No drives with SMART data found`. Add
+`empty-state=ok` when the check is deployed to physical and virtual hosts alike.
+SAS/SCSI log pages are not read.
+
+#### Values that are not reported
+
+A drive only reports the attributes its vendor implements. Error counters it does
+not keep (an NVMe drive has no "reallocated sectors") read `0`; measurements it
+does not report (`temperature`, `wear`, `power_on_hours`, `power_cycles`,
+`available_spare`, `data_written`, `data_read`) read `-1`. So `temperature > 55`
+never fires on a drive without a temperature sensor.
+
+`wear` is the share of the rated write endurance used, and may pass 100 on a
+drive that has outlived its rating: the NVMe *percentage used*, or for an ATA SSD
+the *Percentage Used Endurance Indicator* from the standard Device Statistics
+log (log 04h, Solid State page 07h, read with SMART READ LOG). It is not taken
+from the vendor "life remaining" attributes (177, 231, 233, 202, 169): those
+mean different things per vendor and model - 233 is NAND gigabytes written on
+some WD/SanDisk SSDs - and only a per-model database can tell them apart. So an
+ATA SSD without the Device Statistics log, a drive that does not report itself
+as solid-state (`media` is `ssd`, from the rotation rate in its IDENTIFY data),
+and a drive read through the Windows WMI fallback report no wear (`-1`).
+
+On Linux, ATA commands are only sent to disks on a libata port (a sysfs vendor
+of `ATA`). USB sticks, card readers, USB-to-SATA bridges and SAS disks are
+`unsupported` without being opened: some USB bridges hang or reset on an ATA
+PASS-THROUGH. ATA counters are taken from the low 32 bits of the raw
+value, which is where every vendor keeps the count.
+
+#### Thresholds
+
+| Option     | Default |
+|------------|---------|
+| `filter`   | `smart_state != 'unsupported'` |
+| `warning`  | `failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80` |
+| `critical` | `predict_failure = 1` |
+
+`predict_failure` is the drive's own verdict: an ATA *SMART RETURN STATUS* that
+reports a threshold exceeded (or, when the status cannot be read, a pre-failure
+attribute at or below its threshold), any NVMe critical warning bit, or WMI's
+`PredictFailure`. `failing_attributes` counts every attribute at or below its
+vendor threshold, including old-age ones (such as a too-hot airflow
+temperature) that do not by themselves fail the drive.
+
+`-w` and `-c` bound the temperature, the one value here with no vendor
+threshold behind it: `check_smart -w 50 -c 60` warns above 50°C and goes
+critical above 60°C, on top of the default conditions. Interface CRC errors
+(`crc_errors`) are not in the defaults: they almost always point at a cable or
+backplane and the counter never resets, so add them explicitly if wanted.
+
+The `serial` keyword is available for templates and filters but is not part of
+the default output.
+
+**Jump to section:**
+
+* [Sample Commands](#check_smart_samples)
+* [Data sources and privileges](#check_smart_sources)
+* [Command-line Arguments](#check_smart_options)
+* [Filter keywords](#check_smart_filter_keys)
+
+
+<a id="check_smart_samples"></a>
+#### Sample Commands
+
+The outputs for physical drives below were produced by the check over recorded
+ATA attribute tables and an NVMe health log; the virtual-machine outputs are from
+a live Linux VM.
+
+**Default check:**
+
+With the default thresholds the check is OK and lists each drive's verdict,
+temperature and (for SSDs) wear:
+
+```
+check_smart
+OK: /dev/sda (WDC WD40EFRX-68N32N0): PASSED, 31C, /dev/nvme0 (Samsung SSD 980 1TB): PASSED, 41C, 3% worn
+```
+
+A drive with remapped sectors warns, and a drive that predicts its own failure
+is critical:
+
+```
+check_smart
+WARNING: /dev/sda (WDC WD40EFRX-68N32N0): PASSED: 8 reallocated, 31C
+```
+
+```
+check_smart
+CRITICAL: /dev/sdb (ST4000DM004-2CV104): FAILED: Reallocated_Sector_Ct failing, 1800 reallocated, 8 pending, 38C
+```
+
+**Temperature bounds with `-w` / `-c`:**
+
+`-w` and `-c` bound the temperature in °C and keep the rest of the default
+conditions:
+
+```
+check_smart -w 50 -c 60 show-query
+"filter=smart_state != 'unsupported'" "warning=temperature > 50 or failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80" "critical=temperature > 60 or predict_failure = 1" ...
+```
+
+**Virtual machines:**
+
+Virtual disks have no SMART and are filtered out by default, so a VM lands in
+the empty state (`UNKNOWN`). Use `empty-state=ok` when the same check runs on
+physical and virtual hosts, or `filter=none` to see every device:
+
+```
+check_smart
+No drives with SMART data found
+
+check_smart filter=none
+OK: /dev/vda: SMART not supported (virtual disk), /dev/vdb: SMART not supported (virtual disk)
+```
+
+**An agent without the privileges to read SMART:**
+
+The agent must run elevated (root on Linux, the LocalSystem service on Windows).
+Otherwise it has checked nothing, so the result is UNKNOWN, names the drives and
+why, and carries no performance data. A drive whose read fails reports the same
+way:
+
+```
+check_smart
+UNKNOWN: SMART data could not be read: /dev/sda (WDC WD40EFRX-68N32N0): permission denied on /dev/sda (run the agent as root or grant it CAP_SYS_RAWIO)
+```
+
+**NVMe endurance and spare capacity:**
+
+```
+check_smart "filter=protocol = 'nvme'" "warning=wear > 70 or available_spare < 20" "critical=predict_failure = 1 or available_spare <= available_spare_threshold" "detail-syntax=${name}: ${wear}% used, ${available_spare}% spare, ${data_written} written"
+OK: /dev/nvme0 (Samsung SSD 980 1TB): 3% used, 100% spare, 2.521TB written
+```
+
+**Inspect the raw ATA attributes:**
+
+```
+check_smart "filter=protocol = 'ata'" "top-syntax=${list}" "detail-syntax=${drive}: ${attributes}"
+/dev/sda: Raw_Read_Error_Rate=0, Reallocated_Sector_Ct=0, Power_On_Hours=28123, Power_Cycle_Count=321, Temperature_Celsius=193274839071, Current_Pending_Sector=0, Offline_Uncorrectable=0, UDMA_CRC_Error_Count=0
+```
+
+The raw value is the full 48-bit field; vendors pack other data into its upper
+bytes. `Temperature_Celsius` above is `0x002D0014001F`: 31°C now, with the
+minimum (20) and maximum (45) seen above it — smartctl shows it as
+`31 (Min/Max 20/45)`. The derived keywords (`temperature`, `power_on_hours`,
+...) read only the part that holds the value.
+
+
+
+<a id="check_smart_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                                                                                                                               | Provides                                                                                                                                                                                                              | Privilege | Requires                                                                                                                              | Notes  |
+|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------|---------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | `\\.\PhysicalDrive0` to `\\.\PhysicalDrive127` opened with no access rights, then `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty`)                                                                                                                           | the drive list, drive, model, serial, firmware, protocol (bus type)                                                                                                                                                   | none      |                                                                                                                                       | note 1 |
+| Windows  | `SMART_RCV_DRIVE_DATA` (IDENTIFY, READ ATTRIBUTES, READ THRESHOLDS, and for an SSD SMART READ LOG of the Device Statistics log 04h) and `SMART_SEND_DRIVE_COMMAND` (RETURN STATUS) on a read/write handle to `\\.\PhysicalDriveN`                                    | SMART attributes, health, predict_failure, media and wear (SSD, from the Device Statistics log) of ATA/SATA drives (`source=ioctl`); also tried on USB, SAS, iSCSI and RAID buses, as some drivers pass SMART through | elevated  | a storage driver that passes SMART commands through (the inbox ATA/AHCI miniports do; many RAID and vendor drivers do not)            | note 2 |
+| Windows  | `IOCTL_STORAGE_QUERY_PROPERTY` with an NVMe protocol-specific query (`StorageDeviceProtocolSpecificProperty`, then `StorageAdapterProtocolSpecificProperty`) for the SMART / Health Information log page, on a read/write handle to `\\.\PhysicalDriveN`             | health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=ioctl`)                                                                              | elevated  | Windows 10 / Windows Server 2016 or later (the inbox `stornvme.sys` answers the query)                                                | note 3 |
+| Windows  | WMI `root\WMI` `MSStorageDriver_FailurePredictStatus`, `MSStorageDriver_FailurePredictData` and `MSStorageDriver_FailurePredictThresholds`, matched to drives through `root\cimv2` `Win32_DiskDrive` (`Index`, `PNPDeviceID`)                                        | health and predict_failure (`PredictFailure`) and the ATA attributes, for a non-NVMe drive the IOCTLs could not read (`source=wmi`); no wear, as there is no IDENTIFY data                                            | elevated  | Windows Management Instrumentation (`Winmgmt`) service<br>a storage driver that publishes the FailurePredict classes                  | note 4 |
+| Linux    | `/sys/block/<dev>` (`device/vendor`, `device/model`, `device/rev`) and `/sys/class/nvme/<controller>` (`model`, `serial`, `firmware_rev`)                                                                                                                            | the drive list, drive, model, firmware, NVMe serial, protocol                                                                                                                                                         | none      |                                                                                                                                       | note 5 |
+| Linux    | `SG_IO` with an ATA PASS-THROUGH(16) CDB (IDENTIFY DEVICE, SMART READ DATA, READ THRESHOLDS, RETURN STATUS, and for an SSD SMART READ LOG of the Device Statistics log 04h) on `/dev/sdX` and `/dev/hdX` whose sysfs vendor is `ATA`, opened `O_RDONLY | O_NONBLOCK` | SMART attributes, serial, model, firmware, media, wear (SSD), health and predict_failure of ATA/SATA drives (`source=sg_io`)                                                                                          | elevated  | a SATA/ATA drive on a libata port (USB, SAS and other SCSI devices are not probed)<br>the Device Statistics log, for `wear` on an SSD | note 6 |
+| Linux    | `NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (SMART / Health Information), on `/dev/nvmeN` (or the namespace device `/dev/nvmeNnM` when the controller node is missing)                                                                                                  | health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=nvme_ioctl`)                                                                         | elevated  | a build with `<linux/nvme_ioctl.h>`                                                                                                   | note 7 |
+
+1. Read for every drive, so an unelevated agent still lists the drives it cannot read SMART from. Virtual, file-backed and Storage Spaces disks, and disks whose model names a hypervisor's emulated disk (`Msft Virtual Disk`, `Virtual HD`, `VMware`, `QEMU`, `VBOX`, Xen, virtio) whatever bus they sit on, stop here as `smart_state=unsupported` and are dropped by the default filter.
+2. Opening the read/write handle needs an elevated agent; the service runs as LocalSystem. *Without it:* On an ATA/SATA or NVMe bus, access denied gives `smart_state=denied` "access denied opening \\.\PhysicalDriveN (the agent must run elevated)"; the check is then UNKNOWN without performance data. On any other bus a failed open is `unsupported`. A driver that refuses the command gives `unsupported` (or `error` on an ATA/SATA bus); the WMI fallback below is then tried.
+3. The same read/write handle as the ATA path. NVMe drives get no WMI fallback. *Without it:* `smart_state=denied` (access denied) or `error` "NVMe health log query failed: &lt;error&gt;"; either makes the check UNKNOWN without performance data.
+4. The fallback, queried once per check and only when some non-NVMe drive could not be read through the IOCTLs. The code treats `root\WMI` as answering only an elevated caller and skips any query that fails. *Without it:* The drive keeps the state the IOCTL path gave it (`denied`, `unsupported` or `error`), also when WMI has an instance for it but neither a status nor an attribute that decodes.
+5. Loop, RAM, device-mapper, md, optical, MMC and other pseudo devices, and devices without a `device` link, are skipped. `vd*` / `xvd*` disks, and `sd*` / `hd*` disks whose vendor and model name a hypervisor's emulated disk (`QEMU HARDDISK`, `VMware`, `Msft Virtual Disk`, `VBOX`, ...), are reported as `smart_state=unsupported` ("virtual disk") and dropped by the default filter. An NVMe namespace is mapped to its controller through its `device` link, which under native multipath leads to `nvme-subsysN` and its controllers.
+6. Needs `CAP_SYS_RAWIO` for the ATA pass-through and read access to the device node, which in practice means running the agent as root. *Without it:* `smart_state=denied` "permission denied on /dev/sdX (run the agent as root or grant it CAP_SYS_RAWIO)", which makes the check UNKNOWN without performance data. A disk whose vendor is not `ATA` is `unsupported` ("not an ATA disk") without being opened. An SSD without the Device Statistics log reports `wear` -1.
+7. Needs `CAP_SYS_ADMIN` for the NVMe admin command, which in practice means running the agent as root. *Without it:* `smart_state=denied` "permission denied on /dev/nvmeN (run the agent as root or grant it CAP_SYS_ADMIN)", which makes the check UNKNOWN without performance data. A build without the header reports every NVMe drive as `unsupported` ("built without NVMe ioctl support").
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_smart_options"></a>
+#### Command-line Arguments
+
+        
+        
+| Option              | Default Value | Description                                                                                                                                                                                                                                                                                                |
+|---------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [w](#check_smart_w) |               | Short form of warning: -w N is the same as warning="temperature > N or failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions stay. |
+| [c](#check_smart_c) |               | Short form of critical: -c N is the same as critical="temperature > N or predict_failure = 1": the default critical with its bound moved, the other conditions stay.                                                                                                                                       |
+
+
+
+<h5 id="check_smart_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="temperature > N or failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+<h5 id="check_smart_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="temperature > N or predict_failure = 1": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                      | Default Value                                                                                                                                                |
+|-------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| <a id="check_smart_filter"></a>[filter](../common-options.md#filter)                                        | smart_state != 'unsupported'                                                                                                                                 |
+| <a id="check_smart_warning"></a>[warning](../common-options.md#warning)                                     | failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80 |
+| <a id="check_smart_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                                                                                              |
+| <a id="check_smart_critical"></a>[critical](../common-options.md#critical)                                  | predict_failure = 1                                                                                                                                          |
+| <a id="check_smart_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                                                                                              |
+| <a id="check_smart_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                                                                                              |
+| <a id="check_smart_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                                                                                        |
+| <a id="check_smart_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                                                                                        |
+| <a id="check_smart_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                                                                                      |
+| <a id="check_smart_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                                                                                              |
+| <a id="check_smart_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                                                                                        |
+| <a id="check_smart_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                                                                                            |
+| <a id="check_smart_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${problem_list}                                                                                                                                   |
+| <a id="check_smart_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): %(list)                                                                                                                                           |
+| <a id="check_smart_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No drives with SMART data found                                                                                                                              |
+| <a id="check_smart_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${summary}                                                                                                                                          |
+| <a id="check_smart_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${drive}                                                                                                                                                     |
+| <a id="check_smart_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                        |
+| <a id="check_smart_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                              |
+| <a id="check_smart_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                              |
+| <a id="check_smart_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                           |
+| <a id="check_smart_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                                                              |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_smart_filter_keys"></a>
+#### Filter keywords
+
+| Option                    | Description                                                                                                                                                                                                                       |
+|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| attributes                | Every ATA attribute the drive reports, as name=raw pairs                                                                                                                                                                          |
+| available_spare           | NVMe available spare capacity in percent; -1 when not reported                                                                                                                                                                    |
+| available_spare_threshold | NVMe available spare threshold in percent, below which the drive raises a critical warning; -1 when not reported                                                                                                                  |
+| crc_errors                | Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive; 0 when not kept                                                                                                                                     |
+| critical_warning          | NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability, 8 read-only, 16 backup, 32 PMR                                                                                                                 |
+| critical_warning_text     | The NVMe critical warning bits spelled out (available spare below threshold, temperature out of range, ...)                                                                                                                       |
+| data_read                 | Bytes read by the host over the drive's life (NVMe); -1 when not reported                                                                                                                                                         |
+| data_written              | Bytes written by the host over the drive's life (NVMe); -1 when not reported                                                                                                                                                      |
+| drive                     | Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0)                                                                                                                                                      |
+| error_log_entries         | NVMe error information log entries over the drive's life; 0 when not kept                                                                                                                                                         |
+| failing_attributes        | Number of ATA attributes at or below their vendor threshold                                                                                                                                                                       |
+| failing_list              | Names of the ATA attributes whose normalised value is at or below the vendor threshold (smartctl's FAILING_NOW)                                                                                                                   |
+| firmware                  | Drive firmware revision                                                                                                                                                                                                           |
+| health                    | The drive's own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS, any NVMe critical warning, or WMI PredictFailure)                                                                                                    |
+| media                     | ssd, hdd or unknown: the drive's reported rotation rate (ATA IDENTIFY word 217); every NVMe drive is ssd                                                                                                                          |
+| media_errors              | NVMe unrecovered data integrity errors; 0 when not kept                                                                                                                                                                           |
+| model                     | Drive model as the drive reports it                                                                                                                                                                                               |
+| name                      | The device followed by the model in parentheses, or the device alone when the model is unknown                                                                                                                                    |
+| pending_sectors           | Unstable sectors waiting to be remapped (ATA 197); 0 when not kept                                                                                                                                                                |
+| power_cycles              | Power cycle count (ATA 12, NVMe); -1 when not reported                                                                                                                                                                            |
+| power_on_hours            | Power-on hours (ATA 9, NVMe); -1 when not reported                                                                                                                                                                                |
+| predict_failure           | True when the drive predicts its own failure (health is FAILED)                                                                                                                                                                   |
+| protocol                  | How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks), virtual or unknown                                                                                                                              |
+| reallocated_sectors       | Sectors remapped to spare area after a failure (ATA 5); 0 when not kept                                                                                                                                                           |
+| reallocation_events       | Remap operations performed (ATA 196); 0 when not kept                                                                                                                                                                             |
+| reported_uncorrectable    | Errors that could not be recovered with ECC (ATA 187); 0 when not kept                                                                                                                                                            |
+| serial                    | Drive serial number                                                                                                                                                                                                               |
+| smart_error               | Why SMART data could not be read; empty when smart_state is available                                                                                                                                                             |
+| smart_state               | Whether SMART data could be read: available, unsupported (the device has no SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error                                                                      |
+| source                    | Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl on Linux; empty when nothing was read                                                                                                            |
+| summary                   | One-line description: the verdict, any problems, temperature and wear ("PASSED, 34C, 3% worn")                                                                                                                                    |
+| temperature               | Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when not reported                                                                                                                                          |
+| uncorrectable             | Sectors the offline scan could not read (ATA 198); 0 when not kept                                                                                                                                                                |
+| unsafe_shutdowns          | NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept                                                                                                                                                     |
+| wear                      | Percent of the rated write endurance used (may exceed 100): NVMe percentage used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log; -1 when not reported, and always -1 unless media is ssd |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_smb_client
+
+*Available on Windows only.*
+
+!!! warning "Experimental"
+
+    This check command is experimental: it works, but its options, filter keywords
+    and output may change in a future release. Please try it and report
+    anything that does not behave the way you expect.
+
+Check the SMB client side of remote shares: read/write latency, credit stalls and queued requests per share, from the SMB Client Shares performance counters. Windows only.
+
+#### About `check_smb_client`
+
+`check_smb_client` looks at SMB from the **client** side: one row per remote
+share this host has open (`\\server\share`), read from the Windows
+`SMB Client Shares` performance counter set (Windows 8 / Windows Server 2012
+and later). It is the view an application server has of the file server or
+Scale-Out File Server its data lives on. When a SQL Server database, a
+Hyper-V VM or an IIS content directory sits on a share, a slow storage path
+shows up here and nowhere else: the local disk counters `check_disk_io` reads
+only cover local volumes.
+
+The counter set is sampled twice, one second apart, so each run takes about a
+second and the latencies and rates cover that second.
+
+#### What the defaults alert on
+
+| Condition                         | Status   |
+|-----------------------------------|----------|
+| `latency > 25` (ms)               | WARNING  |
+| `credit_stalls > 0`               | WARNING  |
+| `latency > 50` (ms)               | CRITICAL |
+| no share open (the empty state)   | OK       |
+
+- `latency` is the slower of `read_latency` and `write_latency`, so a
+  read-mostly workload does not hide slow writes in the average
+  (`total_latency`, the counter's own average over both, is there too).
+- A **credit stall** is a request that had to wait because the server has not
+  granted the client enough SMB credits for the load. A healthy share has
+  none; a share that keeps stalling waits on the server whatever the network
+  and the disks behind it do.
+- `-w`/`-c` bound `latency`: `-w 10 -c 30` is `warning=latency > 10 or
+  credit_stalls > 0`, `critical=latency > 30`.
+- A share with no reads (or writes) in the sample reports a latency of 0, so
+  an idle share never alerts on latency.
+
+#### `IPC$` is left out
+
+The default filter is `ipc = 0`. `IPC$` carries named pipes - RPC to a domain
+controller, DFS referrals, the print spooler - and a pipe read waits until the
+server has something to say, so its "latency" is not storage latency. Use
+`filter=none` (or a filter of your own) to see it anyway.
+
+#### Instance names
+
+`server` is the name the client used to reach the share: a host name, an FQDN
+or an address. A DFS path shows up under the server and share it resolved to,
+not under the namespace. The performance data is labelled `server/share`.
+
+#### Other platforms
+
+The counter set is a Windows one. Elsewhere the check returns UNKNOWN
+(`... is only available on Windows`) rather than an empty, healthy set.
+
+**Jump to section:**
+
+* [Sample Commands](#check_smb_client_samples)
+* [Data sources and privileges](#check_smb_client_sources)
+* [Command-line Arguments](#check_smb_client_options)
+* [Filter keywords](#check_smb_client_filter_keys)
+
+
+<a id="check_smb_client_samples"></a>
+#### Sample Commands
+
+**Default check:**
+
+One share on a Scale-Out File Server is slow and the client is waiting for
+credits; the share on `fs01` is healthy. `IPC$` (named pipes to the domain
+controller) is left out by the default filter.
+
+```
+check_smb_client
+WARNING: \\fs01\data: read 4.1ms, write 6.2ms, 0 credit stalls/s, queue 0, \\sofs01\VMs: read 31.2ms, write 18.7ms, 2 credit stalls/s, queue 7|'fs01/data_credit_stalls'=0;0 'fs01/data_latency'=6.2ms;25;50 'fs01/data_queue_length'=0 'fs01/data_read_latency'=4.1ms 'fs01/data_write_latency'=6.2ms 'sofs01/VMs_credit_stalls'=2;0 'sofs01/VMs_latency'=31.2ms;25;50 'sofs01/VMs_queue_length'=7 'sofs01/VMs_read_latency'=31.2ms 'sofs01/VMs_write_latency'=18.7ms
+```
+
+**Short thresholds:**
+
+`-w` and `-c` bound `latency` (the slower of read and write, in
+milliseconds); the warning keeps its credit-stall condition.
+
+```
+check_smb_client -w 10 -c 30
+CRITICAL: \\fs01\data: read 4.1ms, write 6.2ms, 0 credit stalls/s, queue 0, \\sofs01\VMs: read 31.2ms, write 18.7ms, 2 credit stalls/s, queue 7|'fs01/data_credit_stalls'=0;0 'fs01/data_latency'=6.2ms;10;30 ...
+```
+
+**Credit stalls on one file server only:**
+
+```
+check_smb_client "filter=server = 'sofs01'" "warning=credit_stalls > 0" "critical=credit_stalls > 10" "detail-syntax=${share}: ${credit_stalls} stalls/s, ${queue_length} queued"
+WARNING: VMs: 2 stalls/s, 7 queued|'sofs01/VMs_credit_stalls'=2;0;10 'sofs01/VMs_queue_length'=7 'sofs01/VMs_read_latency'=31.2ms 'sofs01/VMs_write_latency'=18.7ms
+```
+
+**A host that must always have its share open:**
+
+SMB sessions close when they go idle, so by default no open share is OK. An
+application server that should never be without its data share can make the
+empty state an alert:
+
+```
+check_smb_client "filter=server = 'fs01' and share = 'data'" empty-state=critical
+CRITICAL: No SMB client shares in use|
+```
+
+
+
+<a id="check_smb_client_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                              | Provides                                                      | Privilege        | Requires                                 | Notes  |
+|----------|---------------------------------------------------------------------|---------------------------------------------------------------|------------------|------------------------------------------|--------|
+| Windows  | PDH counter set `SMB Client Shares`, sampled twice one second apart | per-share latency, credit stalls, queue length, request rates | *not determined* | Windows 8 / Windows Server 2012 or later | note 1 |
+
+1. *Without it:* UNKNOWN: "The SMB Client Shares performance counters are not available - they need Windows 8 / Windows Server 2012 or later (...)"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_smb_client_options"></a>
+#### Command-line Arguments
+
+        
+        
+| Option                   | Default Value | Description                                                                                                                                                 |
+|--------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [w](#check_smb_client_w) | 25            | Short form of warning: -w N is the same as warning="latency > N or credit_stalls > 0": the default warning with its bound moved, the other conditions stay. |
+| [c](#check_smb_client_c) | 50            | Short form of critical: -c N is the same as critical="latency > N" and replaces the default critical.                                                       |
+
+
+
+<h5 id="check_smb_client_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="latency > N or credit_stalls > 0": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `25`
+
+<h5 id="check_smb_client_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="latency > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `50`
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                           | Default Value                                                                                                      |
+|------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------|
+| <a id="check_smb_client_filter"></a>[filter](../common-options.md#filter)                                        | ipc = 0                                                                                                            |
+| <a id="check_smb_client_warning"></a>[warning](../common-options.md#warning)                                     | latency > 25 or credit_stalls > 0                                                                                  |
+| <a id="check_smb_client_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                                                    |
+| <a id="check_smb_client_critical"></a>[critical](../common-options.md#critical)                                  | latency > 50                                                                                                       |
+| <a id="check_smb_client_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                                                    |
+| <a id="check_smb_client_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                                                    |
+| <a id="check_smb_client_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                                              |
+| <a id="check_smb_client_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                                              |
+| <a id="check_smb_client_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | ok                                                                                                                 |
+| <a id="check_smb_client_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                                                    |
+| <a id="check_smb_client_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                                              |
+| <a id="check_smb_client_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                                                  |
+| <a id="check_smb_client_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                                                 |
+| <a id="check_smb_client_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               |                                                                                                                    |
+| <a id="check_smb_client_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No SMB client shares in use                                                                             |
+| <a id="check_smb_client_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: read ${read_latency}ms, write ${write_latency}ms, ${credit_stalls} credit stalls/s, queue ${queue_length} |
+| <a id="check_smb_client_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${server}/${share}                                                                                                 |
+| <a id="check_smb_client_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                              |
+| <a id="check_smb_client_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                    |
+| <a id="check_smb_client_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                    |
+| <a id="check_smb_client_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                 |
+| <a id="check_smb_client_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                    |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_smb_client_filter_keys"></a>
+#### Filter keywords
+
+| Option              | Description                                                                                                                                                                                                                                     |
+|---------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| avg_queue_length    | Average number of read and write requests outstanding on the share over the sample (counter 'Avg. Data Queue Length')                                                                                                                           |
+| convert_bytes()     | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.                                                                                                                                        |
+| credit_stalls       | Requests per second that had to wait because the client ran out of SMB credits (counter 'Credit Stalls/sec'): the server is granting fewer credits than the load needs, which delays I/O whatever the network and the disks behind the share do |
+| format_bytes()      | Format a number as a human-readable byte string.                                                                                                                                                                                                |
+| format_number()     | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                                                                                                                                            |
+| ipc                 | 1 for the IPC$ share, which carries named pipes (RPC, DFS referrals) rather than file data: a pipe read waits until the server has something to say, so its latency is not storage latency. Left out by the default filter                      |
+| latency             | The slower of read_latency and write_latency, in milliseconds                                                                                                                                                                                   |
+| metadata_per_sec    | Metadata requests (opens, closes, directory and attribute queries) per second (counter 'Metadata Requests/sec')                                                                                                                                 |
+| name                | The share as the counter set names it: \\server\share                                                                                                                                                                                           |
+| queue_length        | Read and write requests outstanding on the share right now (counter 'Current Data Queue Length')                                                                                                                                                |
+| read_bytes_per_sec  | Bytes read from the share per second                                                                                                                                                                                                            |
+| read_latency        | Average time one read from the share took, in milliseconds (counter 'Avg. sec/Read', sampled over one second; 0 when nothing was read)                                                                                                          |
+| reads_per_sec       | Read requests per second (counter 'Read Requests/sec')                                                                                                                                                                                          |
+| scale()             | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)).                                                                                                                              |
+| server              | The file server, as the client addressed it (a host name, an FQDN or an address; a DFS path resolves to the server behind it)                                                                                                                   |
+| share               | The share name on the server                                                                                                                                                                                                                    |
+| total_latency       | Average time one read or write took, in milliseconds (counter 'Avg. sec/Data Request')                                                                                                                                                          |
+| write_bytes_per_sec | Bytes written to the share per second                                                                                                                                                                                                           |
+| write_latency       | Average time one write to the share took, in milliseconds (counter 'Avg. sec/Write'; 0 when nothing was written)                                                                                                                                |
+| writes_per_sec      | Write requests per second (counter 'Write Requests/sec')                                                                                                                                                                                        |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -2128,6 +3356,7 @@ physical-disk device state exposed by `check_disk_health`.
 **Jump to section:**
 
 * [Sample Commands](#check_storagepool_samples)
+* [Data sources and privileges](#check_storagepool_sources)
 * [Command-line Arguments](#check_storagepool_options)
 * [Filter keywords](#check_storagepool_filter_keys)
 
@@ -2160,8 +3389,44 @@ Keywords: `name`, `health_status` (Healthy/Warning/Unhealthy/Unknown),
 
 
 
+<a id="check_storagepool_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                               | Provides                                                    | Privilege        | Requires                                                                                                                               | Notes  |
+|----------|--------------------------------------------------------------------------------------|-------------------------------------------------------------|------------------|----------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | WMI `MSFT_StoragePool` where `IsPrimordial=FALSE` (`root\Microsoft\Windows\Storage`) | name, health, capacity, used, read-only, operational status | *not determined* | Windows Management Instrumentation (`Winmgmt`) service<br>Storage Management WMI provider (`root\Microsoft\Windows\Storage` namespace) | note 1 |
+
+1. *Without it:* WMI errors are swallowed: no pools are reported and the check returns its empty state (OK).
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_storagepool_options"></a>
 #### Command-line Arguments
+
+        
+        
+| Option                    | Default Value | Description                                                                                                                                                               |
+|---------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [w](#check_storagepool_w) | 20            | Short form of warning: -w N is the same as warning="health_status = 'Warning' or free_pct < N": the default warning with its bound moved, the other conditions stay.      |
+| [c](#check_storagepool_c) | 10            | Short form of critical: -c N is the same as critical="health_status = 'Unhealthy' or free_pct < N": the default critical with its bound moved, the other conditions stay. |
+
+
+
+<h5 id="check_storagepool_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="health_status = 'Warning' or free_pct < N": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `20`
+
+<h5 id="check_storagepool_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="health_status = 'Unhealthy' or free_pct < N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `10`
+
 
 **Common options:**
 
@@ -2187,6 +3452,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_storagepool_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No storage pools found                   |
 | <a id="check_storagepool_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${health_status}, ${used}/${capacity} used |
 | <a id="check_storagepool_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                             |
+| <a id="check_storagepool_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                               |
 | <a id="check_storagepool_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                     |
 | <a id="check_storagepool_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                     |
 | <a id="check_storagepool_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                  |
@@ -2201,18 +3467,18 @@ This command also accepts the standard [help options](../common-options.md#stand
 
 | Option             | Description                                                                                                        |
 |--------------------|--------------------------------------------------------------------------------------------------------------------|
-| capacity           | Total pool capacity in bytes                                                                                       |
+| capacity           | Total pool capacity in bytes (takes units, e.g. free < 500G)                                                       |
 | convert_bytes()    | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.           |
 | format_bytes()     | Format a number as a human-readable byte string.                                                                   |
 | format_number()    | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.               |
-| free               | Unallocated (free) pool space in bytes                                                                             |
+| free               | Unallocated (free) pool space in bytes (takes units, e.g. free < 500G)                                             |
 | free_pct           | Percentage of free pool space                                                                                      |
 | health_status      | Pool health: Healthy, Warning, Unhealthy or Unknown                                                                |
 | is_readonly        | 1 if the pool is read-only                                                                                         |
 | name               | Storage pool friendly name                                                                                         |
 | operational_status | Pool operational status, synthesised single value: OK, ReadOnly, or the health string                              |
 | scale()            | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)). |
-| used               | Allocated (used) pool space in bytes                                                                               |
+| used               | Allocated (used) pool space in bytes (takes units, e.g. free < 500G)                                               |
 | used_pct           | Percentage of used pool space                                                                                      |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
@@ -2244,6 +3510,7 @@ path must already be mounted (alternate-credential UNC access is Windows-only).
 **Jump to section:**
 
 * [Sample Commands](#check_uncpath_samples)
+* [Data sources and privileges](#check_uncpath_sources)
 * [Command-line Arguments](#check_uncpath_options)
 * [Filter keywords](#check_uncpath_filter_keys)
 
@@ -2282,6 +3549,22 @@ check_uncpath path=\\a\share path=\\b\share "crit=free_pct < 10" "top-syntax=${s
 
 
 
+<a id="check_uncpath_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                         | Provides                                                      | Privilege        | Requires                                         | Notes  |
+|----------|--------------------------------------------------------------------------------|---------------------------------------------------------------|------------------|--------------------------------------------------|--------|
+| Windows  | `GetDiskFreeSpaceEx` on the UNC path                                           | size, free, used, user_free and their percentages             | conditional      | Network reachability of the file server over SMB | note 1 |
+| Windows  | `WNetAddConnection2` / `WNetCancelConnection2` (only with `user=`/`password=`) | alternate-credential connection for the duration of the query | *not determined* |                                                  | note 2 |
+| Linux    | `statvfs` on an already-mounted path                                           | size, free, used, user_free and their percentages             | none             |                                                  | note 3 |
+
+1. Without `user=` the share is opened as the agent's account (LocalSystem reaches the network as the computer account), which needs access to the share. *Without it:* "Failed to query &lt;path&gt;: &lt;error&gt;"
+2. *Without it:* "Failed to connect to &lt;path&gt; as &lt;user&gt;: &lt;error&gt;"
+3. `user=`/`password=` are ignored; the share must already be mounted. *Without it:* "Failed to statvfs &lt;path&gt; (UNC credential access is Windows-only)"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_uncpath_options"></a>
 #### Command-line Arguments
 
@@ -2292,13 +3575,31 @@ check_uncpath path=\\a\share path=\\b\share "crit=free_pct < 10" "top-syntax=${s
         
         
         
-| Option   | Default Value | Description                                                         |
-|----------|---------------|---------------------------------------------------------------------|
-| path     |               | The UNC path(s) to check, e.g. \\server\share. Repeat for multiple. |
-| user     |               | Optional user name for alternate credentials (Windows).             |
-| password |               | Optional password for alternate credentials (Windows).              |
+        
+        
+| Option                | Default Value | Description                                                                                            |
+|-----------------------|---------------|--------------------------------------------------------------------------------------------------------|
+| path                  |               | The UNC path(s) to check, e.g. \\server\share. Repeat for multiple.                                    |
+| user                  |               | Optional user name for alternate credentials (Windows).                                                |
+| password              |               | Optional password for alternate credentials (Windows).                                                 |
+| [w](#check_uncpath_w) | 20            | Short form of warning: -w N is the same as warning="free_pct < N" and replaces the default warning.    |
+| [c](#check_uncpath_c) | 10            | Short form of critical: -c N is the same as critical="free_pct < N" and replaces the default critical. |
 
 
+
+<h5 id="check_uncpath_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="free_pct < N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `20`
+
+<h5 id="check_uncpath_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="free_pct < N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `10`
 
 
 **Common options:**
@@ -2325,6 +3626,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_uncpath_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No paths checked                  |
 | <a id="check_uncpath_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${used}/${size} used (${free} free) |
 | <a id="check_uncpath_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                      |
+| <a id="check_uncpath_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                        |
 | <a id="check_uncpath_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                              |
 | <a id="check_uncpath_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                              |
 | <a id="check_uncpath_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                           |
@@ -2342,24 +3644,25 @@ This command also accepts the standard [help options](../common-options.md#stand
 | convert_bytes() | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.           |
 | format_bytes()  | Format a number as a human-readable byte string.                                                                   |
 | format_number() | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.               |
-| free            | Free space on the share in bytes                                                                                   |
+| free            | Free space on the share in bytes (takes units, e.g. free < 100g)                                                   |
 | free_pct        | Percentage of free space                                                                                           |
 | path            | The UNC path being checked                                                                                         |
 | scale()         | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)). |
-| size            | Total size of the share in bytes                                                                                   |
-| used            | Used space on the share in bytes                                                                                   |
+| size            | Total size of the share in bytes (takes units, e.g. free < 100g)                                                   |
+| used            | Used space on the share in bytes (takes units, e.g. free < 100g)                                                   |
 | used_pct        | Percentage of used space                                                                                           |
-| user_free       | Free space available to the querying user (quota-aware) in bytes                                                   |
+| user_free       | Free space available to the querying user (quota-aware) in bytes (takes units, e.g. free < 100g)                   |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ## Configuration
 
-| Path / Section                                | Description      |
-|-----------------------------------------------|------------------|
-| [/settings/disk](#/settings/disk)             |                  |
-| [/settings/disk/facts](#/settings/disk/facts) |                  |
-| [/settings/disk/files](#predefined-paths)     | PREDEFINED PATHS |
+| Path / Section                                            | Description      |
+|-----------------------------------------------------------|------------------|
+| [/settings/disk](#/settings/disk)                         |                  |
+| [/settings/disk/diagnostics](#/settings/disk/diagnostics) |                  |
+| [/settings/disk/facts](#/settings/disk/facts)             |                  |
+| [/settings/disk/files](#predefined-paths)                 | PREDEFINED PATHS |
 
 
 ### /settings/disk <a id="/settings/disk"></a>
@@ -2452,7 +3755,7 @@ disable=
 
 #### FILE ACCESS MODE <a id="/settings/disk/file access"></a>
 
-Which paths a caller may ask check_files, check_single_file and check_disk_write to use: any (the default - any path the caller names, which is how every earlier release behaved), allowed (only paths matching 'allowed files') or predefined (only names defined in the [/settings/disk/files] section).
+Which paths a caller may ask check_files, check_single_file, check_largest_files and check_disk_write to use: any (the default - any path the caller names, which is how every earlier release behaved), allowed (only paths matching 'allowed files') or predefined (only names defined in the [/settings/disk/files] section).
 These checks do not return file contents, but they enumerate whole directory trees (name, size, timestamps) and can report a file's checksum, so on a host where callers may pass arguments (NRPE with 'allow arguments', or the REST API) this decides how much of the filesystem a check can describe. See the 'Restricting what a check may read' section of the documentation.
 
 
@@ -2532,6 +3835,63 @@ How much used-space history is kept per drive; bounds the largest useful trend-w
 [/settings/disk]
 # Trend history retention
 trend retention=7d
+```
+
+### /settings/disk/diagnostics <a id="/settings/disk/diagnostics"></a>
+
+
+
+| Key                                             | Default Value | Description           |
+|-------------------------------------------------|---------------|-----------------------|
+| [growth spots](#growth-spots)                   | false         | GROWTH SPOTS          |
+| [growth spots interval](#growth-spots-interval) | 10m           | GROWTH SPOTS INTERVAL |
+
+
+```ini
+# 
+[/settings/disk/diagnostics]
+growth spots=false
+growth spots interval=10m
+```
+
+#### GROWTH SPOTS <a id="/settings/disk/diagnostics/growth spots"></a>
+
+Produce the disk.growth_spots diagnostics table: the size of the places that usually fill a disk - the temp directories (TEMP, the Windows Temp directory; TMPDIR, /tmp and /var/tmp), the log directories (the agent's own, the Windows Logs and event log directories; /var/log), the page and swap files and, on Windows, the shadow-copy storage in use per volume (which needs an elevated agent). Directories are walked by a thread of their own, the first time shortly after this is switched on and then every 'growth spots interval' (a settings reload keeps that schedule): one directory at a time with a pause between them, at background I/O priority, for at most 30 seconds per directory and 2 minutes per round; a walk that hits a limit reports the size so far and marks the table truncated. Links, junctions and mount points are not followed and entries that cannot be read are skipped and counted. Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is on. Paths and sizes leave the host with it.
+
+
+| Key            | Description                                               |
+|----------------|-----------------------------------------------------------|
+| Path:          | [/settings/disk/diagnostics](#/settings/disk/diagnostics) |
+| Key:           | growth spots                                              |
+| Default value: | `false`                                                   |
+
+
+**Sample:**
+
+```
+[/settings/disk/diagnostics]
+# GROWTH SPOTS
+growth spots=false
+```
+
+#### GROWTH SPOTS INTERVAL <a id="/settings/disk/diagnostics/growth spots interval"></a>
+
+How often the growth spots are measured while 'growth spots' is on. Duration, at least 10s, e.g. 10m.
+
+
+| Key            | Description                                               |
+|----------------|-----------------------------------------------------------|
+| Path:          | [/settings/disk/diagnostics](#/settings/disk/diagnostics) |
+| Key:           | growth spots interval                                     |
+| Default value: | `10m`                                                     |
+
+
+**Sample:**
+
+```
+[/settings/disk/diagnostics]
+# GROWTH SPOTS INTERVAL
+growth spots interval=10m
 ```
 
 ### /settings/disk/facts <a id="/settings/disk/facts"></a>

@@ -6,11 +6,13 @@ the first place*:
 
 | Check | Argument | What it reaches |
 |-------|----------|-----------------|
-| `check_logfile` | `file=` | any file the agent can open, returned through the `line` and `columnN` keywords |
+| `check_logfile`, `check_csv` | `file=` | any file the agent can open, returned through the `line` and `columnN` keywords (`check_logfile`) or the declared columns (`check_csv`) |
 | `check_wmi` | `query=` | any WMI class, including the filesystem via `CIM_DataFile` and `Win32_Directory` |
 | `check_pdh` (`check_counter`) | `counter=` | any performance object on the machine |
 | `check_files`, `check_single_file` | `path=`, `file=` | any directory tree the agent can read: every name, size and timestamp, plus a checksum of any file |
+| `check_largest_files` | `path=` | the names and sizes of the largest files and folders in any directory tree; on Windows read from the NTFS Master File Table, past per-folder permissions |
 | `check_disk_write` | `file=` | creates and deletes a test file at any path the agent can write |
+| `check_file_security` | `path=`, `file=`, `service=` | the owner, group, permissions, size and timestamps of any path the agent can reach, and with `max-depth` every name in a directory tree |
 | `check_registry_key`, `check_registry_value` | `key=` | any registry key, and the value data itself, with binary rendered as hex |
 | `check_eventlog` | `file=`, `log=` | any event log channel, and the event text itself |
 
@@ -37,10 +39,11 @@ Each module has one mode setting and, where it applies, one allow list:
 
 | Check | Section | Mode setting | Allow list |
 |-------|---------|--------------|------------|
-| `check_logfile` | `[/settings/logfile]` | `file access` | `allowed files` |
+| `check_logfile`, `check_csv` | `[/settings/logfile]` | `file access` | `allowed files` |
 | `check_wmi` | `[/settings/wmi]` | `query access` | `allowed classes`, `allowed namespaces` |
 | `check_pdh` | `[/settings/system/windows]` | `counter access` | `allowed counters` |
-| `check_files`, `check_single_file`, `check_disk_write` | `[/settings/disk]` | `file access` | `allowed files` |
+| `check_files`, `check_single_file`, `check_largest_files`, `check_disk_write` | `[/settings/disk]` | `file access` | `allowed files` |
+| `check_file_security` | `[/settings/security]` | `file access` | `allowed files` |
 | `check_registry_key`, `check_registry_value` | `[/settings/system/windows]` | `registry access` | `allowed registry keys` |
 | `check_eventlog` | `[/settings/eventlog]` | `log access` | `allowed logs` |
 
@@ -82,7 +85,7 @@ It also means a predefined value is trusted as written. A predefined WMI query
 is not parsed and is not held against `allowed classes`; you configured it, so
 you have vouched for it.
 
-## check_logfile
+## check_logfile and check_csv
 
 ```ini
 [/settings/logfile]
@@ -99,6 +102,15 @@ iis = C:/inetpub/logs/LogFiles/W3SVC1/u_ex.log
 
 With the section above and `file access = predefined`, the monitoring server
 runs `check_logfile file=app` and nothing else.
+
+`check_csv` is in the same module and reads file contents the same way, so it
+goes through the same gate: whatever `check_logfile` may read, `check_csv` may
+read, and nothing else. A CSV export you want checked is allowed, or named
+under `[/settings/logfile/files]`, exactly like a log file.
+
+`check_csv` holds the whole file in memory, so `[/settings/logfile]` also takes
+`max csv size` (default `64m`): the largest file it reads, whatever `max-size=`
+a caller passes.
 
 Allow-list entries come in three shapes:
 
@@ -143,7 +155,7 @@ element ending in a space or a period, which Win32 would silently rewrite.
 On Windows, matching ignores case; on Linux it does not, because
 `/var/log/App.log` and `/var/log/app.log` are two different files there.
 
-## check_files, check_single_file and check_disk_write
+## check_files, check_single_file, check_largest_files and check_disk_write
 
 ```ini
 [/settings/disk]
@@ -158,8 +170,8 @@ logs = C:/logs
 spool = D:/data/incoming
 ```
 
-`[/settings/disk]` covers all three at once: `check_files` and
-`check_single_file` read, `check_disk_write` writes. Entry shapes and path
+`[/settings/disk]` covers all four at once: `check_files`,
+`check_single_file` and `check_largest_files` read, `check_disk_write` writes. Entry shapes and path
 resolution are exactly as for `check_logfile` above — a directory covers its
 whole subtree, a wildcard is matched against the resolved path, and anything
 else is a single file.
@@ -192,9 +204,81 @@ everything it yields is genuinely beneath a root which passed. It also keeps
 the inner loop free of policy work on a check that may visit many thousands of
 files.
 
+"Beneath a root which passed" only answers the question when the list allows
+the root *as a directory*. A wildcard entry allows what it matches and nothing
+inside it — `/srv/*` matches `/srv/app` and not `/srv/app/conf/key.pem`,
+because `*` does not cross a separator — so a directory that got in through
+one is **refused rather than scanned**:
+
+```
+Refusing to look inside '/srv/app': 'allowed files' allows it through a wildcard
+which does not cover what is beneath it - allow the directory itself, or end the
+entry in ** (see [/settings/disk] in the configuration)
+```
+
+Write the entry the way you mean it: `/srv/app` (or `/srv`) for a directory and
+everything in it, `/srv/**` for the same thing as a wildcard, `/srv/*` for the
+names directly in `/srv` and no further. A *file* matched by a wildcard is
+unaffected — `D:/data/incoming/*.csv` still lets `check_files` and
+`check_single_file` take one of those files. The same rule holds for
+`check_largest_files` and for a `max-depth` walk in `check_file_security`.
+
+`check_largest_files` is gated the same way, on its scan root only, and does
+not follow links either. On Windows it may read the NTFS Master File Table
+straight off the volume rather than asking for folder listings, and that read
+does not consult per-folder permissions: a folder that denies even `SYSTEM` is
+still listed. What it reports is still only names and sizes beneath the root
+that passed. Pass `method=walk` to keep it inside the filesystem's permission
+checks.
+
 `check_disk_write` cannot overwrite anything — the test file is created
 exclusively, capped at 1 MB and deleted afterwards — but where you have narrowed
 which paths a caller may name, that applies to writing them too.
+
+## check_file_security
+
+```ini
+[/settings/security]
+file access = allowed
+allowed files = /etc/myapp, /var/lib/myapp, /usr/sbin
+
+; or, tighter:
+file access = predefined
+
+[/settings/security/files]
+appconf = /etc/myapp
+```
+
+`check_file_security` has a section of its own, `[/settings/security]`, rather
+than sharing the disk checks' list: what you let a caller measure for size is
+not necessarily what you let it audit for ownership, and `CheckSecurity` can be
+loaded without `CheckDisk`. Entry shapes and path resolution are exactly as
+for `check_logfile` above.
+
+The check returns no file contents. What it describes is who owns a path and
+who may write it, with its size and timestamps, and with `max-depth` the same
+for everything inside a directory. Three things follow from how it is gated:
+
+* Only the paths the caller names are held against the list. The `max-depth`
+  walk does not follow symbolic links, so what it adds is genuinely beneath a
+  root which passed. A link the caller names is resolved first, and it is the
+  target that has to be allowed. A directory that only a one-level wildcard
+  let in (`/srv/*`) can be inspected itself but not walked, as described for
+  `check_files` above.
+* `service=` is gated too. The caller names a service and the host's
+  configuration names the file, but the answer is still a description of that
+  file, so in a restricted mode the program has to be inside `allowed files`
+  (add `/usr/sbin`, or wherever your services live). A refusal names the
+  service, not the path it resolved to. In `predefined` mode `service=` is
+  always refused: a program path is not a name.
+* One refused path refuses the whole call, as everywhere else.
+
+Independently of the mode, one call inspects at most 10000 paths and refuses a
+larger tree instead of cutting it short, so `path=/ max-depth=99` is not a way
+to have the agent walk the file system even where access is left at `any`.
+
+`check_certificate` lives in the same module and takes a `file=`, but is not
+behind this setting.
 
 ## check_wmi
 
@@ -454,8 +538,8 @@ sometimes the entire query chosen by the caller:
 | Check | Arguments | What a caller decides |
 |-------|-----------|-----------------------|
 | `check_wmi` | `target=`, `user=`, `password=`, `namespace=` | which machine is queried over DCOM, and with which account |
-| `check_mysql` | `host=`, `port=`, `user=`, `password=`, `database=` | which MySQL/MariaDB server is connected to, and with which account |
-| `check_mssql` | the ODBC connection string | the driver, the server, the credentials and every other connection attribute |
+| `check_mysql` | `target=`, `host=`, `port=`, `user=`, `password=`, `database=` | which MySQL/MariaDB server is connected to, and with which account |
+| `check_mssql` | `target=`, `server=`, `user=`, `password=`, `database=`, `driver=`, `encrypt=`, `trust-cert=` | which SQL Server is connected to, and with which login |
 | `check_uncpath` | `path=`, `user=`, `password=` | which SMB share this host authenticates to |
 
 These are the checks' purpose — monitoring a database from the agent that sits
@@ -489,7 +573,19 @@ are the ones that decide that, rather than a mode setting of their own:
 `check_wmi` is the one of the four with a gate of its own: with `query access`
 set to anything other than `any`, `target=` must name an entry in
 `[/settings/wmi/targets]` (see above). The others have no named-target setting
-today, so for them the argument controls above are the whole answer.
+today, so for them the argument controls above are the whole answer - with one
+exception for the SQL checks: they never let a request take the *configured*
+credentials elsewhere. A request either uses the connection configured in
+`/settings/mysql` / `/settings/mssql`, or names its own with `host=`, `port=`,
+`tls=` (MySQL) or `server=`, `driver=`, `encrypt=`, `trust-cert=` (SQL Server) -
+and then has to bring its own `user=` and `password=`. For SQL Server that
+includes the default, credential-less setup: its configured connection is
+Windows integrated authentication as the agent's own account, which is never
+used for a server the caller named (and such a server is reached over TCP only,
+since a named pipe would authenticate over SMB as that account). Other servers
+the configured credentials may reach are listed under
+`[/settings/mssql/targets]` / `[/settings/mysql/targets]` and selected with
+`target=` - the same named-target shape as `check_wmi`.
 
 ## What a refusal looks like
 

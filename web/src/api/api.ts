@@ -31,6 +31,8 @@ export const responseHandler = (response: Response): Promise<ApiErrorResponse | 
     response.status === 401 ||
     response.status === 403 ||
     response.status === 404 ||
+    response.status === 409 ||
+    response.status === 429 ||
     response.status === 500
   ) {
     return new Promise((resolve) => {
@@ -147,6 +149,8 @@ export interface ModuleListItem {
   metadata: {
     alias: string;
     plugin_id: string;
+    /** What kind of module it is (module.json "category"), when it says. */
+    category?: string;
   };
   load_url: string;
   unload_url: string;
@@ -354,11 +358,250 @@ export interface MetadataOption {
   label: string;
 }
 
+// One probe a loaded module answers (GET /api/v2/discovery).
+export interface DiscoveryProbe {
+  name: string;
+  /** "presence": what is installed and running; "detail": what a loaded module sees. */
+  kind: string;
+  description: string;
+  module: string;
+  /** The alias the module was loaded under, or its name: what `module` picks when a module is loaded twice. */
+  instance: string;
+  url: string;
+}
+
+// One discovery probe's answer (POST /api/v2/discovery/<probe>): records in
+// the shape fact records have, each with an `id`.
+export interface DiscoveryAnswer {
+  probe: string;
+  module: string;
+  instance: string;
+  warning?: string;
+  records: ({ id: string } & Record<string, unknown>)[];
+}
+
+// One module the agent suggests from what is installed and running
+// (GET /api/v2/discovery/recommendations).
+export interface DiscoveryRecommendation {
+  module: string;
+  /** Loaded now: accepting means adding checks rather than loading it. */
+  loaded: boolean;
+  /** Enabled in the configuration, so it is loaded when the agent starts. Absent from an agent that predates the field. */
+  enabled?: boolean;
+  /** The check commands in it that apply. */
+  commands: string[];
+  /** Why, in a sentence for the user. */
+  evidence: string;
+  /** Suggested for every host (the basic health checks), not for anything found on this one. */
+  baseline: boolean;
+}
+
+export interface DiscoveryRecommendations {
+  recommendations: DiscoveryRecommendation[];
+  /** A presence probe that could not be asked, and why. */
+  notes: string[];
+}
+
 export interface EventEntry {
   index: number;
   event: string;
   date: string;
   data: { [key: string]: string };
+}
+
+/**
+ * One entry of the core's failed-check log (/api/v2/failures): a query that
+ * came back WARNING, CRITICAL or UNKNOWN, with the result as the check
+ * produced it. `arguments` is only present when the agent records them
+ * (`record arguments` under [/settings/core/failed checks] is `safe`, the
+ * default, or `all`); under `safe` it holds the allow-listed options only.
+ */
+export interface FailedCheck {
+  index: number;
+  timestamp: number;
+  date: string;
+  age: number;
+  /** Who dispatched the query: the module and, when known, the user (`WEBServer:admin`). */
+  subject: string;
+  /** 0 for a check a client asked for; 1+ for one run on behalf of another check. */
+  depth: number;
+  command: string;
+  alias: string;
+  status: 0 | 1 | 2 | 3;
+  result: "OK" | "WARNING" | "CRITICAL" | "UNKNOWN";
+  message: string;
+  lines: QueryExecutionResultLine[];
+  arguments?: string[];
+  context: FailedCheckContextRef;
+  /** The diagnostics snapshot it was recorded with. Absent from an agent that predates diagnostics. */
+  diagnostics?: FailedCheckContextRef;
+}
+
+/**
+ * Whether an entry was recorded with a metrics snapshot: `captured` when the
+ * snapshot is still held (fetch it from /failures/<index>/context),
+ * `disabled` when `capture metrics` was off, `evicted` when it was released
+ * to stay within the budget, `too_large` when it was over the size cap and
+ * `none` when the agent had not collected one yet.
+ */
+export type FailedCheckContextState = "captured" | "evicted" | "too_large" | "disabled" | "none";
+
+export interface FailedCheckContextRef {
+  state: FailedCheckContextState;
+  snapshot_id?: number;
+  captured_at?: number;
+  /** Seconds between the snapshot and the failure. */
+  age_at_failure?: number;
+  size?: number;
+}
+
+/** Per-key metadata, as /api/v2/metrics?meta=1 describes it. */
+export interface MetricMetadata {
+  type: string;
+  help?: string;
+  unit?: string;
+  labels?: { [key: string]: string };
+}
+
+/** GET /api/v2/metrics?meta=1: the values and, keyed alike, what each one means. */
+export interface DescribedMetrics {
+  metrics: Metrics;
+  metadata: { [key: string]: MetricMetadata };
+}
+
+/** What `prune metrics` and `prune pattern` took out of a snapshot before it was kept. */
+export interface FailedCheckContextPruned {
+  rules: string;
+  zeros: number;
+  empty: number;
+  duplicates: number;
+  /** The `prune pattern` entries (lower-cased) and how many metrics they excluded. */
+  patterns: string[];
+  excluded: number;
+  /** Each collapsed instance prefix and the instance it was identical to. */
+  collapsed: { [key: string]: string };
+}
+
+/** One column of a diagnostics section. */
+export interface DiagnosticsColumn {
+  name: string;
+  type: "string" | "int" | "float" | "timestamp" | "bool";
+  unit?: string;
+  description?: string;
+}
+
+/**
+ * One diagnostics section: a small table, its rows objects keyed by column
+ * name. Timestamps (`captured_at`, a `timestamp` cell) are ISO 8601 UTC; a
+ * missing cell is null. `error` is set when the producer could not collect it.
+ */
+export interface DiagnosticsSection {
+  source: string;
+  description?: string;
+  captured_at: string;
+  truncated: boolean;
+  error?: string;
+  columns: DiagnosticsColumn[];
+  rows: { [column: string]: string | number | boolean | null }[];
+}
+
+/** The diagnostics a failure was recorded with; `sections` only when `state` is `captured`. */
+export interface FailedCheckDiagnostics extends FailedCheckContextRef {
+  sections?: { [name: string]: DiagnosticsSection };
+}
+
+/** One section of GET /api/v2/diagnostics: what the table is, without its rows. */
+export interface DiagnosticsSectionSummary {
+  name: string;
+  source: string;
+  description?: string;
+  captured_at: string;
+  truncated: boolean;
+  error?: string;
+  /** The number of rows the section holds. */
+  rows: number;
+}
+
+/**
+ * GET /api/v2/diagnostics: the sections of the latest snapshot. `enabled`
+ * false with no sections means `capture diagnostics` is off, not idle;
+ * `snapshot_id` is 0 before the first round.
+ */
+export interface DiagnosticsList {
+  enabled: boolean;
+  snapshot_id: number;
+  captured_at: string;
+  max_rows: number;
+  /** Sections left out over the per-snapshot cap or as a duplicate name. */
+  dropped: number;
+  /** Sections `prune pattern` left out. */
+  excluded: string[];
+  count: number;
+  sections: DiagnosticsSectionSummary[];
+}
+
+/** GET /api/v2/diagnostics/<section>: one section of the latest snapshot. */
+export interface DiagnosticsSectionResponse extends DiagnosticsSection {
+  name: string;
+  snapshot_id: number;
+}
+
+export interface DiagnosticsSectionArgs {
+  name: string;
+  /**
+   * The snapshot the list named. Not sent: it only keys the cache, so a
+   * section is fetched again when the snapshot moved on and not otherwise.
+   */
+  snapshotId: number;
+}
+
+/**
+ * Passed as an endpoint's `extraOptions` to keep the session on a 403. The
+ * server answers a missing grant with the same 403 as an expired token; for a
+ * grant no built-in role holds, logging the user out is the wrong reading.
+ * An expired token is still caught by the shell's own polling.
+ */
+interface ApiExtraOptions {
+  keepSessionOn403?: boolean;
+}
+
+/** GET /api/v2/failures/<index>/context. `metrics` only when `state` is `captured`. */
+export interface FailedCheckContext extends FailedCheckContextRef {
+  index: number;
+  timestamp: number;
+  metrics?: Metrics;
+  metadata?: { [key: string]: MetricMetadata };
+  pruned?: FailedCheckContextPruned;
+  /** Absent from an agent that predates diagnostics. */
+  diagnostics?: FailedCheckDiagnostics;
+}
+
+/** The log and how it is configured, so the UI can say "off" or "no arguments". */
+export interface FailedChecks {
+  enabled: boolean;
+  max_entries: number;
+  arguments_recorded: boolean;
+  /**
+   * `record arguments`: `none`, `safe` (only allow-listed options are kept)
+   * or `all`. Absent from an agent that predates the setting's modes.
+   */
+  arguments_mode?: "none" | "safe" | "all";
+  statuses: string;
+  last_index: number;
+  dropped: number;
+  capture_metrics: boolean;
+  context_budget: number;
+  max_context_size: number;
+  context_bytes_used: number;
+  /** Absent from an agent that predates diagnostics. */
+  capture_diagnostics?: boolean;
+  diagnostics_rows?: number;
+  count: number;
+  entries: FailedCheck[];
+}
+
+export interface FailedChecksArgs {
+  limit?: number;
 }
 
 export interface SettingsDescription {
@@ -411,7 +654,8 @@ const baseQueryWithAuthFail: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQ
   extraOptions,
 ) => {
   const result = await baseQuery(args, api, extraOptions);
-  if (result.error && result.error.status === 403) {
+  const keepSession = (extraOptions as ApiExtraOptions | undefined)?.keepSessionOn403 === true;
+  if (result.error && result.error.status === 403 && !keepSession) {
     api.dispatch(authSlice.actions.removeToken());
     // Drop every cached response from the previous session so a re-login
     // doesn't show stale data while the new requests are in flight.
@@ -443,6 +687,9 @@ export const ALL_API_TAGS = [
   "LogStatus",
   "Metrics",
   "Events",
+  "Failures",
+  "Diagnostics",
+  "Discovery",
 ] as const;
 
 export const nsclientApi = createApi({
@@ -468,6 +715,9 @@ export const nsclientApi = createApi({
     "LogStatus",
     "Metrics",
     "Events",
+    "Failures",
+    "Diagnostics",
+    "Discovery",
   ],
   endpoints: (builder) => ({
     getEndpoints: builder.query<EndpointList, void>({
@@ -741,6 +991,23 @@ export const nsclientApi = createApi({
       }),
       providesTags: ["Metrics"],
     }),
+    getDescribedMetrics: builder.query<DescribedMetrics, void>({
+      query: () => ({
+        url: "/v2/metrics?meta=1",
+        // The body is empty until the agent has collected its first snapshot,
+        // which is "no metrics yet" rather than a failed request.
+        responseHandler: async (response: Response) => {
+          const text = await response.text();
+          if (!response.ok) return { error: text, status: response.status };
+          return text.trim() ? JSON.parse(text) : {};
+        },
+      }),
+      transformResponse: (body: Partial<DescribedMetrics> | null) => ({
+        metrics: body?.metrics ?? {},
+        metadata: body?.metadata ?? {},
+      }),
+      providesTags: ["Metrics"],
+    }),
     getEvents: builder.query<EventEntry[], void>({
       query: () => ({
         url: "/v2/events",
@@ -763,12 +1030,85 @@ export const nsclientApi = createApi({
       }),
       invalidatesTags: ["Events"],
     }),
+    getFailures: builder.query<FailedChecks, FailedChecksArgs | void>({
+      query: (args) => ({
+        url: args && args.limit ? `/v2/failures?limit=${args.limit}` : "/v2/failures",
+      }),
+      providesTags: ["Failures"],
+    }),
+    getFailureContext: builder.query<FailedCheckContext, number>({
+      query: (index) => ({
+        url: `/v2/failures/${index}/context`,
+      }),
+      providesTags: ["Failures"],
+    }),
+    clearFailures: builder.mutation<void, void>({
+      query: () => ({
+        url: "/v2/failures",
+        method: "DELETE",
+      }),
+      invalidatesTags: ["Failures"],
+    }),
+    getDiagnostics: builder.query<DiagnosticsList, void>({
+      query: () => ({
+        url: "/v2/diagnostics",
+      }),
+      providesTags: ["Diagnostics"],
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
+    getDiagnosticsSection: builder.query<DiagnosticsSectionResponse, DiagnosticsSectionArgs>({
+      query: ({ name }) => ({
+        url: `/v2/diagnostics/${encodeURIComponent(name)}`,
+      }),
+      providesTags: ["Diagnostics"],
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
+    // The probes the loaded modules answer. Behind discovery.run, which most
+    // roles lack, so a 403 is an answer for the page to explain rather than
+    // a reason to end the session.
+    getDiscoveryProbes: builder.query<DiscoveryProbe[], void>({
+      query: () => ({
+        url: "/v2/discovery",
+        responseHandler,
+      }),
+      providesTags: ["Discovery"],
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
+    // Run one probe now. A mutation: every call runs it again on the agent,
+    // and the agent keeps nothing, so there is no cached answer to share.
+    // `module` (an instance or module name) picks the answering module when
+    // several answer the probe; without it the agent refuses with 409 rather
+    // than guess.
+    runDiscoveryProbe: builder.mutation<DiscoveryAnswer, { probe: string; module?: string }>({
+      query: ({ probe, module }) => ({
+        url: `/v2/discovery/${encodeURIComponent(probe)}${module ? `?module=${encodeURIComponent(module)}` : ""}`,
+        method: "POST",
+        responseHandler,
+      }),
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
+    // The modules worth enabling on this host. Runs the two presence probes
+    // on the agent, so the answer is kept for a few minutes rather than asked
+    // again on every visit to the module list.
+    getDiscoveryRecommendations: builder.query<DiscoveryRecommendations, void>({
+      query: () => ({
+        url: "/v2/discovery/recommendations",
+        responseHandler,
+      }),
+      providesTags: ["Discovery"],
+      keepUnusedDataFor: 300,
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
+    // The performance counters on this host: the pdh.counters discovery
+    // probe (CheckSystem, Windows). A POST because a probe runs when asked;
+    // it takes no arguments and the agent keeps nothing it returns.
     getCounterMetadata: builder.query<MetadataOption[], void>({
       query: () => ({
-        url: "/v1/metadata/counters",
+        url: "/v2/discovery/pdh.counters",
+        method: "POST",
       }),
-      transformResponse: (raw: string[]) =>
-        Array.isArray(raw) ? raw.map((name) => ({ value: name, label: name })) : [],
+      transformResponse: (raw: DiscoveryAnswer) =>
+        Array.isArray(raw?.records) ? raw.records.map((r) => ({ value: r.id, label: r.id })) : [],
     }),
     getChannelMetadata: builder.query<MetadataOption[], void>({
       query: () => ({
@@ -830,8 +1170,17 @@ export const {
   useLoginMutation,
   useLogoutMutation,
   useGetMetricsQuery,
+  useGetDescribedMetricsQuery,
   useGetCounterMetadataQuery,
+  useGetDiscoveryProbesQuery,
+  useRunDiscoveryProbeMutation,
+  useGetDiscoveryRecommendationsQuery,
   useGetChannelMetadataQuery,
   useGetEventsQuery,
   useClearEventsMutation,
+  useGetFailuresQuery,
+  useGetFailureContextQuery,
+  useClearFailuresMutation,
+  useGetDiagnosticsQuery,
+  useGetDiagnosticsSectionQuery,
 } = nsclientApi;

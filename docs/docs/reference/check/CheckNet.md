@@ -107,22 +107,23 @@ A quick reference for all available queries (check commands) in the CheckNet mod
 
 A list of all available queries (check commands)
 
-| Command                                                                  | Description                                                                                 |
-|--------------------------------------------------------------------------|---------------------------------------------------------------------------------------------|
-| [check_apache_status](#check_apache_status) *(experimental)*             | Check an Apache httpd server via its mod_status page (server-status?auto).                  |
-| [check_connections](#check_connections) *(experimental)*                 | Count active TCP/UDP connections and report counts per protocol and TCP state.              |
-| [check_dns](#check_dns) *(experimental)*                                 | Resolve a host name and check the response time and resulting addresses.                    |
-| [check_domain](#check_domain) *(experimental)*                           | Check registered domain expiration over RDAP with optional WHOIS fallback.                  |
-| [check_http](#check_http) *(experimental)*                               | Send an HTTP/HTTPS request and check the response status, time, size and body.              |
-| [check_nginx_status](#check_nginx_status) *(experimental)*               | Check an NGINX server via its stub_status page.                                             |
-| [check_nsclient_web_online](#check_nsclient_web_online) *(experimental)* | Query the REST API of a remote NSClient++ agent (reachability or a remote check).           |
-| [check_ntp_offset](#check_ntp_offset) *(experimental)*                   | Query an NTP server and check the offset between the local clock and the server.            |
-| [check_phpfpm_status](#check_phpfpm_status) *(experimental)*             | Check a PHP-FPM pool via its status page.                                                   |
-| [check_ping](#check_ping)                                                | Ping another host and check the result.                                                     |
-| [check_radius](#check_radius) *(experimental)*                           | Probe RADIUS authentication or responsiveness with authenticated UDP replies.               |
-| [check_ssh](#check_ssh) *(experimental)*                                 | Connect to an SSH port and verify the server presents a valid SSH banner.                   |
-| [check_tcp](#check_tcp) *(experimental)*                                 | Connect to a TCP port and optionally send/expect data to check that a service is reachable. |
-| [check_tomcat_status](#check_tomcat_status) *(experimental)*             | Check an Apache Tomcat server via the manager status page (XML).                            |
+| Command                                                                  | Description                                                                                                      |
+|--------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
+| [check_apache_status](#check_apache_status) *(experimental)*             | Check an Apache httpd server via its mod_status page (server-status?auto).                                       |
+| [check_connections](#check_connections)                                  | Count active TCP/UDP connections and report counts per protocol and TCP state.                                   |
+| [check_dns](#check_dns)                                                  | Resolve a host name and check the response time and resulting addresses.                                         |
+| [check_domain](#check_domain) *(experimental)*                           | Check registered domain expiration over RDAP with optional WHOIS fallback.                                       |
+| [check_http](#check_http)                                                | Send an HTTP/HTTPS request and check the response status, time, size and body.                                   |
+| [check_jvm](#check_jvm) *(experimental)*                                 | Check a Java application (heap, threads, garbage collection, MBean attributes) over JMX through a Jolokia agent. |
+| [check_nginx_status](#check_nginx_status) *(experimental)*               | Check an NGINX server via its stub_status page.                                                                  |
+| [check_nsclient_web_online](#check_nsclient_web_online) *(experimental)* | Query the REST API of a remote NSClient++ agent (reachability or a remote check).                                |
+| [check_ntp_offset](#check_ntp_offset)                                    | Query an NTP server and check the offset between the local clock and the server.                                 |
+| [check_phpfpm_status](#check_phpfpm_status) *(experimental)*             | Check a PHP-FPM pool via its status page.                                                                        |
+| [check_ping](#check_ping)                                                | Ping another host and check the result.                                                                          |
+| [check_radius](#check_radius) *(experimental)*                           | Probe RADIUS authentication or responsiveness with authenticated UDP replies.                                    |
+| [check_ssh](#check_ssh) *(experimental)*                                 | Connect to an SSH port and verify the server presents a valid SSH banner.                                        |
+| [check_tcp](#check_tcp)                                                  | Connect to a TCP port and optionally send/expect data to check that a service is reachable.                      |
+| [check_tomcat_status](#check_tomcat_status) *(experimental)*             | Check an Apache Tomcat server via the manager status page (XML).                                                 |
 
 ### check_apache_status
 
@@ -144,9 +145,11 @@ the URL does not already carry it, so `url=http://host/server-status` is
 enough. `ExtendedStatus On` (the default since Apache 2.3.6) is required for
 the request/byte counters; `BusyWorkers`/`IdleWorkers` are always present.
 
-The check emits a single record. By default it goes **critical** when the
-endpoint cannot be fetched or does not look like a mod_status page
-(`result != 'ok'`); worker/traffic thresholds are opt-in.
+The check emits a single record; worker/traffic thresholds are opt-in.
+If the endpoint cannot be fetched (`invalid_url`, `http_<code>`, `error: ...`)
+or does not look like a mod_status page, there is no data to judge: the check
+returns **UNKNOWN** with `<url>: <reason>` as the message and no performance
+data, so a graph shows a gap rather than a drop to zero.
 
 Connection options match `check_http` where applicable: `timeout`, `username`
 / `password` (Basic auth), and for https `tls-version`, `verify` and `ca`.
@@ -158,6 +161,7 @@ instead.
 **Jump to section:**
 
 * [Sample Commands](#check_apache_status_samples)
+* [Data sources and privileges](#check_apache_status_sources)
 * [Command-line Arguments](#check_apache_status_options)
 * [Filter keywords](#check_apache_status_filter_keys)
 
@@ -186,13 +190,23 @@ check_apache_status url=http://127.0.0.1/server-status "warning=busy_workers > 2
 WARNING: ok: 3 busy and 47 idle workers, 1.14985 req/s, uptime 7254s|'127.0.0.1_busy_workers'=3;2;0 '127.0.0.1_idle_workers'=47;0;0 '127.0.0.1_requests_per_sec'=1.14985;0;0
 ```
 
-**A server that is down (or serving the wrong page) is CRITICAL by default:**
+**A server that is down (or serving the wrong page) is UNKNOWN, without performance data:**
 
 ```
 check_apache_status url=http://127.0.0.1/nope
-CRITICAL: http_404: 0 busy and 0 idle workers, 0 req/s, uptime 0s|'127.0.0.1_busy_workers'=0;0;0 '127.0.0.1_idle_workers'=0;0;0 '127.0.0.1_requests_per_sec'=0;0;0
+UNKNOWN: http://127.0.0.1/nope: http_404
 ```
 
+
+
+<a id="check_apache_status_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                          | Provides                                           | Privilege | Requires                                                                                                      |
+|-------------------------------------------------------------------------------------------------|----------------------------------------------------|-----------|---------------------------------------------------------------------------------------------------------------|
+| HTTP GET of the Apache mod_status page (`?auto` form; default `http://127.0.0.1/server-status`) | workers, requests, traffic and scoreboard keywords | none      | Apache `mod_status` enabled and reachable from the agent<br>`ExtendedStatus On` for the request/byte counters |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_apache_status_options"></a>
@@ -275,10 +289,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_apache_status_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No status page fetched                                                                                         |
 | <a id="check_apache_status_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${result}: ${busy_workers} busy and ${idle_workers} idle workers, ${requests_per_sec} req/s, uptime ${uptime}s |
 | <a id="check_apache_status_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${host}                                                                                                        |
+| <a id="check_apache_status_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                          |
 | <a id="check_apache_status_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                |
+| <a id="check_apache_status_c"></a>[c](../common-options.md#c)                                                       |                                                                                                                |
 | <a id="check_apache_status_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                |
 | <a id="check_apache_status_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                             |
 | <a id="check_apache_status_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                |
+| <a id="check_apache_status_w"></a>[w](../common-options.md#w)                                                       |                                                                                                                |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -301,18 +318,12 @@ This command also accepts the standard [help options](../common-options.md#stand
 | total_accesses   | Requests served since start                                           |
 | total_kbytes     | kBytes served since start                                             |
 | total_workers    | Busy plus idle workers (the currently running worker pool)            |
-| uptime           | Server uptime in seconds                                              |
+| uptime           | Server uptime in seconds; takes durations, e.g. uptime < 10m          |
 | url              | Full URL that was requested                                           |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_connections
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Count active TCP/UDP connections and report counts per protocol and TCP state.
 
@@ -352,6 +363,7 @@ about over the total.
 **Jump to section:**
 
 * [Sample Commands](#check_connections_samples)
+* [Data sources and privileges](#check_connections_sources)
 * [Command-line Arguments](#check_connections_options)
 * [Filter keywords](#check_connections_filter_keys)
 
@@ -414,8 +426,46 @@ OK: total/all: 231|'total_all_close_wait'=0;0;0 'total_all_closing'=0;0;0 'total
 
 
 
+<a id="check_connections_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                      | Provides                                     | Privilege | Notes  |
+|----------|-----------------------------------------------------------------------------|----------------------------------------------|-----------|--------|
+| Windows  | IP Helper API `GetExtendedTcpTable` / `GetExtendedUdpTable` (IPv4 and IPv6) | connection counts per protocol and TCP state | none      | note 1 |
+| Linux    | `/proc/net/tcp`, `/proc/net/tcp6`, `/proc/net/udp`, `/proc/net/udp6`        | connection counts per protocol and TCP state | none      | note 2 |
+
+1. *Without it:* "Failed to enumerate connections via iphlpapi"
+2. Counts the agent's own network namespace. *Without it:* "Failed to read /proc/net/{tcp,tcp6,udp,udp6}" when all four are empty or unreadable.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_connections_options"></a>
 #### Command-line Arguments
+
+        
+        
+| Option                    | Default Value | Description                                                                                                     |
+|---------------------------|---------------|-----------------------------------------------------------------------------------------------------------------|
+| [w](#check_connections_w) | 1000          | Short form of warning: -w N is the same as warning="total_connections > N" and replaces the default warning.    |
+| [c](#check_connections_c) | 2000          | Short form of critical: -c N is the same as critical="total_connections > N" and replaces the default critical. |
+
+
+
+<h5 id="check_connections_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="total_connections > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `1000`
+
+<h5 id="check_connections_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="total_connections > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `2000`
+
 
 **Common options:**
 
@@ -441,6 +491,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_connections_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No connection data                   |
 | <a id="check_connections_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${protocol}/${state}: ${connections} |
 | <a id="check_connections_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${protocol}_${state}                 |
+| <a id="check_connections_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                |
 | <a id="check_connections_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                      |
 | <a id="check_connections_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                      |
 | <a id="check_connections_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                   |
@@ -474,12 +525,6 @@ This command also accepts the standard [help options](../common-options.md#stand
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_dns
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Resolve a host name and check the response time and resulting addresses.
 
@@ -526,6 +571,7 @@ to test one specific family.
 **Jump to section:**
 
 * [Sample Commands](#check_dns_samples)
+* [Data sources and privileges](#check_dns_sources)
 * [Command-line Arguments](#check_dns_options)
 * [Filter keywords](#check_dns_filter_keys)
 
@@ -614,6 +660,24 @@ OK: example.com -> 93.184.216.34 (1) in 3ms [ok]
 
 
 
+<a id="check_dns_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                   | Provides                                                   | Privilege | Requires                                                   | Notes  |
+|----------|------------------------------------------------------------------------------------------|------------------------------------------------------------|-----------|------------------------------------------------------------|--------|
+| Windows  | System resolver (`getaddrinfo` via the asio resolver)                                    | A/AAAA lookups without `server=`                           | none      |                                                            |        |
+| Windows  | DNS query over UDP to `server=`                                                          | other record types, and any lookup with an explicit server | none      | Network reachability of the DNS server (UDP 53 by default) | note 1 |
+| Linux    | System resolver (`getaddrinfo` via the asio resolver; honours `/etc/hosts` and nsswitch) | A/AAAA lookups without `server=`                           | none      |                                                            |        |
+| Linux    | DNS query over UDP to `server=`, else the first `nameserver` in `/etc/resolv.conf`       | other record types, and any lookup with an explicit server | none      | Network reachability of the DNS server (UDP 53 by default) | note 2 |
+| macOS    | System resolver (`getaddrinfo` via the asio resolver)                                    | A/AAAA lookups without `server=`                           | none      |                                                            |        |
+| macOS    | DNS query over UDP to `server=`, else the first `nameserver` in `/etc/resolv.conf`       | other record types, and any lookup with an explicit server | none      | Network reachability of the DNS server (UDP 53 by default) | note 2 |
+
+1. No default nameserver is discovered on Windows: the fallback reads `/etc/resolv.conf`, which does not exist there. *Without it:* A non-A/AAAA query without `server=` fails with "No DNS server configured; specify one with server=&lt;ip&gt;".
+2. *Without it:* "No DNS server configured; specify one with server=&lt;ip&gt;" when neither is available.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_dns_options"></a>
 #### Command-line Arguments
 
@@ -624,6 +688,8 @@ OK: example.com -> 93.184.216.34 (1) in 3ms [ok]
 <a id="check_dns_expected"></a>
 <a id="check_dns_address-family"></a>
 
+        
+        
         
         
         
@@ -646,6 +712,8 @@ OK: example.com -> 93.184.216.34 (1) in 3ms [ok]
 | expected-address                      |               | Record that must be present in the answer (may be given multiple times).                                                                                                                                                                     |
 | expected                              |               | Comma separated list of records that must all be present in the answer.                                                                                                                                                                      |
 | address-family                        |               | IP version to use: any (default), ipv4 or ipv6. Selects which address of the DNS server to query; with the system resolver (A/AAAA and no server=) it also restricts the answer to that family. Accepts 4/v4/inet and 6/v6/inet6 as aliases. |
+| [w](#check_dns_w)                     | 1             | Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.                                                                                                                                         |
+| [c](#check_dns_c)                     |               | Short form of critical: -c N is the same as critical="time > N*1000 or result != 'ok'": the default critical with its bound moved, the other conditions stay.                                                                                |
 
 
 
@@ -673,6 +741,21 @@ Timeout in milliseconds.
 
 *Default Value:* `5000`
 
+<h5 id="check_dns_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `1`
+
+<h5 id="check_dns_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="time > N*1000 or result != 'ok'": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+
 
 **Common options:**
 
@@ -698,6 +781,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_dns_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No DNS lookup performed                                       |
 | <a id="check_dns_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${host} -> ${addresses} (${records}) in ${time}ms [${result}] |
 | <a id="check_dns_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${host}                                                       |
+| <a id="check_dns_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                         |
 | <a id="check_dns_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                               |
 | <a id="check_dns_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                               |
 | <a id="check_dns_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                            |
@@ -710,15 +794,15 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_dns_filter_keys"></a>
 #### Filter keywords
 
-| Option    | Description                                                        |
-|-----------|--------------------------------------------------------------------|
-| addresses | Comma separated list of resolved records                           |
-| host      | Hostname that was looked up                                        |
-| records   | Number of records returned by the resolver                         |
-| result    | Textual result of the lookup (ok, not_found, mismatch, error, ...) |
-| server    | DNS server used (empty for the system resolver)                    |
-| time      | Time taken by the lookup in milliseconds                           |
-| type      | Record type that was queried (A, AAAA, MX, TXT, ...)               |
+| Option    | Description                                                               |
+|-----------|---------------------------------------------------------------------------|
+| addresses | Comma separated list of resolved records                                  |
+| host      | Hostname that was looked up                                               |
+| records   | Number of records returned by the resolver                                |
+| result    | Textual result of the lookup (ok, not_found, mismatch, error, ...)        |
+| server    | DNS server used (empty for the system resolver)                           |
+| time      | Time taken by the lookup in milliseconds; takes durations, e.g. time > 1s |
+| type      | Record type that was queried (A, AAAA, MX, TXT, ...)                      |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -809,6 +893,7 @@ requests on every invocation and does not cache responses or retry rate limits.
 **Jump to section:**
 
 * [Sample Commands](#check_domain_samples)
+* [Data sources and privileges](#check_domain_sources)
 * [Command-line Arguments](#check_domain_options)
 * [Filter keywords](#check_domain_filter_keys)
 
@@ -867,12 +952,25 @@ Domain lookup failed: Invalid domain name; use ASCII or punycode
 
 
 
+<a id="check_domain_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                                     | Provides                                        | Privilege | Requires                                                                                                                                  |
+|------------------------------------------------------------------------------------------------------------|-------------------------------------------------|-----------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| RDAP over HTTPS (default `https://rdap.org/domain/{domain}`, following redirects and one registrar record) | expiration, expiration_type, expires_in, source | none      | HTTPS access to the RDAP service<br>OpenSSL in the build for TLS; certificates verified against `${ca-path}` by default (`ca=` overrides) |
+| WHOIS over TCP to `whois-server` (port 43), only with `whois-fallback=true`                                | expiration when RDAP fails or has none          | none      | Network reachability of the WHOIS server                                                                                                  |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_domain_options"></a>
 #### Command-line Arguments
 
 <a id="check_domain_domain"></a>
 <a id="check_domain_whois-server"></a>
 
+        
+        
         
         
         
@@ -889,6 +987,8 @@ Domain lookup failed: Invalid domain name; use ASCII or punycode
 | [whois-fallback](#check_domain_whois-fallback) | false                            | Try the explicitly configured WHOIS server if RDAP fails or has no expiration. WHOIS is unencrypted and unauthenticated.           |
 | whois-server                                   |                                  | WHOIS server to use with whois-fallback=true. Referrals are not followed.                                                          |
 | [whois-port](#check_domain_whois-port)         | 43                               | WHOIS TCP port.                                                                                                                    |
+| [w](#check_domain_w)                           | 30                               | Short form of warning: -w N is the same as warning="expires_in < N" and replaces the default warning.                              |
+| [c](#check_domain_c)                           | 10                               | Short form of critical: -c N is the same as critical="expires_in < N" and replaces the default critical.                           |
 
 
 
@@ -922,6 +1022,22 @@ WHOIS TCP port.
 
 *Default Value:* `43`
 
+<h5 id="check_domain_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="expires_in < N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `30`
+
+<h5 id="check_domain_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="expires_in < N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `10`
+
 
 **Common options:**
 
@@ -947,6 +1063,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_domain_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No domain checked                                                                  |
 | <a id="check_domain_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${domain} expires in ${expires_in}d (${expiration}, ${expiration_type}, ${source}) |
 | <a id="check_domain_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${domain}                                                                          |
+| <a id="check_domain_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                              |
 | <a id="check_domain_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                    |
 | <a id="check_domain_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                    |
 | <a id="check_domain_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                 |
@@ -959,23 +1076,17 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_domain_filter_keys"></a>
 #### Filter keywords
 
-| Option          | Description                                                       |
-|-----------------|-------------------------------------------------------------------|
-| domain          | Registered domain name (ASCII/punycode).                          |
-| expiration      | Selected expiration timestamp in UTC.                             |
-| expiration_type | Date source: registrar, registry or whois.                        |
-| expires_in      | Whole days until expiration, rounded down; negative once expired. |
-| source          | RDAP URL or WHOIS server that supplied the selected date.         |
+| Option          | Description                                                                                           |
+|-----------------|-------------------------------------------------------------------------------------------------------|
+| domain          | Registered domain name (ASCII/punycode).                                                              |
+| expiration      | Selected expiration timestamp in UTC.                                                                 |
+| expiration_type | Date source: registrar, registry or whois.                                                            |
+| expires_in      | Whole days until expiration, rounded down; negative once expired. Takes d and w, e.g. expires_in < 2w |
+| source          | RDAP URL or WHOIS server that supplied the selected date.                                             |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_http
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Send an HTTP/HTTPS request and check the response status, time, size and body.
 
@@ -1046,6 +1157,15 @@ This turns a health endpoint into a real check rather than a 200-or-not probe:
 check_http url=https://api.example.com/health json-path=qlen:data.queue.length "crit=qlen > 100" "detail-syntax=${url} ${result} qlen=${qlen}"
 ```
 
+Numbers (and booleans, as `1`/`0`) compare as decimals, so `qlen > 100` is
+true for `100.5`, and each numeric alias is graphed as `<alias>_<url>`. A JSON
+string compares as text (`"crit=status != 'ok'"`); arrays and objects are their
+serialized JSON, for `like` and `regexp`. A path that is missing, holds `null`
+or holds no number has no value: it matches no numeric comparison - not even
+`qlen < 5` - and emits no metric. When the path is missing or `null` (or the
+body is not JSON) it renders as `missing`, so `"crit=qlen = 'missing'"` catches
+a field that has disappeared.
+
 ##### Certificate identity and required names
 
 Beyond `ssl_expiry_days`, an https check reports who the certificate is for and
@@ -1090,6 +1210,7 @@ its own — only a successful request under the default `verify=peer` is that.
 **Jump to section:**
 
 * [Sample Commands](#check_http_samples)
+* [Data sources and privileges](#check_http_sources)
 * [Command-line Arguments](#check_http_options)
 * [Filter keywords](#check_http_filter_keys)
 
@@ -1263,6 +1384,16 @@ OK: https://internal.example.com ok verify=unable to get local issuer certificat
 
 
 
+<a id="check_http_sources"></a>
+#### Data sources and privileges
+
+| Source                       | Provides                                                                  | Privilege | Requires                                                                                                                                    |
+|------------------------------|---------------------------------------------------------------------------|-----------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| HTTP/HTTPS request to `url=` | status code, response time, size, body/JSON content, certificate keywords | none      | Network reachability of the target<br>OpenSSL in the build for TLS; certificates verified against `${ca-path}` by default (`ca=` overrides) |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_http_options"></a>
 #### Command-line Arguments
 
@@ -1303,32 +1434,36 @@ OK: https://internal.example.com ok verify=unable to get local issuer certificat
         
         
         
-| Option                                   | Default Value                     | Description                                                                                                                                                                                                                                                          |
-|------------------------------------------|-----------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| url                                      |                                   | Full URL to check (http://host[:port]/path or https://...). May be given multiple times.                                                                                                                                                                             |
-| host                                     |                                   | Hostname (used when --url is not given).                                                                                                                                                                                                                             |
-| port                                     |                                   | TCP port (defaults to 80 or 443).                                                                                                                                                                                                                                    |
-| [path](#check_http_path)                 | /                                 | Path component of the URL.                                                                                                                                                                                                                                           |
-| [protocol](#check_http_protocol)         | http                              | Protocol to use: http or https.                                                                                                                                                                                                                                      |
-| [ssl](#check_http_ssl)                   | false                             | Force https, alias for --protocol https (ssl=true).                                                                                                                                                                                                                  |
-| [timeout](#check_http_timeout)           | 30000                             | Timeout in milliseconds.                                                                                                                                                                                                                                             |
-| [method](#check_http_method)             | GET                               | HTTP method to use (GET, HEAD, POST, PUT, DELETE, ...).                                                                                                                                                                                                              |
-| post-data                                |                                   | Request body to send; implies POST unless --method is given.                                                                                                                                                                                                         |
-| [content-type](#check_http_content-type) | application/x-www-form-urlencoded | Content-Type header for the request body.                                                                                                                                                                                                                            |
-| username                                 |                                   | Username for HTTP Basic authentication.                                                                                                                                                                                                                              |
-| password                                 |                                   | Password for HTTP Basic authentication.                                                                                                                                                                                                                              |
-| expected-body                            |                                   | Substring that must appear in the body for the check to be ok.                                                                                                                                                                                                       |
-| [user-agent](#check_http_user-agent)     | NSClient++                        | User-Agent header value.                                                                                                                                                                                                                                             |
-| header                                   |                                   | Additional request header in 'Name: value' form (may be given multiple times).                                                                                                                                                                                       |
-| [onredirect](#check_http_onredirect)     | ok                                | How to handle 3xx redirects: 'follow' to follow the Location, 'ok' (default) to report the redirect as-is.                                                                                                                                                           |
-| [max-redirs](#check_http_max-redirs)     | 15                                | Maximum number of redirects to follow (with --onredirect follow).                                                                                                                                                                                                    |
-| sni                                      |                                   | TLS Server Name Indication / verification hostname override (defaults to the URL host).                                                                                                                                                                              |
-| sans                                     |                                   | Comma separated names the certificate must cover through subjectAltName, e.g. www.example.com,example.com. Wildcard entries match one label (*.example.com covers www.example.com). A missing name sets result=san_missing and lists it in the missing_sans keyword. |
-| [tls-version](#check_http_tls-version)   | tlsv1.2+                          | TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).                                                                                                                                                                                         |
-| [verify](#check_http_verify)             | peer                              | Certificate verify mode: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate.                                                                                                                                                           |
-| [ca](#check_http_ca)                     | ${ca-path}                        | Path to a CA bundle to use when verifying the server certificate.                                                                                                                                                                                                    |
-| json-path                                |                                   | Extract a value from the JSON response body as a filter keyword: 'alias:dotted.path' (repeatable). Numeric segments index arrays; single-quote a segment containing a dot. Example: --json-path qlen:data.queue.length "crit=qlen > 100".                            |
-| address-family                           |                                   | IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts 4/v4/inet and 6/v6/inet6 as aliases.                                                                                                                                                |
+        
+        
+| Option                                   | Default Value                     | Description                                                                                                                                                                                                                                                                                                                                                           |
+|------------------------------------------|-----------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| url                                      |                                   | Full URL to check (http://host[:port]/path or https://...). May be given multiple times.                                                                                                                                                                                                                                                                              |
+| host                                     |                                   | Hostname (used when --url is not given).                                                                                                                                                                                                                                                                                                                              |
+| port                                     |                                   | TCP port (defaults to 80 or 443).                                                                                                                                                                                                                                                                                                                                     |
+| [path](#check_http_path)                 | /                                 | Path component of the URL.                                                                                                                                                                                                                                                                                                                                            |
+| [protocol](#check_http_protocol)         | http                              | Protocol to use: http or https.                                                                                                                                                                                                                                                                                                                                       |
+| [ssl](#check_http_ssl)                   | false                             | Force https, alias for --protocol https (ssl=true).                                                                                                                                                                                                                                                                                                                   |
+| [timeout](#check_http_timeout)           | 30000                             | Timeout in milliseconds for connecting and for each read and write. Applied in whole seconds, rounded up.                                                                                                                                                                                                                                                             |
+| [method](#check_http_method)             | GET                               | HTTP method to use (GET, HEAD, POST, PUT, DELETE, ...).                                                                                                                                                                                                                                                                                                               |
+| post-data                                |                                   | Request body to send; implies POST unless --method is given.                                                                                                                                                                                                                                                                                                          |
+| [content-type](#check_http_content-type) | application/x-www-form-urlencoded | Content-Type header for the request body.                                                                                                                                                                                                                                                                                                                             |
+| username                                 |                                   | Username for HTTP Basic authentication.                                                                                                                                                                                                                                                                                                                               |
+| password                                 |                                   | Password for HTTP Basic authentication.                                                                                                                                                                                                                                                                                                                               |
+| expected-body                            |                                   | Substring that must appear in the body for the check to be ok.                                                                                                                                                                                                                                                                                                        |
+| [user-agent](#check_http_user-agent)     | NSClient++                        | User-Agent header value.                                                                                                                                                                                                                                                                                                                                              |
+| header                                   |                                   | Additional request header in 'Name: value' form (may be given multiple times).                                                                                                                                                                                                                                                                                        |
+| [onredirect](#check_http_onredirect)     | ok                                | How to handle 3xx redirects: 'follow' to follow the Location, 'ok' (default) to report the redirect as-is.                                                                                                                                                                                                                                                            |
+| [max-redirs](#check_http_max-redirs)     | 15                                | Maximum number of redirects to follow (with --onredirect follow).                                                                                                                                                                                                                                                                                                     |
+| sni                                      |                                   | TLS Server Name Indication / verification hostname override (defaults to the URL host).                                                                                                                                                                                                                                                                               |
+| sans                                     |                                   | Comma separated names the certificate must cover through subjectAltName, e.g. www.example.com,example.com. Wildcard entries match one label (*.example.com covers www.example.com). A missing name sets result=san_missing and lists it in the missing_sans keyword.                                                                                                  |
+| [tls-version](#check_http_tls-version)   | tlsv1.2+                          | TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).                                                                                                                                                                                                                                                                                          |
+| [verify](#check_http_verify)             | peer                              | Certificate verify mode: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate.                                                                                                                                                                                                                                                            |
+| [ca](#check_http_ca)                     | ${ca-path}                        | Path to a CA bundle to use when verifying the server certificate.                                                                                                                                                                                                                                                                                                     |
+| json-path                                |                                   | Extract a value from the JSON response body as a filter keyword: 'alias:dotted.path' (repeatable). Numeric segments index arrays; single-quote a segment containing a dot. A path missing from the response renders as 'missing' and matches no numeric threshold; test for it with alias = 'missing'. Example: --json-path qlen:data.queue.length "crit=qlen > 100". |
+| address-family                           |                                   | IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts 4/v4/inet and 6/v6/inet6 as aliases.                                                                                                                                                                                                                                                 |
+| [w](#check_http_w)                       | 5                                 | Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.                                                                                                                                                                                                                                                                  |
+| [c](#check_http_c)                       |                                   | Short form of critical: -c N is the same as critical="time > N*1000 or code < 200 or code >= 400 or result != 'ok'": the default critical with its bound moved, the other conditions stay.                                                                                                                                                                            |
 
 
 
@@ -1352,7 +1487,7 @@ Force https, alias for --protocol https (ssl=true).
 
 <h5 id="check_http_timeout">timeout:</h5>
 
-Timeout in milliseconds.
+Timeout in milliseconds for connecting and for each read and write. Applied in whole seconds, rounded up.
 
 *Default Value:* `30000`
 
@@ -1404,6 +1539,21 @@ Path to a CA bundle to use when verifying the server certificate.
 
 *Default Value:* `${ca-path}`
 
+<h5 id="check_http_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `5`
+
+<h5 id="check_http_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="time > N*1000 or code < 200 or code >= 400 or result != 'ok'": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+
 
 **Common options:**
 
@@ -1429,6 +1579,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_http_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No URL checked                                      |
 | <a id="check_http_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${url} -> ${code} ${result} (${size}B in ${time}ms) |
 | <a id="check_http_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${url}                                              |
+| <a id="check_http_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                               |
 | <a id="check_http_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                     |
 | <a id="check_http_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                     |
 | <a id="check_http_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                  |
@@ -1461,8 +1612,340 @@ This command also accepts the standard [help options](../common-options.md#stand
 | size             | Size of the response body in bytes                                                                                                                                                                                                                                                                                                                                                             |
 | ssl_expiry_days  | Days until the server's TLS certificate expires; negative if already expired. Renders as 'no certificate' (and compares false against every number) for plain http, and for a certificate whose notAfter could not be read, so `ssl_expiry_days < 30` cannot fire on either; `ssl_expiry_days = 'no certificate'` tests for that state.                                                        |
 | status_message   | HTTP status message                                                                                                                                                                                                                                                                                                                                                                            |
-| time             | Time taken by the request in milliseconds                                                                                                                                                                                                                                                                                                                                                      |
+| time             | Time taken by the request in milliseconds; takes durations, e.g. time > 2s                                                                                                                                                                                                                                                                                                                     |
 | url              | Full URL that was requested                                                                                                                                                                                                                                                                                                                                                                    |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_jvm
+
+!!! warning "Experimental"
+
+    This check command is experimental: it works, but its options, filter keywords
+    and output may change in a future release. Please try it and report
+    anything that does not behave the way you expect.
+
+Check a Java application (heap, threads, garbage collection, MBean attributes) over JMX through a Jolokia agent.
+
+#### About `check_jvm`
+
+`check_jvm` reads a Java application's JMX MBeans through a
+[Jolokia](https://jolokia.org/) agent, which bridges JMX to HTTP+JSON. Nothing
+Java-specific is needed on the NSClient++ side: the check sends one bulk
+`POST` to the agent and reads, in a single round trip, the JVM's platform
+MBeans (`java.lang:type=Memory`, `Threading`, `Runtime`, `ClassLoading` and
+every `GarbageCollector`, whose counts and times are summed) together with
+any attributes requested with `attribute=`. The keywords they become are
+listed under *Filter keywords* below.
+
+#### Installing the agent
+
+The Jolokia JVM agent is a single jar attached at JVM start-up:
+
+```
+java -javaagent:/opt/jolokia/jolokia-agent-jvm-javaagent.jar=port=8778,host=127.0.0.1 -jar app.jar
+```
+
+For a Tomcat installed as a Windows service, add the same `-javaagent:...`
+line to the *Java Options* of the service (`tomcat10w.exe //ES//Tomcat10`).
+Alternatively deploy the Jolokia WAR agent into the servlet container and point
+`url=` at it (`http://127.0.0.1:8080/jolokia/`). Keep the agent bound to
+`127.0.0.1` when NSClient++ runs on the same host, or protect it with
+authentication (`username=` / `password=`) and TLS otherwise: JMX can do far
+more than read metrics.
+
+#### Thresholds
+
+By default the check goes **warning** above 80% heap usage and **critical**
+above 90%, or when an `attribute=` read fails (`result != 'ok'`).
+
+When the check gets no JVM data, it returns **UNKNOWN** with the error as the
+message and no performance data, whatever the thresholds say. That is the
+case when:
+
+* the agent cannot be reached: connection refused, a timeout, a name that
+  does not resolve, or a URL that cannot be parsed;
+* the server answers with an HTTP error, such as `http_401` for missing
+  credentials;
+* the answer is not from Jolokia (`parse_error`), or Jolokia refuses the
+  whole request (an access-policy denial);
+* Jolokia cannot answer one of the platform reads (memory, threads, runtime,
+  class loading, garbage collectors).
+
+Reporting stand-in zeros instead would graph a `gc_count` counter dropping
+to 0, which reads as a JVM restart, and fire a "below" threshold such as
+`threads < 5`.
+
+!!! warning "Keep `result != 'ok'` when you set `critical`"
+    A `critical=` expression replaces the default one, including its
+    `result != 'ok'`. Leave that out and an `attribute=` that Jolokia cannot
+    read no longer alerts: the attribute is `unread`, a custom threshold such
+    as `old_gen > 157286400` is not met, and the check returns OK. Write your
+    own condition next to it:
+    `"critical=result != 'ok' or old_gen > 157286400"`.
+
+`heap_usage` is relative to the maximum heap (`-Xmx`); for a JVM without a
+defined maximum it falls back to the committed heap. `-w` / `-c` set the
+`heap_usage` bounds directly (`w=75 c=90`).
+
+`heap_used`, `heap_max` and the other byte keywords take size units
+(`heap_used > 2G`), `uptime` and `gc_time` take durations (`uptime < 10m`,
+`gc_time > 5m`). `gc_count` and `gc_time` are totals since the JVM started,
+so they suit a graph better than a threshold.
+
+#### Application MBeans
+
+`attribute=alias=mbean/attribute[/inner/path]` reads one more attribute and
+exposes it as the keyword `alias`. A numeric value compares as a number with
+its decimals (`cpu > 0.5`) and becomes perfdata (`<host>_<alias>`); write the
+threshold as a plain number, since size units only work on the built-in byte
+keywords. Anything else compares as a string (`state = 'STARTED'`), and a
+composite value without an inner path is rendered as its JSON.
+
+An attribute that could not be read renders as `unread`, and one whose value
+is not a number has no numeric value. Neither satisfies any numeric
+comparison - `sessions < 1` does not fire on a missing MBean - and neither is
+graphed, so a gap in the data never shows up as a 0. The failed read itself
+still sets `result` (below), which is what alerts on it.
+
+The alias must start with a letter and use only letters, digits and
+underscores. The words of the filter language (`and`, `or`, `not`, `in`,
+`like`, `regexp`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `str`), the keywords
+`check_jvm` already has and the generic summary names (`count`, `list`,
+`lines`, `status`, ...) are refused; a name that merely contains one of those
+words (`notice`, `order`) is fine.
+
+A `/` inside the MBean name is written `!/` (Jolokia's own escape), so
+Tomcat's `Catalina:type=Manager,host=localhost,context=/app` becomes
+`context=!/app`. The option can be repeated.
+
+An `attribute=` read that Jolokia cannot answer (a missing MBean, an
+access-policy denial) sets `result` to `error: <alias>: <mbean>: <message>`,
+and the platform values are still reported and graphed.
+
+**Jump to section:**
+
+* [Sample Commands](#check_jvm_samples)
+* [Data sources and privileges](#check_jvm_sources)
+* [Command-line Arguments](#check_jvm_options)
+* [Filter keywords](#check_jvm_filter_keys)
+
+
+<a id="check_jvm_samples"></a>
+#### Sample Commands
+
+**Check the heap, threads and garbage collection of a JVM running the Jolokia agent on its default port:**
+
+```
+check_jvm
+OK: ok: heap 298MB of 1GB (29.1%), 42 threads, 123 collections|'127.0.0.1_gc_count'=123c '127.0.0.1_gc_time'=834ms '127.0.0.1_heap_usage'=29.1%;80;90 '127.0.0.1_heap_used'=312475648B '127.0.0.1_threads'=42
+```
+
+**Set the heap thresholds with the short options:**
+
+```
+check_jvm w=25 c=50
+WARNING: ok: heap 298MB of 1GB (29.1%), 42 threads, 123 collections|'127.0.0.1_gc_count'=123c '127.0.0.1_gc_time'=834ms '127.0.0.1_heap_usage'=29.1%;25;50 '127.0.0.1_heap_used'=312475648B '127.0.0.1_threads'=42
+```
+
+**Show the JVM version and its garbage collectors:**
+
+```
+check_jvm "detail-syntax=${vm_name} ${vm_version} (Java ${spec_version}) up ${uptime}s, collectors: ${collectors}"
+OK: OpenJDK 64-Bit Server VM 21.0.5+11-LTS (Java 21) up 93723s, collectors: G1 Young Generation, G1 Concurrent GC, G1 Old Generation|'127.0.0.1_gc_count'=123c '127.0.0.1_gc_time'=834ms '127.0.0.1_heap_usage'=29.1%;80;90 '127.0.0.1_heap_used'=312475648B '127.0.0.1_threads'=42
+```
+
+**Alert on the active sessions of a Tomcat web application (note the `!/` escape for the context path):**
+
+```
+check_jvm "attribute=sessions=Catalina:type=Manager,host=localhost,context=!/app/activeSessions" "warning=sessions > 100" "detail-syntax=${sessions} sessions, heap ${heap}"
+WARNING: 118 sessions, heap 298MB of 1GB|'127.0.0.1_gc_count'=123c '127.0.0.1_gc_time'=834ms '127.0.0.1_heap_usage'=29.1%;;90 '127.0.0.1_heap_used'=312475648B '127.0.0.1_sessions'=118;100 '127.0.0.1_threads'=42
+```
+
+**Read one field of a composite attribute (the old generation's usage) with an inner path. Keep `result != 'ok'` in your own `critical`, or a JVM that is down reads as OK:**
+
+```
+check_jvm "attribute=old_gen=java.lang:type=MemoryPool,name=G1 Old Gen/Usage/used" "critical=result != 'ok' or old_gen > 157286400"
+CRITICAL: ok: heap 298MB of 1GB (29.1%), 42 threads, 123 collections|'127.0.0.1_gc_count'=123c '127.0.0.1_gc_time'=834ms '127.0.0.1_heap_usage'=29.1%;80 '127.0.0.1_heap_used'=312475648B '127.0.0.1_old_gen'=201326592;;157286400 '127.0.0.1_threads'=42
+```
+
+**A fractional attribute keeps its decimals in thresholds and perfdata (process CPU load, 0.0-1.0):**
+
+```
+check_jvm attribute=cpu=java.lang:type=OperatingSystem/ProcessCpuLoad "warning=cpu > 0.5"
+WARNING: ok: heap 298MB of 1GB (29.1%), 42 threads, 123 collections|'127.0.0.1_cpu'=0.72999;0.5 '127.0.0.1_gc_count'=123c '127.0.0.1_gc_time'=834ms '127.0.0.1_heap_usage'=29.1%;;90 '127.0.0.1_heap_used'=312475648B '127.0.0.1_threads'=42
+```
+
+**An MBean the agent cannot find is CRITICAL and named in the message; the unread attribute is not graphed:**
+
+```
+check_jvm attribute=x=com.example:type=Cache/Hits
+CRITICAL: error: x: com.example:type=Cache: javax.management.InstanceNotFoundException : com.example:type=Cache: heap 298MB of 1GB (29.1%), 42 threads, 123 collections|'127.0.0.1_gc_count'=123c '127.0.0.1_gc_time'=834ms '127.0.0.1_heap_usage'=29.1%;80;90 '127.0.0.1_heap_used'=312475648B '127.0.0.1_threads'=42
+```
+
+**An unreachable agent is UNKNOWN (exit status 3), with the error as the message and no performance data:**
+
+```
+check_jvm url=http://127.0.0.1:8778/jolokia/
+http://127.0.0.1:8778/jolokia/: error: Failed to connect to 127.0.0.1:8778: Connection refused
+```
+
+
+
+<a id="check_jvm_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Provides                                                                                  | Privilege | Requires                                                                                                                                                                                                                                                                                                                    | Notes  |
+|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|-----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| HTTP POST of one Jolokia bulk read request, JSON (default `http://127.0.0.1:8778/jolokia/`): `java.lang:type=Memory` (`HeapMemoryUsage`, `NonHeapMemoryUsage`), `java.lang:type=Threading` (`ThreadCount`, `DaemonThreadCount`, `PeakThreadCount`), `java.lang:type=Runtime` (`Uptime`, `VmName`, `VmVendor`, `VmVersion`, `SpecVersion`), `java.lang:type=ClassLoading` (`LoadedClassCount`) and `java.lang:type=GarbageCollector,name=*` (`CollectionCount`, `CollectionTime`) | heap, non-heap, thread, class, uptime, VM identity and garbage collection keywords        | none      | A Jolokia agent (JVM agent or WAR) attached to the application and reachable from the agent<br>Credentials for HTTP Basic authentication (`username=` / `password=`) when the endpoint requires them<br>OpenSSL in the build for an `https://` URL; certificates verified against `${ca-path}` by default (`ca=` overrides) | note 1 |
+| One more read in the same bulk POST per `attribute=alias=mbean/attribute[/path]`                                                                                                                                                                                                                                                                                                                                                                                                 | a keyword per alias (number, string or JSON text), with float perfdata for numeric values | none      | The MBean registered in the JVM and readable through the Jolokia agent's access policy                                                                                                                                                                                                                                      | note 2 |
+
+1. *Without it:* No JVM data means UNKNOWN with `<url>: <error>` and no perfdata: no HTTP response (connection refused, timeout, DNS failure, invalid URL), a non-2xx answer (`http_<code>`), a top-level Jolokia error such as an access-policy denial (`error: <message>`), a body that is not the expected bulk response (`parse_error`), or a failed read of one of these platform MBeans (`error: <mbean>: <message>`).
+2. *Without it:* The first failed read sets `result` to `error: <alias>: <mbean>: <message>` (critical under the default thresholds) and leaves that alias `unread`, so a numeric threshold over it is false; the other reads are still reported.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_jvm_options"></a>
+#### Command-line Arguments
+
+<a id="check_jvm_username"></a>
+<a id="check_jvm_password"></a>
+<a id="check_jvm_attribute"></a>
+
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+| Option                                | Default Value                  | Description                                                                                                                                                                                                                                                                                                                           |
+|---------------------------------------|--------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [url](#check_jvm_url)                 | http://127.0.0.1:8778/jolokia/ | URL of the status endpoint (http://host[:port]/path or https://...).                                                                                                                                                                                                                                                                  |
+| [timeout](#check_jvm_timeout)         | 30                             | Connection/read timeout in seconds.                                                                                                                                                                                                                                                                                                   |
+| username                              |                                | Username for HTTP Basic authentication.                                                                                                                                                                                                                                                                                               |
+| password                              |                                | Password for HTTP Basic authentication.                                                                                                                                                                                                                                                                                               |
+| [tls-version](#check_jvm_tls-version) | tlsv1.2+                       | TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).                                                                                                                                                                                                                                                          |
+| [verify](#check_jvm_verify)           | peer                           | Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate.                                                                                                                                                                                                                  |
+| [ca](#check_jvm_ca)                   | ${ca-path}                     | Path to a CA bundle used to verify the server certificate.                                                                                                                                                                                                                                                                            |
+| attribute                             |                                | Read an MBean attribute as a filter keyword: 'alias=mbean/attribute[/inner/path]' (repeatable). Write a / inside the MBean name as !/ (Jolokia's escape). Numeric values compare as numbers and become perfdata; example: attribute=sessions=Catalina:type=Manager,host=localhost,context=!/app/activeSessions "warn=sessions > 500". |
+| [w](#check_jvm_w)                     | 80                             | Short form of warning: -w N is the same as warning="heap_usage > N" and replaces the default warning.                                                                                                                                                                                                                                 |
+| [c](#check_jvm_c)                     | 90                             | Short form of critical: -c N is the same as critical="result != 'ok' or heap_usage > N": the default critical with its bound moved, the other conditions stay.                                                                                                                                                                        |
+
+
+
+<h5 id="check_jvm_url">url:</h5>
+
+URL of the status endpoint (http://host[:port]/path or https://...).
+
+*Default Value:* `http://127.0.0.1:8778/jolokia/`
+
+<h5 id="check_jvm_timeout">timeout:</h5>
+
+Connection/read timeout in seconds.
+
+*Default Value:* `30`
+
+<h5 id="check_jvm_tls-version">tls-version:</h5>
+
+TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).
+
+*Default Value:* `tlsv1.2+`
+
+<h5 id="check_jvm_verify">verify:</h5>
+
+Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate.
+
+*Default Value:* `peer`
+
+<h5 id="check_jvm_ca">ca:</h5>
+
+Path to a CA bundle used to verify the server certificate.
+
+*Default Value:* `${ca-path}`
+
+<h5 id="check_jvm_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="heap_usage > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `80`
+
+<h5 id="check_jvm_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="result != 'ok' or heap_usage > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `90`
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                    | Default Value                                                                         |
+|-----------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------|
+| <a id="check_jvm_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                       |
+| <a id="check_jvm_warning"></a>[warning](../common-options.md#warning)                                     | heap_usage > 80                                                                       |
+| <a id="check_jvm_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                       |
+| <a id="check_jvm_critical"></a>[critical](../common-options.md#critical)                                  | result != 'ok' or heap_usage > 90                                                     |
+| <a id="check_jvm_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                       |
+| <a id="check_jvm_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                       |
+| <a id="check_jvm_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                 |
+| <a id="check_jvm_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                 |
+| <a id="check_jvm_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                               |
+| <a id="check_jvm_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                       |
+| <a id="check_jvm_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                 |
+| <a id="check_jvm_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                     |
+| <a id="check_jvm_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                    |
+| <a id="check_jvm_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               |                                                                                       |
+| <a id="check_jvm_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No JVM queried                                                                        |
+| <a id="check_jvm_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${result}: heap ${heap} (${heap_usage}%), ${threads} threads, ${gc_count} collections |
+| <a id="check_jvm_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${host}                                                                               |
+| <a id="check_jvm_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                 |
+| <a id="check_jvm_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                       |
+| <a id="check_jvm_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                       |
+| <a id="check_jvm_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                    |
+| <a id="check_jvm_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                       |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_jvm_filter_keys"></a>
+#### Filter keywords
+
+| Option            | Description                                                                                                                   |
+|-------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| code              | HTTP status code of the response                                                                                              |
+| collectors        | Names of the garbage collectors, comma separated                                                                              |
+| daemon_threads    | Live daemon threads                                                                                                           |
+| gc_count          | Garbage collections since the JVM started, summed over all collectors                                                         |
+| gc_time           | Time spent in garbage collection since the JVM started in ms, summed over all collectors; takes durations, e.g. gc_time > 10m |
+| heap              | Heap in use as human readable text, e.g. 512MB of 4GB (display only; threshold on heap_used or heap_usage)                    |
+| heap_committed    | Heap the JVM has committed (reserved from the OS) in bytes                                                                    |
+| heap_max          | Maximum heap size in bytes (-Xmx); -1 when the JVM has no defined maximum                                                     |
+| heap_usage        | Heap in use as a percentage of the maximum heap (of the committed heap when there is no maximum)                              |
+| heap_used         | Heap in use in bytes (takes size units, e.g. heap_used > 2G)                                                                  |
+| host              | Host part of the URL                                                                                                          |
+| loaded_classes    | Classes currently loaded                                                                                                      |
+| nonheap_committed | Non-heap memory the JVM has committed in bytes                                                                                |
+| nonheap_used      | Non-heap memory (metaspace, code cache) in use in bytes                                                                       |
+| peak_threads      | Highest number of live threads since the JVM started                                                                          |
+| port              | TCP port that was used                                                                                                        |
+| result            | Result of the check: ok, parse_error, http_<code> or error: <message>                                                         |
+| spec_version      | Java specification version the JVM implements (e.g. 21, or 1.8 for Java 8)                                                    |
+| threads           | Live threads (daemon and non-daemon)                                                                                          |
+| uptime            | Time since the JVM started in seconds; takes durations, e.g. uptime < 10m                                                     |
+| url               | Full URL that was requested                                                                                                   |
+| vm_name           | Name of the JVM implementation (e.g. OpenJDK 64-Bit Server VM)                                                                |
+| vm_vendor         | Vendor of the JVM implementation                                                                                              |
+| vm_version        | Version of the JVM implementation (e.g. 21.0.5+11-LTS)                                                                        |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -1492,9 +1975,11 @@ location /nginx_status {
 }
 ```
 
-The check emits a single record. By default it goes **critical** when the
-endpoint cannot be fetched or does not look like a stub_status page
-(`result != 'ok'`); connection thresholds are opt-in.
+The check emits a single record; connection thresholds are opt-in.
+If the endpoint cannot be fetched (`invalid_url`, `http_<code>`, `error: ...`)
+or does not look like a stub_status page, there is no data to judge: the check
+returns **UNKNOWN** with `<url>: <reason>` as the message and no performance
+data, so a graph shows a gap rather than a drop to zero.
 
 `accepts`, `handled`, `requests` and `dropped` are cumulative since NGINX
 started, so `dropped > 0` stays raised until the next restart once a drop has
@@ -1504,6 +1989,7 @@ than a live gauge.
 **Jump to section:**
 
 * [Sample Commands](#check_nginx_status_samples)
+* [Data sources and privileges](#check_nginx_status_sources)
 * [Command-line Arguments](#check_nginx_status_options)
 * [Filter keywords](#check_nginx_status_filter_keys)
 
@@ -1532,13 +2018,23 @@ check_nginx_status url=http://127.0.0.1/nginx_status "warning=dropped > 0"
 WARNING: ok: 291 active (6 reading, 179 writing, 106 waiting)|'127.0.0.1_active'=291;0;0 '127.0.0.1_dropped'=2c;0;0
 ```
 
-**A server that is down is CRITICAL by default:**
+**A server that is down is UNKNOWN, without performance data:**
 
 ```
 check_nginx_status url=http://127.0.0.1:81/nginx_status
-CRITICAL: error: Failed to connect to 127.0.0.1:81: No connection could be made because the target machine actively refused it: 0 active (0 reading, 0 writing, 0 waiting)|'127.0.0.1_active'=0;0;0
+UNKNOWN: http://127.0.0.1:81/nginx_status: error: Failed to connect to 127.0.0.1:81: No connection could be made because the target machine actively refused it
 ```
 
+
+
+<a id="check_nginx_status_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                           | Provides                                                      | Privilege | Requires                                                             |
+|----------------------------------------------------------------------------------|---------------------------------------------------------------|-----------|----------------------------------------------------------------------|
+| HTTP GET of the NGINX stub_status page (default `http://127.0.0.1/nginx_status`) | active, reading, writing, waiting, accepts, handled, requests | none      | NGINX `stub_status` location configured and reachable from the agent |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_nginx_status_options"></a>
@@ -1621,10 +2117,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nginx_status_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No status page fetched                                                                   |
 | <a id="check_nginx_status_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${result}: ${active} active (${reading} reading, ${writing} writing, ${waiting} waiting) |
 | <a id="check_nginx_status_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${host}                                                                                  |
+| <a id="check_nginx_status_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                    |
 | <a id="check_nginx_status_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                          |
+| <a id="check_nginx_status_c"></a>[c](../common-options.md#c)                                                       |                                                                                          |
 | <a id="check_nginx_status_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                          |
 | <a id="check_nginx_status_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                       |
 | <a id="check_nginx_status_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                          |
+| <a id="check_nginx_status_w"></a>[w](../common-options.md#w)                                                       |                                                                                          |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1688,7 +2187,7 @@ Arguments:
 | `user`              | Optional username → switches to HTTP Basic authentication         |
 | `command`           | Remote check to run (omit for a plain reachability probe)         |
 | `argument`          | Argument for the remote check; repeat for multiple                |
-| `timeout`           | Request timeout in milliseconds                                   |
+| `timeout`           | Timeout in milliseconds for the connect (TLS handshake included) and each read and write; default `30000`, applied in whole seconds, rounded up |
 | `tls-version`       | TLS version (default `tlsv1.2+`)                                  |
 | `verify`            | Certificate verify mode (default `peer`)                          |
 | `ca`                | CA bundle to verify the remote certificate (default `${ca-path}`) |
@@ -1713,6 +2212,7 @@ unauthenticated; it now has to be asked for explicitly.
 **Jump to section:**
 
 * [Sample Commands](#check_nsclient_web_online_samples)
+* [Data sources and privileges](#check_nsclient_web_online_sources)
 
 
 <a id="check_nsclient_web_online_samples"></a>
@@ -1762,14 +2262,18 @@ CRITICAL: Failed to reach https://192.168.56.10:9999: Connection refused
 
 
 
+<a id="check_nsclient_web_online_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                                          | Provides                                   | Privilege | Requires                                                                                                                                                                                                                    |
+|-----------------------------------------------------------------------------------------------------------------|--------------------------------------------|-----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| HTTPS request to a remote NSClient++ REST API (`/api/v1/info`, or `/api/v1/queries/<command>/commands/execute`) | reachability, or the remote check's result | none      | Remote NSClient++ with the web server enabled and reachable<br>The remote agent's API password or user credentials<br>OpenSSL in the build for TLS; certificates verified against `${ca-path}` by default (`ca=` overrides) |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 
 ### check_ntp_offset
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Query an NTP server and check the offset between the local clock and the server.
 
@@ -1849,6 +2353,7 @@ WARNING: offset=35ms jitter=70ms|'ntp.example.com_jitter'=70ms;50;200
 **Jump to section:**
 
 * [Sample Commands](#check_ntp_offset_samples)
+* [Data sources and privileges](#check_ntp_offset_sources)
 * [Command-line Arguments](#check_ntp_offset_options)
 * [Filter keywords](#check_ntp_offset_filter_keys)
 
@@ -1928,6 +2433,16 @@ OK: ntp.example.com root_delay=11ms root_dispersion=33ms stratum=2
 
 
 
+<a id="check_ntp_offset_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                             | Provides                                                   | Privilege | Requires                                                    |
+|------------------------------------------------------------------------------------|------------------------------------------------------------|-----------|-------------------------------------------------------------|
+| SNTP query over UDP to `server=` (default port 123), compared with the local clock | offset, stratum, jitter, root_delay, root_dispersion, time | none      | Network reachability of the NTP server (UDP 123 by default) |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_ntp_offset_options"></a>
 #### Command-line Arguments
 
@@ -1935,6 +2450,8 @@ OK: ntp.example.com root_delay=11ms root_dispersion=33ms stratum=2
 <a id="check_ntp_offset_servers"></a>
 <a id="check_ntp_offset_address-family"></a>
 
+        
+        
         
         
         
@@ -1949,6 +2466,8 @@ OK: ntp.example.com root_delay=11ms root_dispersion=33ms stratum=2
 | [timeout](#check_ntp_offset_timeout) | 5000          | Timeout in milliseconds.                                                                                                                                                                                                                |
 | address-family                       |               | IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts 4/v4/inet and 6/v6/inet6 as aliases.                                                                                                                   |
 | [samples](#check_ntp_offset_samples) | 1             | Number of queries to send to each server (default: 1). At least 2 are needed for the jitter keyword, which is the variation between samples; sampling stops at the first failure so an unreachable server still costs only one timeout. |
+| [w](#check_ntp_offset_w)             | 50ms          | Short form of warning: -w N is the same as warning="offset > N*1000 or stratum >= 16": the default warning with its bound moved, the other conditions stay.                                                                             |
+| [c](#check_ntp_offset_c)             | 100ms         | Short form of critical: -c N is the same as critical="offset > N*1000 or stratum >= 16 or result != 'ok'": the default critical with its bound moved, the other conditions stay.                                                        |
 
 
 
@@ -1969,6 +2488,22 @@ Timeout in milliseconds.
 Number of queries to send to each server (default: 1). At least 2 are needed for the jitter keyword, which is the variation between samples; sampling stops at the first failure so an unreachable server still costs only one timeout.
 
 *Default Value:* `1`
+
+<h5 id="check_ntp_offset_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="offset > N*1000 or stratum >= 16": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `50ms`
+
+<h5 id="check_ntp_offset_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="offset > N*1000 or stratum >= 16 or result != 'ok'": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `100ms`
 
 
 **Common options:**
@@ -1995,6 +2530,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_ntp_offset_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No NTP server checked                                  |
 | <a id="check_ntp_offset_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${server} offset=${offset_signed}ms stratum=${stratum} |
 | <a id="check_ntp_offset_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${server}                                              |
+| <a id="check_ntp_offset_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                  |
 | <a id="check_ntp_offset_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                        |
 | <a id="check_ntp_offset_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                        |
 | <a id="check_ntp_offset_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                     |
@@ -2043,8 +2579,11 @@ dedicated port).
 
 The check emits a single record. By default it goes **warning** when requests
 are waiting in the listen queue (`listen_queue > 0` — the pool has no free
-worker to pick them up) and **critical** when the endpoint cannot be fetched
-or does not look like an FPM status page (`result != 'ok'`).
+worker to pick them up).
+If the endpoint cannot be fetched (`invalid_url`, `http_<code>`, `error: ...`)
+or does not look like an FPM status page, there is no data to judge: the check
+returns **UNKNOWN** with `<url>: <reason>` as the message and no performance
+data, so a graph shows a gap rather than a drop to zero.
 
 `max_children_reached`, `slow_requests`, `max_listen_queue` and
 `accepted_conn` are cumulative since the pool (re)started; a threshold on them
@@ -2053,6 +2592,7 @@ stays raised until the counter resets on reload.
 **Jump to section:**
 
 * [Sample Commands](#check_phpfpm_status_samples)
+* [Data sources and privileges](#check_phpfpm_status_sources)
 * [Command-line Arguments](#check_phpfpm_status_options)
 * [Filter keywords](#check_phpfpm_status_filter_keys)
 
@@ -2081,13 +2621,23 @@ check_phpfpm_status url=http://127.0.0.1/status "critical=max_children_reached >
 CRITICAL: ok: pool www: 3 active, 7 idle, 0 queued|'www_max_children_reached'=1c;0;0 'www_slow_requests'=5c;4;0 'www_active_processes'=3;0;0 'www_idle_processes'=7;0;0 'www_listen_queue'=0;0;0
 ```
 
-**An FPM pool that is down (or a missing status location) is CRITICAL by default:**
+**An FPM pool that is down (or a missing status location) is UNKNOWN, without performance data:**
 
 ```
 check_phpfpm_status url=http://127.0.0.1/status
-CRITICAL: http_404: pool : 0 active, 0 idle, 0 queued|'_active_processes'=0;0;0 '_idle_processes'=0;0;0 '_listen_queue'=0;0;0
+UNKNOWN: http://127.0.0.1/status: http_404
 ```
 
+
+
+<a id="check_phpfpm_status_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                       | Provides                        | Privilege | Requires                                                          |
+|------------------------------------------------------------------------------|---------------------------------|-----------|-------------------------------------------------------------------|
+| HTTP GET of the PHP-FPM pool status page (default `http://127.0.0.1/status`) | pool process and queue keywords | none      | `pm.status_path` enabled in the pool and routed by the web server |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_phpfpm_status_options"></a>
@@ -2103,15 +2653,19 @@ CRITICAL: http_404: pool : 0 active, 0 idle, 0 queued|'_active_processes'=0;0;0 
         
         
         
-| Option                                          | Default Value           | Description                                                                                                          |
-|-------------------------------------------------|-------------------------|----------------------------------------------------------------------------------------------------------------------|
-| [url](#check_phpfpm_status_url)                 | http://127.0.0.1/status | URL of the status endpoint (http://host[:port]/path or https://...).                                                 |
-| [timeout](#check_phpfpm_status_timeout)         | 30                      | Connection/read timeout in seconds.                                                                                  |
-| username                                        |                         | Username for HTTP Basic authentication.                                                                              |
-| password                                        |                         | Password for HTTP Basic authentication.                                                                              |
-| [tls-version](#check_phpfpm_status_tls-version) | tlsv1.2+                | TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).                                         |
-| [verify](#check_phpfpm_status_verify)           | peer                    | Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate. |
-| [ca](#check_phpfpm_status_ca)                   | ${ca-path}              | Path to a CA bundle used to verify the server certificate.                                                           |
+        
+        
+| Option                                          | Default Value           | Description                                                                                                                                                      |
+|-------------------------------------------------|-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [url](#check_phpfpm_status_url)                 | http://127.0.0.1/status | URL of the status endpoint (http://host[:port]/path or https://...).                                                                                             |
+| [timeout](#check_phpfpm_status_timeout)         | 30                      | Connection/read timeout in seconds.                                                                                                                              |
+| username                                        |                         | Username for HTTP Basic authentication.                                                                                                                          |
+| password                                        |                         | Password for HTTP Basic authentication.                                                                                                                          |
+| [tls-version](#check_phpfpm_status_tls-version) | tlsv1.2+                | TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).                                                                                     |
+| [verify](#check_phpfpm_status_verify)           | peer                    | Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate.                                             |
+| [ca](#check_phpfpm_status_ca)                   | ${ca-path}              | Path to a CA bundle used to verify the server certificate.                                                                                                       |
+| [w](#check_phpfpm_status_w)                     | 0                       | Short form of warning: -w N is the same as warning="listen_queue > N" and replaces the default warning.                                                          |
+| [c](#check_phpfpm_status_c)                     |                         | Short form of critical: -c N is the same as critical="listen_queue > N or result != 'ok'": the default critical with its bound moved, the other conditions stay. |
 
 
 
@@ -2145,6 +2699,19 @@ Path to a CA bundle used to verify the server certificate.
 
 *Default Value:* `${ca-path}`
 
+<h5 id="check_phpfpm_status_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="listen_queue > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `0`
+
+<h5 id="check_phpfpm_status_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="listen_queue > N or result != 'ok'": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+
 
 **Common options:**
 
@@ -2170,6 +2737,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_phpfpm_status_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No status page fetched                                                                              |
 | <a id="check_phpfpm_status_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${result}: pool ${pool}: ${active_processes} active, ${idle_processes} idle, ${listen_queue} queued |
 | <a id="check_phpfpm_status_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${pool}                                                                                             |
+| <a id="check_phpfpm_status_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                               |
 | <a id="check_phpfpm_status_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                     |
 | <a id="check_phpfpm_status_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                     |
 | <a id="check_phpfpm_status_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                  |
@@ -2321,6 +2889,7 @@ outside it is rejected with a message rather than being silently clamped.
 **Jump to section:**
 
 * [Sample Commands](#check_ping_samples)
+* [Data sources and privileges](#check_ping_sources)
 * [Command-line Arguments](#check_ping_options)
 * [Filter keywords](#check_ping_filter_keys)
 
@@ -2403,6 +2972,18 @@ Invalid size: 99999 (expected 0-65507)
 
 
 
+<a id="check_ping_sources"></a>
+#### Data sources and privileges
+
+| Source                                                         | Provides                | Privilege | Requires                                                                | Notes  |
+|----------------------------------------------------------------|-------------------------|-----------|-------------------------------------------------------------------------|--------|
+| ICMP / ICMPv6 echo over a raw socket (`boost::asio::ip::icmp`) | loss, time, jitter, ttl | elevated  | Name resolution of the host<br>ICMP echo allowed between agent and host | note 1 |
+
+1. Administrator or LocalSystem on Windows; root or `CAP_NET_RAW` on Linux (the socket is `SOCK_RAW`, so `net.ipv4.ping_group_range` does not help); root on macOS.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_ping_options"></a>
 #### Command-line Arguments
 
@@ -2410,6 +2991,8 @@ Invalid size: 99999 (expected 0-65507)
 <a id="check_ping_hosts"></a>
 <a id="check_ping_address-family"></a>
 
+        
+        
         
         
         
@@ -2430,6 +3013,8 @@ Invalid size: 99999 (expected 0-65507)
 | address-family                 |                        | IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts 4/v4/inet and 6/v6/inet6 as aliases.                                                                                                                                                 |
 | [size](#check_ping_size)       | 0                      | Size of the ICMP payload in bytes (0 keeps the --payload string as-is). The payload is repeated or truncated to reach exactly this many bytes; the 8 byte ICMP header is on top, so a 1472 byte payload is the largest that fits an untagged 1500 byte MTU over IPv4. |
 | [ttl](#check_ping_ttl)         | 0                      | TTL / hop limit to set on outgoing packets (0 keeps the system default). Note the ttl keyword reports the TTL of the reply, which is a different number: it is what is left of the remote host's own outgoing TTL after the return path.                              |
+| [w](#check_ping_w)             | 60,5                   | Short form of warning: -w TIME,LOSS is the same as warning="time > TIME or loss > LOSS%" and replaces the default warning.                                                                                                                                            |
+| [c](#check_ping_c)             | 100,10                 | Short form of critical: -c TIME,LOSS is the same as critical="time > TIME or loss > LOSS%" and replaces the default critical.                                                                                                                                         |
 
 
 
@@ -2469,6 +3054,24 @@ TTL / hop limit to set on outgoing packets (0 keeps the system default). Note th
 
 *Default Value:* `0`
 
+<h5 id="check_ping_w">w:</h5>
+
+Short form of warning: -w TIME,LOSS is the same as warning="time > TIME or loss > LOSS%" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+Takes one value per keyword, separated by commas; one that is left out keeps its default.
+A number without a unit is in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 2s).
+
+*Default Value:* `60,5`
+
+<h5 id="check_ping_c">c:</h5>
+
+Short form of critical: -c TIME,LOSS is the same as critical="time > TIME or loss > LOSS%" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+Takes one value per keyword, separated by commas; one that is left out keeps its default.
+A number without a unit is in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 2s).
+
+*Default Value:* `100,10`
+
 
 **Common options:**
 
@@ -2494,6 +3097,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_ping_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No hosts found                                    |
 | <a id="check_ping_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${ip} Packet loss = ${loss}%, RTA = ${time}ms     |
 | <a id="check_ping_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${host}                                           |
+| <a id="check_ping_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                             |
 | <a id="check_ping_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                   |
 | <a id="check_ping_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                   |
 | <a id="check_ping_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                |
@@ -2514,7 +3118,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | loss    | Packet loss                                                                                                                    |
 | recv    | Number of packets received from the host                                                                                       |
 | sent    | Number of packets sent to the host                                                                                             |
-| time    | Round trip time in ms                                                                                                          |
+| time    | Round trip time in ms; takes durations, e.g. time > 1s                                                                         |
 | timeout | Number of packets which timed out from the host                                                                                |
 | ttl     | TTL of the last reply; 'unknown' when no reply carried one (nothing came back, or IPv6, where the hop limit is not available)  |
 
@@ -2586,6 +3190,7 @@ Protocol references: [RFC 2865](https://www.rfc-editor.org/rfc/rfc2865),
 **Jump to section:**
 
 * [Sample Commands](#check_radius_samples)
+* [Data sources and privileges](#check_radius_sources)
 * [Command-line Arguments](#check_radius_options)
 * [Filter keywords](#check_radius_filter_keys)
 
@@ -2626,6 +3231,19 @@ it does not send Accounting-Start/Stop records.
 
 
 
+<a id="check_radius_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                        | Provides                        | Privilege   | Requires                                                                                                    | Notes  |
+|-------------------------------------------------------------------------------|---------------------------------|-------------|-------------------------------------------------------------------------------------------------------------|--------|
+| RADIUS Status-Server or Access-Request over UDP to `host` (default port 1812) | result, reply, time             | none        | Network reachability of the RADIUS server<br>The agent registered as a RADIUS client with the shared secret |        |
+| `secret-file` and `password-file` on local disk                               | shared secret and test password | conditional |                                                                                                             | note 1 |
+
+1. The agent's account must be able to read both files.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_radius_options"></a>
 #### Command-line Arguments
 
@@ -2644,17 +3262,21 @@ it does not send Accounting-Start/Stop records.
         
         
         
-| Option                                         | Default Value    | Description                                                                                                                  |
-|------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------|
-| host                                           |                  | RADIUS host; the first address in the requested family is tested.                                                            |
-| [port](#check_radius_port)                     | 1812             | UDP port (1812 for authentication, usually 1813 for accounting Status-Server).                                               |
-| [timeout](#check_radius_timeout)               | 3000             | Overall deadline in milliseconds (1..60000); one request, no retries.                                                        |
-| [mode](#check_radius_mode)                     | auth             | auth: PAP and expect Access-Accept; reject: expect Access-Reject for a fictional user; status: RFC 5997 responsiveness only. |
-| username                                       |                  | Test identity for auth; fictional identity for reject (default nsclient-radius-probe).                                       |
-| secret-file                                    |                  | Protected file containing the shared secret (1..4096 bytes); one trailing newline is removed.                                |
-| password-file                                  |                  | Protected file containing the PAP test password (1..128 bytes). Required only for auth.                                      |
-| [nas-identifier](#check_radius_nas-identifier) | nsclient-monitor | NAS-Identifier sent to select the intended policy (1..253 bytes).                                                            |
-| address-family                                 |                  | IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts 4/v4/inet and 6/v6/inet6 as aliases.        |
+        
+        
+| Option                                         | Default Value    | Description                                                                                                                                                   |
+|------------------------------------------------|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| host                                           |                  | RADIUS host; the first address in the requested family is tested.                                                                                             |
+| [port](#check_radius_port)                     | 1812             | UDP port (1812 for authentication, usually 1813 for accounting Status-Server).                                                                                |
+| [timeout](#check_radius_timeout)               | 3000             | Overall deadline in milliseconds (1..60000); one request, no retries.                                                                                         |
+| [mode](#check_radius_mode)                     | auth             | auth: PAP and expect Access-Accept; reject: expect Access-Reject for a fictional user; status: RFC 5997 responsiveness only.                                  |
+| username                                       |                  | Test identity for auth; fictional identity for reject (default nsclient-radius-probe).                                                                        |
+| secret-file                                    |                  | Protected file containing the shared secret (1..4096 bytes); one trailing newline is removed.                                                                 |
+| password-file                                  |                  | Protected file containing the PAP test password (1..128 bytes). Required only for auth.                                                                       |
+| [nas-identifier](#check_radius_nas-identifier) | nsclient-monitor | NAS-Identifier sent to select the intended policy (1..253 bytes).                                                                                             |
+| address-family                                 |                  | IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts 4/v4/inet and 6/v6/inet6 as aliases.                                         |
+| [w](#check_radius_w)                           |                  | Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.                                                          |
+| [c](#check_radius_c)                           |                  | Short form of critical: -c N is the same as critical="time > N*1000 or result != 'ok'": the default critical with its bound moved, the other conditions stay. |
 
 
 
@@ -2682,6 +3304,20 @@ NAS-Identifier sent to select the intended policy (1..253 bytes).
 
 *Default Value:* `nsclient-monitor`
 
+<h5 id="check_radius_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+
+<h5 id="check_radius_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="time > N*1000 or result != 'ok'": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+
 
 **Common options:**
 
@@ -2707,6 +3343,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_radius_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No RADIUS server checked                                    |
 | <a id="check_radius_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${server}:${port} ${result}, reply=${reply}, time=${time}ms |
 | <a id="check_radius_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${server}_${port}                                           |
+| <a id="check_radius_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                       |
 | <a id="check_radius_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                             |
 | <a id="check_radius_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                             |
 | <a id="check_radius_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                          |
@@ -2794,6 +3431,7 @@ speaks 2.0 *and* still accepts the insecure SSHv1, which is exactly what
 **Jump to section:**
 
 * [Sample Commands](#check_ssh_samples)
+* [Data sources and privileges](#check_ssh_sources)
 * [Command-line Arguments](#check_ssh_options)
 * [Filter keywords](#check_ssh_filter_keys)
 
@@ -2874,6 +3512,16 @@ OK: 192.168.56.10:22 ok in 2ms
 
 
 
+<a id="check_ssh_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                            | Provides                                           | Privilege | Requires                           |
+|-----------------------------------------------------------------------------------|----------------------------------------------------|-----------|------------------------------------|
+| TCP connection to `host:port` (default 22), reading the SSH identification banner | banner, protocol, software, software_version, time | none      | Network reachability of the target |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_ssh_options"></a>
 #### Command-line Arguments
 
@@ -2887,6 +3535,8 @@ OK: 192.168.56.10:22 ok in 2ms
 <a id="check_ssh_sans"></a>
 <a id="check_ssh_address-family"></a>
 
+        
+        
         
         
         
@@ -2917,6 +3567,8 @@ OK: 192.168.56.10:22 ok in 2ms
 | sni                                   |               | TLS Server Name Indication: the name offered to a server hosting several certificates, and the name the certificate is verified against. Defaults to the host connected to; set it to check a virtual host reached by IP.                                                                                                                          |
 | sans                                  |               | Comma separated names the certificate must cover through subjectAltName, e.g. www.example.com,example.com. Wildcard entries match one label (*.example.com covers www.example.com). A missing name sets result=san_missing and lists it in the missing_sans keyword.                                                                               |
 | address-family                        |               | IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts 4/v4/inet and 6/v6/inet6 as aliases.                                                                                                                                                                                                                              |
+| [w](#check_ssh_w)                     | 1             | Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.                                                                                                                                                                                                                                               |
+| [c](#check_ssh_c)                     | 5             | Short form of critical: -c N is the same as critical="time > N*1000 or result != 'ok'": the default critical with its bound moved, the other conditions stay.                                                                                                                                                                                      |
 
 
 
@@ -2950,6 +3602,22 @@ Trust anchor used to verify the server certificate: either a PEM bundle file or 
 
 *Default Value:* `${ca-path}`
 
+<h5 id="check_ssh_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `1`
+
+<h5 id="check_ssh_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="time > N*1000 or result != 'ok'": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `5`
+
 
 **Common options:**
 
@@ -2975,6 +3643,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_ssh_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No hosts checked                       |
 | <a id="check_ssh_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${host}:${port} ${result} in ${time}ms |
 | <a id="check_ssh_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${host}_${port}                        |
+| <a id="check_ssh_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                  |
 | <a id="check_ssh_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                        |
 | <a id="check_ssh_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                        |
 | <a id="check_ssh_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                     |
@@ -3001,18 +3670,12 @@ This command also accepts the standard [help options](../common-options.md#stand
 | result           | Textual result of the check: ok, refused, timeout, resolve_failed, no_match, read_timeout, read_failed, write_timeout, write_failed, san_missing, tls_handshake_failed, tls_handshake_timeout, and the starttls_* words (starttls_refused, starttls_disconnected, starttls_timeout, starttls_overflow, starttls_write_failed). The default critical filter is result != 'ok', so every one of them alerts without a threshold being written. |
 | software         | Software name from the version string, e.g. OpenSSH or dropbear                                                                                                                                                                                                                                                                                                                                                                              |
 | software_version | Software version number from the version string, e.g. 9.6p1 or 2022.83                                                                                                                                                                                                                                                                                                                                                                       |
-| time             | Connection time in milliseconds                                                                                                                                                                                                                                                                                                                                                                                                              |
+| time             | Connection time in milliseconds; takes durations, e.g. time > 2s                                                                                                                                                                                                                                                                                                                                                                             |
 | version          | Software version the server announced, e.g. OpenSSH_9.6p1                                                                                                                                                                                                                                                                                                                                                                                    |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_tcp
-
-!!! warning "Experimental"
-
-    This check command is experimental: it works, but its options, filter keywords
-    and output may change in a future release. Please try it and report
-    anything that does not behave the way you expect.
 
 Connect to a TCP port and optionally send/expect data to check that a service is reachable.
 
@@ -3285,6 +3948,7 @@ check_tcp host=secure.example.com port=443 ssl=true verify=peer ca=/etc/ssl/cert
 **Jump to section:**
 
 * [Sample Commands](#check_tcp_samples)
+* [Data sources and privileges](#check_tcp_sources)
 * [Command-line Arguments](#check_tcp_options)
 * [Filter keywords](#check_tcp_filter_keys)
 
@@ -3539,6 +4203,16 @@ OK: 192.168.56.1:22 ok in 2ms|'192.168.56.1_22'=2ms;1000;5000
 
 
 
+<a id="check_tcp_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                      | Provides                                     | Privilege | Requires                                                                                                                                    |
+|-----------------------------------------------------------------------------|----------------------------------------------|-----------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| TCP connection to `host:port`, optionally TLS or STARTTLS, then send/expect | connect time, response, certificate keywords | none      | Network reachability of the target<br>OpenSSL in the build for TLS; certificates verified against `${ca-path}` by default (`ca=` overrides) |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_tcp_options"></a>
 #### Command-line Arguments
 
@@ -3553,6 +4227,8 @@ OK: 192.168.56.1:22 ok in 2ms|'192.168.56.1_22'=2ms;1000;5000
 <a id="check_tcp_address-family"></a>
 <a id="check_tcp_service"></a>
 
+        
+        
         
         
         
@@ -3585,6 +4261,8 @@ OK: 192.168.56.1:22 ok in 2ms|'192.168.56.1_22'=2ms;1000;5000
 | sans                                  |               | Comma separated names the certificate must cover through subjectAltName, e.g. www.example.com,example.com. Wildcard entries match one label (*.example.com covers www.example.com). A missing name sets result=san_missing and lists it in the missing_sans keyword.                                                                               |
 | address-family                        |               | IP version to use: any (default, let the resolver choose), ipv4 or ipv6. Accepts 4/v4/inet and 6/v6/inet6 as aliases.                                                                                                                                                                                                                              |
 | service                               |               | Service preset (ftp, pop, imap, smtp, ssh, spop, simap, ssmtp): sets a default port, greeting and expected-response regex. The s-prefixed variants use implicit TLS.                                                                                                                                                                               |
+| [w](#check_tcp_w)                     | 1             | Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.                                                                                                                                                                                                                                               |
+| [c](#check_tcp_c)                     | 5             | Short form of critical: -c N is the same as critical="time > N*1000 or result != 'ok'": the default critical with its bound moved, the other conditions stay.                                                                                                                                                                                      |
 
 
 
@@ -3618,6 +4296,22 @@ Trust anchor used to verify the server certificate: either a PEM bundle file or 
 
 *Default Value:* `${ca-path}`
 
+<h5 id="check_tcp_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `1`
+
+<h5 id="check_tcp_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="time > N*1000 or result != 'ok'": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `5`
+
 
 **Common options:**
 
@@ -3643,6 +4337,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_tcp_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No hosts checked                       |
 | <a id="check_tcp_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${host}:${port} ${result} in ${time}ms |
 | <a id="check_tcp_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${host}_${port}                        |
+| <a id="check_tcp_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                  |
 | <a id="check_tcp_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                        |
 | <a id="check_tcp_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                        |
 | <a id="check_tcp_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                     |
@@ -3672,7 +4367,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | response         | The data received from the peer (use with 'like'/'regexp' for custom matching)                                                                                                                                                                                                                                                                                                                                                                                                       |
 | result           | Textual result of the check: ok, refused, timeout, resolve_failed, no_match, read_timeout, read_failed, write_timeout, write_failed, san_missing, tls_handshake_failed, tls_handshake_timeout, and the starttls_* words (starttls_refused, starttls_disconnected, starttls_timeout, starttls_overflow, starttls_write_failed). The default critical filter is result != 'ok', so every one of them alerts without a threshold being written.                                         |
 | ssl_expiry_days  | Whole days until the peer's TLS certificate expires; negative once it has expired. Renders as 'no certificate' (and compares false against every number) when the connection is not TLS, the peer presented none, or the certificate's notAfter could not be read - so `ssl_expiry_days < 30` cannot fire on any of them; `ssl_expiry_days = 'no certificate'` tests for that state, and has_certificate tells a served-but-unreadable certificate apart from no certificate at all. |
-| time             | Connection time in milliseconds                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| time             | Connection time in milliseconds; takes durations, e.g. time > 2s                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -3699,8 +4394,10 @@ The manager application must be deployed and the account used needs the
 
 One record is emitted per connector (e.g. `http-nio-8080`, `ajp-nio-8009`).
 By default the check goes **warning** at 75% and **critical** at 90% thread
-pool usage, and **critical** when the page cannot be fetched or parsed
-(`result != 'ok'` — including `http_401` for missing credentials).
+pool usage. When the page cannot be fetched or parsed — including `http_401`
+for missing credentials, and a status XML with no `<connector>` elements — the
+check returns **UNKNOWN** with `<url>: <reason>` as the message and no
+performance data.
 
 Use `filter=connector like 'http'` to scope the check to specific connectors.
 The JVM heap keywords repeat on every connector record, so combine them with a
@@ -3709,6 +4406,7 @@ The JVM heap keywords repeat on every connector record, so combine them with a
 **Jump to section:**
 
 * [Sample Commands](#check_tomcat_status_samples)
+* [Data sources and privileges](#check_tomcat_status_sources)
 * [Command-line Arguments](#check_tomcat_status_options)
 * [Filter keywords](#check_tomcat_status_filter_keys)
 
@@ -3744,13 +4442,23 @@ check_tomcat_status url=http://127.0.0.1:8080/manager/status username=tomcat pas
 OK: http-nio-8080 ok: 4/200 threads busy, ajp-nio-8009 ok: 0/100 threads busy|'http-nio-8080_memory_free'=1734127416B;0;100000000 ...
 ```
 
-**Missing or wrong manager credentials are CRITICAL:**
+**Missing or wrong manager credentials are UNKNOWN, without performance data:**
 
 ```
 check_tomcat_status url=http://127.0.0.1:8080/manager/status
-CRITICAL:  http_401: 0/0 threads busy|'_thread_usage'=0%;75;90 '_threads_busy'=0;0;0
+UNKNOWN: http://127.0.0.1:8080/manager/status: http_401
 ```
 
+
+
+<a id="check_tomcat_status_sources"></a>
+#### Data sources and privileges
+
+| Source                                                                                           | Provides                                          | Privilege | Requires                                                                                            |
+|--------------------------------------------------------------------------------------------------|---------------------------------------------------|-----------|-----------------------------------------------------------------------------------------------------|
+| HTTP GET of the Tomcat manager status page, XML (default `http://127.0.0.1:8080/manager/status`) | JVM memory, connector thread and request keywords | none      | Tomcat manager application deployed<br>An account with the `manager-status` (or `manager-gui`) role |
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_tomcat_status_options"></a>
@@ -3766,15 +4474,19 @@ CRITICAL:  http_401: 0/0 threads busy|'_thread_usage'=0%;75;90 '_threads_busy'=0
         
         
         
-| Option                                          | Default Value                        | Description                                                                                                          |
-|-------------------------------------------------|--------------------------------------|----------------------------------------------------------------------------------------------------------------------|
-| [url](#check_tomcat_status_url)                 | http://127.0.0.1:8080/manager/status | URL of the status endpoint (http://host[:port]/path or https://...).                                                 |
-| [timeout](#check_tomcat_status_timeout)         | 30                                   | Connection/read timeout in seconds.                                                                                  |
-| username                                        |                                      | Username for HTTP Basic authentication.                                                                              |
-| password                                        |                                      | Password for HTTP Basic authentication.                                                                              |
-| [tls-version](#check_tomcat_status_tls-version) | tlsv1.2+                             | TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).                                         |
-| [verify](#check_tomcat_status_verify)           | peer                                 | Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate. |
-| [ca](#check_tomcat_status_ca)                   | ${ca-path}                           | Path to a CA bundle used to verify the server certificate.                                                           |
+        
+        
+| Option                                          | Default Value                        | Description                                                                                                                                                      |
+|-------------------------------------------------|--------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [url](#check_tomcat_status_url)                 | http://127.0.0.1:8080/manager/status | URL of the status endpoint (http://host[:port]/path or https://...).                                                                                             |
+| [timeout](#check_tomcat_status_timeout)         | 30                                   | Connection/read timeout in seconds.                                                                                                                              |
+| username                                        |                                      | Username for HTTP Basic authentication.                                                                                                                          |
+| password                                        |                                      | Password for HTTP Basic authentication.                                                                                                                          |
+| [tls-version](#check_tomcat_status_tls-version) | tlsv1.2+                             | TLS version for https (tlsv1.0, tlsv1.1, tlsv1.2, tlsv1.2+, tlsv1.3, sslv3).                                                                                     |
+| [verify](#check_tomcat_status_verify)           | peer                                 | Certificate verify mode for https: none, peer, peer-cert, fail-if-no-cert, fail-if-no-peer-cert, client-certificate.                                             |
+| [ca](#check_tomcat_status_ca)                   | ${ca-path}                           | Path to a CA bundle used to verify the server certificate.                                                                                                       |
+| [w](#check_tomcat_status_w)                     | 75                                   | Short form of warning: -w N is the same as warning="thread_usage > N" and replaces the default warning.                                                          |
+| [c](#check_tomcat_status_c)                     | 90                                   | Short form of critical: -c N is the same as critical="result != 'ok' or thread_usage > N": the default critical with its bound moved, the other conditions stay. |
 
 
 
@@ -3808,6 +4520,20 @@ Path to a CA bundle used to verify the server certificate.
 
 *Default Value:* `${ca-path}`
 
+<h5 id="check_tomcat_status_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="thread_usage > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `75`
+
+<h5 id="check_tomcat_status_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="result != 'ok' or thread_usage > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `90`
+
 
 **Common options:**
 
@@ -3833,6 +4559,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_tomcat_status_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No connectors found                                                 |
 | <a id="check_tomcat_status_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${connector} ${result}: ${threads_busy}/${threads_max} threads busy |
 | <a id="check_tomcat_status_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${connector}                                                        |
+| <a id="check_tomcat_status_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                               |
 | <a id="check_tomcat_status_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                     |
 | <a id="check_tomcat_status_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                     |
 | <a id="check_tomcat_status_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                  |

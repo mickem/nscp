@@ -15,20 +15,24 @@
 #include "agent_facts.hpp"
 #include "cli_parser.hpp"
 #include "core_api.h"
+#include "core_settings.hpp"
+#include "diagnostics_round.hpp"
 #include "fatal_handler.hpp"
 #include "logger/nsclient_logger.hpp"
+#include "reload_request.hpp"
 #ifdef HAVE_ONBOARDING
 #include <net/socket/socket_helpers.hpp>
 #include <str/format.hpp>
 
+#include "fleet_settings.hpp"
 #include "fleet_sync.hpp"
 #endif
 #ifdef WIN32
+#include "shared_folder.hpp"
 #include "windows_ca_store.hpp"
 #endif
 
 #ifdef WIN32
-#include <win/acl.hpp>
 #include <win/com_helpers.hpp>
 #include <win/service_control.hpp>
 com_helper::initialize_com com_helper_;
@@ -111,96 +115,11 @@ struct nscp_settings_provider : public settings_manager::provider_interface {
   }
 
   // Create the shared folder and lock it down before anything writes into it.
-  //
-  // Only for the modern layout: the legacy one lives in the install directory,
-  // whose permissions are the installer's business. On the modern layout the
-  // folder sits under %ProgramData%, which grants Users: Read & Execute by
-  // inheritance - so creating it and walking away would publish the
-  // configuration (passwords), the fleet private key and the log to every
-  // account on the machine.
+  // Modern layout only; what it refuses, leaves alone and complains about is
+  // shared_folder::prepare().
   void prepare_shared_folder() override {
 #ifdef WIN32
-    if (path_->get_layout() != nscp::paths::layout::modern) return;
-    const std::string shared = path_->expand_path("${shared-path}");
-    if (shared.empty()) return;
-
-    // Outside the try below on purpose: this one is fatal. A junction or
-    // symbolic link where the shared folder should be is not a permissions
-    // problem an operator fixes in place - it is a redirect. %ProgramData%
-    // lets any local account create one under our name before we first run,
-    // and every path-based operation follows it: the lockdown would land on
-    // the link's target while the link stays the creator's to remove and
-    // replace with a real folder holding a configuration of their choosing,
-    // which the next start would then load as SYSTEM. So the configuration is
-    // not read from behind a link, ever. Relocating the folder is supported
-    // through the [paths] section of boot.ini instead.
-    {
-      std::list<std::string> reparse_errors;
-      if (nsclient::windows_acl::is_reparse_point(shared, reparse_errors)) {
-        throw settings::settings_exception(__FILE__, __LINE__,
-                                           "Refusing to use " + shared +
-                                               ": it is a junction or symbolic link, not a directory. The shared folder must be a real directory; "
-                                               "remove the link (and whatever created it), or relocate the folder with a [paths] override in boot.ini.");
-      }
-    }
-
-    try {
-      // Look before acting. This runs during the settings bootstrap of *every*
-      // process, not just the service: an unelevated `nscp client ...` has no
-      // WRITE_DAC, so it used to fail below and announce that a folder which is
-      // in fact locked down "may be readable by every user on this machine".
-      // Restricting it is the service's job, and the same reasoning as the
-      // trust-store export below applies - complaining about something working
-      // as designed is noise that trains operators to ignore the message.
-      boost::system::error_code ec;
-      if (boost::filesystem::is_directory(shared, ec)) {
-        std::list<std::string> state_errors;
-        switch (nsclient::windows_acl::inspect_protection(shared, state_errors)) {
-          case nsclient::windows_acl::protection::restricted:
-            LOG_DEBUG_CORE(shared + " is already restricted to SYSTEM and Administrators");
-            return;
-          case nsclient::windows_acl::protection::unknown:
-            // Reading the security descriptor needs READ_CONTROL, which the
-            // lockdown denies to everyone else - so being unable to look is
-            // itself evidence that the folder is not open, and there is nothing
-            // useful an unprivileged process could do about it either way.
-            for (const std::string &e : state_errors) LOG_DEBUG_CORE("acl: " + e);
-            LOG_DEBUG_CORE("Cannot inspect the permissions on " + shared + "; leaving that to the service");
-            return;
-          case nsclient::windows_acl::protection::open:
-            break;  // genuinely wide open - fix it, and complain if we cannot
-        }
-      }
-
-      boost::filesystem::create_directories(shared, ec);
-      if (ec) {
-        LOG_ERROR_CORE("Failed to create " + shared + ": " + ec.message());
-        return;
-      }
-      std::list<std::string> errors;
-      if (!nsclient::windows_acl::protect_directory(shared, errors)) {
-        for (const std::string &e : errors) LOG_ERROR_CORE("acl: " + e);
-        // Loud, and deliberately not fatal: refusing to start would take a
-        // working agent offline over a permissions problem an operator can fix.
-        // Say plainly what is exposed instead - and it is exposed, not "may
-        // be": we either just created the folder (which inherits
-        // Users: Read & Execute from %ProgramData%) or looked and found it open.
-        LOG_ERROR_CORE("Could not restrict access to " + shared +
-                       " - it is readable by every user on this machine, including the configuration and the fleet identity.");
-        return;
-      }
-      errors.clear();
-      if (!nsclient::windows_acl::is_protected(shared, errors)) {
-        // Setting the DACL and the DACL actually excluding everyone else are
-        // different claims; check the second one rather than assume it.
-        for (const std::string &e : errors) LOG_ERROR_CORE("acl: " + e);
-        LOG_ERROR_CORE("Access to " + shared + " is wider than SYSTEM and Administrators after locking it down.");
-        return;
-      }
-      LOG_DEBUG_CORE("Restricted " + shared + " to SYSTEM and Administrators");
-    } catch (const std::exception &e) {
-      LOG_ERROR_CORE(std::string("Failed to prepare the shared folder: ") + e.what());
-    }
+    nsclient::core::shared_folder::prepare(*path_, log_instance_);
 #endif
   }
 
@@ -267,8 +186,14 @@ NSClientT::NSClientT()
       plugins_(new nsclient::core::plugin_manager(path_, log_instance_)),
       storage_manager_(new nsclient::core::storage_manager(path_, log_instance_)),
       tags_(new nsclient::core::tag_repository()),
-      facts_(new nsclient::core::fact_repository()) {
+      facts_(new nsclient::core::fact_repository()),
+      failures_(new nsclient::core::failed_check_store()),
+      snapshots_(new nsclient::core::metrics_snapshot_store()),
+      diagnostics_(new nsclient::core::diagnostics_snapshot_store()) {
   plugins_->set_fact_repository(facts_);
+  plugins_->set_failed_check_store(failures_);
+  plugins_->set_metrics_snapshot_store(snapshots_);
+  plugins_->set_diagnostics_snapshot_store(diagnostics_);
   provider_ = new nscp_settings_provider(path_, log_instance_);
   log_instance_->startup();
 }
@@ -287,6 +212,13 @@ NSClientT::~NSClientT() {
 }
 
 namespace sh = nscapi::settings_helper;
+
+namespace {
+// What a settings reader had to say about values it could not use.
+void log_setting_errors(const nsclient::logging::logger_instance &log, const std::vector<std::string> &errors) {
+  for (const std::string &error : errors) log->error("core", __FILE__, __LINE__, error);
+}
+}  // namespace
 
 /**
  * Initialize the program
@@ -474,6 +406,9 @@ bool NSClientT::boot_load_active_plugins() {
     // manager, so they need to be loaded BEFORE any plugin can run a
     // command. Load order is settings -> permissions -> plugins.
     plugins_->load_permissions();
+    // Likewise the commands removed by configuration: in place before a
+    // module registers one, so there is no window in which it answers.
+    plugins_->load_disabled_checks();
     plugins_->load_active_plugins();
   } catch (const std::exception &e) {
     LOG_ERROR_CORE_STD("Exception loading modules: " + utf8::utf8_from_native(e.what()));
@@ -497,6 +432,10 @@ void NSClientT::boot_load_all_plugin_files() {
 
 bool NSClientT::boot_load_single_plugin(const std::string &plugin) {
   try {
+    // `nscp client --module <Module> --query ...` comes this way rather than
+    // through boot_load_active_plugins(): a command removed from the agent is
+    // removed for it too.
+    plugins_->load_disabled_checks();
     return plugins_->load_single_plugin(std::move(plugin));
   } catch (const std::exception &e) {
     LOG_ERROR_CORE_STD("Exception loading modules: " + utf8::utf8_from_native(e.what()));
@@ -514,30 +453,30 @@ bool NSClientT::boot_start_plugins(bool boot) {
     LOG_ERROR_CORE("Unknown exception loading plugins");
     return false;
   }
+  register_core_settings();
   if (boot) {
-    settings_manager::get_core()->register_key(0xffff, "/settings/core", "string", "settings maintenance interval", "Maintenance interval",
-                                               "How often settings shall reload config if it has changed", "5m", true, false);
-    std::string smi = settings_manager::get_settings()->get_string("/settings/core", "settings maintenance interval", "5m");
-    try {
-      scheduler_.add_task(task_scheduler::schedule_metadata::SETTINGS, smi);
-    } catch (const std::exception &e) {
-      LOG_ERROR_CORE_STD("Invalid 'settings maintenance interval' value '" + smi + "', falling back to '5m': " + utf8::utf8_from_native(e.what()));
-      scheduler_.add_task(task_scheduler::schedule_metadata::SETTINGS, "5m");
+    std::vector<std::string> interval_errors;
+    nsclient::core::core_settings::schedule_or_fallback(
+        [this](const std::string &interval) { scheduler_.add_task(task_scheduler::schedule_metadata::SETTINGS, interval); }, "'settings maintenance interval'",
+        settings_manager::get_settings()->get_string("/settings/core", "settings maintenance interval", "5m"), "5m", interval_errors);
+    nsclient::core::core_settings::schedule_or_fallback(
+        [this](const std::string &interval) { scheduler_.add_task(task_scheduler::schedule_metadata::METRICS, interval); }, "'metrics interval'",
+        settings_manager::get_settings()->get_string("/settings/core", "metrics interval", "10s"), "10s", interval_errors);
+    log_setting_errors(log_instance_, interval_errors);
+    const std::string di = settings_manager::get_settings()->get_string("/settings/core", "diagnostics interval", "");
+    diagnostics_with_metrics_ = di.empty();
+    if (!diagnostics_with_metrics_) {
+      try {
+        scheduler_.add_task(task_scheduler::schedule_metadata::DIAGNOSTICS, di);
+      } catch (const std::exception &e) {
+        LOG_ERROR_CORE_STD("Invalid 'diagnostics interval' value '" + di + "', collecting with the metrics round instead: " + utf8::utf8_from_native(e.what()));
+        diagnostics_with_metrics_ = true;
+      }
     }
-    settings_manager::get_core()->register_key(0xffff, "/settings/core", "string", "metrics interval", "Maintenance interval",
-                                               "How often to fetch metrics from modules", "10s", true, false);
-    smi = settings_manager::get_settings()->get_string("/settings/core", "metrics interval", "10s");
-    try {
-      scheduler_.add_task(task_scheduler::schedule_metadata::METRICS, smi);
-    } catch (const std::exception &e) {
-      LOG_ERROR_CORE_STD("Invalid 'metrics interval' value '" + smi + "', falling back to '10s': " + utf8::utf8_from_native(e.what()));
-      scheduler_.add_task(task_scheduler::schedule_metadata::METRICS, "10s");
-    }
-    settings_manager::get_core()->register_key(0xffff, "/settings/core", "int", "settings maintenance threads", "Maintenance thread count",
-                                               "How many threads will run in the background to maintain the various core helper tasks.", "1", true, false);
     int count = str::stox<int>(settings_manager::get_settings()->get_string("/settings/core", "settings maintenance threads", "1"));
     scheduler_.set_threads(count);
     boot_facts();
+    boot_failed_checks();
     scheduler_.start();
   }
   try {
@@ -558,6 +497,140 @@ bool NSClientT::boot_start_plugins(bool boot) {
   }
   LOG_DEBUG_CORE(utf8::cvt<std::string>(APPLICATION_NAME " - " CURRENT_SERVICE_VERSION " Started!"));
   return true;
+}
+
+// Declare the sections the core reads itself. Nothing here reads a value or
+// starts anything, so it runs for every way the agent is brought up: `nscp
+// settings --validate` and `--generate` load the modules without booting, and
+// they have to know these keys as well as a running agent does - otherwise a
+// typo the agent warns about is passed over by the command its warning names,
+// and with --load-all a correct [/settings/core] is reported as read by
+// nothing.
+void NSClientT::register_core_settings() {
+  try {
+    settings_manager::get_core()->register_key(0xffff, "/settings/core", "settings maintenance interval", "string", "Maintenance interval",
+                                               "How often settings shall reload config if it has changed", "5m", true, false);
+    settings_manager::get_core()->register_key(0xffff, "/settings/core", "metrics interval", "string", "Metrics interval",
+                                               "How often to fetch metrics from modules", "10s", true, false);
+    settings_manager::get_core()->register_key(0xffff, "/settings/core", "diagnostics interval", "string", "Diagnostics interval",
+                                               "How often to collect diagnostics (the tables kept with a failed check and served on "
+                                               "/api/v2/diagnostics) from the modules that produce them. Empty, the default, collects them at the "
+                                               "end of every metrics round, on the same thread. Only used while [/settings/core/failed checks] "
+                                               "capture diagnostics is on. Read when the service starts.",
+                                               "", true, false);
+    settings_manager::get_core()->register_key(0xffff, "/settings/core", "settings maintenance threads", "int", "Maintenance thread count",
+                                               "How many threads will run in the background to maintain the various core helper tasks.", "1", true, false);
+    settings_manager::get_core()->register_key(
+        0xffff, "/settings/core", nsclient::core::core_settings::disabled_checks_key, "string", "Disabled checks",
+        "A comma-separated list of check commands to remove from this agent, for when a module is wanted but one of its checks is not: "
+        "`check_process, check_nscp*`. A disabled check is gone for every caller - NRPE, REST, the scheduler, a script, `nscp client` - "
+        "whatever its permissions: it is not listed and running it answers as an unknown command. Names are matched without regard to "
+        "case and may use `*` and `?`; disabling a command also disables its alternative names. Re-read on a settings reload.",
+        "", false, false);
+    {
+      const std::string path = "/settings/facts";
+      settings_manager::get_core()->register_path(0xffff, path, "Host inventory (facts)",
+                                                  "How often the host inventory is refreshed and how large it may get. Which fact sets are collected is "
+                                                  "configured in the module that produces them; nothing is collected until one is enabled there.",
+                                                  true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "interval", "string", "Refresh interval",
+                                                 "How often the core asks every module to refresh the fact sets it is configured to produce.", "1h", true,
+                                                 false);
+      settings_manager::get_core()->register_key(0xffff, path, "max size", "int", "Maximum document size",
+                                                 "Size budget for the whole facts document, counted on its encoded form. A fact set that would take the "
+                                                 "document past it is rejected, and the previous value of that set is kept.",
+                                                 str::xtos(nsclient::core::fact_repository::default_max_size), true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "agent", "bool", "AGENT FACTS",
+                                                 "Collect the `agent` fact set: the NSClient++ version, the modules it has loaded and whether it is enrolled "
+                                                 "with a fleet server (yes or no - never which server or with which identity). The one set the core produces "
+                                                 "itself; it is re-read at start and on every settings reload, which is when any of it can change.",
+                                                 "false", false, false);
+    }
+    {
+      const std::string path = "/settings/core/failed checks";
+      settings_manager::get_core()->register_path(0xffff, path, "Failed-check log",
+                                                  "The last few check results that did not come back OK, whatever asked for them (NRPE, REST, the scheduler, "
+                                                  "a check that runs other checks), kept in memory and served on /api/v2/failures and the web UI. Every key "
+                                                  "here is re-read on a settings reload.",
+                                                  true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "enabled", "bool", "Record failed checks",
+                                                 "Keep the last `max entries` non-OK check results. Turning it off empties the log.", "true", true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "max entries", "int", "How many to keep",
+                                                 "The newest results are kept and the oldest dropped once the log is full. Each entry holds one check's "
+                                                 "output and performance data, so a few hundred is cheap; the cap is " +
+                                                     str::xtos(nsclient::core::failed_check_store::max_max_entries) + ".",
+                                                 str::xtos(nsclient::core::failed_check_store::default_max_entries), true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "record arguments", "string", "Which of the check's arguments to record",
+          "Store the options each failed check was called with, so the log shows what was asked and not only what came back. none keeps "
+          "nothing; safe (the default) keeps only the options that describe the check - the thresholds, the filter and the syntax options, and "
+          "what was checked (time, type, drive, service, process, file, path, counter, ...) - and drops everything else, including anything "
+          "that names a host, a URL, a command or a query; all keeps every option. An argument can carry a credential (a database password, a "
+          "token for a forwarded check): under all, any argument whose name mentions a password or a token is stored as `***`, but a secret "
+          "passed under another name is not. true and false are read as all and none.",
+          nsclient::core::failed_check_store::format_argument_mode(nsclient::core::failed_check_store::argument_mode::safe), true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "statuses", "string", "Which results count as failed",
+                                                 "A comma-separated list of warning, critical and unknown. Drop warning to log only the results that need "
+                                                 "someone to act. OK is never recorded.",
+                                                 nsclient::core::failed_check_store::format_statuses(nsclient::core::failed_check_store::default_statuses),
+                                                 true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "capture metrics", "bool", "Record the system's metrics with each failure",
+          "Keep the agent's latest metrics snapshot (what /api/v2/metrics serves: CPU, memory, disks, network, whatever the loaded modules publish) "
+          "with every failed check, so the log shows what the system looked like when it failed. The snapshot is at most one `metrics interval` "
+          "older than the failure, and failures within the same interval share one. Off by default: a snapshot can hold host details (names, "
+          "versions, addresses) that the check output alone does not, and it is reported to an enrolled fleet server along with the failure.",
+          "false", true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "metrics context budget", "int", "Memory for metrics snapshots (bytes)",
+                                                 "The most the log spends on snapshots, counting each distinct snapshot once however many failures refer "
+                                                 "to it. Once it is used up the oldest snapshots are released and their failures stay in the log, "
+                                                 "marked as evicted. Clamped to " +
+                                                     str::xtos(nsclient::core::failed_check_store::min_context_budget) + "-" +
+                                                     str::xtos(nsclient::core::failed_check_store::max_context_budget) + ".",
+                                                 str::xtos(nsclient::core::failed_check_store::default_context_budget), true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "max context size", "int", "Largest snapshot kept (bytes)",
+                                                 "A snapshot larger than this is not kept, and the failure is marked as too large. Never more than the "
+                                                 "budget.",
+                                                 str::xtos(nsclient::core::failed_check_store::default_max_context_size), true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "prune metrics", "string", "Trim the metrics kept with a failure",
+          "A comma-separated list of rules applied to a snapshot before it is kept with a failure, and so before it is reported to a fleet "
+          "server: zeros drops every numeric value that is 0 (except the pressure metrics - system.pressure, disk queue lengths, memory pages/sec - "
+          "and the hour and day change in a volume's used space, where 0 is the reading that matters), empty every empty string, and duplicates every metric "
+          "that only restates others "
+          "(memory avail and %, a disk's free and percentages, CPU idle - used and total are kept) and every instance (a disk, an adapter, a "
+          "core) whose values are all identical to an earlier one in the same section - `_Total` and the only disk, a row of idle adapters. "
+          "The first instance is kept and the ones it stands for are listed with the context, so nothing is silently lost. Empty keeps the "
+          "snapshot whole; /api/v2/metrics is never pruned.",
+          "", true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "prune pattern", "string", "Leave out metrics matching",
+          "A comma-separated list of text: every metric whose key (as /api/v2/metrics shows it) contains one of them is left out of the "
+          "snapshot kept with a failure, ignoring the case of A-Z. Use it for the instances that are noise on your hosts, for example "
+          "`HarddiskVolume8,Hyper-V Virtual,VirtualBox`. Applied before `prune metrics`, so an excluded instance is never the one a "
+          "duplicate is collapsed into.",
+          "", true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "capture diagnostics", "bool", "Collect diagnostics and record them with each failure",
+          "Collect diagnostics - small tables of what is going on right now, such as the processes using the most CPU and memory and the "
+          "last failed checks - every `diagnostics interval` (by default with the metrics round), keep the latest with every failed check, "
+          "and serve it on /api/v2/diagnostics. Which tables a module produces is switched on in that module's own diagnostics section "
+          "(for example [/settings/system/windows/diagnostics] processes); with none on, a failure carries only the last failed checks. "
+          "Off by default: the tables hold process names and other host details, and they are reported to an enrolled fleet server along with "
+          "the failure. Snapshots share `metrics context budget` and `max context size` with the metrics snapshots, and `prune pattern` "
+          "leaves out a table whose name matches.",
+          "false", true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "diagnostics rows", "int", "Rows per diagnostics table",
+                                                 "The most rows kept per table (the top processes, the last failed checks). A table cut by it is "
+                                                 "marked as truncated. 1-" +
+                                                     str::xtos(nscapi::diagnostics::max_rows) + ".",
+                                                 str::xtos(nsclient::core::diagnostics_round::default_max_rows), true, false);
+    }
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE_STD("Failed to register the core's settings: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("Failed to register the core's settings");
+  }
 }
 
 void NSClientT::report_settings_problems() {
@@ -595,35 +668,17 @@ void NSClientT::report_settings_problems() {
 void NSClientT::boot_facts() {
   try {
     const std::string path = "/settings/facts";
-    settings_manager::get_core()->register_path(0xffff, path, "Host inventory (facts)",
-                                                "How often the host inventory is refreshed and how large it may get. Which fact sets are collected is "
-                                                "configured in the module that produces them; nothing is collected until one is enabled there.",
-                                                true, false);
-    settings_manager::get_core()->register_key(0xffff, path, "interval", "string", "Refresh interval",
-                                               "How often the core asks every module to refresh the fact sets it is configured to produce.", "1h", true, false);
-    settings_manager::get_core()->register_key(0xffff, path, "max size", "int", "Maximum document size",
-                                               "Size budget for the whole facts document, counted on its encoded form. A fact set that would take the "
-                                               "document past it is rejected, and the previous value of that set is kept.",
-                                               str::xtos(nsclient::core::fact_repository::default_max_size), true, false);
-    settings_manager::get_core()->register_key(0xffff, path, "agent", "bool", "AGENT FACTS",
-                                               "Collect the `agent` fact set: the NSClient++ version, the modules it has loaded and whether it is enrolled "
-                                               "with a fleet server (yes or no - never which server or with which identity). The one set the core produces "
-                                               "itself; it is re-read at start and on every settings reload, which is when any of it can change.",
-                                               "false", false, false);
-
     read_facts_max_size();
 
     if (!plugins_->has_facts_fetchers()) {
       LOG_DEBUG_CORE("No loaded module produces facts, inventory will not be collected");
       return;
     }
-    const std::string interval = settings_manager::get_settings()->get_string(path, "interval", "1h");
-    try {
-      scheduler_.add_task(task_scheduler::schedule_metadata::FACTS, interval);
-    } catch (const std::exception &e) {
-      LOG_ERROR_CORE_STD("Invalid facts 'interval' value '" + interval + "', falling back to '1h': " + utf8::utf8_from_native(e.what()));
-      scheduler_.add_task(task_scheduler::schedule_metadata::FACTS, "1h");
-    }
+    std::vector<std::string> interval_errors;
+    nsclient::core::core_settings::schedule_or_fallback(
+        [this](const std::string &interval) { scheduler_.add_task(task_scheduler::schedule_metadata::FACTS, interval); }, "facts 'interval'",
+        settings_manager::get_settings()->get_string(path, "interval", "1h"), "1h", interval_errors);
+    log_setting_errors(log_instance_, interval_errors);
   } catch (const std::exception &e) {
     LOG_ERROR_CORE_STD("Failed to configure facts: " + utf8::utf8_from_native(e.what()));
   } catch (...) {
@@ -631,27 +686,47 @@ void NSClientT::boot_facts() {
   }
 }
 
+// The failed-check log's section. Every key is re-read on a settings reload
+// (read_failed_check_settings), so an operator can turn argument recording on
+// to debug a failing check and off again without restarting the service.
+void NSClientT::boot_failed_checks() {
+  try {
+    read_failed_check_settings();
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE_STD("Failed to configure the failed-check log: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("Failed to configure the failed-check log");
+  }
+}
+
+void NSClientT::read_failed_check_settings() {
+  // What each key means and what an unusable value falls back to:
+  // core_settings::read_failed_checks().
+  std::vector<std::string> errors;
+  try {
+    const nsclient::core::failed_check_store::options options = nsclient::core::core_settings::read_failed_checks(
+        [](const std::string &key, const std::string &fallback) {
+          return settings_manager::get_settings()->get_string(nsclient::core::core_settings::failed_checks_section, key, fallback);
+        },
+        failures_->get_options(), errors);
+    failures_->configure(options);
+  } catch (const std::exception &e) {
+    errors.push_back("Failed to read the failed-check log settings: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    errors.push_back("Failed to read the failed-check log settings");
+  }
+  log_setting_errors(log_instance_, errors);
+}
+
 // [/settings/facts] max size, applied to the repository. Read at boot, on a
 // settings-only reload, and on a full reload before its facts round, so a cap
 // that was raised or lowered applies without a restart.
 void NSClientT::read_facts_max_size() {
-  const std::string max_size =
-      settings_manager::get_settings()->get_string("/settings/facts", "max size", str::xtos(nsclient::core::fact_repository::default_max_size));
-  try {
-    const std::size_t value = str::stox<std::size_t>(max_size);
-    if (value < nsclient::core::fact_repository::min_max_size) {
-      LOG_ERROR_CORE_STD("Facts 'max size' " + max_size + " is too small to hold any fact set; keeping the previous cap of " +
-                         str::xtos(facts_->get_max_size()) + " bytes.");
-      return;
-    }
-    const std::vector<std::string> dropped = facts_->set_max_size(value);
-    for (const std::string &fact_set : dropped) {
-      LOG_ERROR_CORE_STD("Dropped the fact set '" + fact_set + "': the facts document no longer fits the lowered [/settings/facts] max size of " +
-                         max_size + " bytes. Disable a set, or raise max size.");
-    }
-  } catch (const std::exception &e) {
-    LOG_ERROR_CORE_STD("Invalid facts 'max size' value '" + max_size + "', keeping the previous one: " + utf8::utf8_from_native(e.what()));
-  }
+  std::vector<std::string> errors;
+  nsclient::core::core_settings::apply_facts_max_size(
+      *facts_, settings_manager::get_settings()->get_string("/settings/facts", "max size", str::xtos(nsclient::core::fact_repository::default_max_size)),
+      errors);
+  log_setting_errors(log_instance_, errors);
 }
 
 // Start the fleet configuration sync loop - but only when this host has been
@@ -660,42 +735,21 @@ void NSClientT::read_facts_max_size() {
 void NSClientT::boot_fleet_sync() {
 #ifdef HAVE_ONBOARDING
   try {
-    const std::string path = "/settings/fleet";
+    const std::string path = nsclient::core::fleet_settings::section;
     settings_manager::get_core()->register_path(0xffff, path, "Fleet configuration sync",
                                                 "Settings for keeping this host in sync with an NSClient fleet server (active once the host is "
                                                 "enrolled with `nscp enroll`).",
                                                 true, false);
-    const auto reg_key = [&path](const char *key, const char *title, const char *description, const char *def) {
-      settings_manager::get_core()->register_key(0xffff, path, key, "string", title, description, def, true, false);
-      return settings_manager::get_settings()->get_string(path, key, def);
-    };
-
-    fleet_config config;
-    config.state_file = path_->expand_path(reg_key("state file", "State file",
-                                                   "The enrollment manifest written by `nscp enroll` (certificates, keys and server urls). "
-                                                   "Fleet sync only runs when this file exists.",
-                                                   DEFAULT_FLEET_STATE_LOCATION));
-    // Rooted at ${fleet-folder}: the sync *writes* this tree - the rendered
-    // fleet.ini, the staged scripts, the bundle cache - so a relative value
-    // would scatter it wherever the service happened to be started from.
-    config.managed_path = path_->resolve_path(
-        reg_key("managed path", "Managed path",
-                "Directory where the synced configuration (fleet.ini), scripts and the bundle cache are kept. A relative name is taken relative to the "
-                "fleet folder; an absolute path is used as given.",
-                "${" FLEET_FOLDER_KEY "}"),
-        "${" FLEET_FOLDER_KEY "}");
-    config.hostname = socket_helpers::expand_hostname(
-        reg_key("hostname", "Hostname", "Hostname reported as a tag to the fleet server. Set to auto (default) to use this machine's hostname.", "auto"));
-    config.tls_version = reg_key("tls version", "TLS version", "The TLS version used when connecting to the fleet server.", "tlsv1.2+");
-    const std::string timeout = reg_key("timeout", "Request timeout",
-                                        "How long a single request to the fleet server may take before it is abandoned and retried. A server that "
-                                        "accepts the connection and then stops responding would otherwise stall the sync loop indefinitely.",
-                                        "60s");
-    try {
-      config.timeout_seconds = static_cast<unsigned int>(str::format::stox_as_time_sec<long>(timeout, "s"));
-    } catch (const std::exception &e) {
-      LOG_ERROR_CORE_STD("Invalid fleet 'timeout' value '" + timeout + "', falling back to 60s: " + utf8::utf8_from_native(e.what()));
-    }
+    // The keys, their descriptions and what is made of their values:
+    // fleet_settings::read().
+    std::vector<std::string> setting_errors;
+    fleet_config config = nsclient::core::fleet_settings::read(
+        [&path](const char *key, const char *type, const char *title, const char *description, const char *fallback) {
+          settings_manager::get_core()->register_key(0xffff, path, key, type, title, description, fallback, true, false);
+          return settings_manager::get_settings()->get_string(path, key, fallback);
+        },
+        *path_, setting_errors);
+    log_setting_errors(log_instance_, setting_errors);
     config.nscp_version = CURRENT_SERVICE_VERSION;
     config.local_config_probe = [] { return settings_manager::has_local_configuration(); };
     // Same boot.ini opt-in that allows a plaintext settings source: whether
@@ -717,7 +771,8 @@ void NSClientT::boot_fleet_sync() {
                          path_->expand_path("${data-path}") + ") and restart.");
       return;
     }
-    const std::shared_ptr<fleet_sync> sync = std::make_shared<fleet_sync>(log_instance_, config, tags_, facts_, [this] { this->reload("delayed,service"); });
+    const std::shared_ptr<fleet_sync> sync =
+        std::make_shared<fleet_sync>(log_instance_, config, tags_, facts_, failures_, [this] { this->reload("delayed,service"); });
     {
       boost::mutex::scoped_lock lock(fleet_sync_mutex_);
       fleet_sync_ = sync;
@@ -834,6 +889,10 @@ void NSClientT::reloadPlugins() {
       LOG_ERROR_CORE_STD("Failed to re-read included configuration " + child->get_context());
     }
   }
+  // Before any module is started again: a module that runs a check from its
+  // reload - a script, a schedule - has to see the list the reload brings, not
+  // the one it replaces.
+  plugins_->load_disabled_checks();
   plugins_->start_plugins(NSCAPI::reloadStart);
   // Loads whatever is enabled and not already loaded; modules that are
   // running are recognised as duplicates and left alone.
@@ -853,6 +912,7 @@ void NSClientT::reloadPlugins() {
   // set that is no longer enabled has to leave the document now rather than at
   // the next hourly round.
   process_facts("reload", true);
+  read_failed_check_settings();
 }
 
 bool NSClientT::do_reload(const std::string module) {
@@ -864,6 +924,7 @@ bool NSClientT::do_reload(const std::string module) {
       // configs are reloaded via the per-plugin loadModuleEx path; this
       // catches the core-side state.
       plugins_->load_permissions();
+      plugins_->load_disabled_checks();
       // And [/settings/facts] max size, which a settings-only reload has to
       // apply as well as a full one: a lowered cap drops the sets that no
       // longer fit now, a raised one lets the next round keep them. Inside a
@@ -876,6 +937,7 @@ bool NSClientT::do_reload(const std::string module) {
         read_facts_max_size();
         collect_agent_facts();
       }
+      read_failed_check_settings();
       report_settings_problems();
       return true;
     } catch (const std::exception &e) {
@@ -901,58 +963,31 @@ bool NSClientT::do_reload(const std::string module) {
 
 NSCAPI::errorReturn NSClientT::reload(const std::string module) {
   try {
-    std::string task = module;
-    bool delayed = false;
-    if (module.size() > 8 && module.substr(0, 8) == "delayed,") {
-      task = module.substr(8);
-      delayed = true;
-    } else if (module.size() > 6 && module.substr(0, 6) == "delay,") {
-      task = module.substr(6);
-      delayed = true;
-    } else if (module.size() > 6 && module.substr(0, 8) == "instant,") {
-      task = module.substr(8);
-      delayed = false;
-    } else if (module == "service") {
-      delayed = false;
-    }
-    // A reload requested from inside a call the core dispatched into a module
-    // cannot be run inline on that thread. The thread may belong to a module
-    // other than the one it is dispatching: a Lua check served over NRPE runs
-    // on an NRPE pool thread while dispatching LUAScript, so
-    // core.reload("NRPEServer") - or "service", which reloads every module -
-    // would have the NRPE server stop and join its own pool from one of its
-    // members. Which module owns the thread is not something the core can
-    // see, so any reload of a module is deferred whenever this thread is
-    // inside any module; "settings" touches no module at all. The scheduler's
-    // worker is not inside any module, so hand it over exactly as "delayed,"
-    // does; the call then returns before the reload has applied, which is the
-    // only order in which it can apply.
-    if (!delayed && task != "settings" && plugins_->is_dispatching_on_this_thread()) {
-      if (scheduler_.is_running()) {
-        LOG_DEBUG_CORE_STD("Reload of " + task + " requested from inside a call into a module: deferring it to the scheduler");
-        delayed = true;
-      } else if (task == "service" || plugins_->is_dispatching_on_this_thread(task)) {
-        // No scheduler to hand it to (`nscp unit`, `nscp client` without
-        // --boot). Reloading the module this thread is inside would unload
-        // the code - a script and its interpreter state - that the call
-        // returns into, so refuse rather than run it inline. Reloading some
-        // other module from here is what the unit-test scripts do to apply
-        // the configuration they have just set, and none of those run on a
-        // thread the reloaded module owns, so that still applies inline.
-        LOG_ERROR_CORE_STD("Refusing to reload " + task +
+    const nsclient::core::reload_request::request request = nsclient::core::reload_request::parse(module);
+    // Why a reload asked for from inside a module is deferred or refused:
+    // reload_request::decide().
+    nsclient::core::reload_request::caller caller;
+    caller.inside_any_module = plugins_->is_dispatching_on_this_thread();
+    caller.inside_target = plugins_->is_dispatching_on_this_thread(request.task);
+    caller.scheduler_running = scheduler_.is_running();
+    switch (nsclient::core::reload_request::decide(request, caller)) {
+      case nsclient::core::reload_request::action::refuse:
+        LOG_ERROR_CORE_STD("Refusing to reload " + request.task +
                            " from inside a call into the module being reloaded while the scheduler is not running: request it from outside the module");
         return NSCAPI::api_return_codes::hasFailed;
-      }
+      case nsclient::core::reload_request::action::defer:
+        if (request.delayed) {
+          LOG_TRACE_CORE("Delayed reload");
+        } else {
+          LOG_DEBUG_CORE_STD("Reload of " + request.task + " requested from inside a call into a module: deferring it to the scheduler");
+        }
+        scheduler_.add_task(task_scheduler::schedule_metadata::RELOAD, "", request.task);
+        return NSCAPI::api_return_codes::isSuccess;
+      case nsclient::core::reload_request::action::run_inline:
+        break;
     }
-    if (delayed) {
-      LOG_TRACE_CORE("Delayed reload");
-      scheduler_.add_task(task_scheduler::schedule_metadata::RELOAD, "", task);
-      return NSCAPI::api_return_codes::isSuccess;
-    } else {
-      LOG_TRACE_CORE("Instant reload");
-      return do_reload(task) ? NSCAPI::api_return_codes::isSuccess : NSCAPI::api_return_codes::hasFailed;
-    }
-
+    LOG_TRACE_CORE("Instant reload");
+    return do_reload(request.task) ? NSCAPI::api_return_codes::isSuccess : NSCAPI::api_return_codes::hasFailed;
   } catch (const std::exception &e) {
     LOG_ERROR_CORE("Reload failed: " + utf8::utf8_from_native(e.what()));
     return NSCAPI::api_return_codes::hasFailed;
@@ -1026,7 +1061,54 @@ PB::Metrics::MetricsBundle NSClientT::ownMetricsFetcher() {
   }
   return bundle;
 }
-void NSClientT::process_metrics() { plugins_->process_metrics(ownMetricsFetcher()); }
+void NSClientT::process_metrics() {
+  PB::Metrics::MetricsMessage snapshot = plugins_->process_metrics(ownMetricsFetcher());
+  // Kept only while something wants it: the failed-check log records the
+  // latest snapshot with each failure when `capture metrics` is on, and
+  // otherwise the core holds nothing between rounds.
+  if (failures_->captures_metrics()) {
+    snapshots_->store(std::move(snapshot), nsclient::core::failed_check_store::now(), failures_->get_options().prune);
+  } else {
+    snapshots_->reset();
+  }
+  if (diagnostics_with_metrics_) process_diagnostics();
+}
+
+// The diagnostics round. Runs on the maintenance thread, with the metrics
+// round unless `diagnostics interval` gives it a task of its own, and only
+// while `capture diagnostics` is on. Never because a check failed or a reader
+// asked: a failure attaches what the last round left.
+void NSClientT::process_diagnostics() {
+  try {
+    if (!failures_->captures_diagnostics()) {
+      diagnostics_->reset();
+      return;
+    }
+    const nsclient::core::failed_check_store::options options = failures_->get_options();
+    nsclient::core::diagnostics_round::caps limits;
+    limits.max_rows = nsclient::core::diagnostics_round::clamp_rows(options.diagnostics_rows);
+    limits.max_size = options.max_context_size;
+    limits.prune_patterns = options.prune.patterns;
+    const std::int64_t now = nsclient::core::failed_check_store::now();
+
+    // The core's own section leads, so the section cap never cuts it.
+    PB::Diagnostics::DiagnosticsMessage collected;
+    nsclient::core::diagnostics_round::add_recent_failures(collected, failures_->list(0, limits.max_rows + 1), limits.max_rows, now);
+    PB::Diagnostics::DiagnosticsMessage produced = plugins_->collect_diagnostics();
+    for (PB::Diagnostics::Section &section : *produced.mutable_sections()) collected.add_sections()->Swap(&section);
+    const nsclient::core::diagnostics_snapshot snapshot = nsclient::core::diagnostics_round::assemble(std::move(collected), limits, now);
+    if (diagnostics_oversized_.exchange(snapshot.oversized) != snapshot.oversized && snapshot.oversized > 0) {
+      LOG_WARN_CORE_STD("Diagnostics: " + str::xtos(snapshot.oversized) +
+                        " table(s) left out of the snapshot, which does not fit [/settings/core/failed checks] max context size (" +
+                        str::xtos(limits.max_size) + " bytes) even without rows");
+    }
+    diagnostics_->store(snapshot);
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE_STD("Failed to collect diagnostics: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("Failed to collect diagnostics");
+  }
+}
 void NSClientT::process_facts(const std::string &reason, const bool reread_max_size) {
   // One round, published whole: the fleet sync, polling on its own thread,
   // hashes and uploads the document as the last round left it until this one

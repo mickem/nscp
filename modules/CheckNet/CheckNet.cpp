@@ -63,6 +63,8 @@ void CheckNet::check_ping(const PB::Commands::QueryRequestMessage::Request &requ
 
   ping_filter::filter filter;
   filter_helper.add_options("time > 60 or loss > 5%", "time > 100 or loss > 10%", "", filter.get_filter_syntax(), "unknown");
+  filter_helper.add_short_threshold("time", modern_filter::shorthand::above, modern_filter::shorthand::unit_milliseconds, "60", "100");
+  filter_helper.add_short_threshold("loss", modern_filter::shorthand::above, modern_filter::shorthand::unit_percent, "5", "10");
   filter_helper.add_syntax("${status}: ${ok_count}/${count} (${problem_list})", "${ip} Packet loss = ${loss}%, RTA = ${time}ms", "${host}", "No hosts found",
                            "%(status): All %(count) hosts are ok");
   // clang-format off
@@ -93,6 +95,9 @@ void CheckNet::check_ping(const PB::Commands::QueryRequestMessage::Request &requ
   if (size < 0 || size > kMaxPingPayload)
     return nscapi::protobuf::functions::set_response_bad(
         *response, "Invalid size: " + str::xtos(size) + " (expected 0-" + str::xtos(kMaxPingPayload) + ")");
+  // Zero packets used to sail through: nothing was sent, loss read 0% and the
+  // host came back OK without ever being pinged.
+  if (count < 1) return nscapi::protobuf::functions::set_response_bad(*response, "Invalid count: " + str::xtos(count) + " (expected 1 or more)");
   if (ttl < 0 || ttl > 255)
     return nscapi::protobuf::functions::set_response_bad(*response, "Invalid ttl: " + str::xtos(ttl) + " (expected 0-255)");
 
@@ -172,6 +177,9 @@ void CheckNet::check_phpfpm_status(const PB::Commands::QueryRequestMessage::Requ
 }
 void CheckNet::check_tomcat_status(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) const {
   check_net::check_tomcat_status(default_ca_, request, response);
+}
+void CheckNet::check_jvm(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) const {
+  check_net::check_jvm(default_ca_, request, response);
 }
 void CheckNet::check_connections(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   check_net::check_connections(request, response);

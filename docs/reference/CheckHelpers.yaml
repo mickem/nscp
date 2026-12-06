@@ -418,6 +418,7 @@ common:
         perf-syntax: '%(key)'
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '%(status): %(message) %(list)'
         warn: ''

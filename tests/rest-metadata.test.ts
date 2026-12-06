@@ -3,13 +3,10 @@
  *
  * Covers the metadata_controller endpoints:
  *   GET /api/v2/metadata           — index of available metadata resources
- *   GET /api/v2/metadata/counters  — PDH counter catalog (Windows + CheckSystem)
  *   GET /api/v2/metadata/channels  — registered submission channels
  *
- * CheckSystem is disabled in the shared fixture so /counters is expected to
- * return 500 with a "is the CheckSystem module loaded?" message. The error
- * shape is pinned here so a future regression that silently changes it
- * would surface.
+ * The PDH counter catalog that used to live at /metadata/counters is the
+ * `pdh.counters` discovery probe now (tests/rest-discovery.test.ts).
  */
 import request from "supertest";
 import { NscpInstance, REST_URL, setupRestNscp } from "@fixtures/index";
@@ -53,7 +50,7 @@ describe("REST metadata controller", () => {
         .then((response) => {
           expect(Array.isArray(response.body)).toBe(true);
           const names = response.body.map((e: { name: string }) => e.name);
-          expect(names).toEqual(expect.arrayContaining(["counters", "channels"]));
+          expect(names).toEqual(["channels"]);
           for (const entry of response.body) {
             expect(typeof entry.url).toBe("string");
             expect(entry.url).toMatch(/\/api\/v[12]\/metadata\//);
@@ -80,26 +77,6 @@ describe("REST metadata controller", () => {
             expect(typeof channel.name).toBe("string");
             expect(Array.isArray(channel.plugins)).toBe(true);
           }
-        });
-    });
-  });
-
-  describe("GET /api/v2/metadata/counters", () => {
-    it("requires authentication", async () => {
-      await request(REST_URL).get("/api/v2/metadata/counters").trustLocalhost(true).expect(403);
-    });
-
-    it("returns a server error when CheckSystem is not loaded", async () => {
-      // The shared fixture disables CheckSystem. The controller forwards to
-      // a CheckSystem command (pdh --list) and turns the empty response
-      // into a 500 with a helpful message.
-      await request(REST_URL)
-        .get("/api/v2/metadata/counters")
-        .set("Authorization", `Bearer ${key}`)
-        .trustLocalhost(true)
-        .expect(500)
-        .then((response) => {
-          expect(response.text).toMatch(/CheckSystem/);
         });
     });
   });

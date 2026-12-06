@@ -40,6 +40,7 @@ Each scenario follows the same structure:
 |---------------------------------------|---------------------------------------------------------------------------------|
 | [SQL Server Monitoring](sql-server.md) | Microsoft SQL Server end to end: services, connectivity, database state, data/log disk usage, memory pressure, backups, Agent jobs and workload |
 | [Kubernetes Cluster Monitoring](kubernetes.md) | API server health, node readiness, pod status and workload replicas through the Kubernetes API with a service account token (experimental) |
+| [Proxmox VE Monitoring](proxmox.md) | API, quorum, node load, storage fill and guest state of a Proxmox VE node or cluster through its API with a read-only token, plus fact sets, discovery probes and metrics (experimental) |
 
 ### Network
 
@@ -64,18 +65,27 @@ direction (active vs. passive) and protocol that matches your setup.
 | [Active Monitoring with NRPE](nrpe.md)                        | Let the monitoring server poll NSClient++ over NRPE (Nagios-style active checks) |
 | [Passive Monitoring (NSCA/NRDP)](passive-monitoring-nsca.md)  | Have NSClient++ push results to your monitoring server on a schedule             |
 | [Passive Monitoring (NSCA-NG)](passive-monitoring-nsca-ng.md) | TLS-PSK successor to NSCA — modern crypto, same passive-push pattern             |
+| [Native Icinga 2 Agent](icinga-agent.md)                      | Let an Icinga 2 master schedule checks on NSClient++ over the cluster protocol, with certificates from the Icinga CA (experimental) |
+| [Migrating from the Icinga 2 Windows Agent](migrating-from-icinga-agent.md) | Replace the Icinga 2 agent or Icinga for Windows on a host with NSClient++, keeping the master, the services and the host's certificate (experimental) |
 | [Passive Monitoring (Icinga 2)](passive-monitoring-icinga.md) | Submit scheduled check results to the Icinga 2 REST API                          |
 | [Passive Monitoring (Graphite)](passive-monitoring-graphite.md) | Push perfdata and system metrics to a Graphite/carbon backend for graphing     |
 | [Polled Passive Checks (Nagios Core)](nagios-result-cache.md) | Cache scheduled results in the agent and let one active `check_nsclient` check feed them all into Nagios as passive checks |
 | [Mod-Gearman (Naemon / Nagios Core)](mod-gearman.md)          | Pull the checks a Naemon or Nagios Core schedules off a gearmand queue — as an agent for one host or a proxy for a whole hostgroup — and submit passive results down the same connection |
 | [Checkmk Agent Integration](check-mk.md)                      | Serve a Checkmk-compatible agent dump from NSClient++ on TCP/6556                |
 | [Prometheus Scraping](prometheus.md)                          | Expose metrics on `/api/v2/openmetrics` for Prometheus to scrape                 |
+| [Explaining Alerts with a Local LLM (Fleet)](fleet-llm-enrichment.md) | Have a fleet server explain a Nagios or Icinga alert with a model on your own network, from the metrics and diagnostics the agent captured when the check failed |
 
 ### Extensibility
 
 | Scenario                                | Description                                               |
 |-----------------------------------------|-----------------------------------------------------------|
 | [External Scripts](external-scripts.md) | Run your own scripts and batch files as monitoring checks |
+
+### Fleet Management
+
+| Scenario                                                            | Description                                                               |
+|---------------------------------------------------------------------|---------------------------------------------------------------------------|
+| [Configuration Management with NSClient Fleet](fleet-config-management.md) | Run a fleet server, enroll agents, and manage their configuration centrally in layers: a baseline, per-OS and per-role bundles, host overrides, staged rollouts and git-backed configuration |
 
 ---
 

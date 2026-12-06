@@ -19,9 +19,10 @@ A quick reference for all available queries (check commands) in the CheckLogFile
 
 A list of all available queries (check commands)
 
-| Command                         | Description                                                             |
-|---------------------------------|-------------------------------------------------------------------------|
-| [check_logfile](#check_logfile) | Check for errors in log file or generic pattern matching in text files. |
+| Command                                  | Description                                                                                              |
+|------------------------------------------|----------------------------------------------------------------------------------------------------------|
+| [check_csv](#check_csv) *(experimental)* | Read a CSV file and check its rows: the number of rows matching a filter, or the value of a single cell. |
+| [check_logfile](#check_logfile)          | Check for errors in log file or generic pattern matching in text files.                                  |
 
 **List of command aliases:**
 
@@ -30,6 +31,322 @@ A list of all short hand aliases for queries (check commands)
 | Command      | Description                       |
 |--------------|-----------------------------------|
 | checklogfile | Alias for: :query:`check_logfile` |
+
+### check_csv
+
+!!! warning "Experimental"
+
+    This check command is experimental: it works, but its options, filter keywords
+    and output may change in a future release. Please try it and report
+    anything that does not behave the way you expect.
+
+Read a CSV file and check its rows: the number of rows matching a filter, or the value of a single cell.
+
+#### About `check_csv`
+
+`check_csv` reads a CSV file and runs the filter engine over its data rows: each
+row is one record, and each column you declare becomes a keyword of that name.
+It needs no database engine and no SQL: the two usual ways of checking a CSV are
+both expressed with `filter=`, `warning=` and `critical=`:
+
+* **Count matching rows.** Select the rows that are a problem with `filter=`
+  and threshold `count` (`critical=count > 0`). With no row matching, the check
+  is OK.
+* **Threshold one value.** Select a single row with `filter=` and threshold the
+  column itself (`warning=WaitingUpdates > 10`). Set `empty-state=unknown` if the
+  row being absent is an error.
+
+#### Columns
+
+`columns=` lists the columns in file order, in the shape of an SQL column list:
+
+```
+columns=Hostname TEXT, WaitingUpdates INTEGER, Load REAL
+```
+
+| Type | Accepted spellings | Behaviour |
+|------|--------------------|-----------|
+| TEXT | `TEXT`, `VARCHAR(n)`, `CHAR`, `STRING`, or no type | compared as a string |
+| INTEGER | `INTEGER`, `INT`, `BIGINT`, `SMALLINT` | compared as a number; an empty or non-numeric cell has no value, renders as `''` and compares false against every number |
+| REAL | `REAL`, `FLOAT`, `DOUBLE`, `NUMERIC`, `DECIMAL(p,s)` | compared as a decimal number, also against a whole-number threshold (`Load > 3` is true for 3.75); an empty or non-numeric cell has no value, as for INTEGER, and produces no performance data |
+
+Columns map to fields by position; fields beyond the declared columns are
+ignored, and a row with fewer fields has the missing ones empty
+(`field_count` tells you how many it had). Without `columns=`, `header=true`
+takes the names from the header row, all as TEXT.
+
+A column name must start with a letter and contain only letters, digits and
+`_`. It cannot be one of the summary keywords (`count`, `total`, `list`,
+`status`, …), the built-in `row`, `field_count` or `values`, or a word of the
+filter language (`and`, `like`, …). Names are case-sensitive, so a column
+called `Count` or `Status` is fine.
+
+#### Reading the file
+
+* `file=` takes a local path, or on Windows a UNC path
+  (`\\server\share\file.csv`), read with the agent's own credentials. On
+  Windows the file is opened with every share flag, so an export that is still
+  open in the program writing it can be read. There is no network fetch: copy a
+  remote CSV to the host, or onto a share, first.
+* The format is RFC 4180: a field in quotes may contain the delimiter, line
+  breaks and the quote itself written twice (`"say ""hi"""`). A backslash is an
+  ordinary character, so Windows paths in cells are read as written. Empty
+  lines are skipped.
+* `delimiter=` (default `,`; also `tab`, `semicolon`, `pipe`) and `quote=`
+  (default `"`, `none` to disable) adapt it to other dialects.
+* `skip-lines=` drops lines from the top of the file before it is parsed, such
+  as PowerShell's `#TYPE` line or a report title. Every line counts, blank ones
+  included, and nothing in a skipped line is interpreted, so a stray quote
+  there cannot swallow the rest of the file.
+* `encoding=auto` (the default) reads UTF-8, and UTF-16LE or UTF-16BE when the
+  file starts with a byte-order mark, as Windows exports often do. Name
+  `utf-16le`, `utf-16be`, `utf-8` or `latin1` for a file without one.
+* The whole file is read into memory, so it is refused above `max-size`
+  (default `16m`). The limit is enforced while reading, not only from the
+  size the file reports, and only a regular file is read: a device
+  (`/dev/zero`), a FIFO or a Windows named pipe is refused rather than read
+  until memory runs out or the other end writes.
+* `max-size` is the caller's to pass, so the agent has a ceiling of its own
+  that a caller cannot raise: `max csv size` in `[/settings/logfile]` (default
+  `64m`). A `max-size` above it, or `max-size=0`, means the ceiling. Raise the
+  setting to read a larger export; `max csv size = 0` removes the ceiling.
+* Numbers are read with `.` as the decimal separator (and no thousands
+  separator), as CSV exports write them, whatever the host's locale is.
+
+Every problem reading or parsing the file — not found, too large, an
+unterminated quote, an unknown column in a filter — is reported as UNKNOWN.
+
+#### Access
+
+`check_csv` returns the contents of the file it reads, exactly as
+`check_logfile` does, so the two share one gate: `file access` and `allowed
+files` in `[/settings/logfile]`, and the names under
+`[/settings/logfile/files]`. See
+[Restricting what a check may read](../../concepts/check-access.md).
+
+**Jump to section:**
+
+* [Sample Commands](#check_csv_samples)
+* [Data sources and privileges](#check_csv_sources)
+* [Command-line Arguments](#check_csv_options)
+* [Filter keywords](#check_csv_filter_keys)
+
+
+<a id="check_csv_samples"></a>
+#### Sample Commands
+
+The samples below read this file (`updates.csv`):
+
+```
+Hostname,WaitingUpdates,RebootRequired
+web01,0,False
+web02,7,True
+db01,23,False
+```
+
+**Count the rows that match a filter (row-count mode):**
+
+Alert when any host has updates waiting. Without a `detail-syntax` each
+matching row is shown as its declared columns:
+
+```
+check_csv file=C:\exports\updates.csv header=true "columns=Hostname TEXT, WaitingUpdates INTEGER, RebootRequired TEXT" "filter=WaitingUpdates > 0" "critical=count > 0"
+CRITICAL: Hostname=web02 WaitingUpdates=7 RebootRequired=True, Hostname=db01 WaitingUpdates=23 RebootRequired=False|'count'=2;;0
+```
+
+With a friendlier message, warning on one host and critical on more:
+
+```
+check_csv file=C:\exports\updates.csv header=true "columns=Hostname TEXT, WaitingUpdates INTEGER, RebootRequired TEXT" "filter=WaitingUpdates > 0" "warning=count > 0" "critical=count > 1" "detail-syntax=%(Hostname) (%(WaitingUpdates))" "top-syntax=%(status): %(count) hosts need updates: %(list)"
+CRITICAL: 2 hosts need updates: web02 (7), db01 (23)|'count'=2;0;1
+```
+
+Nothing matching is OK:
+
+```
+check_csv file=C:\exports\updates.csv header=true "columns=Hostname TEXT, WaitingUpdates INTEGER" "filter=WaitingUpdates > 100" "critical=count > 0"
+OK: No rows matched the filter|'count'=0;;0
+```
+
+**Threshold a single value (single-value mode):**
+
+Pick one row with `filter=` and put the thresholds on the column. `perf-syntax`
+names the performance data after the row:
+
+```
+check_csv file=C:\exports\updates.csv header=true "columns=Hostname TEXT, WaitingUpdates INTEGER" "filter=Hostname = 'db01'" "warning=WaitingUpdates > 10" "critical=WaitingUpdates > 50" "detail-syntax=%(Hostname): %(WaitingUpdates) updates waiting" "perf-syntax=%(Hostname)"
+WARNING: db01: 23 updates waiting|'db01_WaitingUpdates'=23;10;50
+```
+
+When the row may be missing, say what that means with `empty-state`:
+
+```
+check_csv file=C:\exports\updates.csv header=true "filter=Hostname = 'web99'" empty-state=unknown
+UNKNOWN: No rows matched the filter
+```
+
+**Take the column names from the header row:**
+
+Without `columns=` every header becomes a TEXT column, which is enough for
+string comparisons:
+
+```
+check_csv file=C:\exports\updates.csv header=true "critical=RebootRequired = 'True'" "detail-syntax=%(Hostname) needs a reboot"
+CRITICAL: web02 needs a reboot
+```
+
+**Read a Windows PowerShell export:**
+
+`Export-Csv -Encoding Unicode` on Windows PowerShell 5 writes UTF-16LE with a
+byte-order mark (detected by the default `encoding=auto`) and starts with a
+`#TYPE` line, which `skip-lines=1` drops:
+
+```
+check_csv file=C:\exports\services.csv skip-lines=1 header=true "critical=Status != 'Running'" "detail-syntax=%(Name) is %(Status)"
+CRITICAL: wuauserv is Stopped
+```
+
+**Read a CSV from a share (Windows):**
+
+A UNC path is read like any other path, with the agent's own credentials:
+
+```
+check_csv "file=\\fileserver\reports\updates.csv" header=true "columns=Hostname, WaitingUpdates INTEGER" "critical=WaitingUpdates > 20"
+```
+
+**Check via NRPE:**
+
+```
+check_nscp_client --host 192.168.56.103 --command check_csv --argument "file=C:\exports\updates.csv" --argument "header=true" --argument "columns=Hostname, WaitingUpdates INTEGER" --argument "filter=WaitingUpdates > 0" --argument "critical=count > 0"
+CRITICAL: Hostname=web02 WaitingUpdates=7, Hostname=db01 WaitingUpdates=23|'count'=2;;0
+```
+
+
+
+<a id="check_csv_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                            | Provides       | Privilege   | Notes  |
+|----------|---------------------------------------------------|----------------|-------------|--------|
+| Windows  | `CreateFileW` + `ReadFile` on a local or UNC path | rows and cells | conditional | note 1 |
+| Linux    | `open` + `read` on a local path                   | rows and cells | conditional | note 2 |
+
+1. The agent's account must be able to read the file (for a UNC path, the share). Paths are also held against `file access` in `[/settings/logfile]`. *Without it:* "Failed to open &lt;path&gt;: &lt;error&gt;"
+2. The agent's account must be able to read the file. Paths are also held against `file access` in `[/settings/logfile]`. *Without it:* "Failed to open &lt;path&gt;: &lt;error&gt;"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_csv_options"></a>
+#### Command-line Arguments
+
+<a id="check_csv_file"></a>
+<a id="check_csv_columns"></a>
+
+        
+        
+        
+        
+        
+        
+        
+        
+| Option                              | Default Value | Description                                                                                                                                                                                                                                                                                                           |
+|-------------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| file                                |               | The CSV file to read: a local path, or a UNC path (\\server\share\file.csv) on Windows. Held against 'file access' in [/settings/logfile], like check_logfile.                                                                                                                                                        |
+| columns                             |               | The columns, in file order, as an SQL column list: 'Hostname TEXT, WaitingUpdates INTEGER, Load REAL'. Each becomes a keyword of that name and type (TEXT when the type is left out). Fields beyond the declared columns are ignored. When omitted the header row names the columns, all TEXT (requires header=true). |
+| [header](#check_csv_header)         | false         | The first row (after skip-lines) is a header, not data. Used for the column names when columns= is not given.                                                                                                                                                                                                         |
+| [delimiter](#check_csv_delimiter)   | ,             | The field separator: a single character, or tab, semicolon, comma or pipe.                                                                                                                                                                                                                                            |
+| [quote](#check_csv_quote)           | "             | The quote character; a doubled quote inside a quoted field is a literal quote. none disables quoting.                                                                                                                                                                                                                 |
+| [encoding](#check_csv_encoding)     | auto          | The text encoding: auto (UTF-8, or UTF-16LE/BE when the file starts with a byte-order mark, as Windows exports often do), utf-8, utf-16le, utf-16be or latin1.                                                                                                                                                        |
+| [skip-lines](#check_csv_skip-lines) | 0             | Lines to drop from the top of the file before it is parsed, such as the '#TYPE' line Export-Csv writes on Windows PowerShell 5 or a report title. Every line counts, blank ones included, and nothing in a skipped line is interpreted: a quote there does not open a field.                                          |
+| [max-size](#check_csv_max-size)     | 16m           | Refuse a file larger than this, in bytes optionally suffixed k/m/g. The whole file is read into memory. A value above 'max csv size' in [/settings/logfile] (64m unless configured), or 0, means that setting's value.                                                                                                |
+
+
+
+<h5 id="check_csv_header">header:</h5>
+
+The first row (after skip-lines) is a header, not data. Used for the column names when columns= is not given.
+
+*Default Value:* `false`
+
+<h5 id="check_csv_delimiter">delimiter:</h5>
+
+The field separator: a single character, or tab, semicolon, comma or pipe.
+
+*Default Value:* `,`
+
+<h5 id="check_csv_quote">quote:</h5>
+
+The quote character; a doubled quote inside a quoted field is a literal quote. none disables quoting.
+
+*Default Value:* `"`
+
+<h5 id="check_csv_encoding">encoding:</h5>
+
+The text encoding: auto (UTF-8, or UTF-16LE/BE when the file starts with a byte-order mark, as Windows exports often do), utf-8, utf-16le, utf-16be or latin1.
+
+*Default Value:* `auto`
+
+<h5 id="check_csv_skip-lines">skip-lines:</h5>
+
+Lines to drop from the top of the file before it is parsed, such as the '#TYPE' line Export-Csv writes on Windows PowerShell 5 or a report title. Every line counts, blank ones included, and nothing in a skipped line is interpreted: a quote there does not open a field.
+
+*Default Value:* `0`
+
+<h5 id="check_csv_max-size">max-size:</h5>
+
+Refuse a file larger than this, in bytes optionally suffixed k/m/g. The whole file is read into memory. A value above 'max csv size' in [/settings/logfile] (64m unless configured), or 0, means that setting's value.
+
+*Default Value:* `16m`
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                    | Default Value                         |
+|-----------------------------------------------------------------------------------------------------------|---------------------------------------|
+| <a id="check_csv_filter"></a>[filter](../common-options.md#filter)                                        |                                       |
+| <a id="check_csv_warning"></a>[warning](../common-options.md#warning)                                     |                                       |
+| <a id="check_csv_warn"></a>[warn](../common-options.md#warn)                                              |                                       |
+| <a id="check_csv_critical"></a>[critical](../common-options.md#critical)                                  |                                       |
+| <a id="check_csv_crit"></a>[crit](../common-options.md#crit)                                              |                                       |
+| <a id="check_csv_ok"></a>[ok](../common-options.md#ok)                                                    |                                       |
+| <a id="check_csv_debug"></a>[debug](../common-options.md#debug)                                           | false                                 |
+| <a id="check_csv_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                 |
+| <a id="check_csv_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | ok                                    |
+| <a id="check_csv_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                       |
+| <a id="check_csv_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                 |
+| <a id="check_csv_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                     |
+| <a id="check_csv_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | %(status): %(problem_list)            |
+| <a id="check_csv_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): %(count) rows matched      |
+| <a id="check_csv_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No rows matched the filter |
+| <a id="check_csv_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | %(values)                             |
+| <a id="check_csv_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | row_%(row)                            |
+| <a id="check_csv_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                 |
+| <a id="check_csv_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                       |
+| <a id="check_csv_c"></a>[c](../common-options.md#c)                                                       |                                       |
+| <a id="check_csv_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                       |
+| <a id="check_csv_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                    |
+| <a id="check_csv_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                       |
+| <a id="check_csv_w"></a>[w](../common-options.md#w)                                                       |                                       |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_csv_filter_keys"></a>
+#### Filter keywords
+
+| Option      | Description                                                                                            |
+|-------------|--------------------------------------------------------------------------------------------------------|
+| field_count | Number of fields on this row; a row with fewer fields than declared columns has the missing ones empty |
+| row         | Number of the data row (1 is the first row after the header)                                           |
+| values      | All declared columns of the row as name=value, separated by spaces (the default detail-syntax)         |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_logfile
 
@@ -204,6 +521,7 @@ every run.
 **Jump to section:**
 
 * [Sample Commands](#check_logfile_samples)
+* [Data sources and privileges](#check_logfile_sources)
 * [Command-line Arguments](#check_logfile_options)
 * [Filter keywords](#check_logfile_filter_keys)
 
@@ -350,6 +668,21 @@ UNKNOWN: Nothing found|'count'=0;0;0
 
 
 
+<a id="check_logfile_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                            | Provides                            | Privilege   | Notes  |
+|----------|---------------------------------------------------|-------------------------------------|-------------|--------|
+| Windows  | The named text file(s), read with `std::ifstream` | lines and their split columns       | conditional | note 1 |
+| Windows  | Agent storage (`logfile.bookmarks` context)       | the resume position for `bookmark=` | none        |        |
+| Linux    | The named text file(s), read with `std::ifstream` | lines and their split columns       | conditional | note 1 |
+| Linux    | Agent storage (`logfile.bookmarks` context)       | the resume position for `bookmark=` | none        |        |
+
+1. The agent's account must be able to read each file. Paths are also held against `file access` in `[/settings/logfile]`. *Without it:* "Failed to open file: &lt;path&gt;"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_logfile_options"></a>
 #### Command-line Arguments
 
@@ -457,10 +790,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_logfile_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): Nothing found            |
 | <a id="check_logfile_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${column1}                          |
 | <a id="check_logfile_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${column1}                          |
+| <a id="check_logfile_show-query"></a>[show-query](../common-options.md#show-query)                            | false                               |
 | <a id="check_logfile_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                     |
+| <a id="check_logfile_c"></a>[c](../common-options.md#c)                                                       |                                     |
 | <a id="check_logfile_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                     |
 | <a id="check_logfile_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                  |
 | <a id="check_logfile_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                     |
+| <a id="check_logfile_w"></a>[w](../common-options.md#w)                                                       |                                     |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -505,17 +841,19 @@ This command also supports the [common filter keywords](../common-options.md#com
 |-------------------------------------|---------------|-------------------|
 | [allowed files](#allowed-log-files) |               | ALLOWED LOG FILES |
 | [file access](#file-access-mode)    | any           | FILE ACCESS MODE  |
+| [max csv size](#largest-csv-file)   | 64m           | LARGEST CSV FILE  |
 
 
 ```ini
 # 
 [/settings/logfile]
 file access=any
+max csv size=64m
 ```
 
 #### ALLOWED LOG FILES <a id="/settings/logfile/allowed files"></a>
 
-Comma separated list of files check_logfile may read when 'file access' is set to allowed.
+Comma separated list of files check_logfile and check_csv may read when 'file access' is set to allowed.
 An entry naming a directory (or a path which does not exist yet) allows every file beneath it at any depth; an entry naming an existing file is that single file; an entry containing * or ? is a wildcard matched against the whole path, where * and ? do not cross a directory separator and ** does. Paths are resolved (\`..\` is flattened and symbolic links and junctions are followed) before they are matched, so a link planted inside an allowed directory does not widen it.
 
 
@@ -536,8 +874,8 @@ allowed files=
 
 #### FILE ACCESS MODE <a id="/settings/logfile/file access"></a>
 
-Which files a caller may ask check_logfile to read: any (the default - any path the caller names, which is how every earlier release behaved), allowed (only paths matching 'allowed files') or predefined (only names defined in the [/settings/logfile/files] section).
-check_logfile reads the file it is given with the privileges of the agent, so on a host where callers may pass arguments (NRPE with 'allow arguments', or the REST API) this decides how much of the machine a check can read. See the 'Restricting what a check may read' section of the documentation.
+Which files a caller may ask check_logfile and check_csv to read: any (the default - any path the caller names, which is how every earlier release behaved), allowed (only paths matching 'allowed files') or predefined (only names defined in the [/settings/logfile/files] section).
+Both read the file they are given with the privileges of the agent and return its contents, so on a host where callers may pass arguments (NRPE with 'allow arguments', or the REST API) this decides how much of the machine a check can read. See the 'Restricting what a check may read' section of the documentation.
 
 
 | Key            | Description                             |
@@ -555,15 +893,35 @@ check_logfile reads the file it is given with the privileges of the agent, so on
 file access=any
 ```
 
+#### LARGEST CSV FILE <a id="/settings/logfile/max csv size"></a>
+
+The largest file check_csv reads, as a byte count with an optional k, m or g unit (\`512k\`, \`64m\`). check_csv holds the whole file in memory, and the max-size option that bounds it is the caller's to pass, so this is the ceiling a caller cannot raise: a max-size above it, or max-size=0, means this value. 0 removes the ceiling. A value which cannot be read is logged and the default used.
+
+
+| Key            | Description                             |
+|----------------|-----------------------------------------|
+| Path:          | [/settings/logfile](#/settings/logfile) |
+| Key:           | max csv size                            |
+| Default value: | `64m`                                   |
+
+
+**Sample:**
+
+```
+[/settings/logfile]
+# LARGEST CSV FILE
+max csv size=64m
+```
+
 ### PREDEFINED LOG FILES <a id="/settings/logfile/files"></a>
 
-Log files which check_logfile may read by name, as <name> = <path>.
+Log files (and CSV files) which check_logfile and check_csv may read by name, as <name> = <path>.
 A name defined here can be used as file=<name> in any access mode, and is the only thing accepted when 'file access' is set to predefined.
 
 
 
 ```ini
-# Log files which check_logfile may read by name, as <name> = <path>.
+# Log files (and CSV files) which check_logfile and check_csv may read by name, as <name> = <path>.
 [/settings/logfile/files]
 ```
 

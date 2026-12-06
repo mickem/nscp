@@ -116,8 +116,15 @@ void registry_query_handler::find_plugins_on_disk(boost::unordered_set<std::stri
   for (boost::filesystem::directory_iterator itr(pluginPath); itr != end_itr; ++itr) {
     if (!is_directory(itr->status())) {
       boost::filesystem::path file = itr->path().filename();
+      std::string module;
       if (nsclient::core::plugin_manager::is_module(pluginPath / file)) {
-        const std::string module = nsclient::core::plugin_manager::file_to_module(file);
+        module = nsclient::core::plugin_manager::file_to_module(file);
+      } else if (nsclient::core::plugin_manager::is_module_bundle(pluginPath / file)) {
+        // A .zip bundle loads through the same only_load_module() as a
+        // library, so an unloaded one belongs in the listing too.
+        module = file.string().substr(0, file.string().size() - 4);
+      }
+      if (!module.empty()) {
         if (!plugins_->get_plugin_cache()->has_module(module)) {
           plugin_cache_item itm = inventory_plugin_on_disk(tmp_list, file.string());
           if (!itm.dll.empty()) {
@@ -126,7 +133,11 @@ void registry_query_handler::find_plugins_on_disk(boost::unordered_set<std::stri
               continue;
             }
             unique_instances.emplace(key);
-            if (q.name() != itm.dll && q.name() != itm.alias) {
+            // Only reached for a listing of everything (inventory_modules
+            // answers a named lookup itself). The old unguarded form let an
+            // empty name through only because an on-disk item's alias is
+            // always empty too; say what is meant instead.
+            if (!q.name().empty() && q.name() != itm.dll && q.name() != itm.alias) {
               continue;
             }
             add_module(rp, itm, false);
@@ -156,6 +167,12 @@ void registry_query_handler::add_module(PB::Registry::RegistryResponseMessage::R
   kvp = rpp->mutable_info()->add_metadata();
   kvp->set_key("alias");
   kvp->set_value(plugin.alias);
+  // What kind of module it is, for grouping it in listings (module.json).
+  if (!plugin.category.empty()) {
+    kvp = rpp->mutable_info()->add_metadata();
+    kvp->set_key("category");
+    kvp->set_value(plugin.category);
+  }
   kvp = rpp->mutable_info()->add_metadata();
   kvp->set_key("enabled");
   kvp->set_value(is_enabled ? "true" : "false");
@@ -187,7 +204,10 @@ void registry_query_handler::inventory_modules(const PB::Registry::RegistryReque
     plugin_cache_item itm = inventory_plugin_on_disk(tmp_list, q.name());
     if (!itm.dll.empty()) {
       add_module(rp, itm, false);
-      plugins_->get_plugin_cache()->add_plugins(tmp_list);
+      // One module looked up by name is not a scan of the folder: marking the
+      // cache complete here made every later ?all=true listing skip the scan
+      // and show only the loaded modules.
+      plugins_->get_plugin_cache()->remember_plugins(tmp_list);
     }
     return;
   }
@@ -268,14 +288,21 @@ void registry_query_handler::parse_registration(const PB::Registry::RegistryRequ
                                                  registration.info().experimental());
       std::string description = "Alternative name for: " + registration.name();
       for (const std::string &alias : registration.alias())
-        plugins_->get_commands()->register_alias(registration.plugin_id(), alias, description, registration.info().experimental());
+        plugins_->get_commands()->register_alias(registration.plugin_id(), alias, description, registration.info().experimental(), registration.name());
     }
   } else if (registration.type() == PB::Registry::ItemType::QUERY_ALIAS) {
-    plugins_->get_commands()->register_alias(registration.plugin_id(), registration.name(), registration.info().description(),
-                                            registration.info().experimental());
-    for (int i = 0; i < registration.alias_size(); i++) {
-      plugins_->get_commands()->register_alias(registration.plugin_id(), registration.alias(i), registration.info().description(),
-                                               registration.info().experimental());
+    // `unregister` used to be ignored here, so a request to withdraw an alias
+    // registered it again instead.
+    if (registration.unregister()) {
+      plugins_->get_commands()->unregister_alias(registration.plugin_id(), registration.name());
+      for (const std::string &alias : registration.alias()) plugins_->get_commands()->unregister_alias(registration.plugin_id(), alias);
+    } else {
+      plugins_->get_commands()->register_alias(registration.plugin_id(), registration.name(), registration.info().description(),
+                                              registration.info().experimental());
+      for (int i = 0; i < registration.alias_size(); i++) {
+        plugins_->get_commands()->register_alias(registration.plugin_id(), registration.alias(i), registration.info().description(),
+                                                 registration.info().experimental());
+      }
     }
   } else if (registration.type() == PB::Registry::ItemType::HANDLER) {
     if (registration.unregister()) {
@@ -336,7 +363,7 @@ plugin_cache_item registry_query_handler::inventory_plugin_on_disk(nsclient::cor
   plugin_cache_item itm;
   try {
     bool loaded = false;
-    plugin_type instance = plugins_->only_load_module(plugin, "", loaded);
+    plugin_type instance = plugins_->probe_module(plugin, loaded);
     if (!loaded) {
       return itm;
     }
@@ -346,6 +373,7 @@ plugin_cache_item registry_query_handler::inventory_plugin_on_disk(nsclient::cor
     itm.id = instance->get_id();
     itm.is_loaded = false;
     itm.experimental = instance->is_experimental();
+    itm.category = instance->get_category();
     list.push_back(itm);
   } catch (const std::exception &e) {
     LOG_ERROR_CORE("Failed to load " + plugin + ": " + utf8::utf8_from_native(e.what()));

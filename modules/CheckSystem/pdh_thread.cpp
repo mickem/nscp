@@ -5,6 +5,7 @@
 
 #include <win/sysinfo/sysinfo.h>
 
+#include <ctime>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <parsers/filter/realtime_helper.hpp>
@@ -13,10 +14,12 @@
 #include <threads/guarded_thread.hpp>
 #include <win/com_helpers.hpp>
 #include <win/processes.hpp>
+#include <win/registry.hpp>
 #include <win/wmi/wmi_query.hpp>
 
 #include "check_memory.hpp"
 #include "check_process.hpp"
+#include "check_service.h"
 #include "disable_list.hpp"
 #include "realtime_data.hpp"
 #include "settings.hpp"
@@ -60,11 +63,11 @@ void pdh_thread::sample_process_cpu(error_list &errors) {
   // is the earlier sample, so the delta window is naturally ~1 second. The
   // actual capacity comes from GetSystemTimes bracketing the two reads, which
   // keeps the percentage correct even if the tick cadence drifts.
-  const auto filetime_to_u64 = [](const FILETIME &ft) -> unsigned long long {
-    return (static_cast<unsigned long long>(ft.dwHighDateTime) << 32) + static_cast<unsigned long long>(ft.dwLowDateTime);
-  };
 
   std::map<DWORD, proc_cpu_raw> current;
+  // Only filled for the diagnostics tables: the walk already has them.
+  std::map<DWORD, proc_memory> memory;
+  const bool tables = diagnostics_processes;
   try {
     hlp::buffer<BYTE, windows::winapi::SYSTEM_PROCESS_INFORMATION *> buffer = windows::system_info::get_system_process_information();
     const BYTE *end = reinterpret_cast<const BYTE *>(buffer.get()) + buffer.size();
@@ -76,6 +79,19 @@ void pdh_thread::sample_process_cpu(error_list &errors) {
       r.kernel = static_cast<unsigned long long>(b->KernelTime.QuadPart);
       r.user = static_cast<unsigned long long>(b->UserTime.QuadPart);
       current[pid] = r;
+      if (tables && pid != 0) {
+        // PID 0 is the idle process: its "CPU" is the machine's free time.
+        proc_memory &m = memory[pid];
+        // The name points into the same block; one that does not is not read.
+        const BYTE *name = reinterpret_cast<const BYTE *>(b->ImageName.Buffer);
+        if (name != nullptr && b->ImageName.Length > 0 && name >= reinterpret_cast<const BYTE *>(buffer.get()) && name + b->ImageName.Length <= end) {
+          m.name = utf8::cvt<std::string>(std::wstring(b->ImageName.Buffer, b->ImageName.Length / sizeof(WCHAR)));
+        } else {
+          m.name = pid == 4 ? "System" : "";
+        }
+        m.working_set = static_cast<unsigned long long>(b->WorkingSetSize);
+        m.private_bytes = static_cast<unsigned long long>(b->PrivatePageCount);
+      }
       if (b->NextEntryOffset == 0) break;
       b = reinterpret_cast<windows::winapi::SYSTEM_PROCESS_INFORMATION *>(reinterpret_cast<PCHAR>(b) + b->NextEntryOffset);
     }
@@ -88,8 +104,8 @@ void pdh_thread::sample_process_cpu(error_list &errors) {
   unsigned long long sys_kernel = prev_sys_kernel_;
   unsigned long long sys_user = prev_sys_user_;
   if (GetSystemTimes(&idleTime, &kernelTime, &userTime)) {
-    sys_kernel = filetime_to_u64(kernelTime);
-    sys_user = filetime_to_u64(userTime);
+    sys_kernel = win_registry::filetime_to_ull(kernelTime);
+    sys_user = win_registry::filetime_to_ull(userTime);
   }
 
   if (have_prev_proc_cpu_) {
@@ -112,6 +128,29 @@ void pdh_thread::sample_process_cpu(error_list &errors) {
       d.total_pct = static_cast<long long>(win_list_processes::process_info::to_percent(kd + ud, capacity));
       out[static_cast<long long>(cur.first)] = d;
     }
+    if (tables) {
+      std::vector<process_tables::process_row> rows;
+      rows.reserve(memory.size());
+      for (const auto &m : memory) {
+        process_tables::process_row row;
+        row.name = m.second.name;
+        row.pid = static_cast<long long>(m.first);
+        row.working_set = m.second.working_set;
+        row.private_bytes = m.second.private_bytes;
+        // A process new since the last tick has no CPU share yet.
+        const auto cur = current.find(m.first);
+        const auto prev = prev_proc_cpu_.find(m.first);
+        if (capacity > 0 && cur != current.end() && prev != prev_proc_cpu_.end() && prev->second.creation == cur->second.creation &&
+            cur->second.kernel >= prev->second.kernel && cur->second.user >= prev->second.user) {
+          const unsigned long long used = (cur->second.kernel - prev->second.kernel) + (cur->second.user - prev->second.user);
+          row.cpu = 100.0 * static_cast<double>(used) / static_cast<double>(capacity);
+        }
+        rows.push_back(row);
+      }
+      process_tables::sample ranked = process_tables::rank(rows, static_cast<std::int64_t>(std::time(nullptr)));
+      const boost::lock_guard<boost::mutex> guard(process_tables_mutex_);
+      process_tables_ = std::move(ranked);
+    }
     boost::unique_lock<boost::shared_mutex> writeLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
     if (writeLock.owns_lock()) {
       proc_cpu_deltas_.swap(out);
@@ -126,59 +165,66 @@ void pdh_thread::sample_process_cpu(error_list &errors) {
   have_prev_proc_cpu_ = true;
 }
 
-bool pdh_thread::try_setup_pdh_counters(PDH::PDHQuery &pdh, bool log_failures_as_errors) {
-  counters_.clear();
-  lookups_.clear();
-  pdh.removeAllCounters();
-
-  for (const PDH::pdh_object &obj : configs_) {
+void pdh_thread::retry_counters(PDH::PDHQuery &pdh) {
+  if (!pdh.is_open()) {
     try {
-      PDH::pdh_instance instance = PDH::factory::create(obj);
-      if (instance->has_instances()) {
-        for (const PDH::pdh_instance &sc : instance->get_instances()) {
-          NSC_DEBUG_MSG("Loading counter: " + sc->get_name() + " = " + sc->get_counter());
-          pdh.addCounter(sc);
-        }
-      } else {
-        NSC_DEBUG_MSG("Loading counter: " + instance->get_name() + " = " + instance->get_counter());
-        pdh.addCounter(instance);
-      }
-      counters_.push_back(instance);
-      lookups_[instance->get_name()] = instance;
+      pdh.open();
+      query_failure_logged_ = false;
     } catch (const std::exception &e) {
-      if (log_failures_as_errors) {
-        NSC_LOG_ERROR_EXR("Failed to add counter " + obj.alias, e);
+      // Nothing is added: the next attempt tries them again.
+      const std::string error = utf8::utf8_from_native(e.what());
+      if (!query_failure_logged_) {
+        query_failure_logged_ = true;
+        NSC_LOG_ERROR("Failed to open the PDH query, will retry: " + error);
       } else {
-        NSC_DEBUG_MSG("Counter " + obj.alias + " not yet available, will retry: " + utf8::utf8_from_native(e.what()));
+        NSC_DEBUG_MSG("Failed to open the PDH query, will retry: " + error);
       }
+      return;
     }
   }
 
-  if (counters_.empty()) {
-    if (log_failures_as_errors) {
-      NSC_LOG_MESSAGE("No PDH counters could be resolved (performance counters disabled)");
-    }
-    return false;
-  }
+  const std::list<pdh_counters::resolved_counter> added = counter_set_.retry(pdh);
+  if (added.empty()) return;
 
+  // Give the new counters their first sample now. This runs right after the
+  // tick's gather, so the next gather is a full tick away for the new
+  // counters and for the ones already in the query alike: neither is
+  // computed over a few milliseconds, and the new ones do not come up
+  // INVALID_DATA (and a one-second sleep under the lock) in the gather.
   try {
-    pdh.open();
     pdh.collect();
-    return true;
+  } catch (const PDH::pdh_no_data_exception &) {
+    // An instance a counter names is not there right now (#648); the next
+    // tick samples again.
   } catch (const std::exception &e) {
-    if (log_failures_as_errors) {
-      NSC_LOG_ERROR_EXR("Failed to open PDH counters (performance counters disabled)", e);
+    NSC_DEBUG_MSG("Failed to take the first sample of the new counters: " + utf8::utf8_from_native(e.what()));
+  }
+
+  for (const pdh_counters::resolved_counter &c : added) {
+    // Readers see the counter once the next tick has sampled it (store_tick),
+    // not before: until then it would read as zero.
+    unpublished_.push_back(c.instance);
+    // A counter that was reported missing says so once it is collected, so
+    // the error in the log is not the last word on it.
+    if (reported_missing_.erase(c.config.alias) > 0) {
+      NSC_LOG_MESSAGE("Counter " + c.config.alias + " is now available");
     } else {
-      NSC_DEBUG_MSG("PDH open/collect failed, will retry: " + utf8::utf8_from_native(e.what()));
+      NSC_DEBUG_MSG("Loading counter: " + c.config.alias + " = " + c.config.path);
     }
-    pdh.removeAllCounters();
-    return false;
+  }
+}
+
+void pdh_thread::report_missing_counters() {
+  for (const pdh_counters::unresolved_counter &c : counter_set_.unresolved()) {
+    if (!reported_missing_.insert(c.config.alias).second) continue;
+    NSC_LOG_ERROR("Failed to add counter " + c.config.alias + " (" + c.config.path + "): " + c.error + " - retrying every " +
+                  str::xtos(pdh_counters::retry_schedule::steady_delay_ms / 1000) + " seconds");
   }
 }
 
 bool pdh_thread::store_tick(const cpu_reading *cpu_read, const load_fold *fold, const spi_container &handles, PDH::PDHQuery *pdh, const bool with_metrics,
                             error_list &errors) {
-  if (cpu_read == nullptr && fold == nullptr && !with_metrics) return true;
+  if (cpu_read == nullptr && fold == nullptr && !with_metrics && pdh == nullptr) return true;
   boost::unique_lock<boost::shared_mutex> writeLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!writeLock.owns_lock()) {
     errors.emplace_back("Failed to get mutex for writing");
@@ -202,15 +248,41 @@ bool pdh_thread::store_tick(const cpu_reading *cpu_read, const load_fold *fold, 
     }
   }
   if (fold != nullptr) fold_load_avg(*fold);
-  if (with_metrics) write_metrics(handles, pdh, errors);
+  // The predefined counters are sampled whether or not metrics are written:
+  // check_pdh reads them too.
+  const bool gathered = pdh == nullptr || gather_counters(*pdh, errors);
+  if (with_metrics && gathered) write_metrics(handles, errors);
+  if (pdh != nullptr) {
+    // The counters added last tick have now had their second sample, so
+    // readers may have them.
+    for (const PDH::pdh_instance &instance : unpublished_) lookups_[instance->get_name()] = instance;
+    unpublished_.clear();
+  }
   return true;
 }
 
 // Caller must hold the unique (write) lock on mutex_.
-void pdh_thread::write_metrics(const spi_container &handles, PDH::PDHQuery *pdh, error_list &errors) {
+bool pdh_thread::gather_counters(PDH::PDHQuery &pdh, error_list &errors) {
   try {
-    if (pdh != nullptr) pdh->gatherData();
+    pdh.gatherData();
+    return true;
+  } catch (const PDH::pdh_exception &e) {
+    if (first_time) {
+      // If this is the first run an error will be thrown since the data is not yet available
+      // This is "ok" but perhaps another solution would be better, but this works :)
+      first_time = false;
+    } else {
+      errors.push_back("Failed to query performance counters: " + e.reason());
+    }
+  } catch (...) {
+    errors.emplace_back("Failed to query performance counters: ");
+  }
+  return false;
+}
 
+// Caller must hold the unique (write) lock on mutex_.
+void pdh_thread::write_metrics(const spi_container &handles, error_list &errors) {
+  try {
     for (const lookup_type::value_type &e : lookups_) {
       if (e.second->has_instances()) {
         const std::string family = "pdh." + e.first;
@@ -231,15 +303,9 @@ void pdh_thread::write_metrics(const spi_container &handles, PDH::PDHQuery *pdh,
     metrics["procs.threads"] = handles.threads;
     metrics["procs.procs"] = handles.procs;
   } catch (const PDH::pdh_exception &e) {
-    if (first_time) {
-      // If this is the first run an error will be thrown since the data is not yet available
-      // This is "ok" but perhaps another solution would be better, but this works :)
-      first_time = false;
-    } else {
-      errors.push_back("Failed to query performance counters: " + e.reason());
-    }
+    errors.push_back("Failed to read performance counters: " + e.reason());
   } catch (...) {
-    errors.emplace_back("Failed to query performance counters: ");
+    errors.emplace_back("Failed to read performance counters");
   }
 }
 
@@ -291,27 +357,11 @@ void pdh_thread::thread_proc() {
   // fallback in pdh_counters.cpp is a safety net, not a substitute).
   SetThreadLocale(MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT));
 
-  // Retry PDH counter setup with exponential back-off. Perflib registration
-  // is sometimes not complete when the service starts shortly after boot,
-  // which previously left PDH disabled until the next service restart (#634).
-  if (!configs_.empty()) {
-    const DWORD backoff_ms[] = {1000, 2000, 4000, 8000, 16000, 30000};
-    const int max_attempts = sizeof(backoff_ms) / sizeof(backoff_ms[0]);
-    for (int attempt = 0; attempt < max_attempts; ++attempt) {
-      const bool is_last_attempt = (attempt + 1 == max_attempts);
-      if (try_setup_pdh_counters(pdh, is_last_attempt)) {
-        check_pdh = true;
-        break;
-      }
-      if (!is_last_attempt) {
-        // Interruptible back-off: if shutdown is signalled mid-wait, break
-        // out and let the main loop exit normally (mutex_ is unlocked there).
-        if (WaitForSingleObject(stop_signal_.native_handle(), backoff_ms[attempt]) == WAIT_OBJECT_0) {
-          break;
-        }
-      }
-    }
-  }
+  // The predefined counters are added by the loop below, right after its
+  // first gather, one at a time: one that does not exist (perflib still
+  // registering after boot, or a counter a service registers when it starts)
+  // no longer fails the others, and is retried until it does (#634).
+  counter_set_.configure(configs_);
 
   bool has_mem_realtime = !mem_filters_.empty() || !legacy_filters_.empty();
   bool has_cpu_realtime = !cpu_filters_.empty() || !legacy_filters_.empty();
@@ -374,7 +424,6 @@ void pdh_thread::thread_proc() {
   DWORD waitStatus = 0;
   int i = 0;
 
-  if (!check_pdh) NSC_LOG_MESSAGE("Not checking PDH data");
   if (has_realtime) NSC_DEBUG_MSG("Real time checks enabled");
 
   // Setup is done: publish the collector state to readers.
@@ -405,6 +454,8 @@ void pdh_thread::thread_proc() {
   if (disable_pdh) {
     check_pdh = false;
     NSC_LOG_MESSAGE("WARNING: pdh writing is disabled");
+  } else if (configs_.empty()) {
+    NSC_LOG_MESSAGE("Not checking PDH data: no counters are configured");
   }
   const bool disable_load = disabled.count("load") > 0;
   if (disable_load) {
@@ -440,10 +491,43 @@ void pdh_thread::thread_proc() {
       NSC_LOG_MESSAGE("\\System\\Processor Queue Length is unavailable; check_load will report CPU-utilization-based load only");
     }
   }
+  // Page faults per second, for system.pressure. Its own query for the same
+  // reason the queue has one: a counter that cannot be added (a corrupt
+  // perflib) takes nothing else down with it. English resolution, so the
+  // path resolves on a localised Windows. Not sampled when metrics are off,
+  // since nothing else reads it.
+  PDH::PDHQuery pressure_query;
+  PDH::pdh_instance page_faults_counter;
+  bool check_page_faults = false;
+  bool page_faults_error_logged = false;
+  if (!disable_metrics) {
+    try {
+      PDH::pdh_object obj;
+      obj.set_counter("\\Memory\\Page Faults/sec");
+      obj.set_alias("system_pressure_page_faults");
+      obj.set_strategy_static();
+      obj.set_type("double");
+      obj.set_resolution("english");
+      page_faults_counter = PDH::factory::create(obj);
+      pressure_query.addCounter(page_faults_counter);
+      pressure_query.open();
+      // A rate: the first collect is the baseline the first gather divides by.
+      pressure_query.collect();
+      check_page_faults = true;
+    } catch (const std::exception &e) {
+      NSC_LOG_MESSAGE("\\Memory\\Page Faults/sec is unavailable; system.pressure will not carry page faults: " + utf8::utf8_from_native(e.what()));
+    } catch (...) {
+      NSC_LOG_MESSAGE("\\Memory\\Page Faults/sec is unavailable; system.pressure will not carry page faults");
+    }
+  }
   spi_container handles;
   DWORD sleep_ms = 1000;
   ULONGLONG last_overrun_warning = 0;
   ULONGLONG last_load_tick = 0;  // tick_start of the previous load fold (0 = none yet)
+  // Attempts at the predefined counters: the first on the first tick, then
+  // on the retry schedule for as long as any is missing.
+  unsigned counter_attempts = 0;
+  ULONGLONG next_counter_attempt = 0;
   do {
     const ULONGLONG tick_start = nscpGetTickCount64();
     std::list<std::string> errors;
@@ -473,11 +557,14 @@ void pdh_thread::thread_proc() {
         }
       }
       double queue = 0.0;
+      pressure_sample pressure;
       if (!disable_load) {
         if (check_queue) {
           try {
             load_query.gatherData();
             queue = queue_counter->get_float_value();
+            pressure.has_processor_queue = true;
+            pressure.processor_queue = queue < 0.0 ? 0.0 : queue;
           } catch (const std::exception &e) {
             queue = 0.0;
             if (!queue_error_logged) {
@@ -493,6 +580,28 @@ void pdh_thread::thread_proc() {
           }
         }
       }
+      if (check_page_faults) {
+        try {
+          pressure_query.gatherData();
+          const double faults = page_faults_counter->get_float_value();
+          pressure.has_page_faults = true;
+          pressure.page_faults_per_sec = faults < 0.0 ? 0.0 : faults;
+        } catch (const std::exception &e) {
+          if (!page_faults_error_logged) {
+            page_faults_error_logged = true;
+            NSC_LOG_ERROR("Failed to read page faults/sec (system.pressure will not carry it): " + utf8::utf8_from_native(e.what()));
+          }
+        } catch (...) {
+          if (!page_faults_error_logged) {
+            page_faults_error_logged = true;
+            NSC_LOG_ERROR("Failed to read page faults/sec (system.pressure will not carry it)");
+          }
+        }
+      }
+      {
+        const boost::lock_guard<boost::mutex> guard(pressure_mutex_);
+        pressure_ = pressure;
+      }
       // Decay over the time actually elapsed since the previous fold: the
       // loop targets 1 Hz but runs long whenever a tick overruns. A tick that
       // could not take the lock folded nothing, so its interval is carried
@@ -504,6 +613,39 @@ void pdh_thread::thread_proc() {
       const bool stored =
           store_tick(disable_cpu ? nullptr : &cpu_read, disable_load ? nullptr : &fold, handles, check_pdh ? &pdh : nullptr, !disable_metrics, errors);
       if (stored && !disable_load) last_load_tick = tick_start;
+    }
+    // Try the predefined counters not in the query yet: on the schedule, or
+    // on this tick when check_pdh reload=true asked. After the gather, so that
+    // the first sample retry_counters() takes leaves a full tick before the
+    // next one.
+    const bool retry_requested = retry_requested_.exchange(false);
+    const bool attempt_due = tick_start >= next_counter_attempt;
+    if (!disable_pdh && !counter_set_.complete() && (retry_requested || attempt_due)) {
+      {
+        boost::unique_lock<boost::shared_mutex> writeLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
+        if (writeLock.owns_lock()) {
+          retry_counters(pdh);
+          // Once opened, the query stays gathered: a query a reload left
+          // closed is reopened by the gather (or the next add), not by
+          // turning gathering off.
+          check_pdh = check_pdh || pdh.is_open();
+        } else {
+          errors.emplace_back("Failed to get mutex for adding performance counters");
+        }
+      }
+      // A requested attempt also counts as the scheduled one when that was
+      // due, so the two do not run back to back.
+      if (attempt_due) next_counter_attempt = nscpGetTickCount64() + pdh_counters::retry_schedule::delay_ms(counter_attempts++);
+      if (counter_attempts == 1 && !counter_set_.complete()) {
+        NSC_LOG_MESSAGE(str::xtos(counter_set_.unresolved().size()) + " of " + str::xtos(configs_.size()) +
+                        " performance counters are not available yet; retrying them in the background");
+        for (const pdh_counters::unresolved_counter &c : counter_set_.unresolved()) {
+          NSC_DEBUG_MSG("Counter " + c.config.alias + " not yet available, will retry: " + c.error);
+        }
+      }
+      // Once the fast attempts are spent, every attempt reports the counters
+      // still missing that it has not reported yet.
+      if (counter_attempts > pdh_counters::retry_schedule::fast_attempts) report_missing_counters();
     }
     // network, temperature, cpu_frequency, battery and os_updates are collected
     // on aux_thread_proc() so a slow WMI provider cannot freeze this 1 Hz loop
@@ -650,9 +792,23 @@ void pdh_thread::aux_thread_proc() {
   // first failure and the recovery rather than an error every interval.
   std::unique_ptr<com_helper::mta_scope> com;
   bool com_failure_logged = false;
+  // services.problems: first refresh at once, then every refresh_seconds (on
+  // the first cycle after it is due).
+  ULONGLONG last_services_refresh = 0;
+  bool services_refreshed = false;
 
   DWORD wait_status;
   do {
+    // Before the WMI fetches below, which can stall on their providers; this
+    // needs no COM, only the service control manager.
+    if (diagnostics_services) {
+      const ULONGLONG now = nscpGetTickCount64();
+      if (!services_refreshed || now - last_services_refresh >= static_cast<ULONGLONG>(service_tables::refresh_seconds) * 1000) {
+        services_refreshed = true;
+        last_services_refresh = now;
+        refresh_service_problems();
+      }
+    }
     if (!com || !com->is_ready()) {
       com = std::make_unique<com_helper::mta_scope>();
       if (com->is_ready()) {
@@ -675,11 +831,12 @@ void pdh_thread::aux_thread_proc() {
       if (!disable_cpu_frequency && !stop_requested()) run_fetch("CPU frequency metrics", [this] { cpu_frequency.fetch(&stop_signal_); });
       if (!disable_battery && !stop_requested()) run_fetch("battery metrics", [this] { battery.fetch(&stop_signal_); });
       // os_updates.fetch() is a no-op until its internal TTL has elapsed
-      // (default 1h). The search itself can take minutes; it aborts the
-      // in-flight WUA job when stop() fires.
+      // (default 1h). The search itself can take minutes; when stop() fires
+      // this stops waiting for it and the search finishes on its own thread
+      // (see wua_search in check_os_updates.cpp).
       if (!disable_os_updates && !stop_requested()) {
         run_fetch("OS updates metrics", [this] {
-          if (!os_updates.fetch(&stop_signal_)) NSC_DEBUG_MSG("OS updates search aborted: collector is stopping");
+          if (!os_updates.fetch(&stop_signal_)) NSC_DEBUG_MSG("Not waiting for the OS updates search: collector is stopping");
         });
       }
     }
@@ -793,6 +950,32 @@ process_history_check::history_type pdh_thread::get_process_history() { return p
 
 bool pdh_thread::is_disabled(const std::string &token) const { return disable_list::parse(disable_).count(token) > 0; }
 
+process_tables::sample pdh_thread::get_process_tables() {
+  const boost::lock_guard<boost::mutex> guard(process_tables_mutex_);
+  return process_tables_;
+}
+
+void pdh_thread::refresh_service_problems() {
+  service_tables::sample fresh;
+  try {
+    fresh = service_checks::collect_problems();
+  } catch (const nsclient::nsclient_exception &e) {
+    fresh = service_tables::failed_sample(e.reason(), static_cast<std::int64_t>(std::time(nullptr)));
+  } catch (const std::exception &e) {
+    fresh = service_tables::failed_sample(utf8::utf8_from_native(e.what()), static_cast<std::int64_t>(std::time(nullptr)));
+  }
+  // Log a failure once, not every refresh, and its recovery.
+  const boost::lock_guard<boost::mutex> guard(service_problems_mutex_);
+  if (!fresh.error.empty() && fresh.error != service_problems_.error) NSC_LOG_ERROR("Failed to read the services for services.problems: " + fresh.error);
+  if (fresh.error.empty() && !service_problems_.error.empty()) NSC_LOG_MESSAGE("services.problems: reading the services again");
+  service_problems_ = std::move(fresh);
+}
+
+service_tables::sample pdh_thread::get_service_problems() {
+  const boost::lock_guard<boost::mutex> guard(service_problems_mutex_);
+  return service_problems_;
+}
+
 process_checks::cpu_delta_map pdh_thread::get_process_cpu_deltas() {
   boost::shared_lock<boost::shared_mutex> readLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
   if (!readLock.owns_lock()) {
@@ -895,6 +1078,11 @@ boost::optional<load_check::load_avg_state> pdh_thread::get_load_avg() {
   return load_avg_;
 }
 
+pdh_thread::pressure_sample pdh_thread::get_pressure() {
+  const boost::lock_guard<boost::mutex> guard(pressure_mutex_);
+  return pressure_;
+}
+
 pdh_thread::metrics_hash pdh_thread::get_metrics() {
   boost::shared_lock<boost::shared_mutex> readLock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
   if (!readLock.owns_lock()) {
@@ -940,8 +1128,8 @@ bool pdh_thread::stop() {
     thread_->join();
     thread_.reset();
   }
-  // aux_thread_ may be mid-fetch before it sees the event. The WUA search
-  // aborts on the signal, but a WMI provider stall still has to run its
+  // aux_thread_ may be mid-fetch before it sees the event. The wait for a WUA
+  // search ends on the signal, but a WMI provider stall still has to run its
   // course, so say so in the log rather than sit silently: an operator
   // watching a slow shutdown then knows which collector to look at (#1504).
   // The thread is never detached: it runs against this object and this

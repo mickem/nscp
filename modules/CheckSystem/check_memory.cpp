@@ -62,7 +62,7 @@ parsers::where::node_type calculate_free(std::shared_ptr<filter_obj> object, par
   if (unit == "%") {
     number = (static_cast<double>(object->get_total()) * number) / 100.0;
   } else {
-    number = str::format::decode_byte_units(number, unit);
+    number = parsers::where::helpers::apply_byte_unit(context, number, unit);
   }
   return parsers::where::factory::create_int(str::to_int64_saturating(number));
 }
@@ -202,6 +202,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
 
   filter_type filter;
   filter_helper.add_options("used > 80%", "used > 90%", "", filter.get_filter_syntax(), "ignored");
+  filter_helper.add_short_threshold("free", modern_filter::shorthand::below, modern_filter::shorthand::unit_percent, "20", "10");
   filter_helper.add_syntax("${status}: ${list}", "${type}: ${used}/${size}", "${type}", "", "");
   filter_helper.get_desc().add_options()("type", po::value<std::vector<std::string>>(&types),
                                          "The type of memory to check (physical = Physical memory (RAM), committed = total memory (RAM+PAGE)");

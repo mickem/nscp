@@ -44,10 +44,10 @@ common:
         file access:
           advanced: false
           default_value: any
-          description: 'Which paths a caller may ask check_files, check_single_file and check_disk_write
-            to use: any (the default - any path the caller names, which is how every earlier release behaved),
-            allowed (only paths matching ''allowed files'') or predefined (only names defined in the [/settings/disk/files]
-            section).
+          description: 'Which paths a caller may ask check_files, check_single_file, check_largest_files
+            and check_disk_write to use: any (the default - any path the caller names, which is how every
+            earlier release behaved), allowed (only paths matching ''allowed files'') or predefined (only
+            names defined in the [/settings/disk/files] section).
 
             These checks do not return file contents, but they enumerate whole directory trees (name,
             size, timestamps) and can report a file''s checksum, so on a host where callers may pass arguments
@@ -78,6 +78,37 @@ common:
             Duration, e.g. 7d.
           sample: false
           title: Trend history retention
+    /settings/disk/diagnostics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        growth spots:
+          advanced: false
+          default_value: 'false'
+          description: 'Produce the disk.growth_spots diagnostics table: the size of the places that usually
+            fill a disk - the temp directories (TEMP, the Windows Temp directory; TMPDIR, /tmp and /var/tmp),
+            the log directories (the agent''s own, the Windows Logs and event log directories; /var/log),
+            the page and swap files and, on Windows, the shadow-copy storage in use per volume (which
+            needs an elevated agent). Directories are walked by a thread of their own, the first time
+            shortly after this is switched on and then every ''growth spots interval'' (a settings reload
+            keeps that schedule): one directory at a time with a pause between them, at background I/O
+            priority, for at most 30 seconds per directory and 2 minutes per round; a walk that hits a
+            limit reports the size so far and marks the table truncated. Links, junctions and mount points
+            are not followed and entries that cannot be read are skipped and counted. Kept with a failed
+            check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics
+            is on. Paths and sizes leave the host with it.'
+          sample: false
+          title: GROWTH SPOTS
+        growth spots interval:
+          advanced: false
+          default_value: 10m
+          description: How often the growth spots are measured while 'growth spots' is on. Duration, at
+            least 10s, e.g. 10m.
+          sample: false
+          title: GROWTH SPOTS INTERVAL
     /settings/disk/facts:
       info:
         advanced: false
@@ -125,6 +156,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: (has_space = 1 and free_pct < 10) or percent_disk_time > 95 or (has_device = 1 and (health_status
           = 'Unhealthy' or is_offline = 1))
@@ -146,8 +178,10 @@ common:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: (has_space = 1 and free_pct < 20) or percent_disk_time > 80 or (has_device = 1 and health_status
           = 'Warning')
@@ -311,7 +345,6 @@ common:
         short_description: ''
       info:
         description: Combined per-drive health check (free space + I/O metrics).
-        experimental: true
     check_disk_io:
       common_fields:
       - count
@@ -351,6 +384,7 @@ common:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -448,7 +482,35 @@ common:
         short_description: ''
       info:
         description: Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
-        experimental: true
+      params:
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="percent_disk_time > N"
+          and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="percent_disk_time > N"
+          and replaces the default warning.'
+      - content_type: 2
+        default_value: '95'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="percent_disk_time > N"
+          and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="percent_disk_time >
+          N" and replaces the default critical.'
     check_disk_write:
       common_fields:
       - count
@@ -487,6 +549,7 @@ common:
         perf-syntax: '%(path)'
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -556,6 +619,40 @@ common:
         required: false
         short_description: The amount of data to write, in bytes or with a byte unit (e.g. 512, 4k, 1M).
           Maximum is 1M.
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="total_time > N*1000" and
+          replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="total_time > N*1000" and
+          replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="total_time > N*1000 or
+          has_issues = 1": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h,
+          d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="total_time > N*1000
+          or has_issues = 1": the default critical with its bound moved, the other conditions stay.'
     check_files:
       common_fields:
       - count
@@ -574,6 +671,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: ''
         debug: 'false'
@@ -594,8 +692,10 @@ common:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_count}/${count} files (${problem_list})'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -612,7 +712,7 @@ common:
         name: access_u
         short_description: ''
       - generic: false
-        long_description: Seconds since file was last written
+        long_description: Seconds since file was last written; takes durations, e.g. age > 7d
         name: age
         short_description: ''
       - generic: false
@@ -791,6 +891,207 @@ common:
           check. Intended for directories that are legitimately absent some of the time. Implies empty-state=ok,
           so a scan whose paths are all missing reports OK rather than UNKNOWN (pass empty-state= to choose
           a different one).
+    check_largest_files:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${path} (${size})
+        empty-state: ok
+        empty-syntax: '%(status): No files found'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${path}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Number of files counted in a folder's total (1 for a file)
+        name: file_count
+        short_description: ''
+      - generic: false
+        long_description: Name of the file or folder (the last path element)
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Full path of the file or folder
+        name: path
+        short_description: ''
+      - generic: false
+        long_description: Position in the list, 1 being the largest
+        name: rank
+        short_description: ''
+      - generic: false
+        long_description: 'Size in bytes: the file''s size, or a folder''s recursive total'
+        name: size
+        short_description: ''
+      info:
+        description: Find the largest files (or folders) beneath a folder. Reads the NTFS Master File
+          Table on Windows when it can.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: The folder to scan, for instance C:\ or /var.
+        name: path
+        repeatable: false
+        required: false
+        short_description: The folder to scan, for instance C:\ or /var.
+      - content_type: 2
+        default_value: files
+        is_simple: false
+        long_description: 'What to rank: files (the largest files anywhere beneath path) or folders (the
+          folders beneath path with the largest recursive total).'
+        name: type
+        repeatable: false
+        required: false
+        short_description: 'What to rank: files (the largest files anywhere beneath path) or folders (the
+          folders beneath path with the largest recursive total).'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: How many files (or folders) to return, largest first.
+        name: top
+        repeatable: false
+        required: false
+        short_description: How many files (or folders) to return, largest first.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Ignore anything smaller than this, for instance 100M or 1G (K, M, G and T are
+          powers of 1024). In folder mode it applies to the folder totals.
+        name: min-size
+        repeatable: false
+        required: false
+        short_description: Ignore anything smaller than this, for instance 100M or 1G (K, M, G and T are
+          powers of 1024). In folder mode it applies to the folder totals.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Only count files whose name matches this mask, for instance *.log (* and ? are
+          wildcards; case insensitive on Windows). In folder mode it selects the files that count towards
+          the totals.
+        name: pattern
+        repeatable: false
+        required: false
+        short_description: Only count files whose name matches this mask, for instance *.log (* and ?
+          are wildcards; case insensitive on Windows). In folder mode it selects the files that count
+          towards the totals.
+      - content_type: 2
+        default_value: '1'
+        is_simple: false
+        long_description: 'Folder mode: which folders are ranked. 1 ranks the direct children of path,
+          N ranks every folder down to N levels below it and -1 every folder at any depth. Totals are
+          always recursive.'
+        name: folder-depth
+        repeatable: false
+        required: false
+        short_description: 'Folder mode: which folders are ranked. 1 ranks the direct children of path,
+          N ranks every folder down to N levels below it and -1 every folder at any depth. Totals are
+          always recursive.'
+      - content_type: 2
+        default_value: '30'
+        is_simple: false
+        long_description: Abort the scan after this many seconds and return timeout-state (UNKNOWN by
+          default), with what was found so far in the message. 0 means no limit.
+        name: timeout
+        repeatable: false
+        required: false
+        short_description: Abort the scan after this many seconds and return timeout-state (UNKNOWN by
+          default), with what was found so far in the message. 0 means no limit.
+      - content_type: 2
+        default_value: unknown
+        is_simple: false
+        long_description: 'The status to return when the scan timed out: ok, warning, critical or unknown.
+          It replaces whatever the partial result would have been, since a scan that did not finish cannot
+          say what the largest entries are.'
+        name: timeout-state
+        repeatable: false
+        required: false
+        short_description: 'The status to return when the scan timed out: ok, warning, critical or unknown.
+          It replaces whatever the partial result would have been, since a scan that did not finish cannot
+          say what the largest entries are.'
+      - content_type: 2
+        default_value: auto
+        is_simple: false
+        long_description: How to scan. auto reads the NTFS Master File Table when it can (Windows, a local
+          NTFS volume and administrator rights) and walks the folder tree otherwise; mft insists on the
+          Master File Table and fails without it; walk always walks the tree.
+        name: method
+        repeatable: false
+        required: false
+        short_description: How to scan. auto reads the NTFS Master File Table when it can (Windows, a
+          local NTFS volume and administrator rights) and walks the folder tree otherwise; mft insists
+          on the Master File Table and fails without it; walk always walks the tree.
+      - content_type: 4
+        default_value: 'true'
+        is_simple: false
+        long_description: Do not descend into other filesystems mounted beneath path (Linux). On Windows
+          a mounted volume is a reparse point and is never entered.
+        name: same-filesystem
+        repeatable: false
+        required: false
+        short_description: Do not descend into other filesystems mounted beneath path (Linux). On Windows
+          a mounted volume is a reparse point and is never entered.
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="size > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="size > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="size > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="size > N" and replaces
+          the default critical.'
     check_shadowcopy:
       common_fields:
       - count
@@ -829,6 +1130,7 @@ common:
         perf-syntax: ${volume}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -889,7 +1191,7 @@ common:
         name: scale()
         short_description: ''
       - generic: false
-        long_description: Shadow storage used on this volume in bytes
+        long_description: Shadow storage used on this volume in bytes (takes units, e.g. used > 10G)
         name: used
         short_description: ''
       - generic: false
@@ -904,6 +1206,39 @@ common:
         description: Check VSS shadow-copy (Volume Shadow Copy) recency, count and shadow-storage usage
           per volume. Windows only.
         experimental: true
+      params:
+      - content_type: 2
+        default_value: 26h
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="newest > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="newest > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: 50h
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="newest > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="newest > N" and replaces
+          the default critical.'
     check_share:
       common_fields:
       - count
@@ -922,6 +1257,7 @@ common:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: not exists
         debug: 'false'
@@ -942,8 +1278,10 @@ common:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
+        w: ''
         warn: ''
         warning: ''
       fields:
@@ -1024,6 +1362,7 @@ common:
         perf-syntax: '%(filename)'
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '%(status): %(list)'
         warn: ''
@@ -1042,7 +1381,7 @@ common:
         name: access_u
         short_description: ''
       - generic: false
-        long_description: Seconds since file was last written
+        long_description: Seconds since file was last written; takes durations, e.g. age > 7d
         name: age
         short_description: ''
       - generic: false
@@ -1148,7 +1487,6 @@ common:
       info:
         description: Check various aspects of a single file (size, age, line count, version, ...). Simpler
           alternative to check_files when you only need to inspect one specific file.
-        experimental: true
       params:
       - content_type: 2
         default_value: ''
@@ -1178,6 +1516,461 @@ common:
         short_description: Return OK instead of failing when the file does not exist. Intended for files
           that are legitimately absent some of the time, such as a lock file or a report that is only
           written after a run.
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="age > N" and replaces the
+          default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="age > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="age > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is in seconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="age > N" and replaces
+          the default critical.'
+    check_smart:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: predict_failure = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${summary}'
+        empty-state: unknown
+        empty-syntax: No drives with SMART data found
+        escape-html: 'false'
+        filter: smart_state != 'unsupported'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(list)'
+        perf-config: ''
+        perf-syntax: ${drive}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: failing_attributes > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable
+          > 0 or reported_uncorrectable > 0 or media_errors > 0 or wear > 80
+      fields:
+      - generic: false
+        long_description: Every ATA attribute the drive reports, as name=raw pairs
+        name: attributes
+        short_description: ''
+      - generic: false
+        long_description: NVMe available spare capacity in percent; -1 when not reported
+        name: available_spare
+        short_description: ''
+      - generic: false
+        long_description: NVMe available spare threshold in percent, below which the drive raises a critical
+          warning; -1 when not reported
+        name: available_spare_threshold
+        short_description: ''
+      - generic: false
+        long_description: Interface CRC errors (ATA 199) - usually a cable or backplane, not the drive;
+          0 when not kept
+        name: crc_errors
+        short_description: ''
+      - generic: false
+        long_description: 'NVMe critical warning bit field (0 = none): 1 spare, 2 temperature, 4 reliability,
+          8 read-only, 16 backup, 32 PMR'
+        name: critical_warning
+        short_description: ''
+      - generic: false
+        long_description: The NVMe critical warning bits spelled out (available spare below threshold,
+          temperature out of range, ...)
+        name: critical_warning_text
+        short_description: ''
+      - generic: false
+        long_description: Bytes read by the host over the drive's life (NVMe); -1 when not reported
+        name: data_read
+        short_description: ''
+      - generic: false
+        long_description: Bytes written by the host over the drive's life (NVMe); -1 when not reported
+        name: data_written
+        short_description: ''
+      - generic: false
+        long_description: Device the drive was read through (\\.\PhysicalDrive0, /dev/sda, /dev/nvme0)
+        name: drive
+        short_description: ''
+      - generic: false
+        long_description: NVMe error information log entries over the drive's life; 0 when not kept
+        name: error_log_entries
+        short_description: ''
+      - generic: false
+        long_description: Number of ATA attributes at or below their vendor threshold
+        name: failing_attributes
+        short_description: ''
+      - generic: false
+        long_description: Names of the ATA attributes whose normalised value is at or below the vendor
+          threshold (smartctl's FAILING_NOW)
+        name: failing_list
+        short_description: ''
+      - generic: false
+        long_description: Drive firmware revision
+        name: firmware
+        short_description: ''
+      - generic: false
+        long_description: 'The drive''s own verdict: PASSED, FAILED or UNKNOWN (ATA SMART RETURN STATUS,
+          any NVMe critical warning, or WMI PredictFailure)'
+        name: health
+        short_description: ''
+      - generic: false
+        long_description: 'ssd, hdd or unknown: the drive''s reported rotation rate (ATA IDENTIFY word
+          217); every NVMe drive is ssd'
+        name: media
+        short_description: ''
+      - generic: false
+        long_description: NVMe unrecovered data integrity errors; 0 when not kept
+        name: media_errors
+        short_description: ''
+      - generic: false
+        long_description: Drive model as the drive reports it
+        name: model
+        short_description: ''
+      - generic: false
+        long_description: The device followed by the model in parentheses, or the device alone when the
+          model is unknown
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Unstable sectors waiting to be remapped (ATA 197); 0 when not kept
+        name: pending_sectors
+        short_description: ''
+      - generic: false
+        long_description: Power cycle count (ATA 12, NVMe); -1 when not reported
+        name: power_cycles
+        short_description: ''
+      - generic: false
+        long_description: Power-on hours (ATA 9, NVMe); -1 when not reported
+        name: power_on_hours
+        short_description: ''
+      - generic: false
+        long_description: True when the drive predicts its own failure (health is FAILED)
+        name: predict_failure
+        short_description: ''
+      - generic: false
+        long_description: 'How the drive is attached: ata (ATA/SATA), nvme, scsi (SAS and other SCSI disks),
+          virtual or unknown'
+        name: protocol
+        short_description: ''
+      - generic: false
+        long_description: Sectors remapped to spare area after a failure (ATA 5); 0 when not kept
+        name: reallocated_sectors
+        short_description: ''
+      - generic: false
+        long_description: Remap operations performed (ATA 196); 0 when not kept
+        name: reallocation_events
+        short_description: ''
+      - generic: false
+        long_description: Errors that could not be recovered with ECC (ATA 187); 0 when not kept
+        name: reported_uncorrectable
+        short_description: ''
+      - generic: false
+        long_description: Drive serial number
+        name: serial
+        short_description: ''
+      - generic: false
+        long_description: Why SMART data could not be read; empty when smart_state is available
+        name: smart_error
+        short_description: ''
+      - generic: false
+        long_description: 'Whether SMART data could be read: available, unsupported (the device has no
+          SMART, e.g. a virtual or RAID volume), denied (insufficient privileges) or error'
+        name: smart_state
+        short_description: ''
+      - generic: false
+        long_description: 'Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl
+          on Linux; empty when nothing was read'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'One-line description: the verdict, any problems, temperature and wear ("PASSED,
+          34C, 3% worn")'
+        name: summary
+        short_description: ''
+      - generic: false
+        long_description: Drive temperature in degrees Celsius (ATA 194/190, NVMe composite); -1 when
+          not reported
+        name: temperature
+        short_description: ''
+      - generic: false
+        long_description: Sectors the offline scan could not read (ATA 198); 0 when not kept
+        name: uncorrectable
+        short_description: ''
+      - generic: false
+        long_description: NVMe unsafe shutdowns (power lost before the drive was told); 0 when not kept
+        name: unsafe_shutdowns
+        short_description: ''
+      - generic: false
+        long_description: 'Percent of the rated write endurance used (may exceed 100): NVMe percentage
+          used, or for an ATA SSD the Percentage Used Endurance Indicator of its Device Statistics log;
+          -1 when not reported, and always -1 unless media is ssd'
+        name: wear
+        short_description: ''
+      info:
+        description: Check SMART health and predictive-failure attributes of physical drives (reallocated/pending
+          sectors, uncorrectable errors, SSD wear, temperature).
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
+          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
+          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="temperature > N or failing_attributes
+          > 0 or reallocated_sectors > 0 or pending_sectors > 0 or uncorrectable > 0 or reported_uncorrectable
+          > 0 or media_errors > 0 or wear > 80": the default warning with its bound moved, the other conditions
+          stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
+          = 1": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="temperature > N or predict_failure
+          = 1": the default critical with its bound moved, the other conditions stay.'
+    check_smb_client:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: latency > 50
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: read ${read_latency}ms, write ${write_latency}ms, ${credit_stalls} credit
+          stalls/s, queue ${queue_length}'
+        empty-state: ok
+        empty-syntax: '%(status): No SMB client shares in use'
+        escape-html: 'false'
+        filter: ipc = 0
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${server}/${share}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: latency > 25 or credit_stalls > 0
+      fields:
+      - generic: false
+        long_description: Average number of read and write requests outstanding on the share over the
+          sample (counter 'Avg. Data Queue Length')
+        name: avg_queue_length
+        short_description: ''
+      - generic: false
+        long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
+          Useful in thresholds.
+
+          Syntax: convert_bytes(value, unit) where unit is "B", "K"/"KB", "M"/"MB", "G"/"GB", "T"/"TB".'
+        name: convert_bytes()
+        short_description: ''
+      - generic: false
+        long_description: 'Requests per second that had to wait because the client ran out of SMB credits
+          (counter ''Credit Stalls/sec''): the server is granting fewer credits than the load needs, which
+          delays I/O whatever the network and the disks behind the share do'
+        name: credit_stalls
+        short_description: ''
+      - generic: false
+        long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
+          \ auto-scales to B/KB/MB/GB/... (1024-based) and appends the unit.\n        format_bytes(value,\
+          \ unit) formats to a fixed unit (\"B\", \"K\"/\"KB\", \"M\"/\"MB\", \"G\"/\"GB\", \"T\"/\"TB\"\
+          ) and does not append it; an empty unit renders the raw byte count.\n        format_bytes(value,\
+          \ unit, decimals) does the same with a fixed number of decimals.\nWithout an explicit decimals\
+          \ argument the decimals, byte-unit, decimal-separator and thousands-separator options apply."
+        name: format_bytes()
+        short_description: ''
+      - generic: false
+        long_description: 'Render a number with a fixed number of decimals, using the check''s decimal
+          and thousands separators.
+
+          Syntax: format_number(value) uses the decimals option; format_number(value, decimals) overrides
+          it.
+
+          Useful for percentages and other non-byte values: format_number(used_pct, 1).'
+        name: format_number()
+        short_description: ''
+      - generic: false
+        long_description: '1 for the IPC$ share, which carries named pipes (RPC, DFS referrals) rather
+          than file data: a pipe read waits until the server has something to say, so its latency is not
+          storage latency. Left out by the default filter'
+        name: ipc
+        short_description: ''
+      - generic: false
+        long_description: The slower of read_latency and write_latency, in milliseconds
+        name: latency
+        short_description: ''
+      - generic: false
+        long_description: Metadata requests (opens, closes, directory and attribute queries) per second
+          (counter 'Metadata Requests/sec')
+        name: metadata_per_sec
+        short_description: ''
+      - generic: false
+        long_description: 'The share as the counter set names it: \\server\share'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Read and write requests outstanding on the share right now (counter 'Current
+          Data Queue Length')
+        name: queue_length
+        short_description: ''
+      - generic: false
+        long_description: Bytes read from the share per second
+        name: read_bytes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Average time one read from the share took, in milliseconds (counter 'Avg. sec/Read',
+          sampled over one second; 0 when nothing was read)
+        name: read_latency
+        short_description: ''
+      - generic: false
+        long_description: Read requests per second (counter 'Read Requests/sec')
+        name: reads_per_sec
+        short_description: ''
+      - generic: false
+        long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
+          Mbps with scale(value, 1000000)).
+
+          Syntax: scale(value, divisor).'
+        name: scale()
+        short_description: ''
+      - generic: false
+        long_description: The file server, as the client addressed it (a host name, an FQDN or an address;
+          a DFS path resolves to the server behind it)
+        name: server
+        short_description: ''
+      - generic: false
+        long_description: The share name on the server
+        name: share
+        short_description: ''
+      - generic: false
+        long_description: Average time one read or write took, in milliseconds (counter 'Avg. sec/Data
+          Request')
+        name: total_latency
+        short_description: ''
+      - generic: false
+        long_description: Bytes written to the share per second
+        name: write_bytes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Average time one write to the share took, in milliseconds (counter 'Avg. sec/Write';
+          0 when nothing was written)
+        name: write_latency
+        short_description: ''
+      - generic: false
+        long_description: Write requests per second (counter 'Write Requests/sec')
+        name: writes_per_sec
+        short_description: ''
+      info:
+        description: 'Check the SMB client side of remote shares: read/write latency, credit stalls and
+          queued requests per share, from the SMB Client Shares performance counters. Windows only.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: '25'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="latency > N or credit_stalls
+          > 0": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="latency > N or credit_stalls
+          > 0": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: '50'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="latency > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="latency > N" and replaces
+          the default critical.'
     check_storagepool:
       common_fields:
       - count
@@ -1216,13 +2009,14 @@ common:
         perf-syntax: ${name}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
         warning: health_status = 'Warning' or free_pct < 20
       fields:
       - generic: false
-        long_description: Total pool capacity in bytes
+        long_description: Total pool capacity in bytes (takes units, e.g. free < 500G)
         name: capacity
         short_description: ''
       - generic: false
@@ -1252,7 +2046,7 @@ common:
         name: format_number()
         short_description: ''
       - generic: false
-        long_description: Unallocated (free) pool space in bytes
+        long_description: Unallocated (free) pool space in bytes (takes units, e.g. free < 500G)
         name: free
         short_description: ''
       - generic: false
@@ -1284,7 +2078,7 @@ common:
         name: scale()
         short_description: ''
       - generic: false
-        long_description: Allocated (used) pool space in bytes
+        long_description: Allocated (used) pool space in bytes (takes units, e.g. free < 500G)
         name: used
         short_description: ''
       - generic: false
@@ -1294,6 +2088,35 @@ common:
       info:
         description: Check Storage Spaces pool health and capacity. Windows only.
         experimental: true
+      params:
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="health_status = ''Warning''
+          or free_pct < N": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="health_status = ''Warning''
+          or free_pct < N": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="health_status = ''Unhealthy''
+          or free_pct < N": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="health_status = ''Unhealthy''
+          or free_pct < N": the default critical with its bound moved, the other conditions stay.'
     check_uncpath:
       common_fields:
       - count
@@ -1332,6 +2155,7 @@ common:
         perf-syntax: ${path}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${list}'
         warn: ''
@@ -1364,7 +2188,7 @@ common:
         name: format_number()
         short_description: ''
       - generic: false
-        long_description: Free space on the share in bytes
+        long_description: Free space on the share in bytes (takes units, e.g. free < 100g)
         name: free
         short_description: ''
       - generic: false
@@ -1383,11 +2207,11 @@ common:
         name: scale()
         short_description: ''
       - generic: false
-        long_description: Total size of the share in bytes
+        long_description: Total size of the share in bytes (takes units, e.g. free < 100g)
         name: size
         short_description: ''
       - generic: false
-        long_description: Used space on the share in bytes
+        long_description: Used space on the share in bytes (takes units, e.g. free < 100g)
         name: used
         short_description: ''
       - generic: false
@@ -1395,7 +2219,8 @@ common:
         name: used_pct
         short_description: ''
       - generic: false
-        long_description: Free space available to the querying user (quota-aware) in bytes
+        long_description: Free space available to the querying user (quota-aware) in bytes (takes units,
+          e.g. free < 100g)
         name: user_free
         short_description: ''
       info:
@@ -1426,6 +2251,34 @@ common:
         repeatable: false
         required: false
         short_description: Optional password for alternate credentials (Windows).
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free_pct < N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free_pct < N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free_pct < N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free_pct < N" and replaces
+          the default critical.'
 module: CheckDisk
 namespace: check
 platforms:
@@ -1471,6 +2324,7 @@ unix:
         perf-syntax: ${drive_or_id}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: ${status} ${problem_list}
         warn: ''
@@ -1647,6 +2501,22 @@ unix:
         name: used
         short_description: ''
       - generic: false
+        long_description: 'Change in used bytes over the last hour, signed (negative = space was freed),
+          as of the collector''s last sample: the latest reading minus the newest one at least an hour
+          old (so it covers 60 to 70 minutes). Renders auto-scaled with a sign (''+1.5GB''), or ''unknown''
+          - and no threshold fires - until the collector has a sample an hour old (an hour after the agent
+          started, or the drive appeared or changed size); always unknown without the collector. Thresholds
+          take size units: used_change_1h > 1G'
+        name: used_change_1h
+        short_description: ''
+      - generic: false
+        long_description: 'Change in used bytes over the last 24 hours, signed (negative = space was freed):
+          the latest reading minus the newest one at least a day old (so it covers 24 to 26 hours). ''unknown''
+          - and no threshold fires - until the collector has a sample a day old. Thresholds take size
+          units: used_change_24h > 10G'
+        name: used_change_24h
+        short_description: ''
+      - generic: false
         long_description: Shorthand for total_used_pct (% used space)
         name: used_pct
         short_description: ''
@@ -1724,6 +2594,38 @@ unix:
         short_description: Lookback window for the full_in/rate trend keywords (e.g. 2h, 24h, 7d). A long
           window measures the net growth across cleanup cycles; a short one catches something filling
           the disk right now. Bounded by the collector's trend retention (default 7d).
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
     check_mount:
       common_fields:
       - count
@@ -1742,6 +2644,7 @@ unix:
       - warn_list
       common_options:
         byte-unit: ''
+        c: ''
         crit: ''
         critical: issues like 'not mounted'
         debug: 'false'
@@ -1762,8 +2665,10 @@ unix:
         perf-syntax: ${mount}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: '${status}: ${problem_list}'
+        w: ''
         warn: ''
         warning: has_issues = 1
       fields:
@@ -1859,6 +2764,7 @@ windows:
         perf-syntax: ${drive_or_id}
         show-all: 'false'
         show-default: ''
+        show-query: 'false'
         thousands-separator: ''
         top-syntax: ${status} ${problem_list}
         warn: ''
@@ -2015,6 +2921,22 @@ windows:
         name: used
         short_description: ''
       - generic: false
+        long_description: 'Change in used bytes over the last hour, signed (negative = space was freed),
+          as of the collector''s last sample: the latest reading minus the newest one at least an hour
+          old (so it covers 60 to 70 minutes). Renders auto-scaled with a sign (''+1.5GB''), or ''unknown''
+          - and no threshold fires - until the collector has a sample an hour old (an hour after the agent
+          started, or the drive appeared or changed size); always unknown without the collector. Thresholds
+          take size units: used_change_1h > 1G'
+        name: used_change_1h
+        short_description: ''
+      - generic: false
+        long_description: 'Change in used bytes over the last 24 hours, signed (negative = space was freed):
+          the latest reading minus the newest one at least a day old (so it covers 24 to 26 hours). ''unknown''
+          - and no threshold fires - until the collector has a sample a day old. Thresholds take size
+          units: used_change_24h > 10G'
+        name: used_change_24h
+        short_description: ''
+      - generic: false
         long_description: Shorthand for total_used_pct (% used space)
         name: used_pct
         short_description: ''
@@ -2144,6 +3066,38 @@ windows:
         short_description: Lookback window for the full_in/rate trend keywords (e.g. 2h, 24h, 7d). A long
           window measures the net growth across cleanup cycles; a short one catches something filling
           the disk right now. Bounded by the collector's trend retention (default 7d).
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
     check_mount:
       info:
         description: Check that a filesystem is mounted with the expected fstype and options.

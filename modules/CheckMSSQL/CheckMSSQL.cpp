@@ -14,8 +14,8 @@
 #include "check_mssql_backup.hpp"
 #include "check_mssql_blocking.hpp"
 #include "check_mssql_counters.hpp"
-#include "check_mssql_integrity.hpp"
 #include "check_mssql_databases.hpp"
+#include "check_mssql_integrity.hpp"
 #include "check_mssql_jobs.hpp"
 #include "check_mssql_query.hpp"
 #include "check_mssql_sessions.hpp"
@@ -23,6 +23,7 @@
 #include "check_mssql_transactions.hpp"
 #include "check_mssql_waits.hpp"
 #include "mssql_facts.hpp"
+#include "mssql_instances.hpp"
 #include "mssql_options.hpp"
 
 namespace sh = nscapi::settings_helper;
@@ -56,6 +57,27 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
         "LOGIN TIMEOUT", "Connection (login) timeout in seconds.", true)
       .add_int("query timeout", sh::int_key(&fresh.query_timeout, 30),
         "QUERY TIMEOUT", "Query timeout in seconds.", true)
+      .add_bool("trust server certificate", sh::bool_key(&fresh.trust_server_cert, true),
+        "TRUST SERVER CERTIFICATE",
+        "Accept the server's TLS certificate without validating it (TrustServerCertificate=yes; modern ODBC drivers only). On by default because "
+        "ODBC Driver 18 encrypts by default and SQL Server's self-generated certificate does not validate; turn it off once the instance has a "
+        "certificate the agent trusts, so a host impersonating the server cannot collect the login. A request that sets trust-cert= describes its own connection and "
+        "must bring its own user and password.", true)
+      .add_string("encrypt", sh::string_key(&fresh.encrypt, ""),
+        "ENCRYPT",
+        "Connection encryption (Encrypt=; modern ODBC drivers only): yes, no, mandatory, optional or, for ODBC Driver 18, strict. Empty leaves the driver's default. "
+        "A request that sets encrypt= must bring its own user and password.", true)
+      ;
+    // clang-format on
+
+    // clang-format off
+    settings.alias().add_path_to_settings()
+      ("targets", sh::fun_values_path([&fresh](const auto &key, const auto &value) { fresh.targets[key] = value; }),
+        "SQL SERVER TARGETS", "Other SQL Servers the checks may connect to with the connection configured above, as <name> = <server> (host, "
+        "host\\INSTANCE or host,port). A request selects one with target=<name>; the login - the configured SQL login, or Windows integrated "
+        "authentication as the agent's account - driver and certificate settings are the ones configured above. A request that names a server= "
+        "of its own instead has to bring its own user and password.",
+        "SQL SERVER TARGET", "A server the configured login may connect to, selected with target=<name>.")
       ;
     // clang-format on
 
@@ -132,6 +154,27 @@ void CheckMSSQL::fetchFacts(const nscapi::facts::request &request, nscapi::facts
         const mssql_facts::snapshot snap = mssql_facts::gather(what, [&session](const std::string &sql) { return session.execute(sql); });
         mssql_facts::publish(what, snap, std::time(nullptr), response);
       });
+}
+
+void CheckMSSQL::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "mssql.instances") {
+    // What is installed here, from the registry: no connection and no login,
+    // so it answers before the module is configured at all.
+    mssql_instances::describe(mssql_instances::installed(), response);
+  } else if (request.probe() == "mssql.databases") {
+    // The configured connection only: a probe takes no server= or user=, so
+    // it reads what the checks reach without overriding anything, and a
+    // failure is the checks' own wording.
+    const std::shared_ptr<const mssql_odbc::connection_info> info = defaults_.get();
+    mssql_facts::selection what;
+    what.databases = true;
+    mssql_options::run_with_session(
+        *info, [&response](const std::string &message) { response.failed(message); },
+        [&](mssql_odbc::session &session) {
+          mssql_facts::describe_databases(mssql_facts::gather(what, [&session](const std::string &sql) { return session.execute(sql); }).databases,
+                                          response);
+        });
+  }
 }
 
 void CheckMSSQL::check_mssql(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {

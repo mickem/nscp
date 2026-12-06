@@ -82,6 +82,7 @@ that the previous read has not returned instead of starting another thread.
 **Jump to section:**
 
 * [Sample Commands](#check_ad_replication_samples)
+* [Data sources and privileges](#check_ad_replication_sources)
 * [Command-line Arguments](#check_ad_replication_options)
 * [Filter keywords](#check_ad_replication_filter_keys)
 
@@ -140,6 +141,22 @@ No replication partners found (single domain controller?)
 
 
 
+<a id="check_ad_replication_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                   | Provides                                                                                                            | Privilege        | Requires                                                                                                                                                     | Notes  |
+|----------|------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | Directory replication API (`DsBindW`, `DsReplicaGetInfoW` with `DS_REPL_INFO_NEIGHBORS`) | one row per inbound link - naming context, source DSA, last attempt, last success, last error, consecutive failures | *not determined* | Active Directory Domain Services (the target must be a domain controller)<br>for server=, TCP 135 (RPC endpoint mapper) and the dynamic RPC range to that DC | note 1 |
+| Windows  | `DsRoleGetPrimaryDomainInformation` (machine role)                                       | whether a failed bind means "not a domain controller"                                                               | *not determined* |                                                                                                                                                              | note 2 |
+| Windows  | TCP connect to port 135 on server=                                                       | reachability pre-check for a remote DC                                                                              | *not determined* |                                                                                                                                                              | note 3 |
+
+1. The same data `repadmin /showrepl` reads. The target is always named explicitly (the local DNS host name by default), since replication state is per DC. The whole read runs on a worker bounded by timeout=. *Without it:* A failed bind or read returns UNKNOWN with the Win32 error ("Failed to bind to the directory service on &lt;dc&gt;: ..."; access denied lands here too). No answer within timeout= is UNKNOWN "No answer from the directory service on &lt;dc&gt; within &lt;n&gt;ms".
+2. *Without it:* On a host whose role is not a DC the failure is reported as UNKNOWN "Not a domain controller: ..."; if the role cannot be read the plain failure is reported
+3. *Without it:* UNKNOWN "Cannot reach the RPC endpoint mapper on &lt;server&gt; (port 135): ..."
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_ad_replication_options"></a>
 #### Command-line Arguments
 
@@ -147,10 +164,14 @@ No replication partners found (single domain controller?)
 
         
         
-| Option                                   | Default Value | Description                                                                      |
-|------------------------------------------|---------------|----------------------------------------------------------------------------------|
-| server                                   |               | The domain controller to check (default: the local machine).                     |
-| [timeout](#check_ad_replication_timeout) | 5000          | Timeout in milliseconds for the whole read, the directory service bind included. |
+        
+        
+| Option                                   | Default Value | Description                                                                                                                                                                   |
+|------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| server                                   |               | The domain controller to check (default: the local machine).                                                                                                                  |
+| [timeout](#check_ad_replication_timeout) | 5000          | Timeout in milliseconds for the whole read, the directory service bind included.                                                                                              |
+| [w](#check_ad_replication_w)             | 0             | Short form of warning: -w N is the same as warning="consecutive_failures > N" and replaces the default warning.                                                               |
+| [c](#check_ad_replication_c)             | 4             | Short form of critical: -c N is the same as critical="consecutive_failures > N or last_success < -24h": the default critical with its bound moved, the other conditions stay. |
 
 
 
@@ -159,6 +180,20 @@ No replication partners found (single domain controller?)
 Timeout in milliseconds for the whole read, the directory service bind included.
 
 *Default Value:* `5000`
+
+<h5 id="check_ad_replication_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="consecutive_failures > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `0`
+
+<h5 id="check_ad_replication_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="consecutive_failures > N or last_success < -24h": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `4`
 
 
 **Common options:**
@@ -185,6 +220,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_ad_replication_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No replication partners found (single domain controller?)                                   |
 | <a id="check_ad_replication_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${source} ${naming_context}: ${consecutive_failures} failures, last success ${last_success} |
 | <a id="check_ad_replication_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${source} ${naming_context}                                                                 |
+| <a id="check_ad_replication_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                       |
 | <a id="check_ad_replication_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                             |
 | <a id="check_ad_replication_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                             |
 | <a id="check_ad_replication_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                          |
@@ -279,6 +315,7 @@ another.
 **Jump to section:**
 
 * [Sample Commands](#check_kdc_samples)
+* [Data sources and privileges](#check_kdc_sources)
 * [Command-line Arguments](#check_kdc_options)
 * [Filter keywords](#check_kdc_filter_keys)
 
@@ -348,6 +385,22 @@ Failed to locate a KDC (is this machine domain-joined?): 54b: The specified doma
 
 
 
+<a id="check_kdc_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                       | Provides                                                                   | Privilege        | Requires                                                                                  | Notes  |
+|----------|--------------------------------------------------------------|----------------------------------------------------------------------------|------------------|-------------------------------------------------------------------------------------------|--------|
+| Windows  | `DsGetDcNameW` (`DS_KDC_REQUIRED`)                           | the KDC to probe and the realm, when server= / realm= are not given        | *not determined* | domain membership, unless server=, realm= and principal= are all given                    | note 1 |
+| Windows  | `DsRoleGetPrimaryDomainInformation` and `GetComputerNameExW` | the default principal: this machine's account (HOST$) in its joined domain | *not determined* |                                                                                           | note 2 |
+| Windows  | Kerberos AS-REQ over TCP to port 88 (port=) on each KDC      | responding, time, the KDC answer (AS-REP or KRB-ERROR)                     | none             | TCP reachability of the KDC on port 88 (or port=)<br>DNS resolution of the KDC host names | note 3 |
+
+1. *Without it:* UNKNOWN "Failed to locate a KDC (is this machine domain-joined?): ... Specify server=, realm= and principal=."
+2. *Without it:* For a realm this machine has no account in, UNKNOWN "principal= is required to probe &lt;realm&gt;: ..." before anything is sent
+3. An outbound TCP connection; no credential or password is sent. Name lookups and probes all run under one timeout= deadline. *Without it:* An unreachable, silent or non-Kerberos KDC gives responding = 0 (CRITICAL by default); an unresolvable host also renders time as unknown
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_kdc_options"></a>
 #### Command-line Arguments
 
@@ -360,6 +413,8 @@ Failed to locate a KDC (is this machine domain-joined?): 54b: The specified doma
         
         
         
+        
+        
 | Option                        | Default Value | Description                                                                                                                                                                                                          |
 |-------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | server                        |               | KDC host to probe; can be given multiple times (default: the KDC located via the domain join).                                                                                                                       |
@@ -367,6 +422,8 @@ Failed to locate a KDC (is this machine domain-joined?): 54b: The specified doma
 | principal                     |               | Client principal to name in the AS-REQ (default: this machine's account, HOST$, when probing the domain it is joined to; required for any other realm). Name an account that exists and requires pre-authentication. |
 | [port](#check_kdc_port)       | 88            | TCP port to probe.                                                                                                                                                                                                   |
 | [timeout](#check_kdc_timeout) | 5000          | Timeout in milliseconds for the probes, name lookups included. All KDCs are probed concurrently, so this also bounds the whole check.                                                                                |
+| [w](#check_kdc_w)             | 1             | Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.                                                                                                                 |
+| [c](#check_kdc_c)             |               | Short form of critical: -c N is the same as critical="time > N*1000 or responding = 0": the default critical with its bound moved, the other conditions stay.                                                        |
 
 
 
@@ -381,6 +438,21 @@ TCP port to probe.
 Timeout in milliseconds for the probes, name lookups included. All KDCs are probed concurrently, so this also bounds the whole check.
 
 *Default Value:* `5000`
+
+<h5 id="check_kdc_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="time > N*1000" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
+*Default Value:* `1`
+
+<h5 id="check_kdc_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="time > N*1000 or responding = 0": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in seconds, which the keyword counts in milliseconds; ms, s, m, h, d and w are accepted as units (500ms, 5m).
+
 
 
 **Common options:**
@@ -407,6 +479,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_kdc_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                               |
 | <a id="check_kdc_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${kdc}: ${response} (${time}ms)               |
 | <a id="check_kdc_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${kdc}                                        |
+| <a id="check_kdc_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                         |
 | <a id="check_kdc_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                               |
 | <a id="check_kdc_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                               |
 | <a id="check_kdc_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                            |
@@ -419,16 +492,16 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_kdc_filter_keys"></a>
 #### Filter keywords
 
-| Option     | Description                                                                               |
-|------------|-------------------------------------------------------------------------------------------|
-| error_code | KRB-ERROR code from the response (-1 when none)                                           |
-| kdc        | The KDC host that was probed                                                              |
-| port       | TCP port probed                                                                           |
-| principal  | The client principal the probe named (this machine's account unless principal= was given) |
-| realm      | The Kerberos realm the probe requested a ticket for                                       |
-| responding | True when the KDC answered the AS-REQ with a well-formed Kerberos message                 |
-| response   | What the KDC answered (or the transport error)                                            |
-| time       | Probe round-trip time in milliseconds (none when the host never resolved)                 |
+| Option     | Description                                                                                                |
+|------------|------------------------------------------------------------------------------------------------------------|
+| error_code | KRB-ERROR code from the response (-1 when none)                                                            |
+| kdc        | The KDC host that was probed                                                                               |
+| port       | TCP port probed                                                                                            |
+| principal  | The client principal the probe named (this machine's account unless principal= was given)                  |
+| realm      | The Kerberos realm the probe requested a ticket for                                                        |
+| responding | True when the KDC answered the AS-REQ with a well-formed Kerberos message                                  |
+| response   | What the KDC answered (or the transport error)                                                             |
+| time       | Probe round-trip time in milliseconds (none when the host never resolved); takes durations, e.g. time > 1s |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -471,6 +544,7 @@ unprivileged user yields that UNKNOWN.
 **Jump to section:**
 
 * [Sample Commands](#check_secure_channel_samples)
+* [Data sources and privileges](#check_secure_channel_sources)
 * [Command-line Arguments](#check_secure_channel_options)
 * [Filter keywords](#check_secure_channel_filter_keys)
 
@@ -522,6 +596,20 @@ This machine is not joined to a domain (workgroup WORKGROUP); there is no secure
 
 
 
+<a id="check_secure_channel_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                        | Provides                                                                     | Privilege        | Requires                                                                                                                                                                           | Notes  |
+|----------|-----------------------------------------------------------------------------------------------|------------------------------------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | `NetGetJoinInformation`                                                                       | the domain to check when domain= is not given (read from server= when given) | *not determined* |                                                                                                                                                                                    | note 1 |
+| Windows  | `I_NetLogonControl2` (netlogon `NETLOGON_CONTROL_TC_VERIFY`, or `TC_QUERY` with verify=false) | domain, dc, error_code, error_message, healthy                               | elevated         | Netlogon service running on the checked machine<br>domain membership of the checked machine (or domain= naming a trusted domain)<br>for server=, RPC connectivity to that computer | note 2 |
+
+1. *Without it:* UNKNOWN "&lt;host&gt; is not joined to a domain (...); there is no secure channel to check", or "Failed to read the domain join state ... (and no domain= was given)"
+2. The default verify (TC_VERIFY, which contacts the DC like `nltest /sc_verify`) needs administrator rights on the machine whose channel is checked; the default LocalSystem account has them locally. With server= the rights are checked on that computer. *Without it:* A failed netlogon call (access denied, service stopped, RPC failure) returns UNKNOWN "Failed to query the netlogon service[ on &lt;server&gt;]: ..." rather than a broken-channel CRITICAL
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_secure_channel_options"></a>
 #### Command-line Arguments
 
@@ -570,10 +658,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_secure_channel_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      |                                                         |
 | <a id="check_secure_channel_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | secure channel to ${domain} via ${dc}: ${error_message} |
 | <a id="check_secure_channel_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${domain}                                               |
+| <a id="check_secure_channel_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                   |
 | <a id="check_secure_channel_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                         |
+| <a id="check_secure_channel_c"></a>[c](../common-options.md#c)                                                       |                                                         |
 | <a id="check_secure_channel_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                         |
 | <a id="check_secure_channel_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                      |
 | <a id="check_secure_channel_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                         |
+| <a id="check_secure_channel_w"></a>[w](../common-options.md#w)                                                       |                                                         |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.

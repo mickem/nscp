@@ -6,7 +6,14 @@
     and output may change in a future release. Please try it and report
     anything that does not behave the way you expect.
 
-CheckSecurity checks host security posture: certificate expiry and (on Windows) the firewall profile state.
+=== "Windows"
+
+    CheckSecurity checks host security posture: certificate expiry and (on Windows) the firewall profile state.
+
+=== "Linux"
+
+    CheckSecurity checks host security posture: certificate expiry, logged-on sessions, file ownership and permissions and (on Windows) the firewall profile state.
+
 
 ## Enable module
 
@@ -35,10 +42,10 @@ A list of all available queries (check commands)
 | [check_file_security](#check_file_security) *(experimental)*   | Check the owner and DACL of files, folders or service binaries; alerts on world-writable paths and unexpected owners. Windows only.                                           |
 | [check_firewall](#check_firewall) *(experimental)*             | Check the Windows firewall profile (Domain/Private/Public) enabled state. Windows only.                                                                                       |
 | [check_firewall_rules](#check_firewall_rules) *(experimental)* | Check individual Windows firewall rules: assert that specific rules exist and are enabled, and find inbound allow rules that restrict neither address nor port. Windows only. |
-| [check_group_members](#check_group_members) *(experimental)*   | Check local group membership (default Administrators) and alert on members not on an expected allow-list. Windows only.                                                       |
-| [check_local_accounts](#check_local_accounts) *(experimental)* | Check local user account hygiene: enabled/disabled, locked, password-required/expires, built-in admin/guest. Windows only.                                                    |
+| [check_group_members](#check_group_members) *(experimental)*   | Check local group membership (default Administrators on Windows, sudo or wheel on Linux) and alert on members not on an expected allow-list.                                  |
+| [check_local_accounts](#check_local_accounts) *(experimental)* | Check local user account hygiene: enabled/disabled, locked, password-required/expires, built-in admin/guest (Windows local SAM; Linux /etc/passwd and /etc/shadow).           |
 | [check_nla](#check_nla) *(experimental)*                       | Check the Network Location Awareness profile (public/private/domain) per network. Windows only.                                                                               |
-| [check_secureboot](#check_secureboot) *(experimental)*         | Check whether UEFI Secure Boot is enabled. Windows only.                                                                                                                      |
+| [check_secureboot](#check_secureboot) *(experimental)*         | Check whether UEFI Secure Boot is enabled (Windows registry; Linux UEFI variables under /sys/firmware/efi).                                                                   |
 | [check_users](#check_users) *(experimental)*                   | Check the count and detail of logged-on / RDP sessions (Windows and Linux).                                                                                                   |
 
 ### check_activation
@@ -90,6 +97,7 @@ apart when using `all-products=true`. **Windows only.**
 **Jump to section:**
 
 * [Sample Commands](#check_activation_samples)
+* [Data sources and privileges](#check_activation_sources)
 * [Command-line Arguments](#check_activation_options)
 * [Filter keywords](#check_activation_filter_keys)
 
@@ -164,6 +172,20 @@ L        cli UNKNOWN: check_activation is not supported on this platform (Window
 
 
 
+<a id="check_activation_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                      | Provides                                                                                                          | Privilege        | Notes  |
+|----------|-------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|------------------|--------|
+| Windows  | WMI `root\CIMV2` `SoftwareLicensingProduct`                 | license_status, grace period, channel, partial key, description, and the genuine state where the class exposes it | *not determined* | note 1 |
+| Windows  | `SLIsGenuineLocal` in `slc.dll` (Software Licensing client) | genuine_state of the Windows product when WMI does not expose `GenuineStatus`                                     | *not determined* | note 2 |
+
+1. Only products with an installed key (`PartialProductKey is not null`), and only the Windows application ID unless `all-products=true`. A local query; nothing contacts Microsoft. *Without it:* The check returns UNKNOWN: "Failed to query the licensing state (SoftwareLicensingProduct): ..."
+2. Loaded at run time and only called when needed; skipped entirely with `skip-genuine=true`. *Without it:* genuine_state stays unknown when `slc.dll` or the export is unavailable or the call fails
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_activation_options"></a>
 #### Command-line Arguments
 
@@ -213,10 +235,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_activation_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No licensing information found (Software Licensing service unavailable?) |
 | <a id="check_activation_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${activation_status} (${genuine_state}, grace ${grace_days}d)              |
 | <a id="check_activation_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | license                                                                             |
+| <a id="check_activation_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                               |
 | <a id="check_activation_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                     |
+| <a id="check_activation_c"></a>[c](../common-options.md#c)                                                       |                                                                                     |
 | <a id="check_activation_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                     |
 | <a id="check_activation_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                  |
 | <a id="check_activation_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                     |
+| <a id="check_activation_w"></a>[w](../common-options.md#w)                                                       |                                                                                     |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -232,7 +257,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | description           | Product description including the licensing channel                                                                                     |
 | genuine               | True when Windows reports itself as genuine (false also when it could not be determined)                                                |
 | genuine_state         | Genuine status as a word: genuine, invalid_license, tampered, offline, unknown                                                          |
-| grace_days            | Remaining grace/renewal period in whole days (0 when no grace period applies)                                                           |
+| grace_days            | Remaining grace/renewal period in whole days (0 when no grace period applies); takes d and w                                            |
 | grace_minutes         | Remaining grace/renewal period in minutes, as Windows reports it (0 when no grace period applies)                                       |
 | id                    | Product SKU id (GUID)                                                                                                                   |
 | is_windows            | True when the product is Windows itself (as opposed to another licensed product)                                                        |
@@ -267,6 +292,7 @@ threshold: **critical** if any product has `enabled = 0` or `up_to_date = 0`.
 **Jump to section:**
 
 * [Sample Commands](#check_antivirus_samples)
+* [Data sources and privileges](#check_antivirus_sources)
 * [Command-line Arguments](#check_antivirus_options)
 * [Filter keywords](#check_antivirus_filter_keys)
 
@@ -312,6 +338,18 @@ L        cli UNKNOWN: check_antivirus is not supported on this platform (Windows
 
 
 
+<a id="check_antivirus_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                        | Provides                                                                | Privilege        | Requires                                                                           | Notes  |
+|----------|-----------------------------------------------|-------------------------------------------------------------------------|------------------|------------------------------------------------------------------------------------|--------|
+| Windows  | WMI `root\SecurityCenter2` `AntiVirusProduct` | name, product_state, and enabled / up_to_date decoded from productState | *not determined* | Windows client edition (the Security Center namespace is absent on Windows Server) | note 1 |
+
+1. *Without it:* The check returns UNKNOWN: "Failed to query Security Center: ..."
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_antivirus_options"></a>
 #### Command-line Arguments
 
@@ -339,10 +377,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_antivirus_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No antivirus product registered                       |
 | <a id="check_antivirus_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name} (enabled=${enabled} up_to_date=${up_to_date}) |
 | <a id="check_antivirus_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                               |
+| <a id="check_antivirus_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                 |
 | <a id="check_antivirus_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                       |
+| <a id="check_antivirus_c"></a>[c](../common-options.md#c)                                                       |                                                       |
 | <a id="check_antivirus_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                       |
 | <a id="check_antivirus_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                    |
 | <a id="check_antivirus_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                       |
+| <a id="check_antivirus_w"></a>[w](../common-options.md#w)                                                       |                                                       |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -381,6 +422,7 @@ elevation, so the agent service must run with sufficient privilege.
 **Jump to section:**
 
 * [Sample Commands](#check_bitlocker_samples)
+* [Data sources and privileges](#check_bitlocker_sources)
 * [Command-line Arguments](#check_bitlocker_options)
 * [Filter keywords](#check_bitlocker_filter_keys)
 
@@ -425,6 +467,18 @@ L        cli UNKNOWN: check_bitlocker is not supported on this platform (Windows
 
 
 
+<a id="check_bitlocker_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                        | Provides                            | Privilege | Requires                                                        | Notes  |
+|----------|-------------------------------------------------------------------------------|-------------------------------------|-----------|-----------------------------------------------------------------|--------|
+| Windows  | WMI `root\CIMV2\Security\MicrosoftVolumeEncryption` `Win32_EncryptableVolume` | drive, protection_status, protected | elevated  | BitLocker Drive Encryption feature (provides the WMI namespace) | note 1 |
+
+1. Administrator rights are required to read this class; the default LocalSystem service account has them. *Without it:* The check returns UNKNOWN: "Failed to query BitLocker volumes: ..." (access denied, or the namespace is missing)
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_bitlocker_options"></a>
 #### Command-line Arguments
 
@@ -452,10 +506,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_bitlocker_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No encryptable volumes found                |
 | <a id="check_bitlocker_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${drive} protected=${protected}             |
 | <a id="check_bitlocker_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${drive}                                    |
+| <a id="check_bitlocker_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                       |
 | <a id="check_bitlocker_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                             |
+| <a id="check_bitlocker_c"></a>[c](../common-options.md#c)                                                       |                                             |
 | <a id="check_bitlocker_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                             |
 | <a id="check_bitlocker_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                          |
 | <a id="check_bitlocker_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                             |
+| <a id="check_bitlocker_w"></a>[w](../common-options.md#w)                                                       |                                             |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -514,6 +571,7 @@ a silent OK.
 **Jump to section:**
 
 * [Sample Commands](#check_certificate_samples)
+* [Data sources and privileges](#check_certificate_sources)
 * [Command-line Arguments](#check_certificate_options)
 * [Filter keywords](#check_certificate_filter_keys)
 
@@ -618,6 +676,22 @@ L        cli UNKNOWN: store= (certificate store) is only supported on Windows; u
 
 
 
+<a id="check_certificate_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                   | Provides                                                                                   | Privilege        | Notes  |
+|----------|------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|------------------|--------|
+| All      | Certificate files parsed with OpenSSL (PEM bundles, DER, PKCS#12)                        | certificates given with `file=` / `path=` (directories scanned, `recursive=true` descends) | conditional      | note 1 |
+| All      | OpenSSL default trust locations (`X509_STORE_set_default_paths`), or the `ca=` bundle    | trusted                                                                                    | *not determined* | note 2 |
+| Windows  | CryptoAPI system certificate store (`CertOpenStore` `CERT_STORE_PROV_SYSTEM`, read-only) | certificates from `store=` at `location=` LocalMachine (default) or CurrentUser            | *not determined* | note 3 |
+
+1. The agent account needs read access to each file (and to list a scanned directory); a PKCS#12 file also needs `password=`. *Without it:* An unreadable file adds "cannot open &lt;path&gt;"; these errors are only reported when no certificate at all was read, as UNKNOWN "No certificates found: ..."
+2. Used for files and for Windows store certificates alike. On Windows these are the OpenSSL build's default locations, not the Windows Root store. *Without it:* An issuer chain that cannot be resolved reads as trusted = 0
+3. CurrentUser is the store of the account the agent service runs as (LocalSystem by default), not that of a logged-on user. *Without it:* Adds "Failed to open certificate store '&lt;location&gt;\&lt;store&gt;'", reported only when no certificate at all was read (UNKNOWN "No certificates found: ...")
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_certificate_options"></a>
 #### Command-line Arguments
 
@@ -634,15 +708,19 @@ L        cli UNKNOWN: store= (certificate store) is only supported on Windows; u
         
         
         
-| Option                                    | Default Value | Description                                                                               |
-|-------------------------------------------|---------------|-------------------------------------------------------------------------------------------|
-| file                                      |               | A certificate file (PEM or DER) or a directory of them. Can be given multiple times.      |
-| path                                      |               | Alias for file.                                                                           |
-| [recursive](#check_certificate_recursive) | false         | Recurse into directories given via file=/path=.                                           |
-| password                                  |               | Password for PKCS#12 (.pfx/.p12) files.                                                   |
-| ca                                        |               | CA bundle to evaluate the 'trusted' keyword against (defaults to the system trust store). |
-| store                                     |               | Windows certificate store to enumerate (e.g. My, Root, CA). Windows only.                 |
-| [location](#check_certificate_location)   | LocalMachine  | Windows store location: LocalMachine or CurrentUser. Windows only.                        |
+        
+        
+| Option                                    | Default Value | Description                                                                                              |
+|-------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------|
+| file                                      |               | A certificate file (PEM or DER) or a directory of them. Can be given multiple times.                     |
+| path                                      |               | Alias for file.                                                                                          |
+| [recursive](#check_certificate_recursive) | false         | Recurse into directories given via file=/path=.                                                          |
+| password                                  |               | Password for PKCS#12 (.pfx/.p12) files.                                                                  |
+| ca                                        |               | CA bundle to evaluate the 'trusted' keyword against (defaults to the system trust store).                |
+| store                                     |               | Windows certificate store to enumerate (e.g. My, Root, CA). Windows only.                                |
+| [location](#check_certificate_location)   | LocalMachine  | Windows store location: LocalMachine or CurrentUser. Windows only.                                       |
+| [w](#check_certificate_w)                 | 30            | Short form of warning: -w N is the same as warning="expires_in < N" and replaces the default warning.    |
+| [c](#check_certificate_c)                 | 10            | Short form of critical: -c N is the same as critical="expires_in < N" and replaces the default critical. |
 
 
 
@@ -657,6 +735,22 @@ Recurse into directories given via file=/path=.
 Windows store location: LocalMachine or CurrentUser. Windows only.
 
 *Default Value:* `LocalMachine`
+
+<h5 id="check_certificate_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="expires_in < N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `30`
+
+<h5 id="check_certificate_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="expires_in < N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `10`
 
 
 **Common options:**
@@ -683,6 +777,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_certificate_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No certificates found                              |
 | <a id="check_certificate_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${subject} expires in ${expires_in}d (${valid_to}) |
 | <a id="check_certificate_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${subject}                                         |
+| <a id="check_certificate_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                              |
 | <a id="check_certificate_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                    |
 | <a id="check_certificate_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                    |
 | <a id="check_certificate_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                 |
@@ -698,9 +793,9 @@ This command also accepts the standard [help options](../common-options.md#stand
 | Option              | Description                                                                                                                         |
 |---------------------|-------------------------------------------------------------------------------------------------------------------------------------|
 | expired             | True if the certificate has already expired                                                                                         |
-| expires_in          | Whole days until the certificate expires (negative if already expired)                                                              |
+| expires_in          | Whole days until the certificate expires (negative if already expired); takes d and w, e.g. expires_in < 2w                         |
 | expires_in_days     | Alias for expires_in                                                                                                                |
-| expires_in_sec      | Seconds until the certificate expires (negative if already expired)                                                                 |
+| expires_in_sec      | Seconds until the certificate expires (negative if already expired); takes durations, e.g. expires_in_sec < 12h                     |
 | issuer              | Certificate issuer distinguished name                                                                                               |
 | key_size            | Public key size in bits                                                                                                             |
 | key_type            | Public key type (RSA, EC, DSA, ...)                                                                                                 |
@@ -754,6 +849,7 @@ protecting product.
 **Jump to section:**
 
 * [Sample Commands](#check_defender_samples)
+* [Data sources and privileges](#check_defender_sources)
 * [Command-line Arguments](#check_defender_options)
 * [Filter keywords](#check_defender_filter_keys)
 
@@ -819,8 +915,46 @@ OK: Defender enabled=1 realtime=1 tamper=1 sig_age=0d sig=1.455.84.0 engine=1.1.
 
 
 
+<a id="check_defender_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                        | Provides                                                                                                            | Privilege        | Requires                                                        | Notes  |
+|----------|---------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|------------------|-----------------------------------------------------------------|--------|
+| Windows  | WMI `root\Microsoft\Windows\Defender` `MSFT_MpComputerStatus` | all keywords (enabled, realtime_enabled, tamper_protection, signature/scan ages, engine/signature/product versions) | *not determined* | Microsoft Defender Antivirus installed and the active antivirus | note 1 |
+
+1. Read with `SELECT *`; a property missing on an older Defender build reads as 0, -1 (ages) or empty instead of failing the row. *Without it:* Any WMI error yields no row, so the check returns its empty state (UNKNOWN by default): "Microsoft Defender status unavailable (not installed or another antivirus is active)" - also when the cause is something else, such as access denied
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_defender_options"></a>
 #### Command-line Arguments
+
+        
+        
+| Option                 | Default Value | Description                                                                                                                                                                            |
+|------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [w](#check_defender_w) | 3             | Short form of warning: -w N is the same as warning="signature_age > N" and replaces the default warning.                                                                               |
+| [c](#check_defender_c) | 7             | Short form of critical: -c N is the same as critical="enabled = 0 or realtime_enabled = 0 or signature_age > N": the default critical with its bound moved, the other conditions stay. |
+
+
+
+<h5 id="check_defender_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="signature_age > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `3`
+
+<h5 id="check_defender_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="enabled = 0 or realtime_enabled = 0 or signature_age > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+A number without a unit is in days; d and w are accepted as units (14d, 2w).
+
+*Default Value:* `7`
+
 
 **Common options:**
 
@@ -846,6 +980,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_defender_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): Microsoft Defender status unavailable (not installed or another antivirus is active)                                                                  |
 | <a id="check_defender_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | Defender enabled=${enabled} realtime=${realtime_enabled} tamper=${tamper_protection} sig_age=${signature_age}d sig=${signature_version} engine=${engine_version} |
 | <a id="check_defender_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | defender                                                                                                                                                         |
+| <a id="check_defender_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                            |
 | <a id="check_defender_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                                  |
 | <a id="check_defender_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                                  |
 | <a id="check_defender_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                               |
@@ -876,58 +1011,300 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 *Available on Windows only.*
 
-Check the owner and DACL of files, folders or service binaries; alerts on world-writable paths and unexpected owners. Windows only.
+=== "Windows"
 
-#### About `check_file_security`
+    Check the owner and DACL of files, folders or service binaries; alerts on world-writable paths and unexpected owners. Windows only.
 
-`check_file_security` inspects the owner and the access control list of files,
-folders and service binaries, and alerts when something can be written by
-someone who should not be able to: a world-writable data directory, a service
-binary whose owner has changed, a folder that inherits `Everyone: Modify` from
-its parent.
+    #### About `check_file_security`
 
-Owner and DACL are read with `GetNamedSecurityInfo`; the ACL is then walked entry
-by entry (`GetAce`) so that **inherited** entries are judged exactly like the
-ones set on the object itself — inheritance is how most of these problems arrive.
-Trustees are resolved with `LookupAccountSid`. With `service=` the image path is
-first read from the service control manager, so the check follows the binary the
-service actually runs.
+    `check_file_security` inspects the owner, the group and the permissions of
+    files, folders and service binaries, and alerts when something can be written by
+    someone who should not be able to: a world-writable data directory, a service
+    binary whose owner has changed, a folder that inherits `Everyone: Modify` from
+    its parent, a configuration file somebody left at mode `0666`.
 
-A trustee counts as having write access when its allow entry carries any of
-`FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `DELETE`, `FILE_DELETE_CHILD`,
-`WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE` or `GENERIC_ALL`. The harmless
-`FILE_WRITE_EA`/`FILE_WRITE_ATTRIBUTES` bits, which Windows hands out widely, do
-not count on their own. A deny entry covering the same bits cancels the grant.
+    It works on Windows and on Unix. What is read differs — a security descriptor
+    on one, mode bits and a POSIX ACL on the other — but both are turned into the
+    same list of access entries and judged by the same rules, so the keywords, the
+    options and the default thresholds are the same on every platform.
 
-These trustees are always allowed to write: `NT AUTHORITY\SYSTEM`,
-`BUILTIN\Administrators`, `NT SERVICE\TrustedInstaller` and `CREATOR OWNER`.
-Write access held by `Everyone`, `Authenticated Users`, `BUILTIN\Users`,
-`BUILTIN\Guests`, `BUILTIN\Power Users` or `ANONYMOUS LOGON` makes the path
-**world writable**; any other trustee outside the allow-list is simply
-unexpected. All matching is done on the SID first, so it works on a localized
-Windows where these groups have translated names.
+    Options:
 
-Options:
+    | Option | Repeatable | Meaning |
+    |---|---|---|
+    | `path` (or `file`) | yes | File or directory to inspect. |
+    | `service` | yes | Service whose binary is inspected: a Windows service, or a systemd unit. |
+    | `expected-owner` | yes | An acceptable owner. When omitted the owner is only reported. |
+    | `expected-group` | yes | An acceptable group. When omitted the group is only reported. |
+    | `allow-write` | yes | A trustee allowed to hold write access, in addition to the always-allowed ones. |
+    | `max-depth` | no | Also inspect what is inside a directory, this many levels down. Default `0`: only the paths given. |
 
-| Option | Repeatable | Meaning |
-|---|---|---|
-| `path` (or `file`) | yes | File or directory to inspect. |
-| `service` | yes | Service whose binary is inspected. |
-| `expected-owner` | yes | An acceptable owner, matched by SID, `DOMAIN\name` or bare name. When omitted the owner is only reported. |
-| `allow-write` | yes | A trustee allowed to hold write access, in addition to the four always-allowed ones. |
+    Which paths a caller may name is decided by `file access` in
+    `[/settings/security]`: any path by default, or only those the configuration
+    allows — see [Restricting what a check may read](../../concepts/check-access.md#check_file_security).
 
-At least one `path` or `service` is required; without either the check reports
-UNKNOWN rather than a silent OK.
+    At least one `path` or `service` is required; without either the check reports
+    UNKNOWN rather than a silent OK.
 
-Default thresholds: **critical** when
-`exists = 0 or readable = 0 or owner_expected = 0 or world_writable = 1` and
-**warning** when `unexpected_write = 1`. Reading a security descriptor requires
-the agent to have permission to do so, which is why an unreadable descriptor is
-treated as a finding instead of a pass. **Windows only.**
+    Default thresholds: **critical** when
+    `exists = 0 or readable = 0 or owner_expected = 0 or group_expected = 0 or world_writable = 1`
+    and **warning** when `unexpected_write = 1`. Reading permissions requires the
+    agent to be allowed to, which is why an unreadable path is treated as a finding
+    instead of a pass.
+
+    #### On Windows
+
+    Owner, group and DACL are read with `GetNamedSecurityInfo`; the ACL is then
+    walked entry by entry (`GetAce`) so that **inherited** entries are judged exactly
+    like the ones set on the object itself — inheritance is how most of these
+    problems arrive. Trustees are resolved with `LookupAccountSid`. With `service=`
+    the image path is first read from the service control manager, so the check
+    follows the binary the service actually runs.
+
+    A trustee counts as having write access when its allow entry carries any of
+    `FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `DELETE`, `FILE_DELETE_CHILD`,
+    `WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE` or `GENERIC_ALL`. The harmless
+    `FILE_WRITE_EA`/`FILE_WRITE_ATTRIBUTES` bits, which Windows hands out widely, do
+    not count on their own. A deny entry covering the same bits cancels the grant.
+    Audit entries (the SACL) say nothing about who may write and are not read.
+
+    These trustees are always allowed to write: `NT AUTHORITY\SYSTEM`,
+    `BUILTIN\Administrators`, `NT SERVICE\TrustedInstaller` and `CREATOR OWNER`.
+    Write access held by `Everyone`, `Authenticated Users`, `BUILTIN\Users`,
+    `BUILTIN\Guests`, `BUILTIN\Power Users` or `ANONYMOUS LOGON` makes the path
+    **world writable**; any other trustee outside the allow-list is simply
+    unexpected. All matching is done on the SID first, so it works on a localized
+    Windows where these groups have translated names. `expected-owner`,
+    `expected-group` and `allow-write` take a SID, `DOMAIN\name` or the bare name.
+
+    `dacl` summarises each entry's rights as letters. `sddl` is the raw form: the
+    owner, the group and every entry with its exact access mask, in the notation
+    `icacls` and `Get-Acl` use — the keyword to compare against when a path must
+    carry one specific descriptor and nothing else.
+
+    #### On Unix
+
+    Owner, group, mode bits, size and timestamps come from `stat(2)`; a symbolic
+    link you name is followed, so the verdict is about what it leads to. The three
+    permission classes become three entries — `user:<owner>`, `group:<group>` and
+    `other` — and the write bit of each is what counts as write access.
+
+    On Linux a **POSIX ACL** is read as well (`setfacl`/`getfacl`), because mode
+    bits alone can understate who has access: a file at `0640` can still grant a
+    named user write. Named users and groups are added as entries of their own with
+    the ACL mask already applied, so what is shown is what the kernel grants, and
+    `has_acl` is true for such a path. On a directory the *default* ACL — what
+    every file created inside starts out with — is reported as `default:user:…`,
+    `default:group:…` and `default:other` entries and judged like the rest. Other
+    Unix systems report the mode bits only.
+
+    `root` (uid 0) and the `root` group (gid 0) are always allowed to write. A
+    write bit on `other` makes the path **world writable**. Any other user or group
+    with write access is unexpected until it is allowed:
+
+    Names are compared exactly as written: `deploy` and `Deploy` are two accounts
+    on Unix (Windows names are matched without regard to case).
+
+    - `expected-owner` takes a user name or a numeric uid, `expected-group` a group
+      name or a gid. Naming the owner as expected also accepts the owner's own write
+      bit — whoever owns a file can change its mode anyway — but nobody else's.
+    - `allow-write` takes a name (`www-data`, matching a user or a group of that
+      name), `user:www-data` or `group:www-data` to say which, `uid:33` or `gid:33`,
+      or `other` for a path that is meant to be open to everyone, such as a spool
+      directory.
+
+    A world-writable directory with the sticky bit (`/tmp`, mode `1777`) is still
+    world writable and CRITICAL by default; `sticky` is there to tell the two
+    apart, e.g. `critical=world_writable = 1 and sticky = 0`.
+
+    `mode` holds the permission bits as four octal digits (`0644`, `4755`), for
+    when "nobody unexpected can write" is not strict enough and a path must have
+    one exact mode: `critical=mode != '0600'`. `setuid`, `setgid` and `sticky`
+    expose the special bits on their own.
+
+    With `service=` the check looks the unit up the way systemd does (`/etc`, then
+    `/run`, then `/usr/local/lib`, `/usr/lib` and `/lib`, drop-ins included, an
+    instance such as `getty@tty1` through its template) and inspects the program
+    of **every** `ExecStart=` — a oneshot unit may run several, and each becomes a
+    row of its own. `.service` is implied unless the name already ends in a unit
+    type, so `snap.lxd.daemon` is found as `snap.lxd.daemon.service`.
+
+    A program named without a path (`ExecStart=python3 app.py`) is looked up where
+    systemd looks: `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`, `/usr/bin`,
+    `/sbin`, `/bin`. Three things are reported as an error on the service, and are
+    CRITICAL by default, instead of being guessed at: a program that holds a
+    specifier or a variable only systemd can expand (`%h/bin/app`, `${BIN}`), a
+    unit that is **masked** (the vendor copy it hides is not inspected in its
+    place), and a unit with no `ExecStart=` at all. For the first, name the real
+    binary with `path=`.
+
+    #### File metadata and directory trees
+
+    `size`, `written`, `access`, `creation` and `age` report the size and the
+    timestamps of each path next to its permissions. `creation` is the creation time
+    on Windows and the last inode change (owner, mode or link count) on Unix, the
+    same meaning it has in `check_files`. Dates compare like they do there:
+    `warning=written > -1d` is "changed within the last day".
+
+    `max-depth=1` adds the direct children of a directory to the paths inspected,
+    `max-depth=2` their children too, and so on. Every entry is judged on its own
+    and counted in `${count}`; symbolic links inside the tree are not followed. A
+    directory that cannot be listed is reported as unreadable rather than skipped.
+    One call inspects at most 10000 paths; a tree larger than that is refused with
+    an UNKNOWN that says so, rather than judged on the part that fit. Name a
+    narrower path or a lower depth.
+    The default top syntax lists every path, which a deep tree makes long — use
+    `${problem_list}` to show only what is wrong.
+
+=== "Linux"
+
+    Check owner, group and permissions of files, folders or service binaries (Windows DACLs; Unix mode bits and POSIX ACLs); alerts on world-writable paths and unexpected owners.
+
+    #### About `check_file_security`
+
+    `check_file_security` inspects the owner, the group and the permissions of
+    files, folders and service binaries, and alerts when something can be written by
+    someone who should not be able to: a world-writable data directory, a service
+    binary whose owner has changed, a folder that inherits `Everyone: Modify` from
+    its parent, a configuration file somebody left at mode `0666`.
+
+    It works on Windows and on Unix. What is read differs — a security descriptor
+    on one, mode bits and a POSIX ACL on the other — but both are turned into the
+    same list of access entries and judged by the same rules, so the keywords, the
+    options and the default thresholds are the same on every platform.
+
+    Options:
+
+    | Option | Repeatable | Meaning |
+    |---|---|---|
+    | `path` (or `file`) | yes | File or directory to inspect. |
+    | `service` | yes | Service whose binary is inspected: a Windows service, or a systemd unit. |
+    | `expected-owner` | yes | An acceptable owner. When omitted the owner is only reported. |
+    | `expected-group` | yes | An acceptable group. When omitted the group is only reported. |
+    | `allow-write` | yes | A trustee allowed to hold write access, in addition to the always-allowed ones. |
+    | `max-depth` | no | Also inspect what is inside a directory, this many levels down. Default `0`: only the paths given. |
+
+    Which paths a caller may name is decided by `file access` in
+    `[/settings/security]`: any path by default, or only those the configuration
+    allows — see [Restricting what a check may read](../../concepts/check-access.md#check_file_security).
+
+    At least one `path` or `service` is required; without either the check reports
+    UNKNOWN rather than a silent OK.
+
+    Default thresholds: **critical** when
+    `exists = 0 or readable = 0 or owner_expected = 0 or group_expected = 0 or world_writable = 1`
+    and **warning** when `unexpected_write = 1`. Reading permissions requires the
+    agent to be allowed to, which is why an unreadable path is treated as a finding
+    instead of a pass.
+
+    #### On Windows
+
+    Owner, group and DACL are read with `GetNamedSecurityInfo`; the ACL is then
+    walked entry by entry (`GetAce`) so that **inherited** entries are judged exactly
+    like the ones set on the object itself — inheritance is how most of these
+    problems arrive. Trustees are resolved with `LookupAccountSid`. With `service=`
+    the image path is first read from the service control manager, so the check
+    follows the binary the service actually runs.
+
+    A trustee counts as having write access when its allow entry carries any of
+    `FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `DELETE`, `FILE_DELETE_CHILD`,
+    `WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE` or `GENERIC_ALL`. The harmless
+    `FILE_WRITE_EA`/`FILE_WRITE_ATTRIBUTES` bits, which Windows hands out widely, do
+    not count on their own. A deny entry covering the same bits cancels the grant.
+    Audit entries (the SACL) say nothing about who may write and are not read.
+
+    These trustees are always allowed to write: `NT AUTHORITY\SYSTEM`,
+    `BUILTIN\Administrators`, `NT SERVICE\TrustedInstaller` and `CREATOR OWNER`.
+    Write access held by `Everyone`, `Authenticated Users`, `BUILTIN\Users`,
+    `BUILTIN\Guests`, `BUILTIN\Power Users` or `ANONYMOUS LOGON` makes the path
+    **world writable**; any other trustee outside the allow-list is simply
+    unexpected. All matching is done on the SID first, so it works on a localized
+    Windows where these groups have translated names. `expected-owner`,
+    `expected-group` and `allow-write` take a SID, `DOMAIN\name` or the bare name.
+
+    `dacl` summarises each entry's rights as letters. `sddl` is the raw form: the
+    owner, the group and every entry with its exact access mask, in the notation
+    `icacls` and `Get-Acl` use — the keyword to compare against when a path must
+    carry one specific descriptor and nothing else.
+
+    #### On Unix
+
+    Owner, group, mode bits, size and timestamps come from `stat(2)`; a symbolic
+    link you name is followed, so the verdict is about what it leads to. The three
+    permission classes become three entries — `user:<owner>`, `group:<group>` and
+    `other` — and the write bit of each is what counts as write access.
+
+    On Linux a **POSIX ACL** is read as well (`setfacl`/`getfacl`), because mode
+    bits alone can understate who has access: a file at `0640` can still grant a
+    named user write. Named users and groups are added as entries of their own with
+    the ACL mask already applied, so what is shown is what the kernel grants, and
+    `has_acl` is true for such a path. On a directory the *default* ACL — what
+    every file created inside starts out with — is reported as `default:user:…`,
+    `default:group:…` and `default:other` entries and judged like the rest. Other
+    Unix systems report the mode bits only.
+
+    `root` (uid 0) and the `root` group (gid 0) are always allowed to write. A
+    write bit on `other` makes the path **world writable**. Any other user or group
+    with write access is unexpected until it is allowed:
+
+    Names are compared exactly as written: `deploy` and `Deploy` are two accounts
+    on Unix (Windows names are matched without regard to case).
+
+    - `expected-owner` takes a user name or a numeric uid, `expected-group` a group
+      name or a gid. Naming the owner as expected also accepts the owner's own write
+      bit — whoever owns a file can change its mode anyway — but nobody else's.
+    - `allow-write` takes a name (`www-data`, matching a user or a group of that
+      name), `user:www-data` or `group:www-data` to say which, `uid:33` or `gid:33`,
+      or `other` for a path that is meant to be open to everyone, such as a spool
+      directory.
+
+    A world-writable directory with the sticky bit (`/tmp`, mode `1777`) is still
+    world writable and CRITICAL by default; `sticky` is there to tell the two
+    apart, e.g. `critical=world_writable = 1 and sticky = 0`.
+
+    `mode` holds the permission bits as four octal digits (`0644`, `4755`), for
+    when "nobody unexpected can write" is not strict enough and a path must have
+    one exact mode: `critical=mode != '0600'`. `setuid`, `setgid` and `sticky`
+    expose the special bits on their own.
+
+    With `service=` the check looks the unit up the way systemd does (`/etc`, then
+    `/run`, then `/usr/local/lib`, `/usr/lib` and `/lib`, drop-ins included, an
+    instance such as `getty@tty1` through its template) and inspects the program
+    of **every** `ExecStart=` — a oneshot unit may run several, and each becomes a
+    row of its own. `.service` is implied unless the name already ends in a unit
+    type, so `snap.lxd.daemon` is found as `snap.lxd.daemon.service`.
+
+    A program named without a path (`ExecStart=python3 app.py`) is looked up where
+    systemd looks: `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`, `/usr/bin`,
+    `/sbin`, `/bin`. Three things are reported as an error on the service, and are
+    CRITICAL by default, instead of being guessed at: a program that holds a
+    specifier or a variable only systemd can expand (`%h/bin/app`, `${BIN}`), a
+    unit that is **masked** (the vendor copy it hides is not inspected in its
+    place), and a unit with no `ExecStart=` at all. For the first, name the real
+    binary with `path=`.
+
+    #### File metadata and directory trees
+
+    `size`, `written`, `access`, `creation` and `age` report the size and the
+    timestamps of each path next to its permissions. `creation` is the creation time
+    on Windows and the last inode change (owner, mode or link count) on Unix, the
+    same meaning it has in `check_files`. Dates compare like they do there:
+    `warning=written > -1d` is "changed within the last day".
+
+    `max-depth=1` adds the direct children of a directory to the paths inspected,
+    `max-depth=2` their children too, and so on. Every entry is judged on its own
+    and counted in `${count}`; symbolic links inside the tree are not followed. A
+    directory that cannot be listed is reported as unreadable rather than skipped.
+    One call inspects at most 10000 paths; a tree larger than that is refused with
+    an UNKNOWN that says so, rather than judged on the part that fit. Name a
+    narrower path or a lower depth.
+    The default top syntax lists every path, which a deep tree makes long — use
+    `${problem_list}` to show only what is wrong.
 
 **Jump to section:**
 
 * [Sample Commands](#check_file_security_samples)
+* [Data sources and privileges](#check_file_security_sources)
 * [Command-line Arguments](#check_file_security_options)
 * [Filter keywords](#check_file_security_filter_keys)
 
@@ -1024,96 +1401,356 @@ check_file_security "path=C:\Windows\System32" warning=none critical=none "top-s
 L        cli OK: owner=NT SERVICE\TrustedInstaller writable=NT SERVICE\TrustedInstaller, NT AUTHORITY\SYSTEM, BUILTIN\Administrators, CREATOR OWNER aces=13
 ```
 
-**On non-Windows platforms**
+**Check owner, group and permissions (Unix)**
+
+A path is summed up the way `ls -l` shows it. `root` and the `root` group may
+write; anybody else holding a write bit is a finding.
 
 ```
-check_file_security "path=/etc/nsclient"
-L        cli UNKNOWN: check_file_security is not supported on this platform (Windows security descriptors only)
+check_file_security path=/etc/passwd
+L        cli OK: /etc/passwd: owner root:root mode 0644, no unexpected write access
 ```
 
+```
+check_file_security path=/etc/myapp/conf.d/extra.conf
+L        cli CRITICAL: /etc/myapp/conf.d/extra.conf: world writable by other
+```
+
+**Require a specific owner and group (Unix)**
+
+Names and numeric ids both work.
+
+```
+check_file_security path=/etc/shadow expected-owner=root expected-group=shadow
+L        cli OK: /etc/shadow: owner root:shadow mode 0640, no unexpected write access
+```
+
+```
+check_file_security path=/etc/shadow expected-group=root
+L        cli CRITICAL: /etc/shadow: unexpected group shadow
+```
+
+A directory owned by a service account is writable by that account, which is
+only a warning until the account is named as the expected owner:
+
+```
+check_file_security path=/var/lib/myapp
+L        cli WARNING: /var/lib/myapp: writable by user:www-data
+```
+
+```
+check_file_security path=/var/lib/myapp expected-owner=www-data
+L        cli OK: /var/lib/myapp: owner www-data:www-data mode 0750, no unexpected write access
+```
+
+**Require an exact mode (Unix)**
+
+```
+check_file_security path=/etc/myapp/app.key "critical=mode != '0600'"
+L        cli OK: /etc/myapp/app.key: owner root:root mode 0600, no unexpected write access
+```
+
+```
+check_file_security path=/etc/myapp/app.conf "critical=mode != '0600'" "detail-syntax=${path}: mode ${mode}"
+L        cli CRITICAL: /etc/myapp/app.conf: mode 0644
+```
+
+**Find set-user-ID programs among a list of paths (Unix)**
+
+```
+check_file_security path=/usr/bin/passwd path=/usr/bin/ls warning=none "critical=setuid = 1" "detail-syntax=${path} (${mode})" "top-syntax=${status}: ${problem_list}"
+L        cli CRITICAL: /usr/bin/passwd (4755)
+```
+
+**Find what a POSIX ACL grants behind the mode bits (Linux)**
+
+After `setfacl -m u:ubuntu:rw` the mode only shows a group write bit; the entry
+list names who actually got it.
+
+```
+check_file_security path=/etc/myapp/acl.conf "detail-syntax=${path}: ${state} [${dacl}]"
+L        cli WARNING: /etc/myapp/acl.conf: writable by user:ubuntu [user:root(rw-), user:ubuntu(rw-), group:root(r--), other(---)]
+```
+
+```
+check_file_security path=/etc/myapp/acl.conf allow-write=uid:1000
+L        cli OK: /etc/myapp/acl.conf: owner root:root mode 0660, no unexpected write access
+```
+
+**Accept a directory that is meant to be open**
+
+```
+check_file_security path=/tmp
+L        cli CRITICAL: /tmp: world writable by other
+```
+
+```
+check_file_security path=/tmp allow-write=other
+L        cli OK: /tmp: owner root:root mode 1777, no unexpected write access
+```
+
+**Check everything inside a directory**
+
+`max-depth` adds the contents of a directory, that many levels down. Listing
+only the problems keeps the line short however large the tree is.
+
+```
+check_file_security path=/etc/myapp max-depth=2 expected-owner=root "top-syntax=${status}: ${problem_count} of ${count} path(s) have a problem: ${problem_list}"
+L        cli CRITICAL: 1 of 5 path(s) have a problem: /etc/myapp/conf.d/extra.conf: world writable by other
+```
+
+**Check the program a systemd unit runs**
+
+```
+check_file_security service=apt-daily "detail-syntax=${service} (${path}): ${state}"
+L        cli OK: apt-daily (/usr/lib/apt/apt.systemd.daily): owner root:root mode 0755, no unexpected write access
+```
+
+**Report size and timestamps next to the permissions**
+
+```
+check_file_security path=/etc/passwd warning=none critical=none "detail-syntax=${owner}:${group} ${mode} ${size} bytes, written ${written} [${dacl}]" "top-syntax=${status}: ${list}"
+L        cli OK: root:root 0644 3333 bytes, written 2026-11-16 18:50:16 [user:root(rw-), group:root(r--), other(r--)]
+```
+
+Alert when a file that should never change was written recently:
+
+```
+check_file_security path=/etc/passwd "warning=written > -30d" "detail-syntax=${path} written ${written}"
+L        cli WARNING: /etc/passwd written 2026-11-16 18:50:16
+```
+
+
+
+<a id="check_file_security_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                                                                                                             | Provides                                                                                                                                                                                   | Privilege        | Notes   |
+|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------|---------|
+| Windows  | `GetFileAttributesExW`                                                                                                                                                                                                                             | exists, is_dir, size, written, access, creation, age                                                                                                                                       | *not determined* | note 1  |
+| Windows  | `GetNamedSecurityInfoW` (owner, primary group and DACL), walked entry by entry with `GetAce`; `ConvertSecurityDescriptorToStringSecurityDescriptorW` for the SDDL                                                                                  | readable, owner, owner_sid, group, group_sid, sddl and every write-access keyword                                                                                                          | conditional      | note 2  |
+| Windows  | `LookupAccountSidW`                                                                                                                                                                                                                                | owner, group and trustee names                                                                                                                                                             | *not determined* | note 3  |
+| Windows  | Service Control Manager (`OpenServiceW` with `SERVICE_QUERY_CONFIG`, `QueryServiceConfigW`)                                                                                                                                                        | the image path inspected for `service=`                                                                                                                                                    | *not determined* | note 4  |
+| Windows  | Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` &gt; 0                                                                                                                                                          | the paths inside a directory that are inspected as rows of their own                                                                                                                       | conditional      | note 5  |
+| Linux    | `stat(2)` on the path (follows a symbolic link the caller names)                                                                                                                                                                                   | exists, is_dir, owner_sid (uid), group_sid (gid), mode, setuid, setgid, sticky, size, written, access, creation (inode change time), age, and the owner / group / other permission classes | conditional      | note 6  |
+| Linux    | `getxattr(2)` on the `system.posix_acl_access` attribute, and on `system.posix_acl_default` for a directory (read directly, not through libacl)                                                                                                    | has_acl, and the named user / named group / default ACL entries (mask applied) judged by the write-access keywords and rendered in dacl                                                    | conditional      | note 7  |
+| Linux    | `getpwuid_r` / `getgrgid_r` (the passwd and group databases through NSS)                                                                                                                                                                           | owner, group and the user / group names in dacl                                                                                                                                            | none             | note 8  |
+| Linux    | systemd unit files: `<unit>` and its `<unit>.d/*.conf` drop-ins in `/etc/systemd/system`, `/run/systemd/system`, `/usr/local/lib/systemd/system`, `/usr/lib/systemd/system` and `/lib/systemd/system` (a template `name@.service` for an instance) | the program of every `ExecStart=`, each inspected as a row of its own for `service=`                                                                                                       | *not determined* | note 9  |
+| Linux    | Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` &gt; 0                                                                                                                                                          | the paths inside a directory that are inspected as rows of their own                                                                                                                       | conditional      | note 10 |
+| macOS    | `stat(2)` on the path (follows a symbolic link the caller names)                                                                                                                                                                                   | exists, is_dir, owner_sid (uid), group_sid (gid), mode, setuid, setgid, sticky, size, written, access, creation (inode change time), age, and the owner / group / other permission classes | conditional      | note 11 |
+| macOS    | `getpwuid_r` / `getgrgid_r` (the user and group databases)                                                                                                                                                                                         | owner, group and the user / group names in dacl                                                                                                                                            | none             | note 8  |
+| macOS    | Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` &gt; 0                                                                                                                                                          | the paths inside a directory that are inspected as rows of their own                                                                                                                       | conditional      | note 10 |
+
+1. *Without it:* A path that is not found gets exists = 0; any other failure (a denied parent directory, a dead network path) also gets exists = 0 and readable = 0 with the system error in `error`
+2. The agent account must be allowed to read each path's security descriptor (and reach the path); LocalSystem can on local system paths, but a DACL or share that excludes the agent account makes the path unreadable. *Without it:* The row gets readable = 0 (or exists = 0) with the system error in `error`, which the default critical threshold reports
+3. *Without it:* The SID string is used instead (orphaned or unresolvable SID)
+4. *Without it:* The row is kept with the error ("Service not found: &lt;name&gt;", "Failed to open service ...") instead of being dropped
+5. The agent account must be allowed to list each directory in the tree. Symbolic links inside the tree are skipped. One call inspects at most 10000 paths; a larger tree is refused (UNKNOWN) rather than cut short. *Without it:* The directory that could not be listed gets readable = 0 with "cannot list directory: ..." in `error`, so what went unchecked is reported rather than passed
+6. The agent account must be able to search (execute permission on) every directory leading to the path; read permission on the path itself is not needed. The packaged agent runs as the unprivileged nsclient user, so a path below a directory such as a 0700 root-owned one cannot be inspected. *Without it:* A missing path gets exists = 0; any other failure (EACCES on a parent directory, a stale mount) also gets exists = 0 and readable = 0 with the system error (e.g. "Permission denied") in `error`, which the default critical threshold reports
+7. Reached through the same path lookup as `stat(2)`, so the same condition applies. No libacl is needed at build or run time. *Without it:* No ACL on the path, or a file system without POSIX ACL support (ENODATA, ENOTSUP, ENOSYS), leaves the mode bits as the whole answer. Any other failure, or a value that is not a version 2 ACL, gets readable = 0 with "Failed to read the POSIX ACL: ..." in `error` rather than a verdict on the mode bits alone
+8. *Without it:* The numeric uid or gid is used instead
+9. The files are parsed directly; systemctl and a running systemd are not needed. User units are not searched. A program named without a path is looked up in `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`, the list systemd itself uses. *Without it:* The row is kept with the error ("Service not found: &lt;name&gt;", "Service &lt;name&gt; is masked", "Service &lt;name&gt; has no ExecStart command", or a program that is not on the search path or holds a specifier or variable only systemd can expand) instead of being dropped
+10. The agent account needs read and search permission on each directory in the tree. Symbolic links inside the tree are skipped. One call inspects at most 10000 paths; a larger tree is refused (UNKNOWN) rather than cut short. *Without it:* The directory that could not be listed gets readable = 0 with "cannot list directory: ..." in `error`, so what went unchecked is reported rather than passed
+11. The agent account must be able to search (execute permission on) every directory leading to the path; read permission on the path itself is not needed. Extended (NFSv4-style) ACLs are not read on macOS: has_acl is always 0 and only the mode bits are judged. *Without it:* A missing path gets exists = 0; any other failure (EACCES on a parent directory, a stale mount) also gets exists = 0 and readable = 0 with the system error (e.g. "Permission denied") in `error`, which the default critical threshold reports
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_file_security_options"></a>
 #### Command-line Arguments
 
-<a id="check_file_security_path"></a>
-<a id="check_file_security_file"></a>
-<a id="check_file_security_service"></a>
-<a id="check_file_security_expected-owner"></a>
-<a id="check_file_security_allow-write"></a>
+=== "Windows"
 
-        
-        
-        
-        
-        
-| Option         | Default Value | Description                                                                                                                                                      |
-|----------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| path           |               | File or directory to inspect (repeatable).                                                                                                                       |
-| file           |               | Alias for path (repeatable).                                                                                                                                     |
-| service        |               | Windows service whose binary is inspected (repeatable); the image path is read from the service configuration.                                                   |
-| expected-owner |               | An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or the bare name. Any other owner is CRITICAL. When omitted the owner is only reported. |
-| allow-write    |               | A trustee allowed to hold write access (repeatable), in addition to SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER.                                  |
+    <a id="check_file_security_path"></a>
+    <a id="check_file_security_file"></a>
+    <a id="check_file_security_service"></a>
+    <a id="check_file_security_expected-owner"></a>
+    <a id="check_file_security_allow-write"></a>
 
 
 
 
-**Common options:**
-
-These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
 
 
-| Option                                                                                                              | Default Value                                                                          |
-|---------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
-| <a id="check_file_security_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                        |
-| <a id="check_file_security_warning"></a>[warning](../common-options.md#warning)                                     | unexpected_write = 1                                                                   |
-| <a id="check_file_security_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                        |
-| <a id="check_file_security_critical"></a>[critical](../common-options.md#critical)                                  | exists = 0 or readable = 0 or owner_expected = 0 or world_writable = 1                 |
-| <a id="check_file_security_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                        |
-| <a id="check_file_security_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                        |
-| <a id="check_file_security_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                  |
-| <a id="check_file_security_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                  |
-| <a id="check_file_security_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                |
-| <a id="check_file_security_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                        |
-| <a id="check_file_security_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                  |
-| <a id="check_file_security_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                      |
-| <a id="check_file_security_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                     |
-| <a id="check_file_security_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): all %(count) path(s) have the expected owner and no unexpected write access |
-| <a id="check_file_security_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No paths checked                                                            |
-| <a id="check_file_security_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${state}                                                                      |
-| <a id="check_file_security_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                                                                |
-| <a id="check_file_security_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                        |
-| <a id="check_file_security_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                        |
-| <a id="check_file_security_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                     |
-| <a id="check_file_security_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                        |
+    | Option         | Default Value | Description                                                                                                                                                      |
+    |----------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | path           |               | File or directory to inspect (repeatable).                                                                                                                       |
+    | file           |               | Alias for path (repeatable).                                                                                                                                     |
+    | service        |               | Windows service whose binary is inspected (repeatable); the image path is read from the service configuration.                                                   |
+    | expected-owner |               | An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or the bare name. Any other owner is CRITICAL. When omitted the owner is only reported. |
+    | allow-write    |               | A trustee allowed to hold write access (repeatable), in addition to SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER.                                  |
 
 
-This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+    **Common options:**
+
+    These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+    | Option                                                                                                              | Default Value                                                                          |
+    |---------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
+    | <a id="check_file_security_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                        |
+    | <a id="check_file_security_warning"></a>[warning](../common-options.md#warning)                                     | unexpected_write = 1                                                                   |
+    | <a id="check_file_security_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                        |
+    | <a id="check_file_security_critical"></a>[critical](../common-options.md#critical)                                  | exists = 0 or readable = 0 or owner_expected = 0 or world_writable = 1                 |
+    | <a id="check_file_security_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                        |
+    | <a id="check_file_security_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                        |
+    | <a id="check_file_security_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                  |
+    | <a id="check_file_security_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                  |
+    | <a id="check_file_security_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                |
+    | <a id="check_file_security_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                        |
+    | <a id="check_file_security_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                  |
+    | <a id="check_file_security_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                      |
+    | <a id="check_file_security_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                     |
+    | <a id="check_file_security_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): all %(count) path(s) have the expected owner and no unexpected write access |
+    | <a id="check_file_security_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No paths checked                                                            |
+    | <a id="check_file_security_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${state}                                                                      |
+    | <a id="check_file_security_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                                                                |
+    | <a id="check_file_security_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                  |
+    | <a id="check_file_security_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                        |
+    | <a id="check_file_security_c"></a>[c](../common-options.md#c)                                                       |                                                                                        |
+    | <a id="check_file_security_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                        |
+    | <a id="check_file_security_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                     |
+    | <a id="check_file_security_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                        |
+    | <a id="check_file_security_w"></a>[w](../common-options.md#w)                                                       |                                                                                        |
+
+
+    This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+=== "Linux"
+
+    <a id="check_file_security_path"></a>
+    <a id="check_file_security_file"></a>
+    <a id="check_file_security_service"></a>
+    <a id="check_file_security_expected-owner"></a>
+    <a id="check_file_security_expected-group"></a>
+    <a id="check_file_security_allow-write"></a>
+
+
+
+
+
+
+
+
+    | Option                                      | Default Value | Description                                                                                                                                                                                                                                                                                           |
+    |---------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | path                                        |               | File or directory to inspect (repeatable).                                                                                                                                                                                                                                                            |
+    | file                                        |               | Alias for path (repeatable).                                                                                                                                                                                                                                                                          |
+    | service                                     |               | Service whose binary is inspected (repeatable): the image path of a Windows service, the program of every ExecStart= of a systemd unit.                                                                                                                                                               |
+    | expected-owner                              |               | An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or the bare name on Windows and against the user name or the numeric uid on Unix. Any other owner is CRITICAL. When omitted the owner is only reported.                                                                      |
+    | expected-group                              |               | An acceptable group (repeatable), matched like expected-owner: the group name or the numeric gid on Unix. Any other group is CRITICAL. When omitted the group is only reported.                                                                                                                       |
+    | allow-write                                 |               | A trustee allowed to hold write access (repeatable). Windows: in addition to SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER. Unix: in addition to root, the root group and an owner named with expected-owner; written as a name, 'user:name', 'group:name', 'uid:N', 'gid:N' or 'other'. |
+    | [max-depth](#check_file_security_max-depth) | 0             | Also inspect what is inside a directory, this many levels down (1 = its direct children). 0, the default, inspects only the paths given. Symbolic links inside the tree are not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not cut short.                   |
+
+
+
+    <h5 id="check_file_security_max-depth">max-depth:</h5>
+
+    Also inspect what is inside a directory, this many levels down (1 = its direct children). 0, the default, inspects only the paths given. Symbolic links inside the tree are not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not cut short.
+
+    *Default Value:* `0`
+
+
+    **Common options:**
+
+    These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+    | Option                                                                                                              | Default Value                                                                                |
+    |---------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|
+    | <a id="check_file_security_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                              |
+    | <a id="check_file_security_warning"></a>[warning](../common-options.md#warning)                                     | unexpected_write = 1                                                                         |
+    | <a id="check_file_security_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                              |
+    | <a id="check_file_security_critical"></a>[critical](../common-options.md#critical)                                  | exists = 0 or readable = 0 or owner_expected = 0 or group_expected = 0 or world_writable = 1 |
+    | <a id="check_file_security_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                              |
+    | <a id="check_file_security_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                              |
+    | <a id="check_file_security_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                        |
+    | <a id="check_file_security_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                        |
+    | <a id="check_file_security_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                      |
+    | <a id="check_file_security_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                              |
+    | <a id="check_file_security_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                        |
+    | <a id="check_file_security_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                            |
+    | <a id="check_file_security_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                           |
+    | <a id="check_file_security_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): all %(count) path(s) have the expected owner and no unexpected write access       |
+    | <a id="check_file_security_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No paths checked                                                                  |
+    | <a id="check_file_security_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${state}                                                                            |
+    | <a id="check_file_security_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                                                                      |
+    | <a id="check_file_security_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                        |
+    | <a id="check_file_security_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                              |
+    | <a id="check_file_security_c"></a>[c](../common-options.md#c)                                                       |                                                                                              |
+    | <a id="check_file_security_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                              |
+    | <a id="check_file_security_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                           |
+    | <a id="check_file_security_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                              |
+    | <a id="check_file_security_w"></a>[w](../common-options.md#w)                                                       |                                                                                              |
+
+
+    This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
 
 <a id="check_file_security_filter_keys"></a>
 #### Filter keywords
 
-| Option           | Description                                                                                                                                                                                              |
-|------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| ace_count        | Number of explicit entries in the DACL                                                                                                                                                                   |
-| dacl             | The DACL rendered as 'trustee(rights)'; deny entries are prefixed with '!' and inherited ones with '~'; rights are F (full) or a subset of R (read), W (write), X (execute), D (delete), P (permissions) |
-| error            | Why the security descriptor could not be read (empty when it could)                                                                                                                                      |
-| exists           | True when the path exists                                                                                                                                                                                |
-| is_dir           | True when the path is a directory                                                                                                                                                                        |
-| owner            | Owner as 'DOMAIN\name' (the SID when it cannot be resolved)                                                                                                                                              |
-| owner_expected   | True when the owner is on the expected-owner list (or no list was given)                                                                                                                                 |
-| owner_sid        | Owner SID                                                                                                                                                                                                |
-| path             | The inspected file or directory                                                                                                                                                                          |
-| readable         | True when the security descriptor could be read                                                                                                                                                          |
-| service          | Service the path was resolved from (empty for a path= entry)                                                                                                                                             |
-| state            | One-line verdict: missing, unreadable, unexpected owner, world writable or ok                                                                                                                            |
-| unexpected       | The trustees with write access that are not allow-listed                                                                                                                                                 |
-| unexpected_write | True when a trustee outside the allow-list holds write access                                                                                                                                            |
-| world_writable   | True when Everyone, Users, Authenticated Users, Guests, Power Users or Anonymous Logon holds write access                                                                                                |
-| writable         | Comma separated trustees holding write access                                                                                                                                                            |
+=== "Windows"
 
-This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+    | Option           | Description                                                                                                                                                                                              |
+    |------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | ace_count        | Number of explicit entries in the DACL                                                                                                                                                                   |
+    | dacl             | The DACL rendered as 'trustee(rights)'; deny entries are prefixed with '!' and inherited ones with '~'; rights are F (full) or a subset of R (read), W (write), X (execute), D (delete), P (permissions) |
+    | error            | Why the security descriptor could not be read (empty when it could)                                                                                                                                      |
+    | exists           | True when the path exists                                                                                                                                                                                |
+    | is_dir           | True when the path is a directory                                                                                                                                                                        |
+    | owner            | Owner as 'DOMAIN\name' (the SID when it cannot be resolved)                                                                                                                                              |
+    | owner_expected   | True when the owner is on the expected-owner list (or no list was given)                                                                                                                                 |
+    | owner_sid        | Owner SID                                                                                                                                                                                                |
+    | path             | The inspected file or directory                                                                                                                                                                          |
+    | readable         | True when the security descriptor could be read                                                                                                                                                          |
+    | service          | Service the path was resolved from (empty for a path= entry)                                                                                                                                             |
+    | state            | One-line verdict: missing, unreadable, unexpected owner, world writable or ok                                                                                                                            |
+    | unexpected       | The trustees with write access that are not allow-listed                                                                                                                                                 |
+    | unexpected_write | True when a trustee outside the allow-list holds write access                                                                                                                                            |
+    | world_writable   | True when Everyone, Users, Authenticated Users, Guests, Power Users or Anonymous Logon holds write access                                                                                                |
+    | writable         | Comma separated trustees holding write access                                                                                                                                                            |
+
+    This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+=== "Linux"
+
+    | Option           | Description                                                                                                                                                                                                                                                                                                                                        |
+    |------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | access           | When the path was last accessed                                                                                                                                                                                                                                                                                                                    |
+    | ace_count        | Number of access entries: the DACL entries on Windows, the permission classes plus any POSIX ACL entries on Unix                                                                                                                                                                                                                                   |
+    | age              | Seconds since the path was last written to                                                                                                                                                                                                                                                                                                         |
+    | creation         | When the path was created on Windows; when its inode (owner, mode, links) last changed on Unix                                                                                                                                                                                                                                                     |
+    | dacl             | The access list rendered as 'trustee(rights)'. Windows: deny entries are prefixed with '!' and inherited ones with '~'; rights are F (full) or a subset of R (read), W (write), X (execute), D (delete), P (permissions). Unix: 'user:name(rwx)', 'group:name(r-x)' and 'other(r--)', POSIX ACL entries included with the ACL mask already applied |
+    | error            | Why the path or its permissions could not be read (empty when they could)                                                                                                                                                                                                                                                                          |
+    | exists           | True when the path exists                                                                                                                                                                                                                                                                                                                          |
+    | group            | Owning group on Unix (the gid when it has no name); the primary group of the security descriptor on Windows                                                                                                                                                                                                                                        |
+    | group_expected   | True when the group is on the expected-group list (or no list was given)                                                                                                                                                                                                                                                                           |
+    | group_sid        | Group SID on Windows, the numeric gid on Unix                                                                                                                                                                                                                                                                                                      |
+    | has_acl          | True when a Unix path carries a POSIX ACL in addition to its mode bits (always false on Windows)                                                                                                                                                                                                                                                   |
+    | is_dir           | True when the path is a directory                                                                                                                                                                                                                                                                                                                  |
+    | mode             | Unix permission bits as four octal digits, e.g. '0644' or '4755' (empty on Windows, see sddl)                                                                                                                                                                                                                                                      |
+    | owner            | Owner: 'DOMAIN\name' on Windows (the SID when it cannot be resolved), the user name on Unix (the uid when it has none)                                                                                                                                                                                                                             |
+    | owner_expected   | True when the owner is on the expected-owner list (or no list was given)                                                                                                                                                                                                                                                                           |
+    | owner_sid        | Owner SID on Windows, the numeric uid on Unix                                                                                                                                                                                                                                                                                                      |
+    | path             | The inspected file or directory                                                                                                                                                                                                                                                                                                                    |
+    | readable         | True when the owner and the access list could be read                                                                                                                                                                                                                                                                                              |
+    | sddl             | Windows security descriptor (owner, group and DACL with its raw access masks) in SDDL form (empty on Unix, see mode)                                                                                                                                                                                                                               |
+    | service          | Service the path was resolved from (empty for a path= entry)                                                                                                                                                                                                                                                                                       |
+    | setgid           | True when the Unix set-group-ID bit is set (always false on Windows)                                                                                                                                                                                                                                                                               |
+    | setuid           | True when the Unix set-user-ID bit is set (always false on Windows)                                                                                                                                                                                                                                                                                |
+    | size             | Size in bytes                                                                                                                                                                                                                                                                                                                                      |
+    | state            | One-line verdict: missing, unreadable, unexpected owner or group, world writable or ok                                                                                                                                                                                                                                                             |
+    | sticky           | True when the Unix sticky bit is set, as on /tmp (always false on Windows)                                                                                                                                                                                                                                                                         |
+    | unexpected       | The trustees with write access that are not allow-listed                                                                                                                                                                                                                                                                                           |
+    | unexpected_write | True when a trustee outside the allow-list holds write access                                                                                                                                                                                                                                                                                      |
+    | world_writable   | True when everybody can write: Everyone, Users, Authenticated Users, Guests, Power Users or Anonymous Logon on Windows, the 'other' permission class on Unix                                                                                                                                                                                       |
+    | writable         | Comma separated trustees holding write access                                                                                                                                                                                                                                                                                                      |
+    | written          | When the path was last written to                                                                                                                                                                                                                                                                                                                  |
+
+    This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_firewall
 
@@ -1160,6 +1797,7 @@ message rather than pretending to check something equivalent.
 **Jump to section:**
 
 * [Sample Commands](#check_firewall_samples)
+* [Data sources and privileges](#check_firewall_sources)
 * [Command-line Arguments](#check_firewall_options)
 * [Filter keywords](#check_firewall_filter_keys)
 
@@ -1239,6 +1877,20 @@ L        cli UNKNOWN: check_firewall is not supported on this platform (Windows-
 
 
 
+<a id="check_firewall_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                             | Provides                                                                                                            | Privilege        | Notes  |
+|----------|----------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|------------------|--------|
+| Windows  | Windows Firewall COM `INetFwPolicy2`                                                               | enabled, inbound, outbound (local store) and active (`CurrentProfileTypes`) per profile                             | *not determined* | note 1 |
+| Windows  | Registry `HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\<Profile>Profile` and `StandardProfile` | Group Policy values (`EnableFirewall`, `DefaultInboundAction`, `DefaultOutboundAction`) overlaid on the local store | none             | note 2 |
+
+1. *Without it:* The check returns UNKNOWN: "Failed to access the Windows firewall policy (INetFwPolicy2)"
+2. The policy keys under HKLM are readable by every local user. `StandardProfile` (legacy ADMX) applies to Private and Public. *Without it:* A missing key or value means not configured by policy; the local store value stands
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_firewall_options"></a>
 #### Command-line Arguments
 
@@ -1266,10 +1918,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_firewall_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No firewall profiles found                          |
 | <a id="check_firewall_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${profile}=${enabled}                               |
 | <a id="check_firewall_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${profile}                                          |
+| <a id="check_firewall_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                               |
 | <a id="check_firewall_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                     |
+| <a id="check_firewall_c"></a>[c](../common-options.md#c)                                                       |                                                     |
 | <a id="check_firewall_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                     |
 | <a id="check_firewall_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                  |
 | <a id="check_firewall_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                     |
+| <a id="check_firewall_w"></a>[w](../common-options.md#w)                                                       |                                                     |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1340,6 +1995,7 @@ matched the filter. empty-state is **OK**. **Windows only.**
 **Jump to section:**
 
 * [Sample Commands](#check_firewall_rules_samples)
+* [Data sources and privileges](#check_firewall_rules_sources)
 * [Command-line Arguments](#check_firewall_rules_options)
 * [Filter keywords](#check_firewall_rules_filter_keys)
 
@@ -1429,6 +2085,18 @@ L        cli UNKNOWN: check_firewall_rules is not supported on this platform (Wi
 
 
 
+<a id="check_firewall_rules_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                     | Provides                                                                                                                            | Privilege        | Notes  |
+|----------|------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|------------------|--------|
+| Windows  | Windows Firewall COM `INetFwPolicy2::Rules` (`INetFwRule`) | every keyword (name, group, direction, action, enabled, protocol, ports, addresses, application, service, profiles, edge traversal) | *not determined* | note 1 |
+
+1. One pass over the rules of all profiles, the same store `Get-NetFirewallRule` reads. *Without it:* The check returns UNKNOWN: "Failed to access the Windows firewall policy (INetFwPolicy2)", "Failed to read the Windows firewall rule set (INetFwPolicy2::Rules)" or "Failed to enumerate the Windows firewall rules"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_firewall_rules_options"></a>
 #### Command-line Arguments
 
@@ -1466,10 +2134,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_firewall_rules_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No firewall rules matched                 |
 | <a id="check_firewall_rules_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}: ${state}                                    |
 | <a id="check_firewall_rules_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                              |
+| <a id="check_firewall_rules_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                |
 | <a id="check_firewall_rules_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                      |
+| <a id="check_firewall_rules_c"></a>[c](../common-options.md#c)                                                       |                                                      |
 | <a id="check_firewall_rules_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                      |
 | <a id="check_firewall_rules_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                   |
 | <a id="check_firewall_rules_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                      |
+| <a id="check_firewall_rules_w"></a>[w](../common-options.md#w)                                                       |                                                      |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1506,9 +2177,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ### check_group_members
 
-*Available on Windows only.*
-
-Check local group membership (default Administrators) and alert on members not on an expected allow-list. Windows only.
+Check local group membership (default Administrators on Windows, sudo or wheel on Linux) and alert on members not on an expected allow-list.
 
 #### About `check_group_members`
 
@@ -1524,7 +2193,7 @@ Options:
 
 | Option      | Description                                                                                 |
 |-------------|---------------------------------------------------------------------------------------------|
-| `group`     | Local group to inspect (default `Administrators`)                                            |
+| `group`     | Local group to inspect (default `Administrators`; on Linux the first of `sudo`, `wheel`)     |
 | `expected`  | An allowed member (repeatable), matched against `DOMAIN\name` or the bare name               |
 
 Default: **CRITICAL** on drift (`expected = 0`). When no `expected=` list is
@@ -1536,9 +2205,41 @@ reported as an error.
 `DOMAIN\name` (e.g. `BUILTIN\Administrators`, `MYPC\localadmin`) or just the
 name (`Administrator`, `Domain Admins`).
 
+#### On Linux
+
+On Linux the group is looked up in **`/etc/group`** (the local files only; a
+group that exists only in a directory through NSS is "not found"). Its members
+are the users listed in that entry **plus the accounts in `/etc/passwd` whose
+primary group it is** — membership `getent group` does not show, and an easy
+place to hide an administrator. A user in both places is reported once. Both
+files are world-readable, so no privilege is needed.
+
+Every line of `/etc/group` that grants the membership is read, as the system
+itself does at logon: a group repeated on a second line, and a line with
+another name but the same GID, both add their members. A line for the group
+that cannot be parsed (too many or too few fields, non-numeric GID) is an
+error rather than a "not found", and the default does not skip past a damaged
+`sudo` line to `wheel`. So is a `/etc/passwd` line that cannot be parsed,
+since it may be an account whose primary group this is.
+
+Without `group=`, the check inspects the first of **`sudo`** (Debian, Ubuntu)
+and **`wheel`** (RHEL, Fedora, SUSE) that exists; a host with neither returns
+UNKNOWN asking for `group=`. An explicit `group=` that does not exist is an
+error, as on Windows.
+
+Each member's `member` and `name` are the bare user name and `domain` is empty.
+`sid` is the numeric UID, and `type` is `user` for an account in `/etc/passwd`
+or `unknown` for a listed name that is not one (a directory user, or a stale
+entry left behind by a deleted account). Linux user names are case-sensitive,
+so `expected=` entries match **exactly** there: `expected=root` does not excuse
+a look-alike `Root` account.
+
+macOS keeps its groups in Directory Services and reports "not supported".
+
 **Jump to section:**
 
 * [Sample Commands](#check_group_members_samples)
+* [Data sources and privileges](#check_group_members_sources)
 * [Command-line Arguments](#check_group_members_options)
 * [Filter keywords](#check_group_members_filter_keys)
 
@@ -1602,6 +2303,56 @@ check_nscp_client --host 192.168.56.103 --command check_group_members --argument
 OK: All 2 member(s) are on the expected list.
 ```
 
+**Linux: list the default administrators group (`sudo` here)**
+
+```
+check_group_members
+OK: ubuntu (user)|'ubuntu_expected'=1;;0 'count'=1
+```
+
+**Linux: drift detection — names match exactly**
+
+```
+check_group_members expected=ubuntu
+OK: ubuntu (user)|'ubuntu_expected'=1;;0 'count'=1
+```
+
+```
+check_group_members expected=Ubuntu
+CRITICAL: ubuntu (user)|'ubuntu_expected'=0;;0 'count'=1
+```
+
+**Linux: primary-group members count**
+
+`root` is listed in the `root` group through its primary gid alone (its
+`/etc/group` member list is empty):
+
+```
+check_group_members group=root "top-syntax=%(status): %(list)" "detail-syntax=%(member) [%(type)] uid=%(sid)"
+OK: root [user] uid=0|'root_expected'=1;;0 'count'=1
+```
+
+**Linux: a group that does not exist (UNKNOWN)**
+
+```
+check_group_members group=NSCP_NoSuchGroup_zzz
+Local group not found: NSCP_NoSuchGroup_zzz
+```
+
+
+
+<a id="check_group_members_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                              | Provides                                                                                        | Privilege | Notes  |
+|----------|-------------------------------------|-------------------------------------------------------------------------------------------------|-----------|--------|
+| Windows  | `NetLocalGroupGetMembers` (level 2) | member (DOMAIN\name), domain, name, type (SID usage) and sid                                    | none      | note 1 |
+| Linux    | /etc/group and /etc/passwd          | listed members of the group plus the accounts whose primary group it is; sid is the numeric UID | none      | note 2 |
+
+1. Any authenticated user may read local group membership on a workstation or member server; on a domain controller access follows the directory ACLs. The default group= is the English name `Administrators`, so a localized Windows (e.g. Swedish `Administratörer`) needs group= set explicitly. *Without it:* UNKNOWN "Local group not found: &lt;group&gt;", or "Failed to read members of local group '&lt;group&gt;' (status N)"
+2. Both files are world-readable. Local files only; a group known only through NSS is "not found". Without group= the first of sudo and wheel that exists is used. *Without it:* UNKNOWN when the group does not exist, when neither default group exists ("pass group=&lt;name&gt;"), or when a relevant line cannot be parsed
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_group_members_options"></a>
@@ -1612,10 +2363,10 @@ OK: All 2 member(s) are on the expected list.
 
         
         
-| Option   | Default Value | Description                                                                                                                                                            |
-|----------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| group    |               | Local group to inspect (default: Administrators)                                                                                                                       |
-| expected |               | An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name. Any member NOT on this list is CRITICAL. When omitted, all members are listed instead. |
+| Option   | Default Value | Description                                                                                                                                                                                                              |
+|----------|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| group    |               | Local group to inspect (default: Administrators on Windows; on Linux the first of sudo and wheel that exists)                                                                                                            |
+| expected |               | An allowed member (repeatable), matched against 'DOMAIN\name' or the bare name (case-insensitively on Windows, exactly on Linux). Any member NOT on this list is CRITICAL. When omitted, all members are listed instead. |
 
 
 
@@ -1644,10 +2395,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_group_members_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): Group is empty                                   |
 | <a id="check_group_members_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${member} (${type})                                         |
 | <a id="check_group_members_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${member}                                                   |
+| <a id="check_group_members_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                       |
 | <a id="check_group_members_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                             |
+| <a id="check_group_members_c"></a>[c](../common-options.md#c)                                                       |                                                             |
 | <a id="check_group_members_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                             |
 | <a id="check_group_members_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                          |
 | <a id="check_group_members_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                             |
+| <a id="check_group_members_w"></a>[w](../common-options.md#w)                                                       |                                                             |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1656,23 +2410,21 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_group_members_filter_keys"></a>
 #### Filter keywords
 
-| Option   | Description                                                              |
-|----------|--------------------------------------------------------------------------|
-| domain   | Member domain component (BUILTIN, machine, AD domain, ...)               |
-| expected | True if the member is on the expected= allow-list (or no list was given) |
-| group    | The local group being checked                                            |
-| member   | Member as 'DOMAIN\name'                                                  |
-| name     | Member name component                                                    |
-| sid      | Member SID                                                               |
-| type     | Member type: user, group, wellknown, alias, deleted, unknown             |
+| Option   | Description                                                                                                                                                                                      |
+|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| domain   | Member domain component (BUILTIN, machine, AD domain, ...); empty on Linux                                                                                                                       |
+| expected | True if the member is on the expected= allow-list (or no list was given)                                                                                                                         |
+| group    | The local group being checked                                                                                                                                                                    |
+| member   | Member as 'DOMAIN\name' (Windows) or the bare user name (Linux)                                                                                                                                  |
+| name     | Member name component                                                                                                                                                                            |
+| sid      | Member SID; on Linux the numeric UID, empty for a listed name with no /etc/passwd entry                                                                                                          |
+| type     | Member type: user, group, wellknown, alias, deleted, unknown. On Linux 'user' for an account in /etc/passwd and 'unknown' for a listed name that is not one (a directory user, or a stale entry) |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_local_accounts
 
-*Available on Windows only.*
-
-Check local user account hygiene: enabled/disabled, locked, password-required/expires, built-in admin/guest. Windows only.
+Check local user account hygiene: enabled/disabled, locked, password-required/expires, built-in admin/guest (Windows local SAM; Linux /etc/passwd and /etc/shadow).
 
 #### About `check_local_accounts`
 
@@ -1692,9 +2444,88 @@ Administrator being enabled (`is_builtin_admin = 1 and enabled = 1`), or
 locked-out accounts (`locked = 1`). `LocalAccount=TRUE` scopes the query to the
 local SAM, so domain accounts are never enumerated.
 
+#### On Linux
+
+On Linux the accounts are the entries of **`/etc/passwd`** — the local files
+only. Accounts that exist only in a directory (LDAP, sssd, winbind through NSS)
+are not enumerated, just as `LocalAccount=TRUE` leaves domain accounts out on
+Windows. Each entry is joined with its **`/etc/shadow`** entry for the password
+and expiry state. The Windows keywords keep their meaning:
+
+- `name` is the login name; `sid` is the numeric UID (Linux has no SIDs).
+- `disabled` is 1 when the account has **expired**: the expiry date in
+  `/etc/shadow` is today or earlier, or the password expired longer ago than
+  the inactivity period allows (maximum age plus inactive days since the last
+  change). PAM then refuses every logon, SSH keys included, which is what a
+  disabled Windows account means. `enabled` is its inverse.
+- `locked` is 1 when the password field starts with `!` (`passwd -l`,
+  `usermod -L`, or an account whose password was never set). A locked password
+  stops password logons only; an SSH key still works, so a locked account stays
+  `enabled`.
+- `password_required` is 0 **only for an empty password field** — an account
+  anyone can log on to without a password, in `/etc/shadow` or directly in
+  `/etc/passwd`. The `*` and `!` fields of the dozens of system accounts on a
+  stock Debian or RHEL host match no password at all, so they count as
+  required and the default critical (`enabled = 1 and password_required = 0`)
+  does not fire on them.
+- `password_expires` is 1 when a maximum password age below 99999 days is set.
+- `is_builtin_admin` is root (UID 0 named `root`). There is no built-in guest
+  account, so `is_builtin_guest` is always 0 and the default warning never
+  fires on Linux.
+
+Linux adds `uid`, `gid`, `home` and `shell`; `interactive` (0 for the
+`nologin`, `false`, `true`, `sync`, `shutdown` and `halt` shells, so
+`interactive = 1` keeps the accounts someone can actually log on to);
+`is_extra_uid0` for a UID 0 account other than root — a second superuser;
+`password_state` (`set` for any crypt hash, `empty`, `locked`, `none` for
+`*`-style fields, or `unknown`); and `password_changed` / `password_age` from the last-change date
+in `/etc/shadow` (day resolution; `unknown` when it is not recorded or a change
+is forced at next logon). These are `unknown` (or empty) on Windows. The check
+never reads out or prints a password hash: only its classification is kept.
+
+#### When `/etc/shadow` cannot be read
+
+`/etc/shadow` is readable only by root (and, on Debian, the `shadow` group),
+and the packaged agent runs as the unprivileged `nsclient` user. Rather than
+pass the default thresholds on values it could not see, the check then returns
+**UNKNOWN**: `Cannot read /etc/shadow: Permission denied - password and expiry
+state is unknown; ...`. Either give the agent read access (on Debian, add
+`nsclient` to the `shadow` group; on RHEL the file is mode 0000, so only root
+can read it) or pass `allow-unreadable-shadow` to accept the gap. With it, the
+shadow-derived keywords (`enabled`, `disabled`, `locked`, `password_required`,
+`password_expires`, `password_state`, `password_changed`, `password_age`) are
+`unknown`, while the `/etc/passwd` keywords (`uid`, `shell`, `interactive`,
+`is_extra_uid0`, ...) still work. An account whose password field is in
+`/etc/passwd` itself rather than `x` (or `##name` / `*NP*`, which defer to
+shadow as well) needs no shadow access at all.
+
+No comparison on an `unknown` value is true: `password_required = 0`,
+`password_required != 1` and `password_required < 1` all stay false. The
+filter has only true and false, though, so a **negated** rule turns that
+around: `crit=not password_required = 1` does match an unknown account. Write
+thresholds on these keywords as positive comparisons.
+
+#### When the files do not add up
+
+The check reads the files the way the system does, and says so when it
+cannot, instead of answering for whatever is left:
+
+- A `/etc/passwd` line needs only its first four fields, so `toor::0:0` is
+  listed (and is a passwordless second root). A line that still cannot be
+  parsed makes the check **UNKNOWN**, naming the line number: it may be an
+  account the system honours.
+- A shadowed account with **no entry in `/etc/shadow`, or one that cannot be
+  parsed**, has a password state nobody read. The check returns **UNKNOWN**
+  (`No entry for account 'bob' in /etc/shadow - password and expiry state is
+  unknown; ...`) just as for an unreadable file, and `allow-unreadable-shadow`
+  accepts that gap too. `pwck` reports and repairs both.
+
+macOS keeps its accounts in Directory Services and reports "not supported".
+
 **Jump to section:**
 
 * [Sample Commands](#check_local_accounts_samples)
+* [Data sources and privileges](#check_local_accounts_sources)
 * [Command-line Arguments](#check_local_accounts_options)
 * [Filter keywords](#check_local_accounts_filter_keys)
 
@@ -1751,10 +2582,92 @@ check_nscp_client --host 192.168.56.103 --command check_local_accounts --argumen
 OK: All 5 local account(s) ok.
 ```
 
+**Linux: the accounts that can log on interactively**
+
+The default thresholds apply; the system accounts with `nologin` shells and
+`*` / `!` password fields are filtered out here, and would be OK anyway:
+
+```
+check_local_accounts "filter=interactive = 1"
+OK: root (enabled=1, pw_req=1, pw_exp=0, locked=0), claude (enabled=1, pw_req=1, pw_exp=0, locked=1), ubuntu (enabled=1, pw_req=1, pw_exp=0, locked=1), postgres (enabled=1, pw_req=1, pw_exp=0, locked=1)|'root_enabled'=1;1;1 'root_is_builtin_guest'=0;1 'root_password_required'=1;;0 'claude_enabled'=1;1;1 'claude_is_builtin_guest'=0;1 'claude_password_required'=1;;0 'ubuntu_enabled'=1;1;1 'ubuntu_is_builtin_guest'=0;1 'ubuntu_password_required'=1;;0 'postgres_enabled'=1;1;1 'postgres_is_builtin_guest'=0;1 'postgres_password_required'=1;;0 'count'=4
+```
+
+**Linux: inventory with the POSIX keywords**
+
+```
+check_local_accounts "filter=interactive = 1" "top-syntax=%(status): %(list)" "detail-syntax=%(name) uid=%(uid) shell=%(shell) pw=%(password_state)" "crit=none" "warn=none"
+OK: root uid=0 shell=/bin/bash pw=none, claude uid=999 shell=/bin/bash pw=locked, ubuntu uid=1000 shell=/bin/bash pw=locked, postgres uid=102 shell=/bin/bash pw=locked|'count'=4
+```
+
+**Linux: a second superuser (UID 0 other than root)**
+
+```
+check_local_accounts "crit=is_extra_uid0 = 1" "filter=uid = 0"
+OK: root (enabled=1, pw_req=1, pw_exp=0, locked=0)|'root_enabled'=1;1 'root_is_builtin_guest'=0;1 'root_is_extra_uid0'=0;;1 'count'=1
+```
+
+**Linux: password age**
+
+`password_age` takes durations; `password_state = 'set'` limits the rule to
+accounts that actually have a password:
+
+```
+check_local_accounts "filter=interactive = 1" "warn=password_state = 'set' and password_age > 90d" "crit=password_state = 'empty'"
+OK: root (enabled=1, pw_req=1, pw_exp=0, locked=0), claude (enabled=1, pw_req=1, pw_exp=0, locked=1), ubuntu (enabled=1, pw_req=1, pw_exp=0, locked=1), postgres (enabled=1, pw_req=1, pw_exp=0, locked=1)|'root_password_age'=382842s;7776000 'claude_password_age'=382842s;7776000 'ubuntu_password_age'=382842s;7776000 'postgres_password_age'=382842s;7776000 'count'=4
+```
+
+**Linux: the agent cannot read `/etc/shadow`**
+
+Run as an unprivileged user, the default check refuses to report OK on
+password state it could not see (UNKNOWN):
+
+```
+check_local_accounts
+Cannot read /etc/shadow: Permission denied - password and expiry state is unknown; run the agent with read access to it or pass allow-unreadable-shadow
+```
+
+Accepting the gap keeps the `/etc/passwd` keywords usable; the shadow-derived
+ones render `unknown`:
+
+```
+check_local_accounts allow-unreadable-shadow=true "filter=uid = 0 or interactive = 1"
+OK: root (enabled=unknown, pw_req=unknown, pw_exp=unknown, locked=unknown), claude (enabled=unknown, pw_req=unknown, pw_exp=unknown, locked=unknown), ubuntu (enabled=unknown, pw_req=unknown, pw_exp=unknown, locked=unknown), postgres (enabled=unknown, pw_req=unknown, pw_exp=unknown, locked=unknown)|'root_is_builtin_guest'=0;1 'claude_is_builtin_guest'=0;1 'ubuntu_is_builtin_guest'=0;1 'postgres_is_builtin_guest'=0;1 'count'=4
+```
+
+
+
+<a id="check_local_accounts_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                     | Provides                                                                                                                                           | Privilege        | Notes  |
+|----------|------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|------------------|--------|
+| Windows  | WMI `root\CIMV2` `Win32_UserAccount` (`LocalAccount=TRUE`) | name, sid (and the RID-based built-in admin/guest flags), disabled, locked, password_expires, password_required                                    | *not determined* | note 1 |
+| Linux    | /etc/passwd                                                | name, sid / uid, gid, home, shell, interactive, is_builtin_admin, is_extra_uid0, and the password state of accounts whose hash is in passwd itself | none             | note 2 |
+| Linux    | /etc/shadow                                                | password_state, enabled / disabled, locked, password_required, password_expires, password_changed, password_age                                    | elevated         | note 3 |
+
+1. Local SAM accounts only; domain accounts are not enumerated. An unreadable flag defaults to 0, and password_required to 1, so it never fakes a passwordless finding. *Without it:* The check returns UNKNOWN: "Failed to query local user accounts: ..."
+2. Local files only; accounts known only through NSS (LDAP, sssd, winbind) are not enumerated. *Without it:* An unreadable file, or any line that cannot be parsed, makes the check UNKNOWN (naming the line numbers)
+3. Readable by root only (mode 0000 on RHEL); on Debian membership of the shadow group (root:shadow 0640) also suffices. The packaged agent runs as the unprivileged nsclient user. Hashes are classified, never kept or printed. *Without it:* UNKNOWN "Cannot read /etc/shadow: Permission denied - password and expiry state is unknown; ...". With allow-unreadable-shadow=true the accounts are reported with the shadow-derived keywords unknown.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_local_accounts_options"></a>
 #### Command-line Arguments
+
+        
+| Option                                                                   | Default Value | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+|--------------------------------------------------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [allow-unreadable-shadow](#check_local_accounts_allow-unreadable-shadow) | false         | Linux: report the accounts even when /etc/shadow cannot be read (the agent is not root) or has no usable entry for an account. The password and expiry keywords (enabled, disabled, locked, password_required, password_expires, password_*) of those accounts are then 'unknown' and no comparison on them is true - so a negated rule (not password_required = 1) does match them. Without it, such an account makes the check UNKNOWN. No effect on Windows. |
+
+
+
+<h5 id="check_local_accounts_allow-unreadable-shadow">allow-unreadable-shadow:</h5>
+
+Linux: report the accounts even when /etc/shadow cannot be read (the agent is not root) or has no usable entry for an account. The password and expiry keywords (enabled, disabled, locked, password_required, password_expires, password_*) of those accounts are then 'unknown' and no comparison on them is true - so a negated rule (not password_required = 1) does match them. Without it, such an account makes the check UNKNOWN. No effect on Windows.
+
+*Default Value:* `false`
+
 
 **Common options:**
 
@@ -1780,10 +2693,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_local_accounts_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No local accounts found                                                                      |
 | <a id="check_local_accounts_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name} (enabled=${enabled}, pw_req=${password_required}, pw_exp=${password_expires}, locked=${locked}) |
 | <a id="check_local_accounts_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                 |
+| <a id="check_local_accounts_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                   |
 | <a id="check_local_accounts_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                         |
+| <a id="check_local_accounts_c"></a>[c](../common-options.md#c)                                                       |                                                                                                         |
 | <a id="check_local_accounts_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                         |
 | <a id="check_local_accounts_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                      |
 | <a id="check_local_accounts_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                         |
+| <a id="check_local_accounts_w"></a>[w](../common-options.md#w)                                                       |                                                                                                         |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1792,17 +2708,26 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_local_accounts_filter_keys"></a>
 #### Filter keywords
 
-| Option            | Description                                                      |
-|-------------------|------------------------------------------------------------------|
-| disabled          | True if the account is disabled                                  |
-| enabled           | True if the account is enabled (convenience inverse of disabled) |
-| is_builtin_admin  | True for the built-in Administrator account (RID 500)            |
-| is_builtin_guest  | True for the built-in Guest account (RID 501)                    |
-| locked            | True if the account is locked out                                |
-| name              | Account name                                                     |
-| password_expires  | True if the password is set to expire                            |
-| password_required | True if a password is required to log on                         |
-| sid               | Account SID                                                      |
+| Option            | Description                                                                                                                                                                                                                                                     |
+|-------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| disabled          | True if the account is disabled (Linux: the account expiry date in /etc/shadow has passed, or the password expired longer ago than its inactivity period allows)                                                                                                |
+| enabled           | True if the account is enabled (convenience inverse of disabled)                                                                                                                                                                                                |
+| gid               | Primary group id (Linux; 'unknown' on Windows)                                                                                                                                                                                                                  |
+| home              | Home directory (Linux; empty on Windows)                                                                                                                                                                                                                        |
+| interactive       | True if the login shell can run an interactive session, i.e. is not nologin, false, true, sync, shutdown or halt (Linux; 'unknown' on Windows)                                                                                                                  |
+| is_builtin_admin  | True for the built-in administrator: RID 500 on Windows, root (UID 0) on Linux                                                                                                                                                                                  |
+| is_builtin_guest  | True for the built-in Guest account (RID 501); always false on Linux                                                                                                                                                                                            |
+| is_extra_uid0     | True for a UID 0 account other than root, i.e. a second superuser (Linux)                                                                                                                                                                                       |
+| locked            | True if the account is locked out (Linux: the password is locked, its field starts with '!' - which also covers accounts whose password was never set)                                                                                                          |
+| name              | Account name                                                                                                                                                                                                                                                    |
+| password_age      | Seconds since the password was last changed (Linux); threshold with durations, e.g. password_age > 90d                                                                                                                                                          |
+| password_changed  | When the password was last changed, as epoch seconds (Linux, day resolution); compare with a relative date such as password_changed < -90d. 'unknown' when not recorded, when a change is forced at next logon, or on Windows                                   |
+| password_expires  | True if the password is set to expire (Linux: a maximum password age below 99999 days)                                                                                                                                                                          |
+| password_required | True if a password is required to log on (Linux: false only for an empty password field; '*' and '!' accounts cannot log on with a password at all, so they count as required)                                                                                  |
+| password_state    | What the password field allows (Linux): set (a password hash), empty (no password: passwordless logon), locked (starts with '!'), none ('*' or another value no password matches), unknown (/etc/shadow unreadable, or no usable entry in it). Empty on Windows |
+| shell             | Login shell (Linux; empty on Windows)                                                                                                                                                                                                                           |
+| sid               | Account SID (Windows); the numeric UID on Linux, which has no SIDs                                                                                                                                                                                              |
+| uid               | Numeric user id (Linux; 'unknown' on Windows)                                                                                                                                                                                                                   |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -1828,6 +2753,7 @@ network-profile concept).
 **Jump to section:**
 
 * [Sample Commands](#check_nla_samples)
+* [Data sources and privileges](#check_nla_sources)
 * [Command-line Arguments](#check_nla_options)
 * [Filter keywords](#check_nla_filter_keys)
 
@@ -1868,6 +2794,18 @@ L        cli UNKNOWN: check_nla is not supported on this platform (Windows Netwo
 
 
 
+<a id="check_nla_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                         | Provides                                                               | Privilege        | Notes  |
+|----------|----------------------------------------------------------------|------------------------------------------------------------------------|------------------|--------|
+| Windows  | Network List Manager COM `INetworkListManager` (`GetNetworks`) | network name, category (public / private / domain) and connected state | *not determined* | note 1 |
+
+1. *Without it:* The check returns UNKNOWN: "Failed to access the Network List Manager (INetworkListManager)"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_nla_options"></a>
 #### Command-line Arguments
 
@@ -1895,10 +2833,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nla_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No networks found          |
 | <a id="check_nla_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${network}=${category}     |
 | <a id="check_nla_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${network}                 |
+| <a id="check_nla_show-query"></a>[show-query](../common-options.md#show-query)                            | false                      |
 | <a id="check_nla_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                            |
+| <a id="check_nla_c"></a>[c](../common-options.md#c)                                                       |                            |
 | <a id="check_nla_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                            |
 | <a id="check_nla_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                         |
 | <a id="check_nla_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                            |
+| <a id="check_nla_w"></a>[w](../common-options.md#w)                                                       |                            |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -1917,9 +2858,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ### check_secureboot
 
-*Available on Windows only.*
-
-Check whether UEFI Secure Boot is enabled. Windows only.
+Check whether UEFI Secure Boot is enabled (Windows registry; Linux UEFI variables under /sys/firmware/efi).
 
 #### About `check_secureboot`
 
@@ -1930,11 +2869,44 @@ registry value
 
 Default threshold: **critical** if `enabled = 0`. On legacy-BIOS machines the
 value is absent, so both `enabled` and `supported` are 0 — use `supported` to
-tell "off" apart from "not applicable" on mixed fleets. **Windows only.**
+tell "off" apart from "not applicable" on mixed fleets.
+
+#### On Linux
+
+On Linux the check reads the UEFI global variable
+`SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c` from efivarfs
+(`/sys/firmware/efi/efivars`; the file is 4 attribute bytes followed by the
+value byte), falling back to the older `/sys/firmware/efi/vars/.../data`
+interface. Both are world-readable, so the agent needs no privilege. The same
+row comes back as on Windows:
+
+- **No `/sys/firmware/efi`** — the host did not boot through UEFI: a legacy
+  BIOS boot, `supported=0 enabled=0`, exactly as on Windows. A container that
+  masks `/sys/firmware` (Docker does by default) looks the same; run the agent
+  on the host to see the firmware.
+- **The variable is present** — `supported=1`, `enabled=1` when its value is 1
+  and `enabled=0` when it is 0.
+- **EFI variables are readable but there is no `SecureBoot` variable** —
+  UEFI firmware without Secure Boot support: `supported=0 enabled=0`.
+- **The variables cannot be read** (efivarfs is not mounted on
+  `/sys/firmware/efi/efivars`, a permission or I/O error) **or the variable is
+  not a Secure Boot state** (truncated, longer than its one byte, or a value
+  other than 0 and 1) — the check returns **UNKNOWN** with the reason and the
+  file it read, rather than reporting a guessed "disabled".
+
+`setup_mode` reports the `SetupMode` variable: 1 when no Platform Key is
+enrolled, so Secure Boot is not enforced and keys can be enrolled without
+authentication. It is `unknown` on Windows (not read there), on legacy BIOS
+boots and when the firmware does not expose it or exposes something that is
+not a 0/1 byte, and `unknown` never satisfies
+a numeric threshold.
+
+macOS has no UEFI variable interface and reports "not supported".
 
 **Jump to section:**
 
 * [Sample Commands](#check_secureboot_samples)
+* [Data sources and privileges](#check_secureboot_sources)
 * [Command-line Arguments](#check_secureboot_options)
 * [Filter keywords](#check_secureboot_filter_keys)
 
@@ -1967,13 +2939,50 @@ check_secureboot "warn=supported = 0" "crit=supported = 1 and enabled = 0"
 L        cli WARNING: secure boot enabled=0 supported=0
 ```
 
-**On non-Windows platforms**
+**Linux: a legacy BIOS boot (or a container without `/sys/firmware`)**
+
+With no `/sys/firmware/efi` the host has no Secure Boot to enable, so the
+default critical trips; exempt it with `supported`, as on Windows:
 
 ```
 check_secureboot
-L        cli UNKNOWN: check_secureboot is not supported on this platform (Windows/UEFI only)
+CRITICAL: secure boot enabled=0 supported=0|'secureboot_enabled'=0;;0
 ```
 
+```
+check_secureboot "warn=supported = 0" "crit=supported = 1 and enabled = 0"
+WARNING: secure boot enabled=0 supported=0|'secureboot_enabled'=0;;0 'secureboot_supported'=0;0;1
+```
+
+**Linux: alert on firmware left in Setup Mode**
+
+`setup_mode` is read from the UEFI `SetupMode` variable; it is `unknown` where
+it cannot be known (here a BIOS boot, and always on Windows):
+
+```
+check_secureboot "crit=setup_mode = 1" "detail-syntax=enabled=${enabled} supported=${supported} setup_mode=${setup_mode}"
+OK: enabled=0 supported=0 setup_mode=unknown
+```
+
+**On macOS**
+
+There is no Darwin reader yet: the check returns UNKNOWN with
+`check_secureboot is not supported on this platform (Windows and Linux UEFI only)`.
+
+
+
+<a id="check_secureboot_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                          | Provides                       | Privilege        | Requires                                                                                     | Notes  |
+|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|------------------|----------------------------------------------------------------------------------------------|--------|
+| Windows  | Registry `HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State` `UEFISecureBootEnabled`                                                                       | supported, enabled             | *not determined* |                                                                                              | note 1 |
+| Linux    | UEFI variables `SecureBoot` and `SetupMode` in efivarfs (`/sys/firmware/efi/efivars`), falling back to legacy sysfs `/sys/firmware/efi/vars/<name>-<guid>/data` | supported, enabled, setup_mode | none             | efivarfs mounted on /sys/firmware/efi/efivars (or the legacy sysfs interface) on a UEFI boot | note 2 |
+
+1. setup_mode is not read on Windows and stays unknown. *Without it:* A missing or non-DWORD value is read as legacy BIOS: supported = 0, enabled = 0
+2. These two variables are world-readable. A container that masks /sys/firmware sees no UEFI and reports a legacy BIOS boot. *Without it:* No /sys/firmware/efi: supported = 0, enabled = 0 (legacy BIOS). An empty efivars directory, a read error or a malformed variable: UNKNOWN naming the file and the reason, never a guessed "disabled"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
 
 <a id="check_secureboot_options"></a>
@@ -2003,10 +3012,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_secureboot_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No Secure Boot state                                  |
 | <a id="check_secureboot_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | secure boot enabled=${enabled} supported=${supported} |
 | <a id="check_secureboot_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | secureboot                                            |
+| <a id="check_secureboot_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                 |
 | <a id="check_secureboot_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                       |
+| <a id="check_secureboot_c"></a>[c](../common-options.md#c)                                                       |                                                       |
 | <a id="check_secureboot_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                       |
 | <a id="check_secureboot_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                    |
 | <a id="check_secureboot_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                       |
+| <a id="check_secureboot_w"></a>[w](../common-options.md#w)                                                       |                                                       |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -2015,10 +3027,11 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_secureboot_filter_keys"></a>
 #### Filter keywords
 
-| Option    | Description                                                                         |
-|-----------|-------------------------------------------------------------------------------------|
-| enabled   | True if UEFI Secure Boot is enabled                                                 |
-| supported | True if the platform reports a Secure Boot state (UEFI); false on legacy BIOS boots |
+| Option     | Description                                                                                                                                                                                                                                            |
+|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| enabled    | True if UEFI Secure Boot is enabled                                                                                                                                                                                                                    |
+| setup_mode | True if the UEFI firmware is in Setup Mode (no Platform Key enrolled: Secure Boot is not enforced and keys can be enrolled without authentication). Read on Linux; 'unknown' on Windows, on legacy BIOS boots and when the firmware does not expose it |
+| supported  | True if the platform reports a Secure Boot state (UEFI); false on legacy BIOS boots                                                                                                                                                                    |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -2045,6 +3058,7 @@ Sessions with no user (services, the RDP listener) are not counted.
 **Jump to section:**
 
 * [Sample Commands](#check_users_samples)
+* [Data sources and privileges](#check_users_sources)
 * [Command-line Arguments](#check_users_options)
 * [Filter keywords](#check_users_filter_keys)
 
@@ -2096,6 +3110,22 @@ check_users "crit=session_state = 'disconnected'" "detail-syntax=${user} (${sess
 
 
 
+<a id="check_users_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                               | Provides                                                                                     | Privilege        | Notes  |
+|----------|--------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|------------------|--------|
+| Windows  | Remote Desktop Services API (`WTSEnumerateSessionsW`, `WTSQuerySessionInformationW`) | user, client, session_state, and session_type from the client protocol (console / rdp / ica) | *not determined* | note 1 |
+| Linux    | utmp database via `getutxent()` (`/var/run/utmp`, the source of `who`)               | user and client (remote host); every entry is active, console or remote                      | none             | note 2 |
+| macOS    | utmpx database via `getutxent()` (the source of `who`)                               | user and client (remote host); every entry is active, console or remote                      | *not determined* | note 3 |
+
+1. Sessions without a user name (services, the RDP listener) are skipped. *Without it:* The check returns UNKNOWN: "Failed to enumerate terminal sessions (WTSEnumerateSessions)"
+2. Only `USER_PROCESS` entries are counted. The utmp file is world-readable.
+3. Same reader as Linux (`check_users_unix.cpp`); only `USER_PROCESS` entries are counted.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
 <a id="check_users_options"></a>
 #### Command-line Arguments
 
@@ -2123,10 +3153,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_users_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No users logged on                             |
 | <a id="check_users_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${user}                                        |
 | <a id="check_users_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${user}                                        |
+| <a id="check_users_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                          |
 | <a id="check_users_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                |
+| <a id="check_users_c"></a>[c](../common-options.md#c)                                                       |                                                |
 | <a id="check_users_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                |
 | <a id="check_users_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                             |
 | <a id="check_users_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                |
+| <a id="check_users_w"></a>[w](../common-options.md#w)                                                       |                                                |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -2144,3 +3177,86 @@ This command also accepts the standard [help options](../common-options.md#stand
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
+## Configuration
+
+| Path / Section                                | Description      |
+|-----------------------------------------------|------------------|
+| [/settings/security](#/settings/security)     |                  |
+| [/settings/security/files](#predefined-paths) | PREDEFINED PATHS |
+
+
+### /settings/security <a id="/settings/security"></a>
+
+*Available on Linux only.*
+
+
+
+
+| Key                              | Default Value | Description      |
+|----------------------------------|---------------|------------------|
+| [allowed files](#allowed-paths)  |               | ALLOWED PATHS    |
+| [file access](#file-access-mode) | any           | FILE ACCESS MODE |
+
+
+```ini
+# 
+[/settings/security]
+file access=any
+```
+
+#### ALLOWED PATHS <a id="/settings/security/allowed files"></a>
+
+Comma separated list of paths check_file_security may inspect when 'file access' is set to allowed.
+An entry naming a directory (or a path which does not exist yet) allows it and everything beneath it at any depth; an entry naming an existing file is that single file; an entry containing * or ? is a wildcard matched against the whole path, where * and ? do not cross a directory separator and ** does. Paths are resolved (\`..\` is flattened and symbolic links and junctions are followed) before they are matched, so a link planted inside an allowed directory does not widen it.
+
+
+| Key            | Description                               |
+|----------------|-------------------------------------------|
+| Path:          | [/settings/security](#/settings/security) |
+| Key:           | allowed files                             |
+| Default value: | _N/A_                                     |
+
+
+**Sample:**
+
+```
+[/settings/security]
+# ALLOWED PATHS
+allowed files=
+```
+
+#### FILE ACCESS MODE <a id="/settings/security/file access"></a>
+
+Which paths a caller may ask check_file_security to inspect: any (the default - any path the caller names), allowed (only paths matching 'allowed files') or predefined (only names defined in the [/settings/security/files] section).
+The check does not return file contents, but it reports the owner, permissions, size and timestamps of a path and, with max-depth, lists whole directory trees, so on a host where callers may pass arguments (NRPE with 'allow arguments', or the REST API) this decides how much of the filesystem the check can describe. A restricted mode covers service= as well: the program a service runs has to be allowed like any other path. check_certificate is not affected. See the 'Restricting what a check may read' section of the documentation.
+
+
+| Key            | Description                               |
+|----------------|-------------------------------------------|
+| Path:          | [/settings/security](#/settings/security) |
+| Key:           | file access                               |
+| Default value: | `any`                                     |
+
+
+**Sample:**
+
+```
+[/settings/security]
+# FILE ACCESS MODE
+file access=any
+```
+
+### PREDEFINED PATHS <a id="/settings/security/files"></a>
+
+*Available on Linux only.*
+
+
+Files and folders check_file_security may inspect by name, as <name> = <path>.
+A name defined here can be used as path=<name> (or file=<name>) in any access mode, and is the only thing accepted when 'file access' is set to predefined.
+
+
+
+```ini
+# Files and folders check_file_security may inspect by name, as <name> = <path>.
+[/settings/security/files]
+```

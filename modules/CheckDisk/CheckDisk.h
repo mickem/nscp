@@ -9,9 +9,11 @@
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
+#include <nscapi/protobuf/diagnostics.hpp>
 #include <nscapi/protobuf/metrics.hpp>
 
 #include "collector_thread.hpp"
+#include "growth_spots.hpp"
 
 class CheckDisk : public nscapi::impl::simple_plugin {
   bool show_errors_;
@@ -22,14 +24,18 @@ class CheckDisk : public nscapi::impl::simple_plugin {
   // last check that observed it returns, instead of freeing its mutexes and
   // trend snapshot under a check that is reading them.
   std::shared_ptr<collector_thread> collector_;
-  // Which paths a caller may name in check_files, check_single_file and
-  // check_disk_write. Open by default, so an upgrade changes nothing; see
+  // Which paths a caller may name in check_files, check_single_file,
+  // check_largest_files and check_disk_write. Open by default, so an upgrade changes nothing; see
   // docs/docs/concepts/check-access.md.
   check::access::path_policy file_access_;
   // Whether this module is configured to produce the `storage.volumes` fact
   // set ([/settings/disk/facts]). Read by fetchFacts on the core's scheduler
   // while a reload may be writing it.
   std::atomic<bool> facts_volumes_{false};
+  // The disk.growth_spots walker ([/settings/disk/diagnostics] growth spots),
+  // null while the section is off. Replaced on a reload like the collector,
+  // and published the same way: fetchDiagnostics runs on the core's thread.
+  std::shared_ptr<growth_spots::walker> growth_spots_;
 
  public:
   CheckDisk();
@@ -56,13 +62,19 @@ class CheckDisk : public nscapi::impl::simple_plugin {
   void check_storagepool(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_shadowcopy(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_share(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+  void check_smb_client(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+  void check_smart(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
   void check_mount(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+  void check_largest_files(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
 
   // Metrics
   void fetchMetrics(PB::Metrics::MetricsMessage::Response *response);
 
   // Host facts
   void fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response);
+
+  // Diagnostics: copies the growth-spots walker's last round, never walks.
+  void fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response);
 
   // Legacy checks
   void checkDriveSize(PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);

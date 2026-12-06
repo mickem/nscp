@@ -79,6 +79,27 @@ function startTcpGreeter(greeting: string, bind = "127.0.0.1"): Promise<Listener
   });
 }
 
+/**
+ * A server that accepts and then says nothing at all - the peer a check must
+ * not wait on forever. Its sockets are destroyed on close, since the check
+ * under test may still be holding one open when it fails.
+ */
+function startSilentServer(): Promise<Listener> {
+  return new Promise((resolve) => {
+    const sockets = new Set<net.Socket>();
+    const srv = net.createServer((sock) => {
+      sock.on("error", () => {});
+      sockets.add(sock);
+      sock.on("close", () => sockets.delete(sock));
+    });
+    const close = () => {
+      for (const sock of sockets) sock.destroy();
+      return closeNetServer(srv)();
+    };
+    srv.listen(0, "127.0.0.1", () => resolve(track({ port: portOf(srv), close })));
+  });
+}
+
 /** A TLS server that greets over the encrypted channel then closes. */
 function startTlsGreeter(greeting: string, cert: CertPair): Promise<Listener> {
   return new Promise((resolve) => {
@@ -427,6 +448,52 @@ describe("CheckNet commands", () => {
       expect: "220",
     });
     expect(q.result).toBe(OK);
+  });
+
+  it("check_tcp short thresholds are in seconds", async () => {
+    const s = await startTcpGreeter("220 service ready\r\n");
+    const args = { host: "127.0.0.1", port: String(s.port), expect: "220" };
+    // A loopback connect takes less than 30 seconds...
+    const ok = await executeQuery(key, "check_tcp", { ...args, w: "30", c: "1m" });
+    expect(ok.result).toBe(OK);
+    // ...and so lands inside 0..30s. Were the bound read as milliseconds this
+    // would still hold, so the perfdata thresholds pin the conversion.
+    const warn = await executeQuery(key, "check_tcp", { ...args, w: "@0:30", c: "1m" });
+    expect(warn.result).toBe(WARNING);
+    const perf = Object.values(perfOf(ok)).find((p) => p.unit === "ms");
+    expect(perf?.warning).toBe(30000);
+    expect(perf?.critical).toBe(60000);
+  });
+
+  it("check_ping keeps the default of a value left out of the list", async () => {
+    // "-w ,100%" moves the loss bound only; the perfdata shows the default
+    // round trip bound (60ms) is still there.
+    const q = await executeQuery(key, "check_ping", { host: "127.0.0.1", w: ",100%", c: "5000,100%" });
+    const perf = Object.values(perfOf(q)).find((p) => p.unit === "ms");
+    expect(perf?.warning).toBe(60);
+    expect(perf?.critical).toBe(5000);
+  });
+
+  it("check_ping short thresholds take a duration unit and keep a bare number in milliseconds", async () => {
+    // "-w 1s" used to reach the filter as "time > 1s", which the millisecond
+    // keyword read as "time > 0": a loopback ping came back WARNING.
+    const q = await executeQuery(key, "check_ping", { host: "127.0.0.1", w: "1s,100%", c: "1500,100%" });
+    expect(q.result).toBe(OK);
+    const perf = Object.values(perfOf(q)).find((p) => p.unit === "ms");
+    expect(perf?.warning).toBe(1000);
+    expect(perf?.critical).toBe(1500);
+  });
+
+  it("check_ping refuses a short threshold range written high to low", async () => {
+    const q = await executeQuery(key, "check_ping", { host: "127.0.0.1", w: "2s:500,100%" });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toContain("Invalid threshold");
+  });
+
+  it("check_tcp -c moves the time bound and keeps a failed connect critical", async () => {
+    const port = await closedPort();
+    const q = await executeQuery(key, "check_tcp", { host: "127.0.0.1", port: String(port), w: "30", c: "60" });
+    expect(q.result).toBe(CRITICAL);
   });
 
   it("check_tcp reports no_match when the greeting fails expect", async () => {
@@ -1512,6 +1579,51 @@ describe("CheckNet commands", () => {
     expect(flt.result).toBe(CRITICAL);
   });
 
+  // Regression: a whole-number threshold compared the value as an integer, so
+  // 100.5 was truncated to 100 and `qlen > 100` stayed OK; the perfdata was
+  // truncated the same way.
+  it("check_http keeps the fraction of a JSON decimal against an integer threshold", async () => {
+    const s = await startHttp((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"data":{"queue":{"length":100.5}}}');
+    });
+    const q = await executeQuery(key, "check_http", {
+      url: `http://127.0.0.1:${s.port}/`,
+      "json-path": "qlen:data.queue.length",
+      critical: "qlen > 100",
+    });
+    expect(q.result).toBe(CRITICAL);
+    expect(perfValue(q, `qlen_http://127.0.0.1:${s.port}/`)).toBe(100.5);
+  });
+
+  // A path the body does not have is "no value", not 0: `qlen < 5` must not
+  // fire on it, and no metric is plotted for it.
+  it("check_http treats a missing JSON path as no value", async () => {
+    const s = await startHttp((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"data":{}}');
+    });
+    const q = await executeQuery(key, "check_http", {
+      url: `http://127.0.0.1:${s.port}/`,
+      "json-path": "qlen:data.queue.length",
+      warning: "qlen < 5",
+      critical: "qlen > 100",
+      "detail-syntax": "qlen=${qlen}",
+      "top-syntax": "${list}",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/qlen=missing/);
+    expect(perfValue(q, `qlen_http://127.0.0.1:${s.port}/`)).toBeUndefined();
+
+    // The documented presence test lets an operator alert on it.
+    const probe = await executeQuery(key, "check_http", {
+      url: `http://127.0.0.1:${s.port}/`,
+      "json-path": "qlen:data.queue.length",
+      critical: "qlen = 'missing'",
+    });
+    expect(probe.result).toBe(CRITICAL);
+  });
+
   // Regression: the integer view of a JSON value was a raw static_cast of the
   // double, which is undefined for anything past the long long range (and on
   // x86 turns 1e300 into LLONG_MIN, a negative perf value). It saturates now.
@@ -1879,6 +1991,22 @@ describe("CheckNet commands", () => {
     expect(messageOf(q)).toMatch(/No host specified/);
   });
 
+  it("check_ping refuses a count that sends nothing", async () => {
+    // count=0 used to skip the send loop entirely and report the host as
+    // healthy: nothing sent, "Packet loss = 0%", OK. Like the cases above, the
+    // guard runs before any socket is opened.
+    for (const count of ["0", "-3"]) {
+      const q = await executeQuery(key, "check_ping", {
+        host: "127.0.0.1",
+        count,
+      });
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(
+        new RegExp(`Invalid count: ${count} \\(expected 1 or more\\)`),
+      );
+    }
+  });
+
   // --- real network, real trust store ---------------------------------------
   // Everything else in this file talks to a listener on loopback, and every TLS
   // case passes `verify: none` or an explicit `ca=`. That is deliberate - the
@@ -1964,13 +2092,14 @@ describe("CheckNet commands", () => {
     expect(q.result).toBe(WARNING);
   });
 
-  it("check_apache_status reports parse_error for a non-status body", async () => {
+  it("check_apache_status is UNKNOWN with parse_error and no perfdata for a non-status body", async () => {
     const s = await startHttp((_req, res) => res.end("<html>not a status page</html>"));
     const q = await executeQuery(key, "check_apache_status", {
       url: `http://127.0.0.1:${s.port}/server-status`,
     });
-    expect(q.result).toBe(CRITICAL);
-    expect(messageOf(q)).toMatch(/parse_error/);
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toBe(`http://127.0.0.1:${s.port}/server-status: parse_error`);
+    expect(Object.keys(perfOf(q))).toEqual([]);
   });
 
   it("check_nginx_status parses stub_status", async () => {
@@ -1993,13 +2122,31 @@ describe("CheckNet commands", () => {
     expect(q.result).toBe(WARNING);
   });
 
-  it("check_nginx_status goes CRITICAL when the endpoint is unreachable", async () => {
+  it("check_nginx_status is UNKNOWN without perfdata when the endpoint is unreachable", async () => {
+    // No data is UNKNOWN, not a record of zeros: a zero `active` would graph
+    // as a drop and trip any "below" threshold.
     const port = await closedPort();
     const q = await executeQuery(key, "check_nginx_status", {
       url: `http://127.0.0.1:${port}/nginx_status`,
     });
-    expect(q.result).toBe(CRITICAL);
-    expect(messageOf(q)).toMatch(/error/);
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${port}/nginx_status: error`));
+    expect(Object.keys(perfOf(q))).toEqual([]);
+  });
+
+  it("check_phpfpm_status is UNKNOWN without perfdata on an HTTP error", async () => {
+    const s = await startHttp((_req, res) => {
+      res.statusCode = 404;
+      res.end("not found");
+    });
+    const q = await executeQuery(key, "check_phpfpm_status", {
+      url: `http://127.0.0.1:${s.port}/status`,
+      // A "below" threshold that a stand-in 0 would have tripped.
+      warning: "idle_processes < 5",
+    });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toBe(`http://127.0.0.1:${s.port}/status: http_404`);
+    expect(Object.keys(perfOf(q))).toEqual([]);
   });
 
   it("check_phpfpm_status parses the FPM status page", async () => {
@@ -2042,7 +2189,7 @@ describe("CheckNet commands", () => {
     expect(perfValue(q, "http-nio-8080_threads_busy")).toBe(4);
   });
 
-  it("check_tomcat_status goes CRITICAL without credentials", async () => {
+  it("check_tomcat_status is UNKNOWN without perfdata without credentials", async () => {
     const s = await startHttp((_req, res) => {
       res.statusCode = 401;
       res.end("unauthorized");
@@ -2050,8 +2197,9 @@ describe("CheckNet commands", () => {
     const q = await executeQuery(key, "check_tomcat_status", {
       url: `http://127.0.0.1:${s.port}/manager/status`,
     });
-    expect(q.result).toBe(CRITICAL);
-    expect(messageOf(q)).toMatch(/http_401/);
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toBe(`http://127.0.0.1:${s.port}/manager/status: http_401`);
+    expect(Object.keys(perfOf(q))).toEqual([]);
   });
 
   it("check_tomcat_status applies per-connector thresholds", async () => {
@@ -2071,8 +2219,293 @@ describe("CheckNet commands", () => {
     const q = await executeQuery(key, "check_tomcat_status", {
       url: `http://127.0.0.1:${s.port}/manager/status`,
     });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/parse_error: no <connector> elements/);
+    expect(Object.keys(perfOf(q))).toEqual([]);
+  });
+
+  // A scripted Jolokia agent: answers each read of a bulk POST from a table of
+  // MBean values, in request order, the way the real agent does, and keeps
+  // the last request so a test can assert what the check asked for.
+  const JOLOKIA_MBEANS: Record<string, unknown> = {
+    "java.lang:type=Memory": {
+      HeapMemoryUsage: { init: 268435456, committed: 536870912, max: 1073741824, used: 268435456 },
+      NonHeapMemoryUsage: { init: 7667712, committed: 62914560, max: -1, used: 58720256 },
+    },
+    "java.lang:type=Threading": { ThreadCount: 42, DaemonThreadCount: 30, PeakThreadCount: 45 },
+    "java.lang:type=Runtime": {
+      Uptime: 3723000,
+      VmName: "OpenJDK 64-Bit Server VM",
+      VmVendor: "Eclipse Adoptium",
+      VmVersion: "21.0.5+11-LTS",
+      SpecVersion: "21",
+    },
+    "java.lang:type=ClassLoading": { LoadedClassCount: 8123 },
+    "java.lang:type=GarbageCollector,name=*": {
+      "java.lang:name=G1 Young Generation,type=GarbageCollector": {
+        CollectionCount: 17,
+        CollectionTime: 120,
+      },
+      "java.lang:name=G1 Old Generation,type=GarbageCollector": {
+        CollectionCount: 1,
+        CollectionTime: 80,
+      },
+    },
+    "Catalina:type=Manager,host=localhost,context=/app": { activeSessions: 118 },
+    "java.lang:type=OperatingSystem": { ProcessCpuLoad: 0.73, Name: "Linux" },
+  };
+
+  function startJolokia(missing: string[] = []): Promise<Listener & { lastRequest: () => unknown[] | undefined }> {
+    let last: unknown[] | undefined;
+    return startHttp((req, res) => {
+      if (req.method !== "POST") {
+        res.statusCode = 405;
+        res.end("{}");
+        return;
+      }
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const reads = JSON.parse(body) as { mbean: string; attribute: string | string[] }[];
+        last = reads;
+        const answers = reads.map((r) => {
+          const bean = missing.includes(r.mbean)
+            ? undefined
+            : (JOLOKIA_MBEANS[r.mbean] as Record<string, unknown> | undefined);
+          if (!bean) {
+            return {
+              request: r,
+              error_type: "javax.management.InstanceNotFoundException",
+              error: `javax.management.InstanceNotFoundException : ${r.mbean}`,
+              status: 404,
+            };
+          }
+          const value =
+            Array.isArray(r.attribute) || r.mbean.includes("*") ? bean : bean[r.attribute];
+          return { request: r, value, status: 200, timestamp: 1732450000 };
+        });
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(answers));
+      });
+    }).then((l) => ({ ...l, lastRequest: () => last }));
+  }
+
+  it("check_jvm reads heap, threads and GC from a Jolokia bulk POST", async () => {
+    const s = await startJolokia();
+    const q = await executeQuery(key, "check_jvm", { url: `http://127.0.0.1:${s.port}/jolokia/` });
+    expect(q.result).toBe(OK);
+    // 256 MiB of a 1 GiB maximum heap.
+    expect(messageOf(q)).toMatch(
+      /ok: heap 256MB of 1GB \(25(\.0+)?%\), 42 threads, 18 collections/,
+    );
+    expect(perfValue(q, "127.0.0.1_heap_used")).toBe(268435456);
+    expect(perfValue(q, "127.0.0.1_threads")).toBe(42);
+    expect(perfValue(q, "127.0.0.1_gc_count")).toBe(18);
+    expect(perfValue(q, "127.0.0.1_gc_time")).toBe(200);
+    const mbeans = (s.lastRequest() ?? []).map((r) => (r as { mbean: string }).mbean);
+    expect(mbeans).toContain("java.lang:type=Memory");
+    expect(mbeans).toContain("java.lang:type=GarbageCollector,name=*");
+  });
+
+  it("check_jvm applies heap thresholds, including the percent shorthand", async () => {
+    const s = await startJolokia();
+    const url = `http://127.0.0.1:${s.port}/jolokia/`;
+    expect((await executeQuery(key, "check_jvm", { url, warning: "heap_usage > 20" })).result).toBe(
+      WARNING,
+    );
+    expect(
+      (await executeQuery(key, "check_jvm", { url, critical: "heap_used > 200M" })).result,
+    ).toBe(CRITICAL);
+    expect((await executeQuery(key, "check_jvm", { url, warning: "uptime < 2h" })).result).toBe(
+      WARNING,
+    );
+    expect((await executeQuery(key, "check_jvm", { url, w: "20", c: "30" })).result).toBe(WARNING);
+  });
+
+  it("check_jvm exposes an MBean attribute as a keyword (escaped / in the name)", async () => {
+    const s = await startJolokia();
+    const q = await executeQuery(key, "check_jvm", {
+      url: `http://127.0.0.1:${s.port}/jolokia/`,
+      attribute: "sessions=Catalina:type=Manager,host=localhost,context=!/app/activeSessions",
+      warning: "sessions > 100",
+    });
+    expect(q.result).toBe(WARNING);
+    expect(perfValue(q, "127.0.0.1_sessions")).toBe(118);
+    const custom = (s.lastRequest() ?? []).find((r) =>
+      (r as { mbean: string }).mbean.startsWith("Catalina:"),
+    ) as { mbean: string; attribute: string } | undefined;
+    expect(custom).toEqual(
+      expect.objectContaining({
+        mbean: "Catalina:type=Manager,host=localhost,context=/app",
+        attribute: "activeSessions",
+      }),
+    );
+  });
+
+  it("check_jvm keeps the decimals of an attribute in thresholds and perfdata", async () => {
+    const s = await startJolokia();
+    const q = await executeQuery(key, "check_jvm", {
+      url: `http://127.0.0.1:${s.port}/jolokia/`,
+      attribute: "cpu=java.lang:type=OperatingSystem/ProcessCpuLoad",
+      warning: "cpu > 0.5",
+    });
+    // Truncated to an integer, 0.73 would be 0 and not exceed 0.5.
+    expect(q.result).toBe(WARNING);
+    expect(perfValue(q, "127.0.0.1_cpu")).toBeCloseTo(0.73, 3);
+  });
+
+  it("check_jvm does not read an unread attribute as 0", async () => {
+    const s = await startJolokia();
+    const q = await executeQuery(key, "check_jvm", {
+      url: `http://127.0.0.1:${s.port}/jolokia/`,
+      attribute: "hits=com.example:type=Gone/Hits",
+      warning: "hits < 1",
+      critical: "none",
+      "detail-syntax": "hits=${hits}",
+    });
+    // A stand-in 0 would satisfy `hits < 1`; an unread value satisfies nothing.
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/hits=unread/);
+    expect(Object.keys(perfOf(q))).not.toContain("127.0.0.1_hits");
+  });
+
+  it("check_jvm accepts an alias that starts with a filter word", async () => {
+    // `notice` used to parse as `not ice`; it is an ordinary keyword now.
+    const s = await startJolokia();
+    const q = await executeQuery(key, "check_jvm", {
+      url: `http://127.0.0.1:${s.port}/jolokia/`,
+      attribute: "notice=java.lang:type=OperatingSystem/ProcessCpuLoad",
+      warning: "notice > 0.5",
+    });
+    expect(q.result).toBe(WARNING);
+    expect(perfValue(q, "127.0.0.1_notice")).toBeCloseTo(0.73, 3);
+  });
+
+  it("check_jvm compares a string attribute as text", async () => {
+    const s = await startJolokia();
+    const url = `http://127.0.0.1:${s.port}/jolokia/`;
+    const attribute = "os=java.lang:type=OperatingSystem/Name";
+    expect((await executeQuery(key, "check_jvm", { url, attribute, warning: "os = 'Linux'" })).result).toBe(WARNING);
+    // Not a number: no numeric comparison holds, in either direction.
+    expect((await executeQuery(key, "check_jvm", { url, attribute, warning: "os > 0 or os <= 0" })).result).toBe(OK);
+  });
+
+  it("check_jvm is UNKNOWN with no perfdata when a platform read fails", async () => {
+    // Without Threading the record would carry threads=0 and gc_count would
+    // still graph; neither may happen on a read that did not return data.
+    const s = await startJolokia(["java.lang:type=Threading"]);
+    const q = await executeQuery(key, "check_jvm", {
+      url: `http://127.0.0.1:${s.port}/jolokia/`,
+      warning: "threads < 5",
+    });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/error: java\.lang:type=Threading: javax\.management\.InstanceNotFoundException/);
+    expect(Object.keys(perfOf(q))).toEqual([]);
+  });
+
+  it("check_jvm goes CRITICAL naming the MBean Jolokia could not read", async () => {
+    const s = await startJolokia();
+    const q = await executeQuery(key, "check_jvm", {
+      url: `http://127.0.0.1:${s.port}/jolokia/`,
+      attribute: "x=com.example:type=Missing/Value",
+    });
     expect(q.result).toBe(CRITICAL);
+    expect(messageOf(q)).toMatch(
+      /error: x: com\.example:type=Missing: javax\.management\.InstanceNotFoundException/,
+    );
+    // The platform values were read, so they are still reported and graphed.
+    expect(perfValue(q, "127.0.0.1_threads")).toBe(42);
+  });
+
+  it("check_jvm is UNKNOWN with no perfdata when the agent cannot be reached", async () => {
+    const port = await closedPort();
+    const url = `http://127.0.0.1:${port}/jolokia/`;
+    // Also with a custom critical: there is no JVM state to judge at all.
+    const variants: Record<string, string>[] = [{}, { critical: "result != 'ok' or heap_usage > 50" }];
+    for (const extra of variants) {
+      const q = await executeQuery(key, "check_jvm", { url, ...extra });
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(/error: Failed to connect/);
+      expect(Object.keys(perfOf(q))).toEqual([]);
+    }
+  });
+
+  it("check_jvm is UNKNOWN for a URL it cannot parse", async () => {
+    const q = await executeQuery(key, "check_jvm", { url: "http://127.0.0.1:8o80/jolokia/" });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/invalid_url/);
+  });
+
+  it("check_jvm is UNKNOWN with no perfdata when the server answers with an HTTP error", async () => {
+    // Reachable but refusing: no JVM values were read, so there is nothing to
+    // judge or graph - not even with a "below" threshold a 0 would meet.
+    const s = await startHttp((_req, res) => {
+      res.statusCode = 401;
+      res.end("unauthorized");
+    });
+    const q = await executeQuery(key, "check_jvm", {
+      url: `http://127.0.0.1:${s.port}/jolokia/`,
+      warning: "threads < 5",
+    });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/http_401/);
+    expect(Object.keys(perfOf(q))).toEqual([]);
+  });
+
+  it("check_jvm reports parse_error when the endpoint is not Jolokia", async () => {
+    const s = await startHttp((_req, res) => res.end("<html>Welcome to Tomcat</html>"));
+    const q = await executeQuery(key, "check_jvm", { url: `http://127.0.0.1:${s.port}/jolokia/` });
+    expect(q.result).toBe(UNKNOWN);
     expect(messageOf(q)).toMatch(/parse_error/);
+    expect(Object.keys(perfOf(q))).toEqual([]);
+  });
+
+  it("check_jvm surfaces a top-level Jolokia error answered with HTTP 200", async () => {
+    // Jolokia's access policy answers a denied request with 200 and an error
+    // object rather than an HTTP error code.
+    const s = await startHttp((_req, res) =>
+      res.end(
+        JSON.stringify({
+          error_type: "java.lang.Exception",
+          error: "java.lang.Exception : Origin http://x is not allowed",
+          status: 403,
+        }),
+      ),
+    );
+    const q = await executeQuery(key, "check_jvm", { url: `http://127.0.0.1:${s.port}/jolokia/` });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/error: java\.lang\.Exception : Origin http:\/\/x is not allowed/);
+    expect(Object.keys(perfOf(q))).toEqual([]);
+  });
+
+  it("check_jvm rejects a malformed or clashing attribute alias", async () => {
+    const url = "http://127.0.0.1:1/jolokia/";
+    let q = await executeQuery(key, "check_jvm", {
+      url,
+      attribute: "java.lang:type=Memory/HeapMemoryUsage",
+    });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/Invalid attribute/);
+    q = await executeQuery(key, "check_jvm", {
+      url,
+      attribute: "threads=java.lang:type=Threading/ThreadCount",
+    });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/already a keyword/);
+    // A generic summary name - including `lines`, which a hand-kept list once
+    // missed - would resolve to the summary in top-syntax.
+    for (const alias of ["count", "lines", "status"]) {
+      q = await executeQuery(key, "check_jvm", { url, attribute: `${alias}=java.lang:type=Threading/ThreadCount` });
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(/generic summary name/);
+    }
+    // A filter-language word is refused by name, rather than failing later
+    // in an anonymous expression error.
+    for (const alias of ["in", "AND"]) {
+      q = await executeQuery(key, "check_jvm", { url, attribute: `${alias}=java.lang:type=Threading/ThreadCount` });
+      expect(q.result).toBe(UNKNOWN);
+      expect(messageOf(q)).toMatch(new RegExp(`alias ${alias} is a word of the filter language`));
+    }
   });
 
   it("status-page checks report invalid_url for a malformed port instead of throwing", async () => {
@@ -2080,8 +2513,9 @@ describe("CheckNet commands", () => {
     // the check as a generic module exception; ":8o80" silently parsed as 8.
     for (const url of ["http://127.0.0.1:/server-status", "http://127.0.0.1:8o80/server-status"]) {
       const q = await executeQuery(key, "check_apache_status", { url });
-      expect(q.result).toBe(CRITICAL);
+      expect(q.result).toBe(UNKNOWN);
       expect(messageOf(q)).toMatch(/invalid_url/);
+      expect(Object.keys(perfOf(q))).toEqual([]);
     }
   });
 
@@ -2250,6 +2684,33 @@ describe("CheckNet commands", () => {
     });
     expect(q.result).toBe(OK);
     expect(messageOf(q)).toMatch(/reachable/i);
+  });
+
+  it("check_nsclient_web_online gives up on a silent agent after timeout=", async () => {
+    // The agent accepts and never answers: the TLS handshake waits for a
+    // ServerHello that does not come. timeout= used to be ignored and the
+    // HTTP client has no deadline of its own, so this query never returned.
+    const s = await startSilentServer();
+    const started = Date.now();
+    const q = await executeQuery(key, "check_nsclient_web_online", {
+      host: "127.0.0.1",
+      port: String(s.port),
+      password: "irrelevant",
+      verify: "none",
+      timeout: "1000",
+    });
+    expect(q.result).toBe(CRITICAL);
+    expect(messageOf(q)).toMatch(/Failed to reach/);
+    expect(Date.now() - started).toBeLessThan(15000);
+  });
+
+  it("check_nsclient_web_online rejects a non-numeric timeout", async () => {
+    const q = await executeQuery(key, "check_nsclient_web_online", {
+      url: "https://127.0.0.1:1",
+      timeout: "soon",
+    });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toMatch(/Invalid timeout: soon/);
   });
 
   it("check_nsclient_web_online passes a remote check result through", async () => {

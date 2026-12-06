@@ -46,3 +46,41 @@ OK: 7 hidden tasks
 check_tasksched "filter=title = 'ScheduledDefrag'" "detail-syntax=${uri} hidden=${hidden}"
 OK: \Microsoft\Windows\Defrag\ScheduledDefrag hidden=0
 ```
+
+#### Linux: systemd timers
+
+Captured on Ubuntu 24.04 (systemd 255). The default check, over every enabled
+timer:
+
+```
+check_tasksched
+OK: All tasks are ok|'apport-autoreport_exit_code'=0;0;0 'apport-autoreport_task_status'=1;5 'apt-daily-upgrade_exit_code'=0;0;0 'apt-daily-upgrade_task_status'=3;5 ...
+```
+
+When a job last ran, how it ended and when it runs next:
+
+```
+check_tasksched "filter=title = 'logrotate'" show-all "detail-syntax=${title}: ran ${most_recent_run_time} (${result}, ${duration}s), next ${next_run_time}"
+OK: logrotate: ran 2026-12-05 23:00:12 (success, 0s), next 2026-12-06 23:00:00|'logrotate_exit_code'=0;0;0 'logrotate_task_status'=3;5
+```
+
+Timers that are enabled but stopped, so they will not fire:
+
+```
+check_tasksched "filter=enabled = 1" "warning=task_status = 'disabled'" critical=none "detail-syntax=${title} (${task_status})"
+WARNING: apport-autoreport (disabled), fstrim (disabled), snapd.snap-repair (disabled), ua-timer (disabled)|...
+```
+
+What a timer runs:
+
+```
+check_tasksched "filter=title = 'apt-daily'" show-all "detail-syntax=${uri}: ${application} ${parameters}"
+OK: apt-daily.timer: /usr/lib/apt/apt.systemd.daily update|'apt-daily_exit_code'=0;0;0 'apt-daily_task_status'=3;5
+```
+
+The installed timers that are not enabled (excluded by the default filter):
+
+```
+check_tasksched "filter=enabled = 0" warning=none critical=none "top-syntax=${list}" "detail-syntax=${title}"
+systemd-sysupdate-reboot, systemd-sysupdate|'systemd-sysupdate-reboot_task_status'=1 'systemd-sysupdate_task_status'=1
+```

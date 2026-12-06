@@ -59,16 +59,102 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
 
   it("check_mssql with a nonexistent driver hits the connect contract deterministically", async () => {
     // IM002 (driver not found) fails identically on every machine, no network involved.
-    const out = await query("check_mssql", ["server=localhost", "driver=No Such Driver 99"]);
+    // A SQL login of the request's own: naming server= or driver= describes
+    // a connection of the request's own, which never gets the configured
+    // credentials (here, integrated authentication as the agent's account).
+    const out = await query("check_mssql", [
+      "server=localhost",
+      "driver=No Such Driver 99",
+      "user=nobody",
+      "password=nothing",
+    ]);
     expect(out).toMatch(/UNKNOWN|Failed to connect/);
     expect(out).toMatch(/Failed to connect to SQL Server 'localhost'/);
     expect(out).toMatch(/IM002/);
   });
 
+  it("refuses a connection the request names without its own SQL login", async () => {
+    // Nothing configured, so the configured connection is integrated
+    // authentication as the agent's account - which must not travel to a
+    // server, driver or transport the request chose. Nothing is contacted,
+    // which is why there is no "Failed to connect" here.
+    for (const args of [
+      ["server=attacker.invalid"],
+      ["driver=SQL Server"],
+      ["encrypt=no"],
+      ["trust-cert=false"],
+    ]) {
+      const out = await query("check_mssql", args);
+      expect(out).toMatch(/user= and password=/);
+      expect(out).not.toMatch(CONNECT_FAILED);
+    }
+  });
+
+  it("reaches a request's own server over TCP only, never a named pipe", async () => {
+    // A named pipe is SMB, which authenticates as the agent's account
+    // whatever SQL login the request brought.
+    for (const server of [
+      "np:\\\\attacker.invalid\\pipe\\sql\\query",
+      "\\\\attacker.invalid\\pipe\\sql\\query",
+    ]) {
+      const out = await query("check_mssql", [
+        `server=${server}`,
+        "user=nobody",
+        "password=nothing",
+      ]);
+      expect(out).toMatch(/named pipe/);
+      expect(out).not.toMatch(CONNECT_FAILED);
+    }
+  });
+
+  it("refuses an empty login, which would select integrated authentication", async () => {
+    const out = await query("check_mssql", ["user=", "password="]);
+    expect(out).toMatch(/integrated authentication/);
+    expect(out).not.toMatch(CONNECT_FAILED);
+  });
+
+  it("does not take a connection string from the request", async () => {
+    const out = await query("check_mssql", [
+      "connection-string=Server=attacker.invalid;Trusted_Connection=yes;",
+    ]);
+    expect(out).not.toMatch(CONNECT_FAILED);
+    expect(out).toMatch(/connection-string/);
+  });
+
+  it("refuses an encrypt value that would inject connection attributes", async () => {
+    const out = await query("check_mssql", [
+      "server=attacker.invalid",
+      "user=nobody",
+      "password=nothing",
+      "encrypt=no;Trusted_Connection=yes",
+    ]);
+    expect(out).toMatch(/Invalid encrypt value/);
+    expect(out).not.toMatch(CONNECT_FAILED);
+  });
+
+  it("lets a request with its own SQL login choose the server", async () => {
+    // .invalid never resolves, so this is the connect contract, not the refusal.
+    const out = await query("check_mssql", [
+      "server=attacker.invalid",
+      "user=nobody",
+      "password=nothing",
+      "timeout=2",
+    ]);
+    expect(out).not.toMatch(/user= and password=/);
+    expect(out).toMatch(CONNECT_FAILED);
+  });
+
   it("accepts REST-style single-token key=value arguments (valued boolean)", async () => {
     // trust-cert=true as one token is how REST passes booleans; bool_switch
-    // would reject it with "does not take any arguments".
-    const out = await query("check_mssql", ["timeout=5", "trust-cert=true"]);
+    // would reject it with "does not take any arguments". trust-cert names a
+    // connection of the request's own, so it brings a server and a login too.
+    const out = await query("check_mssql", [
+      "timeout=5",
+      "server=localhost",
+      "trust-cert=true",
+      "user=nobody",
+      "password=nothing",
+    ]);
     expect(out).not.toMatch(/does not take any arguments/i);
     expect(out).toMatch(STATUS_OR_CONNECT_FAILED);
   });
@@ -527,14 +613,33 @@ dockerDescribe("CheckMSSQL live (SQL Server 2022 container)", () => {
   });
 
   it("check_mssql_counters thresholds on the health keywords", async () => {
-    // A fresh container serves everything from memory: hit_ratio ~100, PLE > 0.
+    // The keywords have to parse and evaluate; their values are whatever a
+    // container seconds old has. Its buffer cache may not have been touched
+    // yet, and hit_ratio is then -1 (unavailable, as documented) - so the
+    // warning bound sits below that rather than at 0.
     const out = await query("check_mssql_counters", [
-      "warning=hit_ratio < 0",
+      "warning=hit_ratio < -1",
       "critical=page_life_expectancy < 0 or deadlocks > 1000",
     ]);
     if (!live) return expect(out).toMatch(CONNECT_FAILED);
     expect(out).not.toMatch(/invalid expression/i);
     expect(out).toMatch(/^OK/m);
+  });
+
+  it("check_mssql_counters reads the average latch wait", async () => {
+    // Both latch counters exist on every instance, so the value is a real
+    // average (0 on an idle container) and never the 'unknown' no-value marker.
+    // Referencing the keyword in a threshold is what puts it in the perfdata.
+    const out = await query("check_mssql_counters", [
+      "warning=latch_wait_ms < 0",
+      "critical=latch_wait_ms > 600000",
+      "detail-syntax=latch wait ${latch_wait_ms}ms",
+    ]);
+    if (!live) return expect(out).toMatch(CONNECT_FAILED);
+    expect(out).not.toMatch(/invalid expression/i);
+    expect(out).toMatch(/^OK/m);
+    expect(out).toMatch(/latch wait \d+ms/);
+    expect(out).toMatch(/mssql_latch_wait_ms'?=\d+ms/);
   });
 
   it("check_mssql_availability_groups reports the documented no-AG contract", async () => {
@@ -682,9 +787,17 @@ dockerDescribe("CheckMSSQL live (SQL Server 2022 container)", () => {
     try {
       const r = await nscp.run(
         [
-          "client", "--module", "CheckMSSQL", "--boot", "--query", "check_mssql_integrity",
-          `server=${server}`, "user=lowpriv", "password=L0wPriv!Pass",
-          "warning=none", "critical=none",
+          "client",
+          "--module",
+          "CheckMSSQL",
+          "--boot",
+          "--query",
+          "check_mssql_integrity",
+          `server=${server}`,
+          "user=lowpriv",
+          "password=L0wPriv!Pass",
+          "warning=none",
+          "critical=none",
           "detail-syntax=${name}=${checkdb_age}/${suspect_pages}",
           "top-syntax=${status}: ${list}",
           "show-all",

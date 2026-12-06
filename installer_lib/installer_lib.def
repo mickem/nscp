@@ -7,6 +7,7 @@ EXPORTS
 	DetectTool
 	BackupConfig
 	ReadLayout
+	DetectVCRedist
 	SchedulePrepareLayout
 	ExecPrepareLayout
 	ScheduleRemoveSecrets

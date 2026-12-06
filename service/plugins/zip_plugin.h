@@ -7,6 +7,7 @@
 
 #include <dll/dll.hpp>
 #include <list>
+#include <memory>
 #include <nsclient/logger/logger.hpp>
 #include <set>
 #include <string>
@@ -40,11 +41,15 @@ struct script_def {
 class zip_plugin : public boost::noncopyable, public plugin_interface {
   boost::filesystem::path file_;
   path_instance paths_;
-  plugin_mgr_instance plugins_;
+  // Weak: the manager owns this plugin through its plugin list, so a strong
+  // pointer back is a cycle that keeps both alive unless stop_plugins() gets
+  // to clear the list first.
+  std::weak_ptr<plugin_manager> plugins_;
   logging::logger_instance logger_;
   std::string name_;
   std::string description_;
   bool experimental_ = false;
+  std::string category_;
 
   std::list<script_def> scripts_;
   std::set<std::string> modules_;
@@ -65,6 +70,7 @@ class zip_plugin : public boost::noncopyable, public plugin_interface {
   std::string getName() override;
   std::string getDescription() override;
   bool is_experimental() override { return experimental_; }
+  std::string get_category() override { return category_; }
   bool hasCommandHandler() override { return false; }
   bool hasNotificationHandler() override { return false; }
   bool hasMessageHandler() override { return false; }

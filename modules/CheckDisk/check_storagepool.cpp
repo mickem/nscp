@@ -74,11 +74,11 @@ filter_obj_handler::filter_obj_handler() {
 
   // Distinct perf suffixes so co-referenced metrics each get their own series
   // ('<pool>_capacity', ...) instead of collapsing onto the shared ${name} alias.
-  registry_.add_int_var("capacity", &filter_obj::get_capacity, "Total pool capacity in bytes")
+  registry_.add_int_var("capacity", parsers::where::type_size, &filter_obj::get_capacity, "Total pool capacity in bytes (takes units, e.g. free < 500G)")
       .add_int_perf("B", "", "_capacity")
-      .add_int_var("used", &filter_obj::get_used, "Allocated (used) pool space in bytes")
+      .add_int_var("used", parsers::where::type_size, &filter_obj::get_used, "Allocated (used) pool space in bytes (takes units, e.g. free < 500G)")
       .add_int_perf("B", "", "_used")
-      .add_int_var("free", &filter_obj::get_free, "Unallocated (free) pool space in bytes")
+      .add_int_var("free", parsers::where::type_size, &filter_obj::get_free, "Unallocated (free) pool space in bytes (takes units, e.g. free < 500G)")
       .add_int_perf("B", "", "_free")
       .add_int_var("free_pct", &filter_obj::get_free_pct, "Percentage of free pool space")
       .add_int_perf("%", "", "_free_pct")
@@ -103,6 +103,9 @@ void check_storagepool(const PB::Commands::QueryRequestMessage::Request &request
   // so the check must not go critical simply because there are no pools.
   filter_helper.add_options("health_status = 'Warning' or free_pct < 20", "health_status = 'Unhealthy' or free_pct < 10", "",
                             filter.get_filter_syntax(), "ok");
+  filter_helper.add_short_threshold("free_pct", modern_filter::shorthand::below, modern_filter::shorthand::unit_percent_number, "20", "10");
+  filter_helper.add_short_warning("health_status = 'Warning' or ${free_pct}");
+  filter_helper.add_short_critical("health_status = 'Unhealthy' or ${free_pct}");
   filter_helper.add_syntax("${status}: ${list}", "${name}: ${health_status}, ${used}/${capacity} used", "${name}", "%(status): No storage pools found",
                            "%(status): All storage pools are healthy.");
 

@@ -9,7 +9,11 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <metrics/metrics_json.hpp>
 #include <net/socket/socket_helpers.hpp>
+#include <net/web_server_limits.hpp>
+#include <net/web_server_logger.hpp>
+#include <net/web_server_tls.hpp>
 #include <nscapi/nscapi_common_options.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -21,6 +25,7 @@
 #include <nscapi/protobuf/functions_submit.hpp>
 #include <nscapi/protobuf/settings_functions.hpp>
 #include <nscapi/settings/helper.hpp>
+#include <nscp/password_hash.hpp>
 #include <str/format.hpp>
 #include <str/saturate.hpp>
 #include <utility>
@@ -30,6 +35,10 @@
 #include "api_controller.hpp"
 #include "error_handler.hpp"
 #include "events_controller.hpp"
+#include "discovery_controller.hpp"
+#include "facts_controller.hpp"
+#include "diagnostics_controller.hpp"
+#include "failures_controller.hpp"
 #include "info_controller.hpp"
 #include "legacy_command_controller.hpp"
 #include "legacy_controller.hpp"
@@ -40,13 +49,11 @@
 #include "modules_controller.hpp"
 #include "openmetrics_controller.hpp"
 #include "openmetrics_renderer.hpp"
-#include <nscp/password_hash.hpp>
 #include "query_controller.hpp"
 #include "results_controller.hpp"
 #include "scripts_controller.hpp"
 #include "settings_controller.hpp"
 #include "static_controller.hpp"
-#include "facts_controller.hpp"
 #include "tags_controller.hpp"
 #include "token_store.hpp"
 #include "web_cli_handler.hpp"
@@ -59,40 +66,12 @@ namespace sh = nscapi::settings_helper;
 using namespace std;
 using namespace Mongoose;
 
-class WEBServerLogger : public WebLogger {
-  bool log_errors_;
-  bool log_info_;
-  bool log_debug_;
-
- public:
-  WEBServerLogger(const bool log_errors, bool log_info, bool log_debug) : log_errors_(log_errors), log_info_(log_info), log_debug_(log_debug) {}
-  void log_error(const std::string &message) override {
-    if (log_errors_) {
-      NSC_LOG_ERROR(message);
-    }
-  }
-  void log_info(const std::string &message) override {
-    if (log_info_) {
-      NSC_LOG_MESSAGE(message);
-    }
-  }
-  void log_debug(const std::string &message) override {
-    if (log_debug_) {
-      NSC_DEBUG_MSG(message);
-    }
-  }
-};
 
 namespace {
 // Where the web sessions are kept in nsclient.db: one row, holding the whole
 // table in session_persistence's format, replaced at every clean shutdown.
 constexpr const char *kSessionStorageContext = "web.sessions";
 constexpr const char *kSessionStorageKey = "sessions";
-
-// The stock `tls version`. Named because two places have to agree on it: the
-// setting's registered default, and the test below it for whether the operator
-// chose the value at all.
-const char *const kDefaultTlsVersion = "1.2+";
 
 // True if a WEB role's comma-separated grant string confers the bare `legacy`
 // permission - the token the deprecated /query/{name} query-dispatch route
@@ -118,7 +97,23 @@ WEBServer::WEBServer()
       events_(new event_store()),
       results_(new result_store()),
       openmetrics_legacy_(false) {}
-WEBServer::~WEBServer() = default;
+WEBServer::~WEBServer() {
+  try {
+    if (releaser_ && releaser_->joinable() && releaser_->get_id() != boost::this_thread::get_id()) releaser_->join();
+  } catch (...) {
+    // A destructor must not throw.
+  }
+  // The sink lives in nscp_mongoose.dll but the callable in it was built here,
+  // so its vtable is in this DLL. Left installed, it outlives the module: the
+  // static's atexit destructor then calls through a vtable in an unloaded image
+  // and the agent dies on its way out. Every server thread is gone by now
+  // (stop_and_release joined them, or the releaser above did).
+  try {
+    Mongoose::Controller::setErrorSink(nullptr);
+  } catch (...) {
+    // A destructor must not throw.
+  }
+}
 
 bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   // Construct once: neither object depends on settings, and a reload would
@@ -145,6 +140,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   std::string tls_version;
   std::string allowed_ciphers;
   std::string admin_password;
+  std::string max_request_size;
   int threads;
   bool allow_insecure = false;
   bool log_errors = true;
@@ -197,7 +193,15 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   settings.alias()
       .add_key_to_settings()
       .add_string("port", sh::string_key(&port, "8443"), "Server port", "Port to use for WEB server.")
-      .add_int("threads", sh::int_key(&threads, 10), "Server threads", "The number of threads in the sever response pool.")
+      .add_int("threads", sh::int_key(&threads, 10), "Server threads",
+               "How many requests the WEB server serves at once. A request holds its thread until the check it runs returns, so this is "
+               "how many slow checks can be in flight over REST before the next request waits.")
+      .add_string("max request size", sh::string_key(&max_request_size, net::kDefaultWebMaxRequestSize), "MAX REQUEST SIZE",
+                  "The largest request body the server accepts, as a byte count with an optional k, m or g unit (`512k`, `3MiB`). A request "
+                  "declaring more is answered 413 and logged, and nothing of its body is kept. The default, 3MiB, is what the server has always "
+                  "buffered on Windows; raise it for a script upload or a bulk result submission that is larger. A value the server cannot read "
+                  "is logged and the default used. On the mongoose web backend (Windows) values above 3MiB are capped at 3MiB by the backend's "
+                  "receive buffer.")
       .add_bool(
           "allow anonymous access", nscapi::settings_helper::bool_fun_key([this](auto value) { this->session->set_allow_anonymous(value); }, false),
           "ALLOW ANONYMOUS ACCESS",
@@ -262,7 +266,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
       .add_string("certificate", sh::path_key(&certificate, "${certificate-path}/certificate.pem"), "TLS Certificate",
                   "Ssl certificate to use for the ssl server")
       .add_string("certificate key", sh::path_key(&key), "TLS private key", "The private key for the certificate if not in the same file")
-      .add_string("tls version", sh::string_key(&tls_version, kDefaultTlsVersion), "TLS version to use",
+      .add_string("tls version", sh::string_key(&tls_version, net::kDefaultWebTlsVersion), "TLS version to use",
                   "Which TLS versions the listener will negotiate, in the same vocabulary as the NRPE and NSCA listeners: an exact version (1.0, 1.1, "
                   "1.2, 1.3), a trailing + for that version or later, or `any`. The default 1.2+ allows TLS 1.2 and TLS 1.3. `sslv3` is the one "
                   "spelling those listeners take that this one does not: the web listener never serves SSL 3.0, so pinning the range to it would accept no "
@@ -468,7 +472,8 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     // flip the agent to cleartext HTTP with no signal beyond a log line, which
     // also affected operator-chosen non-default ports. We now refuse to start
     // in the clear unless the operator explicitly opts in via `allow insecure`.
-    const bool cert_missing = !boost::filesystem::is_regular_file(certificate);
+    boost::system::error_code probe;  // an untraversable parent reads as missing rather than throwing out of module load
+    const bool cert_missing = !boost::filesystem::is_regular_file(certificate, probe);
     // The trailing "s" only denotes TLS intent; strip it before binding.
     if (boost::ends_with(port, "s")) {
       port = port.substr(0, port.length() - 1);
@@ -539,7 +544,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
       }
     });
 
-    WebLoggerPtr logger(new WEBServerLogger(log_errors, log_info, log_debug));
+    WebLoggerPtr logger(new net::web_server_logger(log_errors, log_info, log_debug));
     // Where an unhandled handler exception goes. The client gets a bare 500;
     // the reason ends up here, in the agent log, rather than being echoed to
     // a caller that need not have authenticated.
@@ -550,7 +555,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     // reading it; reassigning it under them is the reload hazard CLAUDE.md
     // warns about, and Controller.h documents the sink as installed once. The
     // lambda captures nothing and logs through the plugin singleton, so the one
-    // installed first stays correct.
+    // installed first stays correct. The destructor uninstalls it.
     //
     // Not gated on normalStart alone: a module first enabled *during* a reload
     // arrives here with reloadStart, and that agent would then have no sink at
@@ -559,17 +564,46 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
       Mongoose::Controller::setErrorSink([](const std::string &message) { NSC_LOG_ERROR(message); });
     }
     server.reset(Server::make_server(logger));
-    // An untouched `tls version` is passed as empty rather than as its default
-    // value: the mongoose backend cannot honour the setting and logs that it is
-    // ignoring it, which on a stock agent would mean an error on every start
-    // and reload about a setting nobody wrote. The beast backend applies the
-    // same default itself when handed an empty string.
-    server->setTlsOptions(tls_version == kDefaultTlsVersion ? std::string() : tls_version, allowed_ciphers);
+    // The guard line of a dying server thread reaches the log as written.
+    server->setThreadReporting("web server", NSC_THREAD_REPORTER);
+    // Requests run on a pool, so one slow check over REST does not hold up
+    // every other request, the web UI and the metrics endpoint.
+    server->setWorkerThreads(static_cast<std::size_t>(threads < 1 ? 1 : threads));
+    net::apply_tls_options(*server, tls_version, allowed_ciphers);
+    {
+      // Falls back rather than refusing to start: the default is the safe
+      // side of this setting, and a REST API that is down over a typo in a
+      // size would cost more than a cap the operator did not get.
+      std::size_t max_request_bytes = Mongoose::Server::kDefaultBodyLimit;
+      std::string size_error;
+      if (!net::parse_request_size(max_request_size, max_request_bytes, size_error)) {
+        // The number the servers hold, not the setting's string parsed again:
+        // this path exists because a parse failed.
+        max_request_bytes = Mongoose::Server::kDefaultBodyLimit;
+        NSC_LOG_ERROR("Ignoring 'max request size = " + max_request_size + "': " + size_error + "; using the default " + net::kDefaultWebMaxRequestSize + ".");
+      }
+      server->setBodyLimit(max_request_bytes);
+    }
     if (cert_missing) {
       NSC_LOG_ERROR("Certificate not found (disabling SSL): " + certificate);
     } else {
       NSC_DEBUG_MSG("Using certificate: " + certificate);
-      server->setSsl(certificate, key);
+      // A certificate that is present but does not load (no key, a key for
+      // another certificate, an unreadable file) must not leave the REST API
+      // on plain HTTP: the server refuses to start after a failed setSsl(),
+      // and this says why. `allow insecure` covers a *missing* certificate
+      // only.
+      if (!server->setSsl(certificate, key)) {
+        NSC_LOG_ERROR("WEB certificate at '" + certificate +
+                      "' (or its key) could not be loaded: refusing to serve the WEB server in cleartext HTTP. Fix the certificate, or remove it and "
+                      "set 'allow insecure = true' to accept unencrypted HTTP. The WEB server has NOT been started.");
+        // Said once, and nothing built for a server that will not start:
+        // start() would refuse the same way after every controller had been
+        // registered, and the caller would log a third line pointing at the
+        // other two. As NCPAServer does.
+        server.reset();
+        return true;
+      }
     }
 
     server->registerController(new StaticController(session, path));
@@ -582,6 +616,9 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     server->registerController(new info_controller(2, session, get_core(), get_id()));
     server->registerController(new tags_controller(2, session, get_core(), get_id()));
     server->registerController(new facts_controller(2, session, get_core(), get_id()));
+    server->registerController(new discovery_controller(2, session, get_core(), get_id()));
+    server->registerController(new failures_controller(2, session, get_core(), get_id()));
+    server->registerController(new diagnostics_controller(2, session, get_core(), get_id()));
     server->registerController(new settings_controller(2, session, get_core(), get_id()));
     server->registerController(new login_controller(2, session));
     server->registerController(new metrics_controller(2, session, get_core(), get_id()));
@@ -628,7 +665,10 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     }
 
     try {
-      server->start("0.0.0.0:" + port);
+      if (!server->start("0.0.0.0:" + port)) {
+        NSC_LOG_ERROR("The WEB server has NOT been started on port " + port + " (see the error above).");
+        return true;
+      }
     } catch (const std::exception &e) {
       NSC_LOG_ERROR("Failed to start server: " + utf8::utf8_from_native(e.what()));
       return true;
@@ -657,10 +697,7 @@ void WEBServer::prepareShutdown() {
 bool WEBServer::unloadModule() {
   bool ok = true;
   try {
-    if (server) {
-      server->stop();
-      server.reset();
-    }
+    if (auto releaser = Mongoose::stop_and_release(server, NSC_THREAD_REPORTER)) releaser_ = releaser;
   } catch (...) {
     NSC_LOG_ERROR_EX("unload");
     ok = false;
@@ -980,11 +1017,8 @@ bool WEBServer::cli_add_user(const PB::Commands::ExecuteRequestMessage::Request 
     }
     nscapi::protobuf::functions::set_response_good(*response, result.str());
     return true;
-  } catch (const std::exception &e) {
-    nscapi::program_options::invalid_syntax(desc, request.command(), "Invalid command line: " + utf8::utf8_from_native(e.what()), *response);
-    return true;
   } catch (...) {
-    nscapi::program_options::invalid_syntax(desc, request.command(), "Unknown exception", *response);
+    nscapi::program_options::report_command_exception(desc, request.command(), *response);
     return true;
   }
 }
@@ -1060,11 +1094,8 @@ bool WEBServer::cli_add_role(const PB::Commands::ExecuteRequestMessage::Request 
     }
     nscapi::protobuf::functions::set_response_good(*response, result.str());
     return true;
-  } catch (const std::exception &e) {
-    nscapi::program_options::invalid_syntax(desc, request.command(), "Invalid command line: " + utf8::utf8_from_native(e.what()), *response);
-    return true;
   } catch (...) {
-    nscapi::program_options::invalid_syntax(desc, request.command(), "Unknown exception", *response);
+    nscapi::program_options::report_command_exception(desc, request.command(), *response);
     return true;
   }
 }
@@ -1262,13 +1293,16 @@ bool WEBServer::install_server(const PB::Commands::ExecuteRequestMessage::Reques
       for (const auto &e : messages) {
         result << "Certificate validation: " << e << std::endl;
       }
-      if (!boost::filesystem::is_regular_file(certificate)) {
+      // error_code overloads: a parent this process cannot traverse is a
+      // "does not exist" to report, not a filesystem_error to throw.
+      boost::system::error_code probe;
+      if (!boost::filesystem::is_regular_file(certificate, probe)) {
         result << "WARNING: The certificate " << certificate
                << " does not exist. The WEB server refuses to start without it: place a certificate there, "
                   "point --certificate at the default ${certificate-path}/certificate.pem to have one generated, "
                   "or run `nscp web install --insecure` to accept cleartext HTTP."
                << std::endl;
-      } else if (!key.empty() && cert != key && !boost::filesystem::is_regular_file(certificate_key)) {
+      } else if (!key.empty() && cert != key && !boost::filesystem::is_regular_file(certificate_key, probe)) {
         result << "WARNING: The certificate key " << certificate_key
                << " does not exist. The WEB server will fail to load its certificate until it does (leave --certificate-key "
                   "empty when the key is in the certificate file, as it is for a generated one)."
@@ -1384,11 +1418,8 @@ bool WEBServer::install_server(const PB::Commands::ExecuteRequestMessage::Reques
     }
     nscapi::protobuf::functions::set_response_good(*response, result.str());
     return true;
-  } catch (const std::exception &e) {
-    nscapi::program_options::invalid_syntax(desc, request.command(), "Invalid command line: " + utf8::utf8_from_native(e.what()), *response);
-    return true;
   } catch (...) {
-    nscapi::program_options::invalid_syntax(desc, request.command(), "Unknown exception", *response);
+    nscapi::program_options::report_command_exception(desc, request.command(), *response, "Failed to install the WEB server");
     return true;
   }
 }
@@ -1428,8 +1459,8 @@ bool WEBServer::password(const PB::Commands::ExecuteRequestMessage::Request &req
       nscapi::protobuf::functions::set_response_good(*response, nscapi::program_options::help(desc));
       return true;
     }
-  } catch (const std::exception &e) {
-    nscapi::program_options::invalid_syntax(desc, request.command(), "Invalid command line: " + utf8::utf8_from_native(e.what()), *response);
+  } catch (...) {
+    nscapi::program_options::report_command_exception(desc, request.command(), *response);
     return true;
   }
 
@@ -1526,85 +1557,13 @@ bool WEBServer::password(const PB::Commands::ExecuteRequestMessage::Request &req
   return true;
 }
 
-namespace {
-json::value gauge_to_json(double v) {
-  // fits_int64 bounds at 2^63 exactly: numeric_limits::max() rounds up to
-  // 2^63 as a double, so the old comparison admitted that one value.
-  if (std::trunc(v) == v && str::fits_int64(v)) {
-    return json::value(static_cast<std::int64_t>(v));
-  }
-  return json::value(v);
-}
-
-// The OpenMetrics type of a metric, spelled as the exposition spells it, for
-// the described JSON view. A string has no numeric sample and becomes a label
-// of its bundle's `_info` family, so it reports as `info` here rather than as
-// a type the `/api/v2/metrics` reader could mistake for a number.
-const char *metric_type_name(const PB::Metrics::Metric &v) {
-  if (v.has_counter_value()) return "counter";
-  if (v.has_untyped_value()) return "unknown";
-  if (v.has_string_value()) return "info";
-  if (v.has_summary_value()) return "summary";
-  if (v.has_histogram_value()) return "histogram";
-  return "gauge";
-}
-
-// What a producer said one metric means: the `# HELP` text (falling back to
-// the bundle's, exactly as the exposition falls back), the unit, the type and
-// the labels. Only the parts that were declared are emitted, so a metric a
-// module publishes through the bare `add_metric()` shorthand carries its type
-// and nothing it never said.
-json::value describe_metric(const PB::Metrics::Metric &v, const PB::Metrics::MetricsBundle &b) {
-  json::object meta;
-  meta.insert(json::object::value_type("type", std::string(metric_type_name(v))));
-  const std::string &help = v.desc().empty() ? b.desc() : v.desc();
-  if (!help.empty()) meta.insert(json::object::value_type("help", help));
-  if (!v.unit().empty()) meta.insert(json::object::value_type("unit", v.unit()));
-  if (v.dims_size() > 0) {
-    json::object labels;
-    for (const PB::Common::KeyValue &dim : v.dims()) {
-      labels.insert(json::object::value_type(dim.key(), dim.value()));
-    }
-    meta.insert(json::object::value_type("labels", labels));
-  }
-  return json::value(meta);
-}
-}  // namespace
-
-// The two JSON renderings of a snapshot: the flat list of `/api/v2/metrics`,
-// and the per-key metadata that same endpoint serves for `?meta=1`. (A third,
-// nested rendering fed the root `/metrics` route, which was never reachable
-// and has been removed.) The OpenMetrics exposition used to be built in the same
-// pass; it lives in openmetrics_renderer.cpp now, because a conformant document
-// has to group samples into families and cannot be appended a line at a time.
-void build_metrics(json::object &metrics_list, json::object &metrics_meta, const std::string &trail, const PB::Metrics::MetricsBundle &b) {
-  for (const PB::Metrics::MetricsBundle &b2 : b.children()) {
-    build_metrics(metrics_list, metrics_meta, trail + "." + b2.key(), b2);
-  }
-  for (const PB::Metrics::Metric &v : b.value()) {
-    // Any numeric type, not just a gauge: a producer that types a monotonic
-    // count as a counter must not disappear from the JSON views and the web UI
-    // dashboard on its way to being described properly on the OpenMetrics one.
-    double value = 0;
-    if (nscapi::metrics::numeric_value(v, value)) {
-      metrics_list.insert(json::object::value_type(trail + "." + v.key(), gauge_to_json(value)));
-    } else if (v.has_string_value()) {
-      metrics_list.insert(json::object::value_type(trail + "." + v.key(), v.string_value().value()));
-    } else {
-      // Nothing the flat views can show, so nothing to describe either: the
-      // metadata document is keyed by the same keys as the value document.
-      continue;
-    }
-    metrics_meta.insert(json::object::value_type(trail + "." + v.key(), describe_metric(v, b)));
-  }
-}
 void WEBServer::submitMetrics(const PB::Metrics::MetricsMessage &response) const {
+  // The two JSON renderings of a snapshot: the flat list of `/api/v2/metrics`,
+  // and the per-key metadata that same endpoint serves for `?meta=1`. The
+  // OpenMetrics exposition lives in openmetrics_renderer.cpp, because a
+  // conformant document has to group samples into families.
   json::object metrics_list, metrics_meta;
-  for (const PB::Metrics::MetricsMessage::Response &p : response.payload()) {
-    for (const PB::Metrics::MetricsBundle &b : p.bundles()) {
-      build_metrics(metrics_list, metrics_meta, b.key(), b);
-    }
-  }
+  metrics_json::build(metrics_list, &metrics_meta, response);
   std::string open_metrics;
   std::string prometheus_text;
   if (openmetrics_legacy_) {

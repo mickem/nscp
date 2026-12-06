@@ -42,6 +42,12 @@ class plugin_interface : public logging::logging_subscriber {
   std::string alias_;
 
  public:
+  // The id of an instance that is not a loaded module: one opened only to read
+  // its name and description (plugin_manager::probe_module), or a cache entry
+  // for a module that has been unloaded. No command, channel or setting is
+  // ever registered under it.
+  static constexpr unsigned int no_plugin_id = static_cast<unsigned int>(-1);
+
   plugin_interface(const unsigned int id, std::string alias) : plugin_id_(id), alias_(std::move(alias)) {}
 
   virtual ~plugin_interface() = default;
@@ -66,6 +72,10 @@ class plugin_interface : public logging::logging_subscriber {
   // Whether the module declared itself experimental (module.json). A module
   // built before the flag existed does not report one, hence the default.
   virtual bool is_experimental() { return false; }
+  // What kind of module it is (module.json "category": check, database,
+  // container, server, client, script, scheduling, tool), or empty when it
+  // declares none.
+  virtual std::string get_category() { return ""; }
 
   virtual bool hasCommandHandler() = 0;
   virtual NSCAPI::nagiosReturn handleCommand(std::string request, std::string &reply) = 0;
@@ -84,6 +94,18 @@ class plugin_interface : public logging::logging_subscriber {
   // service/fact_repository.hpp for what the document is.
   virtual bool hasFactsFetcher() = 0;
   virtual NSCAPI::nagiosReturn fetchFacts(const std::string &request, std::string &response) = 0;
+  // Diagnostics producer: no request, the module's sections back as a
+  // serialised PB::Diagnostics::DiagnosticsMessage. Not pure: only a DLL
+  // module built with `"diagnostics": "produce"` has one.
+  virtual bool hasDiagnosticsFetcher() { return false; }
+  virtual NSCAPI::nagiosReturn fetchDiagnostics(std::string &) { throw plugin_exception(get_alias_or_name(), "Module does not produce diagnostics"); }
+  // Discovery producer: a serialised PB::Discovery::DiscoveryRequestMessage
+  // in (LIST, or RUN one probe), a DiscoveryResponseMessage back. Not pure:
+  // only a DLL module whose module.json declares "discovery" has one.
+  virtual bool hasDiscoveryFetcher() { return false; }
+  virtual NSCAPI::nagiosReturn fetchDiscovery(const std::string &, std::string &) {
+    throw plugin_exception(get_alias_or_name(), "Module does not answer discovery probes");
+  }
   virtual bool hasMetricsSubmitter() = 0;
   virtual NSCAPI::nagiosReturn submitMetrics(const std::string &request) = 0;
   virtual bool has_command_line_exec() = 0;

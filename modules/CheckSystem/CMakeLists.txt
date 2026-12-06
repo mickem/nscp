@@ -15,6 +15,7 @@ set(SRCS
     ${NSCP_FILTER_CPP}
     tick_count.cpp
     pdh_thread.cpp
+    pdh_counter_set.cpp
     check_network.cpp
     check_temperature.cpp
     check_cpu_frequency.cpp
@@ -38,10 +39,14 @@ set(SRCS
     check_printqueue.cpp
     check_printjobs.cpp
     check_w32time.cpp
+    check_gpu.cpp
+    gpu_counters.cpp
+    gpu_source_win.cpp
     system_facts.cpp
     network_facts_win.cpp
     software_facts_win.cpp
     service_facts_win.cpp
+    presence_services_win.cpp
     ${NSCP_INCLUDEDIR}/facts/service_facts.cpp
     ${NSCP_INCLUDEDIR}/facts/host_facts.cpp
     ${NSCP_INCLUDEDIR}/facts/network_facts.cpp
@@ -53,6 +58,7 @@ set(SRCS
     ${NSCP_INCLUDEDIR}/win/pdh/pdh_counters.cpp
     ${NSCP_INCLUDEDIR}/win/pdh/pdh_enumerations.cpp
     ${NSCP_INCLUDEDIR}/win/pdh/pdh_interface.cpp
+    ${NSCP_INCLUDEDIR}/win/pdh/pdh_object_gather.cpp
     ${NSCP_INCLUDEDIR}/win/pdh/pdh_query.cpp
     ${NSCP_INCLUDEDIR}/win/pdh/pdh_resolver.cpp
     ${NSCP_INCLUDEDIR}/win/pdh/thread_safe_impl.cpp
@@ -78,6 +84,7 @@ if(WIN32)
         ${NSCP_INCLUDEDIR}/win/processes.hpp
         ${NSCP_INCLUDEDIR}/win/sysinfo/sysinfo.h
         pdh_thread.hpp
+        pdh_counter_set.hpp
         disable_list.hpp
         check_pdh.hpp
         check_memory.hpp
@@ -104,6 +111,8 @@ if(WIN32)
         check_printqueue.hpp
         check_printjobs.hpp
         check_w32time.hpp
+        check_gpu.hpp
+        gpu_counters.hpp
         system_facts.hpp
         ${NSCP_INCLUDEDIR}/facts/host_facts.hpp
         ${NSCP_INCLUDEDIR}/facts/network_facts.hpp
@@ -114,6 +123,7 @@ if(WIN32)
         ${NSCP_INCLUDEDIR}/win/pdh/pdh_counters.hpp
         ${NSCP_INCLUDEDIR}/win/pdh/pdh_enumerations.hpp
         ${NSCP_INCLUDEDIR}/win/pdh/pdh_interface.hpp
+        ${NSCP_INCLUDEDIR}/win/pdh/pdh_object_gather.hpp
         ${NSCP_INCLUDEDIR}/win/pdh/pdh_query.hpp
         ${NSCP_INCLUDEDIR}/win/pdh/pdh_resolver.hpp
         ${NSCP_INCLUDEDIR}/win/pdh/thread_safe_impl.hpp
@@ -131,7 +141,7 @@ NSCP_DEBUG_SYMBOLS(${TARGET})
 
 target_link_libraries(
     ${TARGET}
-    nscp_json
+    ${Boost_JSON_LIBRARY}
     ${Boost_FILESYSTEM_LIBRARY}
     ${Boost_REGEX_LIBRARY}
     ${Boost_THREAD_LIBRARY}
@@ -182,6 +192,7 @@ NSCP_CREATE_TEST(
         check_printqueue_test.cpp
         check_printjobs_test.cpp
         check_w32time_test.cpp
+        check_gpu_test.cpp
         check_os_version_test.cpp
         check_pdh_test.cpp
         pdh_query_test.cpp
@@ -219,7 +230,10 @@ NSCP_CREATE_TEST(
         check_printqueue.cpp
         check_printjobs.cpp
         check_w32time.cpp
+        check_gpu.cpp
+        gpu_counters.cpp
         pdh_thread.cpp
+        pdh_counter_set.cpp
         filter_config_object.cpp
         realtime_data.cpp
         check_process.cpp
@@ -231,6 +245,7 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
         ${NSCP_INCLUDEDIR}/parsers/filter/modern_filter.cpp
+        ${NSCP_INCLUDEDIR}/parsers/filter/cli_helper.cpp
         ${NSCP_INCLUDEDIR}/win/wmi/wmi_query.cpp
         ${NSCP_INCLUDEDIR}/win/pdh/basic_impl.cpp
         ${NSCP_INCLUDEDIR}/win/pdh/pdh_collectors.cpp

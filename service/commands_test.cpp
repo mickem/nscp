@@ -149,6 +149,68 @@ TEST_F(CommandsTest, UnregisterLeavesCommandTakenOverByAnotherPlugin) {
   EXPECT_EQ(commands_->describe("check_shared").description, "owned by B");
 }
 
+TEST_F(CommandsTest, UnregisterAlias) {
+  // CheckHelpers withdraws an alias that left the ini through the same call
+  // as a command; it has to stop resolving.
+  commands_->register_alias(1, "check_als", "an alias");
+  commands_->unregister_command(1, "check_als");
+  EXPECT_EQ(commands_->get("check_als"), nullptr);
+  EXPECT_EQ(commands_->describe("check_als").description, "Command not found: check_als");
+  EXPECT_TRUE(commands_->list_aliases().empty());
+}
+
+TEST_F(CommandsTest, UnregisterLeavesAliasTakenOverByAnotherPlugin) {
+  commands_->register_alias(1, "check_als", "owned by A");
+  commands_->register_alias(2, "check_als", "owned by B");
+  commands_->unregister_command(1, "check_als");
+  EXPECT_EQ(commands_->get("check_als"), plugin_b_);
+  EXPECT_EQ(commands_->describe("check_als").description, "owned by B");
+}
+
+TEST_F(CommandsTest, UnregisterDropsCommandAndAliasOfTheSameName) {
+  commands_->register_command(1, "check_both", "a command");
+  commands_->register_alias(1, "check_both", "an alias");
+  commands_->unregister_command(1, "check_both");
+  EXPECT_EQ(commands_->get("check_both"), nullptr);
+  EXPECT_TRUE(commands_->list_commands().empty());
+  EXPECT_TRUE(commands_->list_aliases().empty());
+}
+
+TEST_F(CommandsTest, UnregisterAliasWithdrawsTheAlias) {
+  commands_->register_alias(1, "check_als", "an alias");
+  commands_->unregister_alias(1, "check_als");
+  EXPECT_EQ(commands_->get("check_als"), nullptr);
+  EXPECT_EQ(commands_->describe("check_als").description, "Command not found: check_als");
+  EXPECT_TRUE(commands_->list_aliases().empty());
+}
+
+TEST_F(CommandsTest, UnregisterAliasLeavesACommandOfTheSameName) {
+  // Only the alias goes; the command, and the description the two share,
+  // stay.
+  commands_->register_command(1, "check_both", "a command");
+  commands_->register_alias(1, "check_both", "an alias");
+  commands_->unregister_alias(1, "check_both");
+  EXPECT_EQ(commands_->get("check_both"), plugin_a_);
+  EXPECT_EQ((std::list<std::string>{"check_both"}), commands_->list_commands());
+  EXPECT_TRUE(commands_->list_aliases().empty());
+  EXPECT_EQ(commands_->describe("check_both").plugin_id, 1u);
+}
+
+TEST_F(CommandsTest, UnregisterAliasIgnoresAPlainCommand) {
+  commands_->register_command(1, "check_foo", "foo check");
+  commands_->unregister_alias(1, "check_foo");
+  EXPECT_EQ(commands_->get("check_foo"), plugin_a_);
+  EXPECT_EQ(commands_->describe("check_foo").description, "foo check");
+}
+
+TEST_F(CommandsTest, UnregisterAliasLeavesAliasTakenOverByAnotherPlugin) {
+  commands_->register_alias(1, "check_als", "owned by A");
+  commands_->register_alias(2, "check_als", "owned by B");
+  commands_->unregister_alias(1, "check_als");
+  EXPECT_EQ(commands_->get("check_als"), plugin_b_);
+  EXPECT_EQ(commands_->describe("check_als").description, "owned by B");
+}
+
 TEST_F(CommandsTest, RemovePluginDropsItsCommandsAndAliases) {
   commands_->register_command(1, "check_cmd", "a command");
   commands_->register_alias(1, "check_als", "an alias");
@@ -187,4 +249,101 @@ TEST_F(CommandsTest, RemoveAllClearsEverything) {
   commands_->remove_all();
   EXPECT_EQ(commands_->get("check_cmd"), nullptr);
   EXPECT_EQ(commands_->get("check_als"), nullptr);
+}
+
+// ===== [/settings/core] disabled checks =====================================
+
+TEST_F(CommandsTest, DisabledCommandIsGone) {
+  commands_->register_command(1, "check_foo", "foo check");
+  commands_->register_command(1, "check_bar", "bar check");
+  commands_->set_disabled({"check_foo"});
+
+  EXPECT_EQ(commands_->get("check_foo"), nullptr);
+  EXPECT_EQ(commands_->describe("check_foo").description, "Command not found: check_foo");
+  EXPECT_TRUE(commands_->describe("check_foo").name.empty());
+  EXPECT_EQ(commands_->list_commands(), std::list<std::string>{"check_bar"});
+  EXPECT_EQ(commands_->list_all(), std::list<std::string>{"check_bar"});
+  EXPECT_TRUE(commands_->is_disabled("check_foo"));
+  // The neighbour is untouched.
+  EXPECT_EQ(commands_->get("check_bar"), plugin_a_);
+  EXPECT_FALSE(commands_->is_disabled("check_bar"));
+}
+
+TEST_F(CommandsTest, DisabledCommandsMatchWithoutRegardToCase) {
+  commands_->register_command(1, "Check_Foo", "foo check");
+  commands_->set_disabled({"CHECK_FOO"});
+  EXPECT_EQ(commands_->get("check_foo"), nullptr);
+  EXPECT_EQ(commands_->get("Check_Foo"), nullptr);
+}
+
+TEST_F(CommandsTest, DisabledCommandsMayUseWildcards) {
+  commands_->register_command(1, "check_nscp", "a");
+  commands_->register_command(1, "check_nscp_version", "b");
+  commands_->register_command(1, "check_cpu", "c");
+  commands_->register_command(1, "check_cp", "d");
+  commands_->set_disabled({"check_nscp*", "check_cp?"});
+  EXPECT_EQ(commands_->get("check_nscp"), nullptr);
+  EXPECT_EQ(commands_->get("check_nscp_version"), nullptr);
+  EXPECT_EQ(commands_->get("check_cpu"), nullptr);
+  // `?` is exactly one character.
+  EXPECT_EQ(commands_->get("check_cp"), plugin_a_);
+}
+
+TEST_F(CommandsTest, DisablingACommandCoversOneRegisteredLater) {
+  // The list is read before any module loads.
+  commands_->set_disabled({"check_foo"});
+  commands_->register_command(1, "check_foo", "foo check");
+  EXPECT_EQ(commands_->get("check_foo"), nullptr);
+  EXPECT_TRUE(commands_->list_commands().empty());
+}
+
+TEST_F(CommandsTest, LiftingTheEntryBringsTheCommandBack) {
+  // A settings reload does not make modules register again.
+  commands_->register_command(1, "check_foo", "foo check");
+  commands_->set_disabled({"check_foo"});
+  ASSERT_EQ(commands_->get("check_foo"), nullptr);
+  commands_->set_disabled({});
+  EXPECT_EQ(commands_->get("check_foo"), plugin_a_);
+  EXPECT_EQ(commands_->describe("check_foo").description, "foo check");
+  EXPECT_EQ(commands_->list_commands(), std::list<std::string>{"check_foo"});
+}
+
+TEST_F(CommandsTest, DisablingACommandDisablesItsOtherNames) {
+  commands_->register_command(1, "check_drivesize", "drive size");
+  commands_->register_alias(1, "check_drive", "Alternative name for: check_drivesize", false, "Check_DriveSize");
+  commands_->register_alias(1, "check_unrelated", "an alias of nothing in particular");
+  commands_->set_disabled({"check_drivesize"});
+
+  EXPECT_EQ(commands_->get("check_drive"), nullptr);
+  EXPECT_TRUE(commands_->is_disabled("check_drive"));
+  EXPECT_EQ(commands_->list_aliases(), std::list<std::string>{"check_unrelated"});
+  EXPECT_EQ(commands_->get("check_unrelated"), plugin_a_);
+}
+
+TEST_F(CommandsTest, DisablingAnAlternativeNameLeavesTheCommand) {
+  commands_->register_command(1, "check_drivesize", "drive size");
+  commands_->register_alias(1, "check_drive", "Alternative name for: check_drivesize", false, "check_drivesize");
+  commands_->set_disabled({"check_drive"});
+  EXPECT_EQ(commands_->get("check_drive"), nullptr);
+  EXPECT_EQ(commands_->get("check_drivesize"), plugin_a_);
+}
+
+TEST_F(CommandsTest, DisablingACommandLeavesACommandThatSharesItsAliasName) {
+  // B's alternative name for check_y is also a command of A's. The two share
+  // one description, which now names check_y as its target.
+  commands_->register_command(1, "check_x", "A's own command");
+  commands_->register_command(2, "check_y", "B's command");
+  commands_->register_alias(2, "check_x", "Alternative name for: check_y", false, "check_y");
+  commands_->set_disabled({"check_y"});
+
+  EXPECT_EQ(commands_->get("check_y"), nullptr);
+  EXPECT_EQ(commands_->get("check_x"), plugin_a_);
+  EXPECT_FALSE(commands_->is_disabled("check_x"));
+  EXPECT_EQ(commands_->list_commands(), std::list<std::string>{"check_x"});
+}
+
+TEST_F(CommandsTest, ACommandNobodyRegisteredCanStillBeToldFromADisabledOne) {
+  commands_->set_disabled({"check_foo"});
+  EXPECT_TRUE(commands_->is_disabled("check_foo"));
+  EXPECT_FALSE(commands_->is_disabled("check_nothing"));
 }

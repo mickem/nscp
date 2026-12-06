@@ -139,6 +139,29 @@ typedef NSCAPI::errorReturn (*lpNSAPIGetTags)(char **, unsigned int *);
 // configuration enables stays authoritative.
 typedef NSCAPI::errorReturn (*lpNSAPIFactsQuery)(const char *, const unsigned int, char **, unsigned int *);
 
+// The failed-check log (see service/failed_check_store.hpp): the last N check
+// results that did not come back OK, whatever transport asked for them. One
+// query entry point taking a serialised PB::Failures::FailuresRequestMessage
+// (GET with an optional since/limit window, or CLEAR) and returning a
+// PB::Failures::FailuresResponseMessage (free with NSAPIDestroyBuffer). What is
+// recorded is the core's decision on every dispatch; a caller only reads.
+typedef NSCAPI::errorReturn (*lpNSAPIFailuresQuery)(const char *, const unsigned int, char **, unsigned int *);
+
+// The latest diagnostics snapshot (see service/diagnostics_snapshot.hpp): the
+// tables the core last collected from the producing modules. Takes a serialised
+// PB::Diagnostics::DiagnosticsRequestMessage (all sections, or one by name) and
+// returns a PB::Diagnostics::DiagnosticsResponseMessage (free with
+// NSAPIDestroyBuffer). Read only, and it never triggers a collection.
+typedef NSCAPI::errorReturn (*lpNSAPIDiagnosticsQuery)(const char *, const unsigned int, char **, unsigned int *);
+
+// Discovery (see libs/protobuf/discovery.proto): named probes an administrator
+// asks about this host, answered at once and kept nowhere. Takes a serialised
+// PB::Discovery::DiscoveryRequestMessage (LIST the probes the loaded modules
+// answer, or RUN one by name) and returns a DiscoveryResponseMessage (free
+// with NSAPIDestroyBuffer). The core routes a RUN to the module that declares
+// the probe, runs at most one of each probe at a time, and stores nothing.
+typedef NSCAPI::errorReturn (*lpNSAPIDiscoveryQuery)(const char *, const unsigned int, char **, unsigned int *);
+
 // Change one logging option at runtime. Takes the same strings as the --log
 // command line switch: a severity ("debug", "trace", ...) or a log-driver
 // option ("console", "no-console", "oneline", "no-std-err"). A module that
@@ -155,6 +178,8 @@ typedef NSCAPI::errorReturn (*lpModuleHelperInit)(unsigned int, ::nscapi::core_a
 typedef NSCAPI::errorReturn (*lpGetVersion)(int *major, int *minor, int *revision);
 // Optional: modules generated before this export existed do not have it.
 typedef NSCAPI::errorReturn (*lpGetFlags)(int *flags);
+// Optional, like lpGetFlags: the module's category from module.json.
+typedef NSCAPI::errorReturn (*lpGetCategory)(char *, unsigned int);
 typedef NSCAPI::errorReturn (*lpDeleteBuffer)(char **buffer);
 
 typedef NSCAPI::errorReturn (*lpLoadModule)(unsigned int plugin_id, const char *alias, int mode);
@@ -190,6 +215,19 @@ typedef NSCAPI::errorReturn (*lpFetchMetrics)(unsigned int plugin_id, char **ret
 typedef NSCAPI::errorReturn (*lpFetchFacts)(unsigned int plugin_id, const char *request_buffer, const unsigned int request_buffer_len, char **return_buffer,
                                             unsigned int *return_buffer_len);
 typedef NSCAPI::errorReturn (*lpSubmitMetrics)(unsigned int plugin_id, const char *buffer, const unsigned int buffer_len);
+// Diagnostics producer, the same shape as lpFetchMetrics: no request, a
+// serialised PB::Diagnostics::DiagnosticsMessage back. Must be cheap - it hands
+// over what the module already holds - because the core calls it on its
+// maintenance thread every `diagnostics interval`. Optional: a module built
+// before diagnostics existed has no NSFetchDiagnostics export and is simply not
+// asked.
+typedef NSCAPI::errorReturn (*lpFetchDiagnostics)(unsigned int plugin_id, char **return_buffer, unsigned int *return_buffer_len);
+// Discovery producer: a serialised PB::Discovery::DiscoveryRequestMessage in
+// (LIST, or RUN one probe), a DiscoveryResponseMessage back. Called only when
+// an administrator asks, never on a schedule. Optional: a module that declares
+// no "discovery" in module.json has no NSFetchDiscovery export.
+typedef NSCAPI::errorReturn (*lpFetchDiscovery)(unsigned int plugin_id, const char *request_buffer, const unsigned int request_buffer_len,
+                                                char **return_buffer, unsigned int *return_buffer_len);
 
 typedef NSCAPI::errorReturn (*lpOnEvent)(unsigned int plugin_id, const char *buffer, const unsigned int buffer_len);
 }  // namespace plugin_api
