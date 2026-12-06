@@ -1118,7 +1118,14 @@ class simple_client {
                                      " bytes");
           if (error && error != wire::error::need_more) throw socket_helpers::socket_exception("Invalid HTTP response: " + error.message());
           if (parser.is_done()) break;
-          if (parser.is_header_done()) parser.eager(true);
+          // The read that completed the header may have brought body bytes
+          // with it, and the non-eager put() left them in the buffer: parse
+          // them before reading again, or a peer that stalls here is reported
+          // as having sent none of them.
+          if (parser.is_header_done() && !parser.eager()) {
+            parser.eager(true);
+            continue;
+          }
         }
         if (eof) {
           parser.put_eof(error);
