@@ -21,7 +21,7 @@ common:
           sample: false
           title: SCHEDULED TASK FACTS
 module: CheckTaskSched
-namespace: windows
+namespace: check
 platforms:
 - unix
 - windows

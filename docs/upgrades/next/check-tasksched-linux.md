@@ -15,3 +15,6 @@ facts inventory covers the timers too. Nothing to do on Windows; on Linux, load
 the module (`CheckTaskSched = enabled`). The check exposes the timers' service
 command lines - see the
 [security notice](../security/notices.md#check_tasksched-on-linux-reports-the-command-lines-of-timer-services).
+
+The module's reference page moved with it, from `reference/windows/CheckTaskSched/` to
+`reference/check/CheckTaskSched/`: update bookmarks to the old address.

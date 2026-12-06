@@ -31,7 +31,6 @@ NAMESPACE_OVERRIDES = {
     'CheckEventLog': 'windows',
     'CheckHyperV': 'windows',
     'CheckMSSQL': 'windows',
-    'CheckTaskSched': 'windows',
     'CheckWMI': 'windows',
     'CheckWindowsApps': 'windows',
     'NSClientServer': 'windows',

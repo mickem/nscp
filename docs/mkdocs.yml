@@ -92,7 +92,7 @@ nav:
         - CheckProxmox: reference/check/CheckProxmox.md
         - CheckSecurity: reference/check/CheckSecurity.md
         - CheckSystem: reference/check/CheckSystem.md
-        - CheckTaskSched: reference/windows/CheckTaskSched.md
+        - CheckTaskSched: reference/check/CheckTaskSched.md
         - CheckActiveDirectory (Windows): reference/windows/CheckActiveDirectory.md
         - CheckEventLog (Windows): reference/windows/CheckEventLog.md
         - CheckHyperV (Windows): reference/windows/CheckHyperV.md
