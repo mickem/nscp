@@ -278,6 +278,11 @@ describeOnWindows("CheckTaskSched check_tasksched", () => {
     const path = (name: string) => `${folder}\\${name}`;
     let startedAt = 0;
 
+    /** Text escaped for an XML element body (every &, < and >). */
+    function xmlText(text: string): string {
+      return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
     function taskXml(name: string, t: Spec): string {
       return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -292,7 +297,7 @@ describeOnWindows("CheckTaskSched check_tasksched", () => {
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
   </Settings>
-  <Actions Context="Author"><Exec><Command>${t.command ?? "cmd.exe"}</Command><Arguments>${t.args.replace(">", "&gt;")}</Arguments></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>${xmlText(t.command ?? "cmd.exe")}</Command><Arguments>${xmlText(t.args)}</Arguments></Exec></Actions>
 </Task>`;
     }
 
