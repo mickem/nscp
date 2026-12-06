@@ -213,7 +213,7 @@ export default function Module() {
       {!module?.loaded && (
         <NscpAlert
           severity="warning"
-          text="Cannot show queries and settings for unloaded modules."
+          text="Cannot show checks and settings for unloaded modules."
         />
       )}
 
@@ -221,7 +221,7 @@ export default function Module() {
         <Card>
           <CardContent>
             <Typography gutterBottom sx={{ color: "text.secondary", fontSize: 14 }}>
-              Queries provided by this module
+              Checks provided by this module
             </Typography>
             <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, paddingBottom: 2 }}>
               {myQueries?.map((query) => (

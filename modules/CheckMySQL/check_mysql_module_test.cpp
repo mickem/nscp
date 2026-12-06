@@ -10,9 +10,6 @@
 // does not exist, so every connection fails locally and at once: no server,
 // no network and no credentials are involved.
 
-#include "CheckMySQL.h"
-#include "mysql_facts.hpp"
-
 #include <gtest/gtest.h>
 
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -20,6 +17,9 @@
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <vector>
+
+#include "CheckMySQL.h"
+#include "mysql_facts.hpp"
 
 // Test binaries have no generated module glue, so the plugin singleton
 // (normally provided by NSC_WRAP_DLL()) must be defined here.
@@ -111,6 +111,39 @@ TEST_F(CheckMySQLModule, LoadRegistersItsKeysWithTheDocumentedDefaults) {
   EXPECT_EQ(core().default_for(kRoot, "tls"), "false");
   EXPECT_EQ(core().default_for(kRoot, "timeout"), "10");
   EXPECT_EQ(core().default_for(kRoot, "query timeout"), "30");
+}
+
+// [/settings/mysql/targets] is read from the settings and reaches the
+// connect with the configured credentials (refused at the TCP connect here).
+TEST_F(CheckMySQLModule, TargetsAreReadFromTheSettings) {
+  core().set_setting(kRoot, "user", "monitor");
+  core().set_setting(kRoot, "password", "configured-secret");
+  core().set_setting(kRoot, "timeout", "1");
+  core().set_keys("mysql/targets", {{"nowhere", "127.0.0.1:1"}});
+  ASSERT_TRUE(load());
+  const response_type r = check_mysql({"target=nowhere"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::UNKNOWN);
+  ASSERT_GT(r.lines_size(), 0);
+  EXPECT_NE(r.lines(0).message().find("Failed to connect to MySQL server '127.0.0.1:1'"), std::string::npos) << r.lines(0).message();
+}
+
+// Through the module: a request naming its own host is refused while it
+// relies on the configured credentials, and with its own it gets as far as
+// the connect (which fails here, as a connect failure, not as the refusal).
+TEST_F(CheckMySQLModule, InlineConnectionsNeedTheRequestsOwnCredentials) {
+  core().set_setting(kRoot, "user", "monitor");
+  core().set_setting(kRoot, "password", "configured-secret");
+  core().set_setting(kRoot, "timeout", "1");
+  ASSERT_TRUE(load());
+  const response_type refused = check_mysql({"host=127.0.0.1", "port=1"});
+  EXPECT_EQ(refused.result(), PB::Common::ResultCode::UNKNOWN);
+  ASSERT_GT(refused.lines_size(), 0);
+  EXPECT_NE(refused.lines(0).message().find("user= and password="), std::string::npos) << refused.lines(0).message();
+
+  const response_type inline_own = check_mysql({"host=127.0.0.1", "port=1", "user=other", "password=its-own"});
+  EXPECT_EQ(inline_own.result(), PB::Common::ResultCode::UNKNOWN);
+  ASSERT_GT(inline_own.lines_size(), 0);
+  EXPECT_NE(inline_own.lines(0).message().find("Failed to connect to MySQL server '127.0.0.1:1'"), std::string::npos) << inline_own.lines(0).message();
 }
 
 TEST_F(CheckMySQLModule, ThePasswordIsRegisteredAsSensitive) {

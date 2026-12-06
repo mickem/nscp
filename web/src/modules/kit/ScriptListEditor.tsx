@@ -25,6 +25,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
 import EditIcon from "@mui/icons-material/Edit";
 import { useMemo, useState } from "react";
 import NscpAlert from "../../components/atoms/NscpAlert.tsx";
+import ProbeField, { ProbeSource } from "./ProbeField.tsx";
 import { useStagedSettings } from "./staging.ts";
 
 interface Props {
@@ -36,6 +37,9 @@ interface Props {
   fileHelp: string;
   // What an empty value means (the alias names the file), for the list.
   emptyMeans?: (alias: string) => string;
+  // Where to offer the host's scripts from: a discovery probe listing the
+  // files under its script root. Without one the file is typed.
+  probe?: ProbeSource;
 }
 
 interface Editing {
@@ -54,6 +58,7 @@ export default function ScriptListEditor({
   fileLabel,
   fileHelp,
   emptyMeans = (alias) => alias,
+  probe,
 }: Props) {
   const { stored, write } = useStagedSettings();
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -63,8 +68,7 @@ export default function ScriptListEditor({
 
   const entries = useMemo(() => {
     const byAlias = new Map<string, string>();
-    for (const s of stored ?? [])
-      if (s.path === collectionPath && s.key !== "") byAlias.set(s.key, s.value.trim());
+    for (const s of stored ?? []) if (s.path === collectionPath && s.key !== "") byAlias.set(s.key, s.value.trim());
     return [...byAlias.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [stored, collectionPath]);
 
@@ -95,9 +99,7 @@ export default function ScriptListEditor({
     act(
       async () => {
         if (!editing) return;
-        await write([{ kind: "set", path: collectionPath,
-          key: alias,
-          value: editing.file.trim() }]);
+        await write([{ kind: "set", path: collectionPath, key: alias, value: editing.file.trim() }]);
         if (editing.original !== null && editing.original !== alias)
           await write([{ kind: "delete", path: collectionPath, key: editing.original }]);
       },
@@ -168,21 +170,31 @@ export default function ScriptListEditor({
       </CardContent>
 
       <Dialog open={editing !== null} onClose={() => !busy && setEditing(null)} fullWidth>
-        <DialogTitle>
-          {editing?.original ? `${title}: ${editing.original}` : `Add ${noun}`}
-        </DialogTitle>
+        <DialogTitle>{editing?.original ? `${title}: ${editing.original}` : `Add ${noun}`}</DialogTitle>
         <DialogContent>
           {editing && (
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <TextField
-                variant="standard"
-                label={fileLabel}
-                value={editing.file}
-                onChange={(e) => setEditing({ ...editing, file: e.target.value })}
-                helperText={fileHelp}
-                autoFocus
-                slotProps={{ htmlInput: { style: { fontFamily: "monospace" } } }}
-              />
+              {probe ? (
+                <ProbeField
+                  {...probe}
+                  label={fileLabel}
+                  value={editing.file}
+                  onChange={(file) => setEditing({ ...editing, file })}
+                  help={fileHelp}
+                  autoFocus
+                  monospace
+                />
+              ) : (
+                <TextField
+                  variant="standard"
+                  label={fileLabel}
+                  value={editing.file}
+                  onChange={(e) => setEditing({ ...editing, file: e.target.value })}
+                  helperText={fileHelp}
+                  autoFocus
+                  slotProps={{ htmlInput: { style: { fontFamily: "monospace" } } }}
+                />
+              )}
               <TextField
                 variant="standard"
                 label="Alias"
@@ -200,12 +212,7 @@ export default function ScriptListEditor({
           <Button onClick={() => setEditing(null)} disabled={busy}>
             Cancel
           </Button>
-          <Button
-            variant="contained"
-            onClick={() => void save()}
-            disabled={busy || !!problem}
-            loading={busy}
-          >
+          <Button variant="contained" onClick={() => void save()} disabled={busy || !!problem} loading={busy}>
             Save
           </Button>
         </DialogActions>
@@ -214,9 +221,7 @@ export default function ScriptListEditor({
       <Dialog open={deleting !== null} onClose={() => !busy && setDeleting(null)}>
         <DialogTitle>Stop loading {deleting}?</DialogTitle>
         <DialogContent>
-          <Typography variant="body2">
-            Its commands go away after a reload. The file itself stays.
-          </Typography>
+          <Typography variant="body2">Its commands go away after a reload. The file itself stays.</Typography>
           {error && <NscpAlert severity="error" text={error} />}
         </DialogContent>
         <DialogActions>
@@ -230,8 +235,7 @@ export default function ScriptListEditor({
             onClick={() =>
               void act(
                 async () => {
-                  if (deleting)
-                    await write([{ kind: "delete", path: collectionPath, key: deleting }]);
+                  if (deleting) await write([{ kind: "delete", path: collectionPath, key: deleting }]);
                 },
                 () => setDeleting(null),
               )

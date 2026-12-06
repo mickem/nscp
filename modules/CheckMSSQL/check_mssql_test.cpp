@@ -92,6 +92,326 @@ TEST(ConnectionString, RawConnectionStringWinsOverEverything) {
 
 // --- driver selection ------------------------------------------------------------
 
+// --- target mode / inline mode ----------------------------------------------------
+//
+// Configured credentials - the configured login, a configured connection
+// string, or Windows integrated authentication as the agent's account -
+// never leave the configured connection: a request that names server=,
+// driver=, encrypt= or trust-cert= must bring its own SQL login.
+
+namespace {
+
+mssql_odbc::connection_info configured_login() {
+  mssql_odbc::connection_info configured;
+  configured.server = "db.internal";
+  configured.user = "monitor";
+  configured.password = "configured-secret";
+  configured.trust_server_cert = false;
+  return configured;
+}
+
+mssql_odbc::connection_info inline_request(std::initializer_list<const char *> named) {
+  mssql_odbc::connection_info info = configured_login();
+  for (const char *option : named) info.inline_options.push_back(option);
+  return info;
+}
+
+}  // namespace
+
+TEST(RequestMode, TargetModeIsUnchanged) {
+  mssql_odbc::connection_info info = configured_login();
+  info.database = "app";
+  info.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db.internal;Trusted_Connection=yes;";
+  EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "");
+  EXPECT_EQ(info.password, "configured-secret");
+  EXPECT_NE(info.raw_connection_string, "");
+}
+
+TEST(RequestMode, EachDestinationOptionNeedsTheRequestsOwnLogin) {
+  for (const char *option : {"server", "driver", "encrypt", "trust-cert"}) {
+    mssql_odbc::connection_info info = inline_request({option});
+    const std::string refused = mssql_odbc::resolve_request_mode(info);
+    EXPECT_NE(refused.find(std::string(option) + "="), std::string::npos) << option << ": " << refused;
+    EXPECT_NE(refused.find("user= and password="), std::string::npos) << refused;
+    EXPECT_EQ(refused.find("configured-secret"), std::string::npos) << refused;
+  }
+}
+
+TEST(RequestMode, IntegratedAuthenticationIsNeverInline) {
+  // An explicitly empty user and password selects integrated authentication.
+  mssql_odbc::connection_info info = inline_request({"server"});
+  info.user.clear();
+  info.password.clear();
+  info.user_from_request = true;
+  info.password_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info), "");
+}
+
+TEST(RequestMode, OneOfUserAndPasswordIsNotEnough) {
+  mssql_odbc::connection_info info = inline_request({"server"});
+  info.user = "other";
+  info.user_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info), "");
+}
+
+TEST(RequestMode, InlineModeDropsAConfiguredConnectionString) {
+  // It carries configured credentials and would win over the request's server.
+  mssql_odbc::connection_info info = inline_request({"server", "trust-cert"});
+  info.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db.internal;UID=monitor;PWD=configured-secret;";
+  info.server = "other.example";
+  info.user = "other";
+  info.password = "its-own";
+  info.user_from_request = true;
+  info.password_from_request = true;
+  EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "");
+  EXPECT_EQ(info.raw_connection_string, "");
+  const std::string cs = info.to_connection_string("ODBC Driver 18 for SQL Server");
+  EXPECT_NE(cs.find("Server=tcp:other.example;"), std::string::npos) << cs;
+  EXPECT_NE(cs.find("UID=other;PWD=its-own;"), std::string::npos) << cs;
+}
+
+// Through the option parser: the options a request names put it in inline
+// mode, and nothing is contacted when that is refused (there is no SQL Server
+// here - a connect would report "Failed to connect to SQL Server").
+TEST(RequestMode, ChecksRefuseBeforeConnecting) {
+  for (const std::string &arg : {std::string("server=attacker.example"), std::string("server=db.internal"), std::string("driver=SQL Server"),
+                                 std::string("encrypt=no"), std::string("trust-cert=false")}) {
+    for (const std::string &command : {std::string("check_mssql"), std::string("check_mssql_query")}) {
+      PB::Commands::QueryRequestMessage::Request request;
+      request.set_command(command);
+      request.add_arguments(arg);
+      if (command == "check_mssql_query") request.add_arguments("query=SELECT 1");
+      PB::Commands::QueryResponseMessage::Response response;
+      if (command == "check_mssql")
+        check_mssql_command::check(configured_login(), request, &response);
+      else
+        check_mssql_query_command::check(configured_login(), request, &response);
+      EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << command << " " << arg;
+      const std::string msg = join_lines(response);
+      EXPECT_NE(msg.find("user= and password="), std::string::npos) << command << " " << arg << ": " << msg;
+      EXPECT_EQ(msg.find("Failed to connect"), std::string::npos) << command << " " << arg << ": " << msg;
+    }
+  }
+}
+
+TEST(RequestMode, TargetModeOptionsDoNotChangeTheMode) {
+  // database=, the timeouts and a login of the request's own for the
+  // configured server are target mode: they get as far as the connect.
+  PB::Commands::QueryRequestMessage::Request request;
+  request.set_command("check_mssql");
+  request.add_arguments("database=app");
+  request.add_arguments("timeout=1");
+  request.add_arguments("user=other");
+  request.add_arguments("password=its-own");
+  mssql_odbc::connection_info defaults;
+  defaults.driver = "No Such Driver 99";  // fails at once, no network
+  PB::Commands::QueryResponseMessage::Response response;
+  check_mssql_command::check(defaults, request, &response);
+  EXPECT_NE(join_lines(response).find("Failed to connect to SQL Server"), std::string::npos) << join_lines(response);
+}
+
+TEST(RequestMode, ConnectionStringAndAllowHostOverrideAreNotRequestOptions) {
+  for (const std::string &arg : {std::string("connection-string=Server=attacker.example;Trusted_Connection=yes;"), std::string("allow-host-override=true")}) {
+    PB::Commands::QueryRequestMessage::Request request;
+    request.set_command("check_mssql");
+    request.add_arguments(arg);
+    PB::Commands::QueryResponseMessage::Response response;
+    check_mssql_command::check(configured_login(), request, &response);
+    EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << arg;
+    EXPECT_EQ(join_lines(response).find("Failed to connect"), std::string::npos) << arg << ": " << join_lines(response);
+  }
+}
+
+// --- named targets, empty logins, named pipes -------------------------------------
+
+TEST(RequestMode, ATargetUsesTheConfiguredLoginOnItsServer) {
+  mssql_odbc::connection_info info;  // integrated authentication
+  info.targets["second"] = "DBSRV01\\SQLEXPRESS";
+  info.target = "second";
+  info.target_named = true;
+  EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "");
+  EXPECT_EQ(info.server, "DBSRV01\\SQLEXPRESS");
+  EXPECT_FALSE(info.force_tcp);  // the operator chose it, as configured
+  EXPECT_NE(info.to_connection_string("ODBC Driver 18 for SQL Server").find("Trusted_Connection=yes;"), std::string::npos);
+}
+
+TEST(RequestMode, UnknownTargetsMixingAndAConfiguredConnectionStringAreRefused) {
+  mssql_odbc::connection_info unknown;
+  unknown.target = "nope";
+  unknown.target_named = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(unknown).find("[/settings/mssql/targets]"), std::string::npos);
+
+  mssql_odbc::connection_info mixed = configured_login();
+  mixed.targets["second"] = "db2";
+  mixed.target = "second";
+  mixed.target_named = true;
+  mixed.inline_options.push_back("server");
+  EXPECT_NE(mssql_odbc::resolve_request_mode(mixed).find("cannot be combined"), std::string::npos);
+
+  mssql_odbc::connection_info cs = configured_login();
+  cs.raw_connection_string = "Driver={SQL Server};Server=db1;Trusted_Connection=yes;";
+  cs.targets["second"] = "db2";
+  cs.target = "second";
+  cs.target_named = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(cs).find("connection string"), std::string::npos);
+}
+
+TEST(RequestMode, AnEmptyLoginIsRefusedInTargetModeToo) {
+  // Would turn the configured SQL login into the agent's account on the
+  // configured server, running the caller's query as the service.
+  mssql_odbc::connection_info info = configured_login();
+  info.user.clear();
+  info.password.clear();
+  info.user_from_request = true;
+  info.password_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info).find("integrated authentication"), std::string::npos);
+
+  // A SQL login of the request's own for the configured server is fine.
+  mssql_odbc::connection_info own = configured_login();
+  own.user = "other";
+  own.password = "its-own";
+  own.user_from_request = true;
+  own.password_from_request = true;
+  EXPECT_EQ(mssql_odbc::resolve_request_mode(own), "");
+}
+
+namespace {
+mssql_odbc::connection_info inline_own_login(const std::string &server) {
+  mssql_odbc::connection_info info = inline_request({"server"});
+  info.server = server;
+  info.user = "x";
+  info.password = "y";
+  info.user_from_request = true;
+  info.password_from_request = true;
+  return info;
+}
+}  // namespace
+
+TEST(RequestMode, ARequestsServerIsReachedOverTcpOnly) {
+  // A named pipe is SMB, which authenticates as the agent's account whatever
+  // SQL login came with the request. Anything but plain host[\INSTANCE][,port]
+  // is refused rather than parsed, so no prefix can hide another.
+  for (const char *bad : {"np:\\\\attacker\\pipe\\sql\\query", "NP:attacker", "\\\\attacker\\pipe\\sql\\query", "attacker\\pipe\\sql", "tcp:np:attacker",
+                          "tcp:db1", "lpc:.", "admin:db1", "fe80::1", "db1;Trusted_Connection=yes", ""}) {
+    mssql_odbc::connection_info info = inline_own_login(bad);
+    EXPECT_NE(mssql_odbc::resolve_request_mode(info), "") << bad;
+  }
+  for (const char *good : {"db1", "db1.example.com,1433", "DBSRV01\\SQLEXPRESS", "db1\\INST,1500", "10.0.0.5", "[fe80::1]", "[::1],1433"}) {
+    mssql_odbc::connection_info info = inline_own_login(good);
+    EXPECT_EQ(mssql_odbc::resolve_request_mode(info), "") << good;
+    EXPECT_TRUE(info.force_tcp) << good;
+  }
+  mssql_odbc::connection_info info = inline_own_login("db1.example.com,1433");
+  ASSERT_EQ(mssql_odbc::resolve_request_mode(info), "");
+  EXPECT_NE(info.to_connection_string("ODBC Driver 18 for SQL Server").find("Server=tcp:db1.example.com,1433;"), std::string::npos);
+  const std::string legacy = info.to_connection_string("SQL Server");
+  EXPECT_NE(legacy.find("Server=db1.example.com,1433;Network=DBMSSOCN;"), std::string::npos) << legacy;
+}
+
+TEST(RequestMode, TheRequestsOwnConnectionNamesItsServer) {
+  // trust-cert= alone with a login would mean "the configured server, my
+  // login" - and with a configured connection string dropped, a server the
+  // configuration never meant. Name the server too.
+  mssql_odbc::connection_info info = inline_request({"trust-cert"});
+  info.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db.internal;Trusted_Connection=yes;";
+  info.user = "x";
+  info.password = "y";
+  info.user_from_request = true;
+  info.password_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info).find("must name the server="), std::string::npos);
+}
+
+TEST(RequestMode, AnEmptyTargetIsRefused) {
+  mssql_odbc::connection_info info = configured_login();
+  info.target_named = true;  // target= with no value
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info).find("Unknown target"), std::string::npos);
+}
+
+TEST(RequestMode, UserAndPasswordGoTogether) {
+  // user= alone would send the configured password with another login name.
+  mssql_odbc::connection_info info = configured_login();
+  info.user = "other";
+  info.user_from_request = true;
+  EXPECT_NE(mssql_odbc::resolve_request_mode(info).find("go together"), std::string::npos);
+}
+
+TEST(ConnectionOptions, OnlyWhatIsEmittedIsValidated) {
+  // A leftover encrypt setting does not fail a connection that never uses it.
+  mssql_odbc::connection_info cs;
+  cs.encrypt = "bogus";
+  cs.driver = "bad;driver";
+  cs.raw_connection_string = "Driver={ODBC Driver 18 for SQL Server};Server=db1;Trusted_Connection=yes;";
+  EXPECT_EQ(mssql_odbc::connection_option_error(cs), "");
+
+  mssql_odbc::connection_info legacy;
+  legacy.driver = "SQL Server";
+  legacy.encrypt = "bogus";
+  EXPECT_EQ(mssql_odbc::connection_option_error(legacy), "");
+  EXPECT_NO_THROW(legacy.to_connection_string("SQL Server"));
+
+  // An auto-detected driver may be a modern one, so encrypt is checked.
+  mssql_odbc::connection_info detected;
+  detected.encrypt = "bogus";
+  EXPECT_NE(mssql_odbc::connection_option_error(detected), "");
+}
+
+// --- connection-string injection ------------------------------------------------
+//
+// driver and encrypt are not brace-quoted, so a ';' in either would append
+// attributes of the caller's choosing - Trusted_Connection=yes turning a
+// request's own login into integrated authentication as the agent.
+
+TEST(ConnectionOptions, EncryptMustBeAKnownValue) {
+  mssql_odbc::connection_info info;
+  for (const char *ok : {"", "yes", "no", "YES", "Mandatory", "optional", "strict"}) {
+    info.encrypt = ok;
+    EXPECT_EQ(mssql_odbc::connection_option_error(info), "") << ok;
+  }
+  for (const char *bad : {"no;Trusted_Connection=yes", "yes;", "maybe", "{no}", "true", "false"}) {
+    info.encrypt = bad;
+    EXPECT_NE(mssql_odbc::connection_option_error(info), "") << bad;
+  }
+}
+
+TEST(ConnectionOptions, DriverMustNotCarryAttributes) {
+  mssql_odbc::connection_info info;
+  info.driver = "ODBC Driver 18 for SQL Server";
+  EXPECT_EQ(mssql_odbc::connection_option_error(info), "");
+  for (const char *bad : {"SQL Server};Trusted_Connection=yes;{x", "a;b", "a{b", "a\nb"}) {
+    info.driver = bad;
+    EXPECT_NE(mssql_odbc::connection_option_error(info), "") << bad;
+  }
+}
+
+TEST(ConnectionOptions, TheBuilderRefusesAnInjectedValue) {
+  mssql_odbc::connection_info info;
+  info.user = "x";
+  info.password = "y";
+  info.encrypt = "no;Trusted_Connection=yes";
+  EXPECT_THROW(info.to_connection_string("ODBC Driver 18 for SQL Server"), mssql_odbc::odbc_exception);
+  info.encrypt = "";
+  EXPECT_THROW(info.to_connection_string("SQL Server};Trusted_Connection=yes;{x"), mssql_odbc::odbc_exception);
+}
+
+TEST(ConnectionOptions, ARequestWithItsOwnLoginCannotInjectIntegratedAuthentication) {
+  // The guard exempts a request with its own login, so validation must not
+  // depend on it.
+  for (const std::string &arg : {std::string("encrypt=no;Trusted_Connection=yes"), std::string("driver=SQL Server};Trusted_Connection=yes;{x")}) {
+    PB::Commands::QueryRequestMessage::Request request;
+    request.set_command("check_mssql");
+    request.add_arguments("server=attacker.example");
+    request.add_arguments("user=x");
+    request.add_arguments("password=y");
+    request.add_arguments(arg);
+    PB::Commands::QueryResponseMessage::Response response;
+    check_mssql_command::check(mssql_odbc::connection_info(), request, &response);
+    EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << arg;
+    const std::string msg = join_lines(response);
+    EXPECT_NE(msg.find("Invalid"), std::string::npos) << arg << ": " << msg;
+    EXPECT_EQ(msg.find("Failed to connect"), std::string::npos) << arg << ": " << msg;
+  }
+}
+
 TEST(PickDriver, PrefersNewestModernDriver) {
   const std::vector<std::string> installed = {"SQL Server", "ODBC Driver 17 for SQL Server", "ODBC Driver 18 for SQL Server", "PostgreSQL Unicode"};
   EXPECT_EQ(mssql_odbc::session::pick_driver(installed), "ODBC Driver 18 for SQL Server");
@@ -250,8 +570,8 @@ TEST(ComputeHeadroom, LogFilesRollUpAsOneGroup) {
     auto log = make_file(8 * 1024 * 1024);
     log.file_id = 2 + i;
     log.type = 1;
-    log.data_space_id = 0;                        // every log file reports 0
-    log.volume = i == 0 ? "/log1" : "/log2";      // separate volumes, so they add
+    log.data_space_id = 0;                    // every log file reports 0
+    log.volume = i == 0 ? "/log1" : "/log2";  // separate volumes, so they add
     files.push_back(log);
   }
 
@@ -767,8 +1087,8 @@ check_mssql_waits_command::wait_row make_wait(const std::string &type, long long
 
 TEST(BuildWaits, RatesAndSignalPctExcludeBenignWaits) {
   std::vector<check_mssql_waits_command::wait_row> rows;
-  rows.push_back(make_wait("PAGEIOLATCH_SH", 500, 50, 2000));  // io: 250 ms/s over a 2s window
-  rows.push_back(make_wait("LCK_M_X", 300, 30, 2000));         // lock: 150 ms/s
+  rows.push_back(make_wait("PAGEIOLATCH_SH", 500, 50, 2000));      // io: 250 ms/s over a 2s window
+  rows.push_back(make_wait("LCK_M_X", 300, 30, 2000));             // lock: 150 ms/s
   rows.push_back(make_wait("LAZYWRITER_SLEEP", 100000, 0, 2000));  // benign: excluded everywhere
 
   const auto out = check_mssql_waits_command::build_waits(rows);
@@ -916,10 +1236,13 @@ TEST(CheckMssqlTransactions, DefaultThresholdExpressionParses) {
   PB::Commands::QueryRequestMessage::Request request;
   PB::Commands::QueryResponseMessage::Response response;
   request.set_command("check_mssql_transactions");
-  request.add_arguments("server=localhost");
-  request.add_arguments("driver=No Such Driver 99");
 
-  const mssql_odbc::connection_info defaults;
+  // The configured connection (localhost, integrated authentication) with
+  // the driver configured rather than passed: a request that named server=
+  // or driver= would describe its own connection, and be refused without a
+  // login of its own before the driver manager is asked.
+  mssql_odbc::connection_info defaults;
+  defaults.driver = "No Such Driver 99";
   check_mssql_transactions_command::check(defaults, request, &response);
 
   EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
@@ -932,10 +1255,13 @@ TEST(CheckMssql, ConnectFailureReturnsUnknownWithContractMessage) {
   PB::Commands::QueryRequestMessage::Request request;
   PB::Commands::QueryResponseMessage::Response response;
   request.set_command("check_mssql");
-  request.add_arguments("server=localhost");
-  request.add_arguments("driver=No Such Driver 99");
 
-  const mssql_odbc::connection_info defaults;
+  // The configured connection (localhost, integrated authentication) with
+  // the driver configured rather than passed: a request that named server=
+  // or driver= would describe its own connection, and be refused without a
+  // login of its own before the driver manager is asked.
+  mssql_odbc::connection_info defaults;
+  defaults.driver = "No Such Driver 99";
   check_mssql_command::check(defaults, request, &response);
 
   EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);

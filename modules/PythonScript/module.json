@@ -23,5 +23,9 @@
 
 	"channels" : true,
 
-	"events": true
+	"events": true,
+
+	"discovery" : {
+		"scripts.python" : { "kind": "detail", "description": "The Python scripts under the configured script root, by name, for the script picker; nothing above the root is listed" }
+	}
 }

@@ -55,6 +55,16 @@ bool CheckMySQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
+    // clang-format off
+    settings.alias().add_path_to_settings()
+      ("targets", sh::fun_values_path([&fresh](const auto &key, const auto &value) { fresh.targets[key] = value; }),
+        "MYSQL TARGETS", "Other MySQL/MariaDB servers the checks may connect to with the credentials configured above, as <name> = <host> or "
+        "<host>:<port>. A request selects one with target=<name>; the user, password or defaults file and the TLS setting are the ones "
+        "configured above. A request that names a host= of its own instead has to bring its own user and password.",
+        "MYSQL TARGET", "A server the configured credentials may connect to, selected with target=<name>.")
+      ;
+    // clang-format on
+
     bool facts_server = false;
     bool facts_databases = false;
     // clang-format off
@@ -124,6 +134,20 @@ void CheckMySQL::fetchFacts(const nscapi::facts::request &request, nscapi::facts
   mysql_options::run_with_runner(
       mysql_session::make_session_factory(), *info, [&response](const std::string &message) { response.error(mysql_facts::set_mysql, message); },
       [&](const mysql_client::query_runner &run) { mysql_facts::publish(what, mysql_facts::gather(what, run), std::time(nullptr), response); });
+}
+
+void CheckMySQL::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "mysql.databases") {
+    // The configured connection only: a probe takes no host= or user=, so it
+    // reads what the checks reach without overriding anything, and a failure
+    // is the checks' own wording.
+    const std::shared_ptr<const mysql_client::connection_info> info = defaults_.get();
+    mysql_facts::selection what;
+    what.databases = true;
+    mysql_options::run_with_runner(
+        mysql_session::make_session_factory(), *info, [&response](const std::string &message) { response.failed(message); },
+        [&](const mysql_client::query_runner &run) { mysql_facts::describe_databases(mysql_facts::gather(what, run).databases, response); });
+  }
 }
 
 void CheckMySQL::check_mysql(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {

@@ -1,6 +1,6 @@
 ---
 title: "A refused regular-expression match no longer reads as a clean result"
-fixed_in: next
+fixed_in: 0.28.0
 severity: "Low: a check could report OK on data it never matched"
 modules: [filters, CheckLogFile, CheckEventLog]
 action: none

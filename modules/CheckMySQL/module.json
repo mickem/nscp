@@ -13,5 +13,9 @@
 		"check_mysql"		: "Check MySQL/MariaDB server connectivity and health (version, flavor, uptime, connections).",
 		"check_mysql_query"	: "Run a custom SQL query and apply thresholds to the returned rows."
 	},
-	"facts" : true
+	"facts" : true,
+
+	"discovery" : {
+		"mysql.databases"	: { "kind": "detail", "description": "The databases (schemas) the configured login can see on the configured server" }
+	}
 }

@@ -62,6 +62,9 @@ struct network_interface {
   // MSFT_NetLbfoTeamMember.OperationalStatus value rendered as a string.
   std::string team;
   std::string team_status;
+  // The record `total=true` adds: the sum of the interfaces the filter keeps,
+  // not an interface. See add() and make_total().
+  bool is_total = false;
   bool has_nif;
   bool has_prd;
   long long oldBytesReceivedPersec;
@@ -149,6 +152,23 @@ struct network_interface {
   long long getPacketsOutboundErrors() const { return PacketsOutboundErrors; }
   long long getPacketsReceivedDiscarded() const { return PacketsReceivedDiscarded; }
   long long getPacketsOutboundDiscarded() const { return PacketsOutboundDiscarded; }
+  long long get_is_total() const { return is_total ? 1 : 0; }
+
+  // Add another interface's traffic to this one (a total). Every counter here
+  // is a per-second rate, so they add up. A sum has no adapter behind it: no
+  // connection id, MAC, status or link speed, so its usage_* read 0, as for
+  // any interface of unknown speed.
+  void add(const network_interface &other) {
+    BytesReceivedPersec += other.BytesReceivedPersec;
+    BytesSentPersec += other.BytesSentPersec;
+    BytesTotalPersec += other.BytesTotalPersec;
+    PacketsReceivedPersec += other.PacketsReceivedPersec;
+    PacketsSentPersec += other.PacketsSentPersec;
+    PacketsReceivedErrors += other.PacketsReceivedErrors;
+    PacketsOutboundErrors += other.PacketsOutboundErrors;
+    PacketsReceivedDiscarded += other.PacketsReceivedDiscarded;
+    PacketsOutboundDiscarded += other.PacketsOutboundDiscarded;
+  }
 
   // Best-effort: parsed negotiated link speed in bits/sec. Returns 0 when
   // WMI reported the Speed as Unknown/empty/zero. See the SpeedBps field
@@ -169,6 +189,15 @@ struct network_interface {
 };
 
 typedef std::list<network_interface> nics_type;
+
+// An empty total: named "total", with "total" as its source.
+inline network_interface make_total() {
+  network_interface total;
+  total.name = "total";
+  total.source = "total";
+  total.is_total = true;
+  return total;
+}
 typedef boost::unordered_map<std::string, network_interface> netmap_type;
 
 class network_data {

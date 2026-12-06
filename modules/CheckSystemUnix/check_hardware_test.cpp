@@ -177,6 +177,12 @@ PB::Common::ResultCode run_check(const hardware_info &info, const std::vector<st
   return response.result();
 }
 
+int perf_count(const PB::Commands::QueryResponseMessage::Response &r) {
+  int n = 0;
+  for (int i = 0; i < r.lines_size(); ++i) n += r.lines(i).perf_size();
+  return n;
+}
+
 bool has_perf(const PB::Commands::QueryResponseMessage::Response &r, const std::string &alias) {
   for (int i = 0; i < r.lines_size(); ++i) {
     for (int j = 0; j < r.lines(i).perf_size(); ++j) {
@@ -446,6 +452,7 @@ TEST(CheckHardwareUnix, GatherAsRoot) {
   EXPECT_EQ(h.memory_speed.value(), 4400);
   EXPECT_EQ(h.memory_source, "smbios");
   EXPECT_EQ(h.module_list, "A1: 32GB@4800MHz; A2: 32GB@4400MHz");
+  EXPECT_EQ(h.gather_errors, "");  // everything readable: nothing to explain
 }
 
 TEST(CheckHardwareUnix, GatherUnprivileged) {
@@ -477,6 +484,44 @@ TEST(CheckHardwareUnix, GatherUnprivileged) {
   EXPECT_EQ(h.memory.value(), 128LL * 0x8000000);  // online blocks only
   EXPECT_EQ(h.memory_source, "sysfs");
   EXPECT_NE(h.gather_errors.find("SMBIOS table"), std::string::npos);
+
+  // The reason is a keyword, so an operator can see why the fields are empty.
+  PB::Commands::QueryResponseMessage::Response r;
+  EXPECT_EQ(run_check(h, {"detail-syntax=${gather_errors}"}, r), PB::Common::ResultCode::OK);
+  EXPECT_EQ(join_lines(r), "OK: " + h.gather_errors);
+  EXPECT_NE(join_lines(r).find("SMBIOS table: "), std::string::npos) << join_lines(r);
+  if (::geteuid() != 0) EXPECT_NE(join_lines(r).find("product_serial: permission denied (root only)"), std::string::npos) << join_lines(r);
+}
+
+TEST(CheckHardwareUnix, GatherErrorsExplainPinnedPolicy) {
+  // What an unprivileged agent gathers (root can not reproduce the EACCES in a
+  // fixture, so the row is built by hand with the message gather produces).
+  hardware_info h;
+  h.dmi_ok = true;
+  h.vendor = "Dell Inc.";
+  h.model = "PowerEdge R760";
+  h.chassis_type = 23;
+  h.chassis = "Rack Mount Chassis";
+  h.memory = 64LL * 1024 * 1024 * 1024;
+  h.memory_source = "sysfs";
+  h.gather_errors = "DMI: product_uuid, product_serial, chassis_serial: permission denied (root only); SMBIOS table: permission denied (root only)";
+
+  // The default output is unchanged: the reason does not leak into it.
+  PB::Commands::QueryResponseMessage::Response r1;
+  EXPECT_EQ(run_check(h, {}, r1), PB::Common::ResultCode::OK);
+  EXPECT_EQ(join_lines(r1), "OK: Dell Inc. PowerEdge R760 (Rack Mount Chassis), serial=, unknown memory module(s), 64GB");
+
+  // A pinned serial still goes CRITICAL (no UNKNOWN), and the reason renders.
+  PB::Commands::QueryResponseMessage::Response r2;
+  EXPECT_EQ(run_check(h, {"crit=serial != 'ABC1234'", "detail-syntax=serial=${serial} (${gather_errors})"}, r2), PB::Common::ResultCode::CRITICAL);
+  EXPECT_EQ(join_lines(r2),
+            "CRITICAL: serial= (DMI: product_uuid, product_serial, chassis_serial: permission denied (root only); SMBIOS table: permission denied (root only))");
+
+  // And it can be filtered on.
+  PB::Commands::QueryResponseMessage::Response r3;
+  EXPECT_EQ(run_check(h, {"warn=gather_errors like 'permission denied'"}, r3), PB::Common::ResultCode::WARNING);
+  PB::Commands::QueryResponseMessage::Response r4;
+  EXPECT_EQ(run_check(h, {"warn=gather_errors != ''"}, r4), PB::Common::ResultCode::WARNING);
 }
 
 TEST(CheckHardwareUnix, GatherNoDmiAtAll) {
@@ -505,7 +550,210 @@ TEST(CheckHardwareUnix, GatherTableWithoutMemoryDevicesFallsBack) {
   EXPECT_EQ(h.memory.value(), 16LL * 0x8000000);
 }
 
+TEST(CheckHardwareUnix, DevicesOfNonSystemArraysAreNotModules) {
+  // A flash array (handle 0x20) with one 16 MiB device, described *after* its
+  // device, next to a two-socket system array (handle 0x10).
+  std::string sys_array = type16(3, 2);
+  put16(sys_array, 0x02, 0x10);
+  std::string flash_array = type16(5, 1);
+  put16(flash_array, 0x02, 0x20);
+  std::string dimm1 = type17(8192, 3200, 3200, "DIMM 1", "");
+  put16(dimm1, 0x04, 0x10);
+  std::string dimm2 = type17(0, 0, 0, "DIMM 2", "");
+  put16(dimm2, 0x04, 0x10);
+  std::string rom = type17(16, 0, 0, "SYSTEM ROM", "");
+  put16(rom, 0x04, 0x20);
+  const smbios_inventory inv = parse_smbios_table(sys_array + rom + dimm1 + dimm2 + flash_array + end_of_table(), boost::none);
+  EXPECT_FALSE(inv.truncated);
+  EXPECT_EQ(inv.slots, 2);
+  EXPECT_EQ(inv.device_records, 2);
+  ASSERT_EQ(inv.modules.size(), 1u);
+  EXPECT_EQ(inv.modules[0].locator, "DIMM 1");
+}
+
+TEST(CheckHardwareUnix, GatherTruncatedTableLeavesMemoryInventoryUnknown) {
+  // The walk stops inside the second module: one module of two is not an
+  // inventory, so the counts stay unknown and memory comes from sysfs.
+  FakeRoot fs;
+  fs.standard_dmi();
+  const std::string full = server_table();
+  const std::size_t before_modules = (type1("Dell Inc.", "PowerEdge R760", "ABC1234") + type3(23, "CHS0001", "ASSET-42") + type16(3, 4) + type16(4, 1)).size();
+  const std::size_t first_module = type17(0x7FFF, 4800, 4800, "A1", "M321R4GA3BB6-CQKET", 0x28, 32768).size();
+  fs.write("sys/firmware/dmi/tables/DMI", full.substr(0, before_modules + first_module + 0x28 + 3));
+  fs.memory_blocks("8000000", 8, 0);
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_TRUE(h.smbios_ok);
+  EXPECT_FALSE(h.modules);
+  EXPECT_FALSE(h.slots);
+  EXPECT_FALSE(h.memory_speed);
+  EXPECT_EQ(h.module_list, "");
+  EXPECT_EQ(h.memory.value(), 8LL * 0x8000000);
+  EXPECT_EQ(h.memory_source, "sysfs");
+  EXPECT_NE(h.gather_errors.find("malformed or truncated"), std::string::npos) << h.gather_errors;
+  PB::Commands::QueryResponseMessage::Response r;
+  EXPECT_EQ(run_check(h, {"crit=modules < 8"}, r), PB::Common::ResultCode::OK);
+  EXPECT_EQ(perf_count(r), 0);
+}
+
+TEST(CheckHardwareUnix, DevicesOfOtherOrUnknownArraysAreKept) {
+  // Firmware that labels its main memory array Other (1) or Unknown (2).
+  for (const std::uint8_t use : {std::uint8_t(1), std::uint8_t(2)}) {
+    std::string array = type16(use, 2);
+    put16(array, 0x02, 0x30);
+    std::string dimm = type17(8192, 3200, 3200, "DIMM 1", "");
+    put16(dimm, 0x04, 0x30);
+    const smbios_inventory inv = parse_smbios_table(array + dimm + end_of_table(), boost::none);
+    EXPECT_EQ(inv.device_records, 1);
+    EXPECT_EQ(inv.other_devices, 0);
+    ASSERT_EQ(inv.modules.size(), 1u);
+  }
+}
+
+TEST(CheckHardwareUnix, GatherOnlyNonSystemDevicesSaysSo) {
+  FakeRoot fs;
+  fs.standard_dmi();
+  std::string flash_array = type16(5, 1);
+  put16(flash_array, 0x02, 0x20);
+  std::string rom = type17(16, 0, 0, "SYSTEM ROM", "");
+  put16(rom, 0x04, 0x20);
+  fs.write("sys/firmware/dmi/tables/DMI", flash_array + rom + end_of_table());
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_FALSE(h.modules);
+  EXPECT_NE(h.gather_errors.find("no populated system memory module"), std::string::npos) << h.gather_errors;
+  EXPECT_NE(h.gather_errors.find("1 device(s) of video, flash or cache arrays ignored"), std::string::npos) << h.gather_errors;
+}
+
+TEST(CheckHardwareUnix, GatherDamageAfterAllSocketsIsStillUnknown) {
+  // Every socket of the array that was read is accounted for, but a second
+  // array (one per CPU) or a flash array may lie past the damage: what was
+  // read cannot vouch for the rest.
+  FakeRoot fs;
+  fs.standard_dmi();
+  std::string broken(8, '\0');
+  broken[0] = 41;
+  broken[1] = 2;  // length below the header
+  const std::string full = server_table();
+  fs.write("sys/firmware/dmi/tables/DMI", full.substr(0, full.size() - end_of_table().size()) + broken);
+  fs.memory_blocks("8000000", 8, 0);
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_FALSE(h.modules);
+  EXPECT_FALSE(h.slots);
+  EXPECT_EQ(h.memory_source, "sysfs");
+  EXPECT_NE(h.gather_errors.find("malformed or truncated"), std::string::npos) << h.gather_errors;
+  EXPECT_NE(h.gather_errors.find("memory inventory incomplete"), std::string::npos) << h.gather_errors;
+}
+
+TEST(CheckHardwareUnix, GatherEntryPointCapLeavesMemoryInventoryUnknown) {
+  // A 2.x structure count that ends the walk after the first of two modules.
+  FakeRoot fs;
+  fs.standard_dmi();
+  fs.write("sys/firmware/dmi/tables/DMI", server_table());
+  fs.write("sys/firmware/dmi/tables/smbios_entry_point", entry_point_v2(0, 5));
+  fs.memory_blocks("8000000", 8, 0);
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_FALSE(h.modules);
+  EXPECT_FALSE(h.slots);
+  EXPECT_EQ(h.memory_source, "sysfs");
+  EXPECT_NE(h.gather_errors.find("entry point ends the walk"), std::string::npos) << h.gather_errors;
+  // A count that covers the whole table is not a cap.
+  fs.write("sys/firmware/dmi/tables/smbios_entry_point", entry_point_v2(0, 9));
+  const hardware_info ok = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_EQ(ok.modules.value(), 2);
+  EXPECT_EQ(ok.gather_errors.find("entry point"), std::string::npos) << ok.gather_errors;
+}
+
+TEST(CheckHardwareUnix, GatherNoPopulatedModuleIsUnknownNotZero) {
+  // An array and sockets but nothing in them: the table does not describe a
+  // running machine, so this is "unknown", never "0 modules, 0B".
+  FakeRoot fs;
+  fs.standard_dmi();
+  fs.write("sys/firmware/dmi/tables/DMI", type16(3, 2) + type17(0, 0, 0, "A1", "") + type17(0, 0, 0, "A2", "") + end_of_table());
+  fs.memory_blocks("8000000", 8, 0);
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_FALSE(h.modules);
+  EXPECT_FALSE(h.slots);
+  EXPECT_EQ(h.memory.value(), 8LL * 0x8000000);
+  EXPECT_EQ(h.memory_source, "sysfs");
+  PB::Commands::QueryResponseMessage::Response r;
+  EXPECT_EQ(run_check(h, {"warn=memory < 512M or modules < 1"}, r), PB::Common::ResultCode::OK);
+  EXPECT_EQ(perf_count(r), 0);  // the kernel's total is not the SMBIOS series
+}
+
+TEST(CheckHardwareUnix, GatherModuleOfUnknownSizeDoesNotSumMemory) {
+  // The modules are counted, but a sum missing one of them is not the total.
+  FakeRoot fs;
+  fs.standard_dmi();
+  fs.write("sys/firmware/dmi/tables/DMI", type16(3, 2) + type17(8192, 0, 0, "A1", "") + type17(0xFFFF, 0, 0, "A2", "") + end_of_table());
+  fs.memory_blocks("8000000", 128, 0);
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_EQ(h.modules.value(), 2);
+  EXPECT_EQ(h.slots.value(), 2);
+  EXPECT_EQ(h.memory.value(), 128LL * 0x8000000);
+  EXPECT_EQ(h.memory_source, "sysfs");
+  EXPECT_EQ(h.module_list, "A1: 8GB; A2: unknown");
+  // A known module count beside a fallback total: still no perfdata, even
+  // for a keyword a threshold names.
+  PB::Commands::QueryResponseMessage::Response r;
+  EXPECT_EQ(run_check(h, {"warn=modules < 2 or memory < 1G"}, r), PB::Common::ResultCode::OK);
+  EXPECT_EQ(perf_count(r), 0);
+  // Only memory and modules are held back: a threshold on any other keyword
+  // keeps its series on the same root agent.
+  PB::Commands::QueryResponseMessage::Response r2;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or chassis_type = 0 or modules < 2 or memory < 1G"}, r2), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r2, "hardware_slots"));
+  EXPECT_TRUE(has_perf(r2, "hardware_chassis_type"));
+  EXPECT_FALSE(has_perf(r2, "hardware_memory"));
+  EXPECT_FALSE(has_perf(r2, "hardware_modules"));
+  // The suppression goes by keyword, so a renamed series is held back too,
+  // and a caller's own perf-config for memory does not bring it back.
+  PB::Commands::QueryResponseMessage::Response r3;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or memory < 1G", "perf-syntax=host", "perf-config=memory(unit:G)"}, r3), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r3, "host_slots"));
+  EXPECT_FALSE(has_perf(r3, "host_memory"));
+  EXPECT_EQ(perf_count(r3), 1);
+  // perf-config=none is no configuration, not "no perfdata": it must not
+  // bring the fallback total back.
+  PB::Commands::QueryResponseMessage::Response r4;
+  EXPECT_EQ(run_check(h, {"warn=slots < 2 or modules < 2 or memory < 1G", "perf-config=none"}, r4), PB::Common::ResultCode::OK);
+  EXPECT_TRUE(has_perf(r4, "hardware_slots"));
+  EXPECT_FALSE(has_perf(r4, "hardware_memory"));
+  EXPECT_FALSE(has_perf(r4, "hardware_modules"));
+  // A mistyped perf-config is still refused (the log quotes it as the caller
+  // wrote it: see HoldBackMemoryPerf).
+  PB::Commands::QueryResponseMessage::Response r5;
+  EXPECT_EQ(run_check(h, {"warn=memory < 1G", "perf-config=memory(unit:G"}, r5), PB::Common::ResultCode::UNKNOWN);
+}
+
+TEST(CheckHardwareUnix, HoldBackMemoryPerf) {
+  const std::string rules = "memory(ignored:true)modules(ignored:true)";
+  EXPECT_EQ(hardware_check::hold_back_memory_perf(""), rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("none"), rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("extra(memory;modules)"), "extra(memory;modules)" + rules);
+  EXPECT_EQ(hardware_check::hold_back_memory_perf("memory(unit:G"), "memory(unit:G");
+}
+
 // --- the check ----------------------------------------------------------------------------
+
+TEST(CheckHardwareUnix, HelpAndBadArgumentsAreAnsweredWithoutAnInventory) {
+  // The no-data result must not swallow `help` or an argument error: on a
+  // host without DMI (and on macOS) the options are still parsed first.
+  FakeRoot fs;
+  const hardware_info h = hardware_check::gather_hardware_from(fs.root());
+  EXPECT_EQ(h.unavailable, hardware_check::no_dmi_message);
+  PB::Commands::QueryResponseMessage::Response help;
+  run_check(h, {"help"}, help);
+  EXPECT_NE(join_lines(help).find("detail-syntax"), std::string::npos) << join_lines(help);
+  EXPECT_EQ(join_lines(help).find("No hardware inventory available"), std::string::npos);
+  PB::Commands::QueryResponseMessage::Response bad;
+  EXPECT_EQ(run_check(h, {"no-such-option=1"}, bad), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_NE(join_lines(bad).find("no-such-option"), std::string::npos) << join_lines(bad);
+  hardware_info unsupported;
+  unsupported.unavailable = "check_hardware is not supported on macOS yet";
+  PB::Commands::QueryResponseMessage::Response r;
+  EXPECT_EQ(run_check(unsupported, {}, r), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(perf_count(r), 0);
+  EXPECT_EQ(join_lines(r), "check_hardware is not supported on macOS yet");
+}
 
 TEST(CheckHardwareUnix, RendersInventoryLine) {
   FakeRoot fs;
@@ -550,7 +798,7 @@ TEST(CheckHardwareUnix, UnknownModuleCountNeverTrips) {
   PB::Commands::QueryResponseMessage::Response r;
   EXPECT_EQ(run_check(h, {"warn=modules < 8 or slots < 2 or memory_speed < 1000"}, r), PB::Common::ResultCode::OK);
   EXPECT_EQ(join_lines(r), "OK: LENOVO 20XW0055GE (Notebook), serial=, unknown memory module(s), 16GB");
-  EXPECT_FALSE(has_perf(r, "hardware_modules"));
+  EXPECT_EQ(perf_count(r), 0);  // memory is the sysfs fallback: not graphed
   PB::Commands::QueryResponseMessage::Response r2;
   EXPECT_EQ(run_check(h, {"crit=modules = 'unknown'"}, r2), PB::Common::ResultCode::CRITICAL);
 }

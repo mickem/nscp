@@ -97,6 +97,13 @@ common:
           description: Port to use for check_mk.
           sample: false
           title: PORT NUMBER
+        script:
+          advanced: false
+          default_value: default_check_mk.lua
+          description: Lua script that renders the check_mk agent output, resolved under the script root
+            (e.g. `scripts/lua/`). It must register the agent callback with `check_mk.server(<function>)`.
+          sample: false
+          title: LUA SCRIPT
         script root:
           advanced: false
           default_value: ''
@@ -200,9 +207,11 @@ common:
     /settings/check_mk/server/scripts:
       info:
         advanced: false
-        description: ''
+        description: 'Deprecated: use the `script` key in /settings/check_mk/server instead. Lua scripts
+          to load, as `<alias> = <file>`. Still read for existing configurations: while this section has
+          entries they are loaded instead of `script`, and a warning is logged.'
         subkey: true
-        title: REMOTE TARGET DEFINITIONS
+        title: LUA SCRIPTS (DEPRECATED)
 module: CheckMKServer
 namespace: client
 platforms:

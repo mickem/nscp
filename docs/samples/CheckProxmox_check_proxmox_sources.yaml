@@ -1,0 +1,10 @@
+all:
+- source: Proxmox VE API `GET /api2/json/version` and `GET /api2/json/cluster/status`, over HTTPS with an API token
+  provides: version, release, cluster name, quorum, node count and online state, the node that answered
+  note: The API urls and the token come only from settings; no check argument selects the server or the token. The urls are tried in order until one answers.
+  without: No token configured is UNKNOWN naming what to set; every url unreachable is UNKNOWN naming each url and its reason; HTTP 401 is UNKNOWN naming the token setting, HTTP 403 is UNKNOWN naming the role to grant.
+  requires:
+  - Network reachability of at least one node's pveproxy (port 8006) over HTTPS (built with OpenSSL)
+  - '`token id` plus `token secret` or `token file` under `/settings/proxmox`'
+  - Read access, for the agent account, to the `token file` and `ca` it is configured with
+  - 'A Proxmox VE API token with read access to `/` (the PVEAuditor role covers it)'

@@ -138,7 +138,9 @@ class NSCAPI_EXPORT core_wrapper {
   // only when this is called - never on a schedule - and the core keeps
   // nothing it returns. Empty on a core without the call.
   std::string list_discovery() const;
-  std::string run_discovery(const std::string &probe) const;
+  // `module` picks which module answers when several do: the instance
+  // (alias) it was loaded under, or its module name. Empty asks the only one.
+  std::string run_discovery(const std::string &probe, const std::string &module = "") const;
 
   // Change one logging option at runtime; takes the same strings as the --log
   // switch (a severity, or a driver option such as "no-console"). Returns

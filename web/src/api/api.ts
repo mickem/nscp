@@ -31,6 +31,7 @@ export const responseHandler = (response: Response): Promise<ApiErrorResponse | 
     response.status === 401 ||
     response.status === 403 ||
     response.status === 404 ||
+    response.status === 409 ||
     response.status === 429 ||
     response.status === 500
   ) {
@@ -364,6 +365,8 @@ export interface DiscoveryProbe {
   kind: string;
   description: string;
   module: string;
+  /** The alias the module was loaded under, or its name: what `module` picks when a module is loaded twice. */
+  instance: string;
   url: string;
 }
 
@@ -372,8 +375,31 @@ export interface DiscoveryProbe {
 export interface DiscoveryAnswer {
   probe: string;
   module: string;
+  instance: string;
   warning?: string;
   records: ({ id: string } & Record<string, unknown>)[];
+}
+
+// One module the agent suggests from what is installed and running
+// (GET /api/v2/discovery/recommendations).
+export interface DiscoveryRecommendation {
+  module: string;
+  /** Loaded now: accepting means adding checks rather than loading it. */
+  loaded: boolean;
+  /** Enabled in the configuration, so it is loaded when the agent starts. Absent from an agent that predates the field. */
+  enabled?: boolean;
+  /** The check commands in it that apply. */
+  commands: string[];
+  /** Why, in a sentence for the user. */
+  evidence: string;
+  /** Suggested for every host (the basic health checks), not for anything found on this one. */
+  baseline: boolean;
+}
+
+export interface DiscoveryRecommendations {
+  recommendations: DiscoveryRecommendation[];
+  /** A presence probe that could not be asked, and why. */
+  notes: string[];
 }
 
 export interface EventEntry {
@@ -1050,12 +1076,27 @@ export const nsclientApi = createApi({
     }),
     // Run one probe now. A mutation: every call runs it again on the agent,
     // and the agent keeps nothing, so there is no cached answer to share.
-    runDiscoveryProbe: builder.mutation<DiscoveryAnswer, string>({
-      query: (probe) => ({
-        url: `/v2/discovery/${encodeURIComponent(probe)}`,
+    // `module` (an instance or module name) picks the answering module when
+    // several answer the probe; without it the agent refuses with 409 rather
+    // than guess.
+    runDiscoveryProbe: builder.mutation<DiscoveryAnswer, { probe: string; module?: string }>({
+      query: ({ probe, module }) => ({
+        url: `/v2/discovery/${encodeURIComponent(probe)}${module ? `?module=${encodeURIComponent(module)}` : ""}`,
         method: "POST",
         responseHandler,
       }),
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
+    // The modules worth enabling on this host. Runs the two presence probes
+    // on the agent, so the answer is kept for a few minutes rather than asked
+    // again on every visit to the module list.
+    getDiscoveryRecommendations: builder.query<DiscoveryRecommendations, void>({
+      query: () => ({
+        url: "/v2/discovery/recommendations",
+        responseHandler,
+      }),
+      providesTags: ["Discovery"],
+      keepUnusedDataFor: 300,
       extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
     }),
     // The performance counters on this host: the pdh.counters discovery
@@ -1133,6 +1174,7 @@ export const {
   useGetCounterMetadataQuery,
   useGetDiscoveryProbesQuery,
   useRunDiscoveryProbeMutation,
+  useGetDiscoveryRecommendationsQuery,
   useGetChannelMetadataQuery,
   useGetEventsQuery,
   useClearEventsMutation,

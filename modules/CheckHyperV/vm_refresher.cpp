@@ -4,17 +4,24 @@
 #include "vm_refresher.hpp"
 
 #include <boost/date_time/posix_time/posix_time_types.hpp>
-#include <map>
 #include <nscapi/macros.hpp>
 #include <string>
 #include <threads/guarded_thread.hpp>
-#include <win/com_helpers.hpp>
-#include <win/wmi/wmi_query.hpp>
 
-#include "check_hyperv_vms.hpp"
+void vm_refresher::set_enabled(const bool enabled) {
+  {
+    const boost::lock_guard<boost::mutex> lock(mutex_);
+    enabled_ = enabled;
+    if (enabled) return;
+  }
+  // Disabled under the lock first, so no ensure_started() can start a thread
+  // once stop() has taken the running one away.
+  stop();
+}
 
 void vm_refresher::ensure_started(const long long counted_vms) {
   const boost::lock_guard<boost::mutex> lock(mutex_);
+  if (!enabled_) return;
   counted_vms_ = counted_vms;
   if (thread_) return;
   stop_requested_ = false;
@@ -40,10 +47,14 @@ void vm_refresher::stop() {
   }
   stop_cv_.notify_all();
   if (thread) thread->join();
-  // After the join, so a stop/start cycle gets a fresh, unsignalled primitive;
-  // unless a start that raced this stop owns the signal by now.
+  // After the join, so a stop/start cycle gets a fresh, unsignalled primitive
+  // and the stopped thread's snapshot is not published; unless a start that
+  // raced this stop owns both by now.
   const boost::lock_guard<boost::mutex> lock(mutex_);
-  if (!thread_) abort_signal_.close();
+  if (!thread_) {
+    abort_signal_.close();
+    snapshot_.reset();
+  }
 }
 
 std::shared_ptr<const vm_refresher::snapshot> vm_refresher::get() {
@@ -51,17 +62,21 @@ std::shared_ptr<const vm_refresher::snapshot> vm_refresher::get() {
   return snapshot_;
 }
 
+bool vm_refresher::running() {
+  const boost::lock_guard<boost::mutex> lock(mutex_);
+  return static_cast<bool>(thread_);
+}
+
 void vm_refresher::thread_proc() {
-  const com_helper::mta_scope com;
   while (true) {
     try {
       refresh();
     } catch (const threads::stop_requested &) {
       return;  // stop() aborted the walk
     } catch (const std::exception &e) {
-      // Anything but a WMI error (which refresh() turns into an unusable
-      // snapshot): log it and try again next interval rather than let the
-      // guard end the thread for good.
+      // Anything the walk did not turn into an unusable snapshot itself: log
+      // it and try again next interval rather than let the guard end the
+      // thread for good.
       NSC_LOG_ERROR("Failed to refresh Hyper-V virtual machines: " + std::string(e.what()));
     }
     boost::unique_lock<boost::mutex> lock(mutex_);
@@ -76,14 +91,7 @@ void vm_refresher::refresh() {
     const boost::lock_guard<boost::mutex> lock(mutex_);
     counted = counted_vms_;
   }
-  auto next = std::make_shared<snapshot>();
-  try {
-    next->vms = check_hyperv::check_hyperv_internal::build_records(check_hyperv::fetch_vm_rows(abort_signal_.native_handle()));
-    next->usable = check_hyperv::vms_hidden_from_caller(next->vms.size(), counted).empty();
-  } catch (const wmi_impl::wmi_exception &) {
-    // No role or a stopped service; the check reports it where it is visible.
-    next->vms.clear();
-  }
+  auto next = std::make_shared<snapshot>(walk_(counted, abort_signal_));
   const boost::lock_guard<boost::mutex> lock(mutex_);
   snapshot_ = next;
 }

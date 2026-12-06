@@ -16,10 +16,13 @@ namespace {
 
 class loopback_http_server {
  public:
-  explicit loopback_http_server(std::string response) : response_(std::move(response)), port_(0) {
+  // `hold`: how long the connection stays open after the response is
+  // written, for a peer that stops mid-answer without closing.
+  explicit loopback_http_server(std::string response, std::chrono::milliseconds hold = std::chrono::milliseconds(0))
+      : response_(std::move(response)), port_(0) {
     std::promise<unsigned short> port_promise;
     std::future<unsigned short> port_future = port_promise.get_future();
-    thread_ = std::thread([this, p = std::move(port_promise)]() mutable {
+    thread_ = std::thread([this, hold, p = std::move(port_promise)]() mutable {
       try {
         boost::asio::io_context io;
         boost::asio::ip::tcp::acceptor acceptor(io, {boost::asio::ip::tcp::v4(), 0});
@@ -33,6 +36,7 @@ class loopback_http_server {
         captured_request_.assign(std::istreambuf_iterator<char>(&request), std::istreambuf_iterator<char>());
 
         boost::asio::write(socket, boost::asio::buffer(response_));
+        if (hold.count() > 0) std::this_thread::sleep_for(hold);
       } catch (...) {
         try {
           p.set_exception(std::current_exception());
@@ -174,6 +178,28 @@ TEST(alpn_wire_format, rejects_a_name_that_does_not_fit_its_length_byte) {
 // material here is garbage on purpose - the safe combinations get PAST the guard
 // and fail later in the CA/cert parsing, which is exactly what proves the guard
 // did not fire for them.
+
+// A host that drops the SYN (powered off, black-holed) must cost the caller's
+// timeout, not the OS connect timeout (~21s on Windows, minutes on Linux).
+// 192.0.2.1 is TEST-NET-1 (RFC 5737): never routed, so the connect either
+// fails at once (no route) or hangs until a deadline ends it. Both are bounded.
+TEST(tcp_socket, connect_is_bounded_by_the_timeout) {
+  boost::asio::io_context io;
+  http::tcp_socket socket(io);
+  socket.set_timeouts(1);
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_THROW(socket.connect("192.0.2.1", "9"), socket_helpers::socket_exception);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+}
+
+TEST(tcp_socket, connect_still_reaches_a_listening_peer_with_a_timeout) {
+  boost::asio::io_context io;
+  boost::asio::ip::tcp::acceptor acceptor(io, {boost::asio::ip::address_v4::loopback(), 0});
+  http::tcp_socket socket(io);
+  socket.set_timeouts(5);
+  EXPECT_NO_THROW(socket.connect("127.0.0.1", std::to_string(acceptor.local_endpoint().port())));
+  EXPECT_TRUE(socket.is_open());
+}
 
 TEST(ssl_socket, refuses_client_cert_without_pin_or_verification) {
   http::client_identity id;
@@ -1269,6 +1295,75 @@ TEST(simple_client, strict_fetch_rejects_incomplete_and_malformed_messages) {
     http::simple_client client(options);
     EXPECT_THROW(client.fetch_strict("127.0.0.1", std::to_string(server.port()), http::request("GET", "localhost", "/")), std::exception) << raw;
   }
+}
+
+// A peer that was reached but stopped answering part way is an
+// incomplete_response (still a socket_exception), saying how far it got - so
+// a caller with a failover list can ask the next server rather than parse a
+// partial body.
+std::string incomplete_message_of(const std::string &raw, const std::chrono::milliseconds hold = std::chrono::milliseconds(0)) {
+  loopback_http_server server(raw, hold);
+  http::http_client_options options("http", "", "none", "");
+  options.timeout_seconds_ = 1;
+  http::simple_client client(options);
+  try {
+    client.fetch_strict("127.0.0.1", std::to_string(server.port()), http::request("GET", "localhost", "/"));
+  } catch (const http::incomplete_response &e) {
+    return e.what();
+  } catch (const std::exception &e) {
+    return std::string("not an incomplete_response: ") + e.what();
+  }
+  return "no exception";
+}
+
+TEST(simple_client, strict_fetch_says_how_far_an_incomplete_answer_got) {
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello"),
+            "Incomplete HTTP response: the connection closed after 5 of 10 body bytes");
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"),
+            "Incomplete HTTP response: the connection closed after 5 body bytes, before the last chunk");
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nContent-Len"),
+            "Incomplete HTTP response: the connection closed before the response headers were complete");
+}
+
+TEST(simple_client, strict_fetch_says_how_far_a_stalled_answer_got) {
+  const std::chrono::milliseconds hold(2500);
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{\"data\":{\"release\":\"", hold),
+            "HTTP response read timed out after 1s, 20 of 1000 body bytes received");
+  EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\n", hold), "HTTP response read timed out after 1s before the response headers were complete");
+}
+
+// An answer over max_response_bytes_ is a response_too_large from both
+// fetches, with the message it always had.
+TEST(simple_client, an_answer_over_the_cap_is_response_too_large) {
+  for (const bool strict : {false, true}) {
+    loopback_http_server server("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789");
+    http::http_client_options options("http", "", "none", "");
+    options.timeout_seconds_ = 1;
+    options.max_response_bytes_ = 4;
+    http::simple_client client(options);
+    const std::string port = std::to_string(server.port());
+    try {
+      if (strict) {
+        client.fetch_strict("127.0.0.1", port, http::request("GET", "localhost", "/"));
+      } else {
+        client.fetch("127.0.0.1", port, http::request("GET", "localhost", "/"));
+      }
+      ADD_FAILURE() << "no exception, strict=" << strict;
+    } catch (const http::response_too_large &e) {
+      EXPECT_EQ(std::string(e.what()), "Response from 127.0.0.1:" + port + " exceeds the maximum size of 4 bytes") << strict;
+    }
+  }
+}
+
+// fetch() (the lenient path) is unchanged: a body cut short is returned as
+// far as it got, without an error. Callers that must not accept that use
+// fetch_strict().
+TEST(simple_client, lenient_fetch_still_returns_a_body_cut_short) {
+  loopback_http_server server("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello");
+  http::http_client_options options("http", "", "none", "");
+  options.timeout_seconds_ = 1;
+  http::simple_client client(options);
+  EXPECT_EQ(client.fetch("127.0.0.1", std::to_string(server.port()), http::request("GET", "localhost", "/")).payload_, "hello");
 }
 
 TEST(simple_client, strict_fetch_handles_bodyless_responses_and_status_errors) {

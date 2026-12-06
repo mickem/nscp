@@ -26,6 +26,8 @@ export const CHECKMK_TABLE: KeyTable = {
     "local channel": { builtIn: fixed("check_mk-local") },
     "mrpe channel": { builtIn: fixed("check_mk-mrpe") },
     "submission ttl": { builtIn: fixed("60") },
+    // The Lua script that renders the agent output, under the script root.
+    script: { builtIn: fixed("default_check_mk.lua") },
     // include/scripts/script_root_setting.hpp reads it with a parent.
     "script root": { builtIn: fixed(""), inherits: true },
     ...socketTlsKeys(CHECKMK_TLS),

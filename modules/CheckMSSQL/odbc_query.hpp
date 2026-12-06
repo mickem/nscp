@@ -4,6 +4,7 @@
 #pragma once
 
 #include <exception>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -34,8 +35,66 @@ struct connection_info {
   int login_timeout = 10;             // seconds, SQL_ATTR_LOGIN_TIMEOUT
   int query_timeout = 30;             // seconds, SQL_ATTR_QUERY_TIMEOUT
 
+  // Connect over TCP only, never named pipes: set by resolve_request_mode()
+  // for a server the request named (see there).
+  bool force_tcp = false;
+
+  // Named servers from [/settings/mssql/targets] (name = server), selected by
+  // a request with target=<name>. Settings only.
+  std::map<std::string, std::string> targets;
+
+  // Not connection parameters: set by add_connection_options() for
+  // resolve_request_mode(). `target` is the request's target=;
+  // `inline_options` lists the destination options the request named itself
+  // (server, driver, encrypt, trust-cert); the *_from_request flags whether it
+  // named user= / password=.
+  std::string target;
+  bool target_named = false;
+  std::vector<std::string> inline_options;
+  bool user_from_request = false;
+  bool password_from_request = false;
+
   std::string to_connection_string(const std::string &resolved_driver) const;
 };
+
+// Whether `info` holds a value the connection-string builder cannot emit
+// safely. Returns the error, or "" when every value is usable.
+//
+// Most values are brace-quoted by quote_connection_value(), but two are not:
+// `driver` sits inside the braces of Driver={...} and `encrypt` is emitted as
+// is. A ';' (or a brace) in either would end the attribute and let the value
+// append attributes of its own - `encrypt=no;Trusted_Connection=yes` would
+// switch a request's own SQL login to integrated authentication as the
+// agent's account. So `encrypt` must be one of the values the drivers define
+// and `driver` must not contain ';', '{', '}' or a control character.
+//
+// Only what would be emitted is checked: nothing when a connection string is
+// in charge, and `encrypt` only for a driver that is given it (an empty
+// `driver` is auto-detected and may be one), so a leftover setting nobody
+// uses does not fail every check.
+std::string connection_option_error(const connection_info &info);
+
+// Decide how a check request connects, adjusting `info` (the configured
+// defaults with the request's options applied) in place. Returns the refusal
+// message, or "" when the request may connect.
+//
+// Configured credentials never leave the configured connection, and a
+// connection the request describes never inherits them. The rules are about
+// which options a request named, not their values:
+//
+//  - user= and password= are named together or not at all, and a named user
+//    is not empty (an empty login is Windows authentication as the agent).
+//  - target=<name> (alone): the configured connection, on a server listed in
+//    [/settings/mssql/targets].
+//  - server=, driver=, encrypt= or trust-cert=: the request's own
+//    connection. It must name server= and its own user= and password=; a
+//    configured connection string is dropped. Its server must be plain
+//    host[\INSTANCE][,port] and is reached over TCP only - a named pipe is
+//    SMB, which authenticates as the agent's account whatever login the
+//    request brought.
+//  - None of those: the configured connection (database= and the timeouts
+//    may still be chosen).
+std::string resolve_request_mode(connection_info &info);
 
 struct cell {
   std::string text;

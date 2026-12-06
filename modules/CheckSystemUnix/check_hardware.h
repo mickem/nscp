@@ -44,7 +44,10 @@ struct hardware_info {
   std::vector<memory_module> module_details;
 
   // Memory inventory. Unset when it could not be read, so that `modules < 8`
-  // never fires on an agent that simply may not read the SMBIOS table.
+  // never fires on an agent that simply may not read the SMBIOS table. It is
+  // all or nothing: a table with no populated module, or a walk that stopped
+  // before the end of the table, leaves slots/modules/memory_speed unset, and
+  // memory is the SMBIOS sum only when every module reports its size.
   boost::optional<long long> slots;         // memory sockets (type 16 "Number of Memory Devices", summed)
   boost::optional<long long> modules;       // populated modules
   boost::optional<long long> memory;        // installed memory in bytes
@@ -52,15 +55,22 @@ struct hardware_info {
   std::string module_list;                  // "DIMM_A1: 32GB@4800MHz; ..." for rendering
   std::string memory_source;                // "smbios", "sysfs" or "none"
 
-  // Gather bookkeeping (not filter keywords): which sources answered.
+  // Gather bookkeeping: which sources answered (not keywords), and why a
+  // source did not (the gather_errors keyword), e.g. "DMI: product_serial:
+  // permission denied (root only)". Empty when everything was readable.
   bool dmi_ok;     // /sys/class/dmi/id was there
   bool smbios_ok;  // the SMBIOS table parsed
   std::string gather_errors;
+  // Why no inventory can be reported at all (no DMI source, a platform
+  // without a reader); empty when one can. check_from()
+  // answers UNKNOWN with this text instead of rendering a partial row.
+  std::string unavailable;
 
   hardware_info() : chassis_type(0), memory_source("none"), dmi_ok(false), smbios_ok(false) {}
 
   // Derive modules/memory/memory_speed/module_list from module_details.
-  // Called when the SMBIOS table was read.
+  // Called when the SMBIOS table was read. memory stays unset unless every
+  // module reports its size.
   void recompute();
 
   std::string get_vendor() const { return vendor; }
@@ -78,6 +88,11 @@ struct hardware_info {
   boost::optional<long long> get_memory_speed() const { return memory_speed; }
   std::string get_module_list() const { return module_list; }
   std::string get_memory_source() const { return memory_source; }
+  std::string get_gather_errors() const { return gather_errors; }
+
+  // True when modules and memory are the full SMBIOS read: the only case in
+  // which the check emits perfdata for those two keywords.
+  bool memory_inventory_complete() const { return modules && memory && memory_source == "smbios"; }
 
   std::string show() const { return vendor + " " + model; }
 };
@@ -118,12 +133,14 @@ struct smbios_inventory {
   // Type 16 (system memory arrays only) / type 17.
   bool have_arrays;
   long long slots;                     // sum of "Number of Memory Devices"
-  long long device_records;            // type 17 structures seen (each is one socket)
-  std::vector<memory_module> modules;  // populated ones
+  long long device_records;            // type 17 structures (one per socket), less those counted in other_devices
+  std::vector<memory_module> modules;  // populated ones, same filter
   long long structures;                // structures walked
+  long long other_devices;             // type 17 structures left out: their array is video, flash, NVRAM or cache
   bool truncated;                      // the walk stopped at a malformed or cut-off structure
+  bool capped;                         // the entry point's count or length ended the walk with structures still ahead
 
-  smbios_inventory() : chassis_type(0), have_arrays(false), slots(0), device_records(0), structures(0), truncated(false) {}
+  smbios_inventory() : chassis_type(0), have_arrays(false), slots(0), device_records(0), structures(0), other_devices(0), truncated(false), capped(false) {}
 };
 
 // Walk the structure table. Every header, formatted area, string set and
@@ -156,6 +173,9 @@ extern const char *const no_dmi_message;
 
 // Testable core: renders / thresholds a pre-gathered inventory row, or
 // reports the no-data result when no DMI source answered.
+// The perf-config to build the filter with when the memory inventory is not
+// the complete SMBIOS read: the caller's, with memory and modules ignored.
+std::string hold_back_memory_perf(const std::string &perf_config);
 void check_from(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const hardware_info &info);
 
 // Live check.

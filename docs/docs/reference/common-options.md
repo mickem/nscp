@@ -31,10 +31,13 @@ listed on each command's reference page.
 | [detail-syntax](#detail-syntax)             | Detail level syntax.                                                                                                                                                                  |
 | [perf-syntax](#perf-syntax)                 | Performance alias syntax.                                                                                                                                                             |
 | [unique-index](#unique-index)               | Unique syntax.                                                                                                                                                                        |
+| [show-query](#show-query)                   | Show the query the check would run with the given arguments, instead of running it.                                                                                                   |
 | [byte-unit](#byte-unit)                     | Unit to render every byte value of the message in: B, KB, MB, GB, TB, PB or EB.                                                                                                       |
+| [c](#c)                                     | Short form of critical: -c N is the same as critical="count > N" and replaces the default critical.                                                                                   |
 | [decimal-separator](#decimal-separator)     | Character to use as the decimal separator of the message, for instance "," for the European rendering (default ".").                                                                  |
 | [decimals](#decimals)                       | Number of decimals to render the numbers of the message with, for instance 1 to turn "25.191GB" into "25.2GB".                                                                        |
 | [thousands-separator](#thousands-separator) | Character to group the thousands of the message with, for instance "." to render 1006.85 GB as "1.006,85" (together with decimal-separator=,). Empty (the default) means no grouping. |
+| [w](#w)                                     | Short form of warning: -w N is the same as warning="count > N" and replaces the default warning.                                                                                      |
 
 
 
@@ -132,11 +135,21 @@ This is the syntax for the base names of the performance data.
 Unique syntax.
 Used to filter unique items (counted will still increase but messages will not repeated)
 
+<h4 id="show-query">show-query</h4>
+
+Show the query the check would run with the given arguments, instead of running it.
+Prints every option the check evaluates with its final value - the defaults, -w and -c resolved into warning and critical, and whatever the check derives from its other options - as a line that can be passed back. The expressions are still parsed, so an invalid one is reported as it would be on a real run.
+
 <h4 id="byte-unit">byte-unit</h4>
 
 Unit to render every byte value of the message in: B, KB, MB, GB, TB, PB or EB.
 By default each value scales on its own, which is why a single line can read "140.293GB/0.983TB"; pinning the unit makes the values comparable ("140.29GB/1006.85GB").
 Performance data is unaffected - its unit is chosen separately and can be set with perf-config.
+
+<h4 id="c">c</h4>
+
+Short form of critical: -c N is the same as critical="count > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
 
 <h4 id="decimal-separator">decimal-separator</h4>
 
@@ -153,6 +166,11 @@ Performance data is unaffected - it is generated from the raw values so that gra
 
 Character to group the thousands of the message with, for instance "." to render 1006.85 GB as "1.006,85" (together with decimal-separator=,). Empty (the default) means no grouping.
 Only the message is affected: performance data and the numbers you write in a filter or threshold are never grouped.
+
+<h4 id="w">w</h4>
+
+Short form of warning: -w N is the same as warning="count > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
 
 
 ## Standard options

@@ -207,10 +207,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_tasksched_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No tasks found             |
 | <a id="check_tasksched_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${folder}/${title}: ${exit_code} != 0 |
 | <a id="check_tasksched_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${title}                              |
+| <a id="check_tasksched_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                 |
 | <a id="check_tasksched_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                       |
+| <a id="check_tasksched_c"></a>[c](../common-options.md#c)                                                       |                                       |
 | <a id="check_tasksched_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                       |
 | <a id="check_tasksched_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                    |
 | <a id="check_tasksched_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                       |
+| <a id="check_tasksched_w"></a>[w](../common-options.md#w)                                                       |                                       |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -229,7 +232,7 @@ This command also accepts the standard [help options](../common-options.md#stand
 | folder                | The task folder                                                                                                                                                                          |
 | has_run               | True if the task has ever executed.                                                                                                                                                      |
 | hidden                | True if the task is marked hidden (ITaskSettings Hidden flag). Always false on the legacy ITask API.                                                                                     |
-| last_run_age          | Seconds since the task last ran (-1 if it has never run). Use e.g. last_run_age > 86400 to alert on stale tasks.                                                                         |
+| last_run_age          | Seconds since the task last ran (-1 if it has never run); takes durations, e.g. last_run_age > 1d to alert on stale tasks.                                                               |
 | max_run_time          | Retrieves the maximum length of time the task can run.                                                                                                                                   |
 | most_recent_run_time  | The most recent time the task began running. Comparable to relative times, e.g. most_recent_run_time < -1d.                                                                              |
 | next_run_time         | The next time the task is scheduled to run. Rendered as 'none' (value 0) when the task has no upcoming run (disabled, on-demand, or no more triggers).                                   |

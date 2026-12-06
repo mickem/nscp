@@ -3,6 +3,7 @@
 
 #include "PythonScript.h"
 
+#include <scripts/script_files.hpp>
 #include <set>
 
 #include <boost/program_options.hpp>
@@ -125,6 +126,22 @@ void PythonScript::load_pending_scripts() {
     }
   }
   pending_scripts_.clear();
+}
+
+namespace {
+// The listing as records: the path below the root as the id, the spelling a
+// setting takes, and the file name.
+void describe_scripts(const std::list<scripts::files::listed_script> &listed, nscapi::discovery::response &response) {
+  for (const scripts::files::listed_script &s : listed) response.record(s.id).value("script", s.script).value("name", s.name);
+}
+}  // namespace
+
+void PythonScript::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() != "scripts.python") return;
+  // ${scripts}/python as `py list` walks it, spelled relative to ${scripts}.
+  if (!provider_) return response.failed("Python scripts are not loaded");
+  const boost::filesystem::path root = provider_->get_root();
+  describe_scripts(scripts::files::list_for_discovery(root, root.parent_path()), response);
 }
 
 bool PythonScript::unloadModule() {

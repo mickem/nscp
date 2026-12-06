@@ -1,0 +1,15 @@
+all:
+- source: Proxmox VE API `GET /api2/json/cluster/resources?type=vm`, over HTTPS with an API token
+  provides: one row per QEMU VM and LXC container - name, VMID, type, node, status, lock, HA state, template flag, tags, pool, CPU, vCPUs, memory, disk size, uptime
+  note: The API urls and the token come only from settings; no check argument selects the server or the token. The API filters the list by the token's permissions, so a guest the token may not see is simply absent (and reported `missing` when named in `vm=`).
+  without: No token configured is UNKNOWN naming what to set; every url unreachable is UNKNOWN naming each url and its reason; HTTP 401 is UNKNOWN naming the token setting, HTTP 403 is UNKNOWN naming the role to grant.
+  requires:
+  - Network reachability of at least one node's pveproxy (port 8006) over HTTPS (built with OpenSSL)
+  - '`token id` plus `token secret` or `token file` under `/settings/proxmox`'
+  - Read access, for the agent account, to the `token file` and `ca` it is configured with
+  - 'A Proxmox VE API token that may audit the guests (`VM.Audit`; the PVEAuditor role on `/` covers it)'
+- source: Proxmox VE API `GET /api2/json/cluster/status`
+  provides: the cluster's node names, to resolve an empty or named `node` setting (not requested when `node = *` or with `vm=`)
+  without: HTTP 403 is UNKNOWN naming the role to grant; a `node` the cluster does not know is UNKNOWN listing the cluster's nodes.
+  requires:
+  - 'Read access to `/` for the API token (the PVEAuditor role covers it)'

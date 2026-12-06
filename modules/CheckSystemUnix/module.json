@@ -44,5 +44,10 @@
 
 	"facts" : true,
 
-	"log messages" : false
+	"log messages" : false,
+
+	"discovery" : {
+		"host.software"	: { "kind": "presence", "description": "The software installed on this host, by package name (the system package manager), for recommending modules" },
+		"host.services"	: { "kind": "presence", "description": "The services on this host with their state (systemd; launchd on macOS, without a state), for recommending modules" }
+	}
 }

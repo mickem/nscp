@@ -11,9 +11,11 @@
 #include <nsclient/nsclient_exception.hpp>
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
+#include <parsers/filter/total_row.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
 #include <parsers/where/node.hpp>
+#include <set>
 #include <str/format.hpp>
 #include <str/xtos.hpp>
 #include <utility>
@@ -389,6 +391,8 @@ filter_obj_handler::filter_obj_handler() {
       .add_string_var("team", &filter_obj::get_team, "NIC team this adapter belongs to (empty if not a team member / LBFO unavailable)")
       .add_string_var("team_status", &filter_obj::get_team_status,
                       "Raw MSFT_NetLbfoTeamMember.OperationalStatus of this team member (empty if not a team member)");
+  registry_.add_int_var("is_total", parsers::where::type_bool, &filter_obj::get_is_total,
+                        "1 on the record total=true adds (the sum of the interfaces), 0 on an interface");
 
   // Byte-rate counters. `add_int_perf` is NOT a "register as perf"
   // shorthand - it chains onto the last-registered variable and marks
@@ -491,6 +495,7 @@ void check_network(const PB::Commands::QueryRequestMessage::Request &request, PB
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
 
   std::string mode = "interface";
+  std::string total = "false";
 
   filter_type filter;
   filter_helper.add_options("throughput > 10000", "throughput > 100000", "", filter.get_filter_syntax(), "critical");
@@ -508,21 +513,45 @@ void check_network(const PB::Commands::QueryRequestMessage::Request &request, PB
     ("mode", po::value<std::string>(&mode)->default_value("interface"),
      "Which WMI source to report from: 'interface' (default; Win32_PerfRawData_Tcpip_NetworkInterface, physical adapters only), "
      "'adapter' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team aggregates), or 'both' (every interface reported under both sources)")
+    ("total", po::value<std::string>(&total)->implicit_value("true")->default_value("false"),
+     "Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. "
+     "Rates and error counters are sums; the total has no link speed, so its usage_* are 0. "
+     "A total of no interfaces is not reported: the check then answers with its empty state. "
+     "With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC "
+     "team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''.")
     ;
   // clang-format on
 
   if (!filter_helper.parse_options()) return;
+  modern_filter::total_row::mode total_mode;
+  if (!modern_filter::total_row::parse_mode(total, total_mode)) {
+    return nscapi::protobuf::functions::set_response_bad(*response, "Invalid total '" + total + "': expected true, false or only");
+  }
 
   if (mode != "interface" && mode != "adapter" && mode != "both") {
     return nscapi::protobuf::functions::set_response_bad(*response, "Invalid mode '" + mode + "': expected interface, adapter, or both");
   }
 
   if (!filter_helper.build_filter(filter)) return;
+  modern_filter::total_row::selector<filter_type> totals(total_mode, data.filter_string, "is_total = 1");
+  std::string total_error;
+  if (!totals.build(filter, data.debug, total_error)) return nscapi::protobuf::functions::set_response_bad(*response, total_error);
+  network_interface sum = make_total();
+  std::set<std::string> counted;
   for (const nics_type::value_type v : nicdata) {
     if (mode != "both" && v.get_source() != mode) continue;
     const std::shared_ptr<filter_obj> record(new filter_obj(v));
-    filter.match(record);
+    // mode=both lists an interface under both sources, by the same name:
+    // count it once, from whichever of its records the filter keeps. A record
+    // only one source has (a NIC team in "adapter") is counted as it is with
+    // that source alone.
+    if (totals.adds_up() && counted.count(v.get_name()) == 0 && totals.selects(filter, record)) {
+      counted.insert(v.get_name());
+      sum.add(v);
+    }
+    if (totals.reports_records()) filter.match(record);
   }
+  if (totals.has_total()) filter.match(std::make_shared<filter_obj>(sum));
   filter_helper.post_process(filter);
 }
 }  // namespace check

@@ -82,3 +82,9 @@ export function scriptWrites(
 ): Write[] {
   return entryWrites(EXT_SCRIPTS, SCRIPT_KEYS, "command", original, name, values);
 }
+
+// A script path as the start of a command line: quoted when it holds a blank,
+// which the command line would otherwise split into two arguments.
+export function commandFor(script: string): string {
+  return /\s/.test(script) ? `"${script}"` : script;
+}

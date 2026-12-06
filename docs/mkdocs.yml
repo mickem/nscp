@@ -58,6 +58,7 @@ nav:
       - Performance Counters (PDH): scenarios/counters.md
       - SQL Server Monitoring: scenarios/sql-server.md
       - Kubernetes Cluster Monitoring: scenarios/kubernetes.md
+      - Proxmox VE Monitoring: scenarios/proxmox.md
       - Network Checks: scenarios/network-checks.md
       - Host Security Posture: scenarios/security-posture.md
       - Active Directory & Identity: scenarios/active-directory.md
@@ -65,6 +66,7 @@ nav:
       - Passive Monitoring (NSCA/NRDP): scenarios/passive-monitoring-nsca.md
       - Passive Monitoring (NSCA-NG): scenarios/passive-monitoring-nsca-ng.md
       - Native Icinga 2 Agent: scenarios/icinga-agent.md
+      - Migrating from the Icinga 2 Windows Agent: scenarios/migrating-from-icinga-agent.md
       - Passive Monitoring (Icinga 2): scenarios/passive-monitoring-icinga.md
       - Passive Monitoring (Graphite): scenarios/passive-monitoring-graphite.md
       - Polled Passive Checks (Nagios Core): scenarios/nagios-result-cache.md
@@ -86,6 +88,7 @@ nav:
         - CheckMySQL: reference/check/CheckMySQL.md
         - CheckNet: reference/check/CheckNet.md
         - CheckNSCP: reference/check/CheckNSCP.md
+        - CheckProxmox: reference/check/CheckProxmox.md
         - CheckSecurity: reference/check/CheckSecurity.md
         - CheckSystem: reference/check/CheckSystem.md
         - CheckActiveDirectory (Windows): reference/windows/CheckActiveDirectory.md

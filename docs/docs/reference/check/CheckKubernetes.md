@@ -165,10 +165,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_kubernetes_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No cluster information returned                                                |
 | <a id="check_kubernetes_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | Kubernetes ${version} at ${server}: API ${api_ready}, ${nodes_ready}/${nodes} nodes ready |
 | <a id="check_kubernetes_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${server}                                                                                 |
+| <a id="check_kubernetes_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                     |
 | <a id="check_kubernetes_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                           |
+| <a id="check_kubernetes_c"></a>[c](../common-options.md#c)                                                       |                                                                                           |
 | <a id="check_kubernetes_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                           |
 | <a id="check_kubernetes_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                        |
 | <a id="check_kubernetes_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                           |
+| <a id="check_kubernetes_w"></a>[w](../common-options.md#w)                                                       |                                                                                           |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -328,10 +331,13 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_nodes_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No nodes found                                                                                  |
 | <a id="check_nodes_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${name}=${node_status}                                                                                     |
 | <a id="check_nodes_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${name}                                                                                                    |
+| <a id="check_nodes_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                      |
 | <a id="check_nodes_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                            |
+| <a id="check_nodes_c"></a>[c](../common-options.md#c)                                                       |                                                                                                            |
 | <a id="check_nodes_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                            |
 | <a id="check_nodes_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                         |
 | <a id="check_nodes_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                            |
+| <a id="check_nodes_w"></a>[w](../common-options.md#w)                                                       |                                                                                                            |
 
 
 This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
@@ -484,13 +490,17 @@ Kubernetes API server at 'https://127.0.0.1:6443' denied GET /api/v1/namespaces/
         
         
         
-| Option                         | Default Value | Description                                                                                                                                                                                                            |
-|--------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| namespace                      |               | Only list pods in this namespace (repeatable). Default: all namespaces.                                                                                                                                                |
-| label-selector                 |               | Label selector passed to the API server, e.g. app=web,tier!=cache: filtering happens before the payload is built.                                                                                                      |
-| field-selector                 |               | Field selector passed to the API server, e.g. spec.nodeName=worker-1 or status.phase!=Succeeded.                                                                                                                       |
-| pod                            |               | Name of a pod that must exist (repeatable). Only the named pods take part in the check; a name the API server does not return gets pod_status 'missing'.                                                               |
-| [timeout](#check_pods_timeout) | 30            | Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number. |
+        
+        
+| Option                         | Default Value | Description                                                                                                                                                                                                                                                            |
+|--------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| namespace                      |               | Only list pods in this namespace (repeatable). Default: all namespaces.                                                                                                                                                                                                |
+| label-selector                 |               | Label selector passed to the API server, e.g. app=web,tier!=cache: filtering happens before the payload is built.                                                                                                                                                      |
+| field-selector                 |               | Field selector passed to the API server, e.g. spec.nodeName=worker-1 or status.phase!=Succeeded.                                                                                                                                                                       |
+| pod                            |               | Name of a pod that must exist (repeatable). Only the named pods take part in the check; a name the API server does not return gets pod_status 'missing'.                                                                                                               |
+| [timeout](#check_pods_timeout) | 30            | Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number.                                                 |
+| [w](#check_pods_w)             | 5             | Short form of warning: -w N is the same as warning="phase = 'Pending' or restarts > N": the default warning with its bound moved, the other conditions stay.                                                                                                           |
+| [c](#check_pods_c)             |               | Short form of critical: -c N is the same as critical="phase = 'Failed' or phase = 'Unknown' or pod_status like 'BackOff' or pod_status = 'OOMKilled' or pod_status = 'missing' or restarts > N": the default critical with its bound moved, the other conditions stay. |
 
 
 
@@ -499,6 +509,19 @@ Kubernetes API server at 'https://127.0.0.1:6443' denied GET /api/v1/namespaces/
 Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number.
 
 *Default Value:* `30`
+
+<h5 id="check_pods_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="phase = 'Pending' or restarts > N": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `5`
+
+<h5 id="check_pods_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="phase = 'Failed' or phase = 'Unknown' or pod_status like 'BackOff' or pod_status = 'OOMKilled' or pod_status = 'missing' or restarts > N": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -525,6 +548,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_pods_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No pods found                                                                                                 |
 | <a id="check_pods_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${namespace}/${name}=${pod_status}                                                                                       |
 | <a id="check_pods_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${namespace}/${name}                                                                                                     |
+| <a id="check_pods_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                    |
 | <a id="check_pods_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                          |
 | <a id="check_pods_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                          |
 | <a id="check_pods_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                       |
@@ -653,6 +677,8 @@ WARNING: DaemonSet monitoring/node-exporter: 3/4 available, 4 updated, 1 missing
         
         
         
+        
+        
 | Option                              | Default Value | Description                                                                                                                                                                                                            |
 |-------------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | namespace                           |               | Only list workloads in this namespace (repeatable). Default: all namespaces.                                                                                                                                           |
@@ -661,6 +687,8 @@ WARNING: DaemonSet monitoring/node-exporter: 3/4 available, 4 updated, 1 missing
 | field-selector                      |               | Field selector passed to the API server, e.g. metadata.name=web.                                                                                                                                                       |
 | workload                            |               | Name of a workload that must exist, as name or namespace/name (repeatable). Only the named workloads take part in the check; one the API server does not return is reported with 0 available of 1 desired.             |
 | [timeout](#check_workloads_timeout) | 30            | Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number. |
+| [w](#check_workloads_w)             | 0             | Short form of warning: -w N is the same as warning="missing > N or updated < desired": the default warning with its bound moved, the other conditions stay.                                                            |
+| [c](#check_workloads_c)             |               | Short form of critical: -c N is the same as critical="missing > N or available = 0 and desired > 0": the default critical with its bound moved, the other conditions stay.                                             |
 
 
 
@@ -669,6 +697,19 @@ WARNING: DaemonSet monitoring/node-exporter: 3/4 available, 4 updated, 1 missing
 Timeout in seconds for each network step of an API server request: the connect, the TLS handshake and each read. It is not a total for the check (a server that keeps trickling data takes longer). A positive number.
 
 *Default Value:* `30`
+
+<h5 id="check_workloads_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="missing > N or updated < desired": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `0`
+
+<h5 id="check_workloads_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="missing > N or available = 0 and desired > 0": the default critical with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
 
 
 **Common options:**
@@ -695,6 +736,7 @@ These options are shared by all filter based commands and are described on the [
 | <a id="check_workloads_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No workloads found                        |
 | <a id="check_workloads_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${kind} ${namespace}/${name}=${available}/${desired} |
 | <a id="check_workloads_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${namespace}/${name}                                 |
+| <a id="check_workloads_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                |
 | <a id="check_workloads_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                      |
 | <a id="check_workloads_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                      |
 | <a id="check_workloads_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                   |

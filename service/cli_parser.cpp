@@ -9,6 +9,7 @@
 
 #include "../libs/settings_manager/settings_manager_impl.h"
 #include "NSClient++.h"
+#include "discovery_client.hpp"
 #include "service_manager.hpp"
 #include "settings_client.hpp"
 #ifndef WIN32
@@ -186,6 +187,7 @@ cli_parser::handler_map cli_parser::get_handlers() {
   handlers["help"] = [this](const int argc, char **argv) { return this->parse_help(argc, argv); };
   handlers["unit"] = [this](const int argc, char **argv) { return this->parse_unittest(argc, argv); };
   handlers["enroll"] = [this](const int argc, char **argv) { return this->parse_enroll(argc, argv); };
+  handlers["discovery"] = [this](const int argc, char **argv) { return this->parse_discovery(argc, argv); };
   return handlers;
 }
 
@@ -198,6 +200,7 @@ cli_parser::alias_map cli_parser::get_aliases() {
   aliases["nrdp"] = "NRDPClient";
   aliases["nsca-ng"] = "NSCANgClient";
   aliases["icinga"] = "IcingaClient";
+  aliases["icinga-agent"] = "IcingaAgent";
   aliases["gearman"] = "GearmanClient";
   aliases["graphite"] = "GraphiteClient";
   aliases["eventlog"] = "CheckEventLog";
@@ -781,6 +784,61 @@ int cli_parser::parse_unittest(int argc, char *argv[]) {
   }
 }
 
+int cli_parser::parse_discovery(int argc, char *argv[]) {
+  try {
+    po::options_description discovery("Discovery options");
+    // clang-format off
+    discovery.add_options()
+      ("list", "List the discovery probes the loaded modules answer.")
+      ("run", po::value<std::string>(), "Run a probe now and print its records, e.g. --run host.services. Nothing is kept.")
+      ("module", po::value<std::string>()->default_value(""),
+       "With --run: the module that answers (its alias, or its name), when several loaded modules answer the probe.")
+      ("suggest", "Show the modules worth enabling on this host, from what is installed and running on it, and whether each is enabled.")
+      ("enable-suggested", "Enable every suggested module that is not enabled yet and save the configuration. "
+                           "A running service loads them when it is restarted.")
+      ("json", "Print the answer as the JSON the REST API gives (/api/v2/discovery) instead of text. Not used by --enable-suggested.")
+    ;
+    // clang-format on
+    po::options_description all("Allowed options (discovery)");
+    all.add(common_light).add(common).add(discovery);
+
+    po::variables_map vm;
+    po::store(do_parse(argc, argv, all), vm);
+    po::notify(vm);
+
+    if (process_common_options("discovery", all)) return 1;
+
+    const int actions = static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("enable-suggested"));
+    // Anything left over is a stray token: refused rather than ignored, since
+    // one beside --enable-suggested is most likely a misread option.
+    if (actions != 1 || !unknown_options.empty()) {
+      std::cout << all << std::endl;
+      if (!unknown_options.empty()) {
+        std::cerr << "Unrecognised argument: " << utf8::cvt<std::string>(unknown_options.front()) << std::endl;
+      } else if (actions == 0) {
+        std::cerr << "Say what to do: --list, --run <probe>, --suggest or --enable-suggested" << std::endl;
+      } else {
+        std::cerr << "Only one of --list, --run, --suggest and --enable-suggested can be given" << std::endl;
+      }
+      return 1;
+    }
+
+    const bool json = vm.count("json") == 1;
+    nsclient_core::discovery_client discovery_cli(core_);
+    if (!discovery_cli.started()) return 1;
+    if (vm.count("list")) return discovery_cli.list(json);
+    if (vm.count("run")) return discovery_cli.run(vm["run"].as<std::string>(), vm["module"].as<std::string>(), json);
+    if (vm.count("suggest")) return discovery_cli.suggest(json);
+    return discovery_cli.enable_suggested();
+  } catch (const std::exception &e) {
+    std::cerr << "Unable to parse command line (discovery): " << utf8::utf8_from_native(e.what()) << std::endl;
+    return 1;
+  } catch (...) {
+    std::cerr << "Unable to parse command line (discovery): UNKNOWN" << std::endl;
+    return 1;
+  }
+}
+
 int cli_parser::parse_enroll(int argc, char *argv[]) {
 #ifdef HAVE_ONBOARDING
   try {
@@ -1152,6 +1210,8 @@ std::string cli_parser::get_description(const std::string &key) {
     return "Run unit test scripts.";
   } else if (key == "enroll") {
     return "Enroll (onboard) this host with a fleet server using a one-time bootstrap token.";
+  } else if (key == "discovery") {
+    return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
   } else if (key == "nrpe") {
     return "Use a NRPE client to request information from other systems via NRPE similar to standard NRPE check_nrpe command.";
   } else if (key == "nscp") {
@@ -1168,6 +1228,8 @@ std::string cli_parser::get_description(const std::string &key) {
     return "Execute lua scripts";
   } else if (key == "mk" || key == "check_mk") {
     return "Set up this host's Checkmk agent (`mk install`, `mk show`), or request information from other systems via check_mk.";
+  } else if (key == "icinga-agent") {
+    return "Set up the native Icinga 2 agent (`icinga-agent import` takes over the identity of the Icinga 2 agent on this host).";
   } else if (key == "eventlog") {
     return "Inject event log message into the eventlog (mainly for testing eventlog filtering and setup)";
   } else if (key == "wmi") {

@@ -5,6 +5,7 @@
 
 #include <exception>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,21 @@ struct connection_info {
   bool tls = false;           // require TLS on the connection
   int connect_timeout = 10;   // seconds
   int query_timeout = 30;     // seconds (read/write timeout per query)
+
+  // Named servers from [/settings/mysql/targets] (name = host or host:port),
+  // selected by a request with target=<name>. Settings only.
+  std::map<std::string, std::string> targets;
+
+  // Not connection parameters: set by add_connection_options() for
+  // resolve_request_mode(). `target` is the request's target=;
+  // `inline_options` lists the destination options the request named itself
+  // (host, port, tls); the *_from_request flags whether it named user= /
+  // password=.
+  std::string target;
+  bool target_named = false;
+  std::vector<std::string> inline_options;
+  bool user_from_request = false;
+  bool password_from_request = false;
 
   // Human-readable connection target for error messages ("host:port" or the socket path).
   std::string display_target() const { return socket.empty() ? host + ":" + std::to_string(port) : socket; }
@@ -67,6 +83,25 @@ typedef std::function<result(const std::string &sql)> query_runner;
 // returns a runner bound to a live connection, or throws mysql_exception when
 // the connection cannot be established. Injectable for unit tests.
 typedef std::function<query_runner(const connection_info &info)> session_factory;
+
+// Decide how a check request connects, adjusting `info` (the configured
+// defaults with the request's options applied) in place. Returns the refusal
+// message, or "" when the request may connect.
+//
+// Configured credentials never leave the configured connection, and a
+// connection the request describes never inherits them. The rules are about
+// which options a request named, not their values:
+//
+//  - user= and password= are named together or not at all.
+//  - target=<name> (alone): the configured credentials, on a server listed in
+//    [/settings/mysql/targets] (host, host:port or [v6]:port).
+//  - host=, port= or tls=: the request's own connection. It must name host=
+//    and its own user= and password=, and gets neither the configured socket
+//    nor the defaults file (whose [client] credentials the connector would
+//    fall back to).
+//  - None of those: the configured connection (database= and the timeouts
+//    may still be chosen).
+std::string resolve_request_mode(connection_info &info);
 
 // Classify a server as mysql / mariadb / percona from its version string and
 // version_comment ("10.11.14-MariaDB-ubu2404", "Percona Server (GPL), ...").

@@ -82,6 +82,9 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // walks behind the first one.
   boost::mutex discovery_running_mutex_;
   std::set<std::string> discovery_running_;
+  // The probe-name clashes already logged (probe=modules), so each is warned
+  // about once rather than on every listing. Guarded by the mutex above.
+  std::set<std::string> discovery_clashes_logged_;
   // The section names each diagnostics producer returned on its last good
   // round, by plugin id: when a fetch fails, those are the sections reported
   // with the error. Only touched by the diagnostics round (one maintenance
@@ -148,6 +151,13 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // policies without restarting the service. See
   // docs/design/core-permissions.md for the wire format.
   void load_permissions();
+  // (Re)load [/settings/core] disabled checks into the command registry.
+  void load_disabled_checks();
+
+ private:
+  std::string report_missing_commands(const std::string &prefix, const std::list<std::string> &commands);
+
+ public:
 
   void set_path(boost::filesystem::path path);
 
@@ -253,10 +263,33 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
 
   // Discovery: LIST the probes the loaded modules answer, or RUN one by name.
   // A serialised PB::Discovery::DiscoveryRequestMessage in (empty reads as
-  // LIST), a serialised DiscoveryResponseMessage out. A RUN goes to the first
-  // module that declares the probe; a probe already running answers `busy`
-  // rather than queueing. Nothing the probe returns is kept.
+  // LIST), a serialised DiscoveryResponseMessage out. A RUN goes to the one
+  // module that declares the probe, or - when several do - to the one the
+  // request names by instance (alias) or module name; several and none named
+  // is answered `ambiguous` with the candidates, never guessed. A probe
+  // already running on that module answers `busy` rather than queueing.
+  // Nothing the probe returns is kept.
   std::string query_discovery(const std::string &request);
+  // One probe a loaded module declares, stamped with the module and the
+  // instance (alias) that declares it.
+  struct discovery_declaration {
+    unsigned int plugin_id;
+    PB::Discovery::Probe probe;
+  };
+  // A discovery module that could not say which probes it answers, and why.
+  struct discovery_unreachable {
+    std::string module;
+    std::string instance;
+    std::string reason;
+  };
+  // Ask every discovery module which probes it answers.
+  void list_discovery_declarations(std::vector<discovery_declaration> &declared, std::vector<discovery_unreachable> &unreachable);
+  // Log, once per clash, a probe name that more than one *module* declares.
+  // The same module loaded under two aliases is not a clash.
+  void warn_about_probe_clashes(const std::vector<discovery_declaration> &declared);
+  // The same, for the modules loaded now: called when modules are loaded, so
+  // an out-of-tree module's clash is reported when it arrives.
+  void check_probe_clashes();
 
   // The module names (not the aliases) of every loaded plugin, in load order
   // and with a module loaded twice listed twice: the `agent` fact set is what

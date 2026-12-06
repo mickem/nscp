@@ -47,6 +47,13 @@ class settings_impl_interface {
   /// Unlike register_subkey it changes nothing about how the path is listed.
   virtual void register_user_keys(std::string path) {}
 
+  //////////////////////////////////////////////////////////////////////////
+  /// True when a key missing under `path` is to be left as it is, rather than
+  /// set to the default it was registered with: the object being read was
+  /// cloned from a parent and already holds the parent's value. Only the
+  /// inheriting proxy of a client target (nscapi/settings/object.hpp) says so.
+  virtual bool inherits_missing_keys(std::string path) { return false; }
+
   virtual void register_tpl(std::string path, std::string title, std::string icon, std::string description, std::string fields) = 0;
 
   //////////////////////////////////////////////////////////////////////////

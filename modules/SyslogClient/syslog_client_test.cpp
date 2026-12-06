@@ -153,12 +153,17 @@ TEST(SyslogConnectionData, AConfiguredTimeoutAndRetryReachTheConnection) {
   EXPECT_EQ(con.retry, 1);
 }
 
-TEST(SyslogConnectionData, RetriesInTheDataMapWinsOverTheTypedRetry) {
-  // "retries" is not a typed key and lands in the data map, the spelling the
-  // other clients' targets use; it is honoured the way CollectdClient does.
-  const syslog_client::connection_data con(target_with({{"address", "h"}, {"retry", "1"}, {"retries", "4"}}), client::destination_container());
+TEST(SyslogConnectionData, RetryAndRetriesAreOneValueTheLaterWins) {
+  // `retries` is the target setting, `retry` the command line option; both
+  // land in the retry field, so whichever is applied last - an option over
+  // the target's setting - is the one used.
+  client::destination_container d = target_with({{"address", "h"}});
+  d.set_string_data("retries", "4");
+  d.set_string_data("retry", "1");
+  EXPECT_EQ(syslog_client::connection_data(d, client::destination_container()).retry, 1);
 
-  EXPECT_EQ(con.retry, 4);
+  d.set_string_data("retries", "4");
+  EXPECT_EQ(syslog_client::connection_data(d, client::destination_container()).retry, 4);
 }
 
 TEST(SyslogConnectionData, AConfiguredZeroTimeoutIsKept) {

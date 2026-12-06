@@ -682,8 +682,8 @@ credentials in the arguments:
 | Check | Arguments | What an unrestricted argument decides |
 |-------|-----------|---------------------------------------|
 | `check_wmi` | `target=`, `user=`, `password=`, `namespace=` | which machine is queried over DCOM, and with which account |
-| `check_mysql` | `host=`, `port=`, `user=`, `password=` | which MySQL/MariaDB server is connected to, and with which account |
-| `check_mssql` | the ODBC connection string | the driver, the server, the credentials and every other connection attribute |
+| `check_mysql` | `target=`, `host=`, `port=`, `user=`, `password=` | which MySQL/MariaDB server is connected to, and with which account |
+| `check_mssql` | `target=`, `server=`, `user=`, `password=`, `driver=`, `encrypt=`, `trust-cert=` | which SQL Server is connected to, and with which login |
 | `check_uncpath` | `path=`, `user=`, `password=` | which SMB share this host authenticates to |
 
 Read these as what they are: **remote-connection primitives, run from the agent's network position and with the agent's
@@ -692,8 +692,19 @@ will connect to any host named, from inside whatever network it lives in, which 
 vantage point than wherever the caller sits. Second, an outbound authentication attempt this host makes on the caller's
 behalf, with credentials the caller supplied.
 
-Only `check_wmi` has a gate of its own: with `query access` set to anything but `any`, `target=` must name an entry in
-`[/settings/wmi/targets]`. For the other three the argument controls are the whole answer, so:
+`check_wmi` has a gate of its own: with `query access` set to anything but `any`, `target=` must name an entry in
+`[/settings/wmi/targets]`.
+
+The SQL checks never let a caller take the *configured* credentials elsewhere. A request either uses the connection
+configured in `/settings/mssql` / `/settings/mysql` - or, with `target=<name>`, a server listed under its `targets`
+section - or it names its own server (`server=`, `driver=`, `encrypt=`, `trust-cert=`; `host=`, `port=`, `tls=`) and
+then has to bring its own `user=` and `password=`. For SQL Server that includes the default, credential-less setup:
+Windows authentication as the agent's own account is never used for a server the caller named, such a server is reached
+over TCP only (a named pipe would authenticate over SMB as that account), and a connection string is a setting, not an
+argument. What remains for a caller with arguments is the server-side request forgery above and an authentication
+attempt with credentials *they* supplied.
+
+For `check_uncpath`, and for the SQL checks' remaining reach, the argument controls are the whole answer, so:
 
 * keep `allow arguments = false` on the NRPE, NSCA and check_nt listeners;
 * give REST users the [`restricted` role](#adding-a-dedicated-user) or a command allow-list rather than

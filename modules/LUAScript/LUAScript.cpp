@@ -3,6 +3,7 @@
 
 #include "LUAScript.h"
 
+#include <scripts/script_files.hpp>
 #include <boost/thread/locks.hpp>
 #include <boost/program_options.hpp>
 #include <boost/smart_ptr/make_shared_object.hpp>
@@ -161,6 +162,21 @@ bool LUAScript::loadScript(std::string alias, std::string file) {
     NSC_LOG_ERROR_EX("load script");
   }
   return false;
+}
+
+namespace {
+// The listing as records: the path below the root as the id, the spelling a
+// setting takes, and the file name.
+void describe_scripts(const std::list<scripts::files::listed_script> &listed, nscapi::discovery::response &response) {
+  for (const scripts::files::listed_script &s : listed) response.record(s.id).value("script", s.script).value("name", s.name);
+}
+}  // namespace
+
+void LUAScript::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() != "scripts.lua") return;
+  // ${scripts}/lua as `lua list` walks it, spelled relative to ${scripts}.
+  const boost::filesystem::path scripts = scripts_folder();
+  describe_scripts(scripts::files::list_for_discovery(scripts / "lua", scripts), response);
 }
 
 bool LUAScript::unloadModule() {
