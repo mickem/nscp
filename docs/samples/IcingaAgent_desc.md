@@ -172,7 +172,7 @@ unchanged when NSClient++ takes the Icinga agent's place:
 | `procs-windows`                            | `check_process process=*`                 | `procs_win_warn` / `_crit` on the count; `procs_win_user`         |
 | `users-windows`                            | `check_users`                             | `users_win_warn` / `_crit`                                        |
 | `uptime-windows`                           | `check_uptime`                            | `uptime_win_warn` / `_crit`, in `uptime_win_unit` (`s`, `m`, `h`) |
-| `network-windows`                          | `check_network total=only`                | `network_win_warn` / `_crit`, bytes per second over all interfaces |
+| `network-windows`                          | `check_network total=only`                | `network_win_warn` / `_crit`, bytes per second, the physical adapters added up |
 | `perfmon-windows`                          | `check_pdh counter=...`                   | `perfmon_win_warn` / `_crit`                                      |
 | `ping-windows`, `ping4-`, `ping6-windows`  | `check_ping host=...`                     | `ping_win_wrta` / `_wpl`, `ping_win_crta` / `_cpl`                |
 | `service-windows`                          | `check_service service=...`               | critical unless running; warning with `service_win_warn`          |
