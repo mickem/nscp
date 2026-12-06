@@ -167,3 +167,24 @@ NSCP_CREATE_TEST(
 )
 
 include(${BUILD_CMAKE_FOLDER}/module.cmake)
+
+# nscp-proxmox-setup: the on-node helper that creates the PVE user and API
+# token and writes [/settings/proxmox] (see docs/docs/scenarios/proxmox.md).
+# Proxmox VE is Debian-based, so the helper ships with the Linux packages only
+# - next to nscp in sbin, a root-only administration tool, not under
+# ${shared-path}/scripts, where `script path` could expose it as a check
+# command. It is installed only where this module is built, so a package
+# without CheckProxmox (Boost < 1.77) does not carry it. Not in the Windows
+# MSI or the macOS package.
+if(NOT WIN32 AND NOT APPLE)
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/nscp-proxmox-setup.in
+        ${CMAKE_CURRENT_BINARY_DIR}/nscp-proxmox-setup
+        @ONLY
+    )
+    install(
+        PROGRAMS
+            ${CMAKE_CURRENT_BINARY_DIR}/nscp-proxmox-setup
+        DESTINATION ${NSCP_SBINDIR}
+    )
+endif()

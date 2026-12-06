@@ -58,6 +58,20 @@ where the operator put it:
   the metrics (`metrics.list`, `openmetrics.list`, or the bundled `metrics`
   role a Prometheus scrape uses) sees that inventory. The token, the urls and tags or pools are never
   in them.
+- **The setup helper creates the credential and writes it to disk.** The
+  Linux packages ship `/usr/sbin/nscp-proxmox-setup`, which an operator runs
+  as root on a Proxmox VE node. It creates a PVE user with the PVEAuditor
+  role on `/` and an API token without privilege separation - the same
+  grants the manual steps give, nothing wider; a user that already exists is
+  reused with whatever other permissions it has. The secret is read from
+  `pveum`'s output through a pipe, written with the shell's built-in
+  `printf` to a temporary file created `0600` beside the target, then made
+  `root:nsclient` `0640` and renamed to `/etc/nsclient/pve-token`. It is
+  never printed, never an argument of any program (`ps` does not show it),
+  and never in `nsclient.ini`, which only names the file. An existing token
+  is not replaced unless `--rotate` is given, and `--remove` deletes the
+  token and the file. It is not reachable from a check or over REST: it is
+  installed in `/usr/sbin`, not in the scripts folder.
 
 **What to do:** nothing unless you enable the module. When you do, give it a
 dedicated, read-only token (PVEAuditor), prefer `token file` with permissions
