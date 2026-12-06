@@ -10,6 +10,26 @@ windows:
     experimental: true
     title: CheckHyperV
   paths:
+    /settings/hyperv:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        vm metrics:
+          advanced: false
+          default_value: 'false'
+          description: 'Publish per-virtual-machine metrics in the `hyperv` metrics bundle: state, running,
+            heartbeat, uptime, cpu_load, memory_assigned, vcpus and snapshots for every VM, plus vms.total
+            and vms.running. They come from a background thread that walks the root\virtualization\v2
+            WMI namespace once a minute (the queries check_hyperv_vms runs), whether or not anything reads
+            the metrics, so it is off by default and no thread is started while it is off. The host counters
+            (vms.health_ok, vms.health_critical, logical_processors, virtual_processors, partitions) are
+            published either way: they are one local PDH sample per metrics interval and are not read
+            again for five minutes on a host where they do not exist.'
+          sample: false
+          title: VIRTUAL MACHINE METRICS
     /settings/hyperv/facts:
       info:
         advanced: false

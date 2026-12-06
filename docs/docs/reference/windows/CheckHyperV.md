@@ -10,6 +10,42 @@
 
 Checks for a Hyper-V host: hypervisor health, capacity and over-commitment, logical processor load, the state, heartbeat, memory and snapshots of every virtual machine, and the virtual switches.
 
+#### Metrics
+
+The module publishes a `hyperv` metrics bundle in two parts, and only the
+first is on by default.
+
+| Series | Source | When |
+|--------|--------|------|
+| `vms.health_ok`, `vms.health_critical`, `logical_processors`, `virtual_processors`, `partitions` | PDH counters *Hyper-V Virtual Machine Health Summary* and *Hyper-V Hypervisor* | Always, on a host where the counters exist |
+| Per VM: `state`, `running`, `heartbeat`, `uptime`, `cpu_load`, `memory_assigned`, `vcpus`, `snapshots`; plus `vms.total`, `vms.running` | WMI `root\virtualization\v2` (the queries `check_hyperv_vms` runs) | Only with `vm metrics = true` |
+
+The host counters are read on the core's metrics thread every metrics interval
+(`metrics interval` in `[/settings/core]`, 10 s by default): one local PDH
+sample of two counter objects, no WMI. On a host without the Hyper-V role (or
+with the hypervisor not running) they do not exist; nothing is published, no
+error is logged, and they are not looked up again for five minutes.
+
+The per-VM series need a walk of the virtualization namespace, which grows
+with every VM and checkpoint and can stall while the Hyper-V management
+provider starts. It runs once a minute on a thread of its own, and the core
+asks for metrics whether or not anything reads them, so it is opt-in:
+
+```ini
+[/settings/hyperv]
+vm metrics = true
+```
+
+While it is off no thread is started and no per-VM series are published.
+Turning it off on a settings reload stops the running thread. The walk only
+starts once the host counters have been read, so it never runs on a host
+without the role. Like `check_hyperv_vms`, it needs local administrator or
+*Hyper-V Administrators* rights for the service account; when the walk cannot
+vouch for the list (VMs hidden from the account, a stopped `vmms`) it
+publishes no per-VM series and no `vms.total` rather than a 0 that is not
+true.
+
+
 ## Enable module
 
 To enable this module and allow using the commands you need to add `CheckHyperV = enabled` to the `[/modules]` section in nsclient.ini:
@@ -657,7 +693,8 @@ count none (or cannot be read) an empty list is only trusted from an account
 that may see every VM (an elevated administrator, a member of Hyper-V
 Administrators, LocalSystem); anyone else gets UNKNOWN (`... cannot tell that
 there are none`). The `hyperv.vms` facts
-and the metrics do the same. This is what you see when you run `nscp test`
+and the per-VM metrics (`vm metrics` in `[/settings/hyperv]`, off by default)
+do the same. This is what you see when you run `nscp test`
 from a shell that is not elevated.
 
 Without the Hyper-V role the namespace does not exist and the check reports
@@ -837,8 +874,44 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 | Path / Section                                    | Description |
 |---------------------------------------------------|-------------|
+| [/settings/hyperv](#/settings/hyperv)             |             |
 | [/settings/hyperv/facts](#/settings/hyperv/facts) |             |
 
+
+### /settings/hyperv <a id="/settings/hyperv"></a>
+
+
+
+| Key                                    | Default Value | Description             |
+|----------------------------------------|---------------|-------------------------|
+| [vm metrics](#virtual-machine-metrics) | false         | VIRTUAL MACHINE METRICS |
+
+
+```ini
+# 
+[/settings/hyperv]
+vm metrics=false
+```
+
+#### VIRTUAL MACHINE METRICS <a id="/settings/hyperv/vm metrics"></a>
+
+Publish per-virtual-machine metrics in the \`hyperv\` metrics bundle: state, running, heartbeat, uptime, cpu_load, memory_assigned, vcpus and snapshots for every VM, plus vms.total and vms.running. They come from a background thread that walks the root\\virtualization\\v2 WMI namespace once a minute (the queries check_hyperv_vms runs), whether or not anything reads the metrics, so it is off by default and no thread is started while it is off. The host counters (vms.health_ok, vms.health_critical, logical_processors, virtual_processors, partitions) are published either way: they are one local PDH sample per metrics interval and are not read again for five minutes on a host where they do not exist.
+
+
+| Key            | Description                           |
+|----------------|---------------------------------------|
+| Path:          | [/settings/hyperv](#/settings/hyperv) |
+| Key:           | vm metrics                            |
+| Default value: | `false`                               |
+
+
+**Sample:**
+
+```
+[/settings/hyperv]
+# VIRTUAL MACHINE METRICS
+vm metrics=false
+```
 
 ### /settings/hyperv/facts <a id="/settings/hyperv/facts"></a>
 
