@@ -772,6 +772,18 @@ TEST_F(SettingsHandlerTest, TheCoresOwnCredentialManagerSwitchIsNotASecret) {
   EXPECT_FALSE(impl_->is_registered_sensitive_key("/settings", "use credential manager"));
 }
 
+// The id of an API token and the path of the file its secret is in contain
+// the "token" needle and hold no credential. The secret itself, and a bare
+// `token`, stay masked.
+TEST_F(SettingsHandlerTest, ATokensIdAndFileAreNotSecretsButTheTokenIs) {
+  EXPECT_FALSE(impl_->is_sensitive_key("/settings/proxmox", "token id"));
+  EXPECT_FALSE(impl_->is_sensitive_key("/settings/proxmox", "token file"));
+  EXPECT_FALSE(impl_->is_sensitive_key("/settings/kubernetes", "Token File"));
+  EXPECT_TRUE(impl_->is_sensitive_key("/settings/proxmox", "token secret"));
+  EXPECT_TRUE(impl_->is_sensitive_key("/settings/kubernetes", "token"));
+  EXPECT_TRUE(impl_->is_sensitive_key("/settings/NRDP/client/targets/default", "token"));
+}
+
 // The masking question and the may-this-value-be-moved question are separate:
 // the first takes the name heuristic, the second only what a module declared.
 TEST_F(SettingsHandlerTest, OnlyRegisteredKeysCountAsRegisteredSensitive) {
