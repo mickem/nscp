@@ -351,6 +351,30 @@ class path_policy {
     return false;
   }
 
+  // True only when `path` is known not to be a directory: it is something
+  // else, or it is not there. Anything which could not be examined counts as
+  // a directory, so a check deciding whether a tree_refusal() is due refuses
+  // when it cannot tell.
+  //
+  // Takes a path and not a string on purpose. On Windows a narrow string is
+  // decoded with the ANSI code page, so a UTF-8 name outside it is looked up
+  // under another name, is not found, and would read as "not a directory"
+  // while the scan - which converts properly - goes on to list it. The caller
+  // builds the path the way it builds the one it opens.
+  static bool known_not_a_directory(const boost::filesystem::path &path) {
+    boost::system::error_code ec;
+    const boost::filesystem::file_status status = boost::filesystem::status(path, ec);
+    switch (status.type()) {
+      case boost::filesystem::file_not_found:
+        return true;
+      case boost::filesystem::status_error:
+      case boost::filesystem::directory_file:
+        return false;
+      default:
+        return true;
+    }
+  }
+
   // What a check answers when it was asked to look inside a path which
   // resolve() accepted with whole_tree unset.
   std::string tree_refusal(const std::string &token) const {

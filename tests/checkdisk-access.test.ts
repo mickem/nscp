@@ -159,6 +159,16 @@ describeWithModules("CheckDisk")("CheckDisk file access modes", () => {
           expect(out).toMatch(/Refusing to look inside/);
           expect(out).not.toMatch(/deep\.log/);
         }
+        // A name outside ASCII is refused like any other: on Windows the
+        // gate has to convert it the way the scan does (#598).
+        const wideDir = path.join(allowedDir, "日本語");
+        fs.mkdirSync(wideDir, { recursive: true });
+        fs.writeFileSync(path.join(wideDir, "inner.log"), "x");
+        const wide = await query("check_files", [`path=${wideDir}`, "pattern=*"]);
+        expect(wide.code).toBe(UNKNOWN);
+        expect(wide.out).toMatch(/Refusing to look inside/);
+        expect(wide.out).not.toMatch(/inner\.log/);
+        fs.rmSync(wideDir, { recursive: true, force: true });
         // A file the same entry matches is still one file.
         const file = await query("check_single_file", [`file=${allowedLog}`]);
         expect(file.code).not.toBe(UNKNOWN);

@@ -66,6 +66,10 @@ bool build_entries(const identity &id, const std::vector<acl_entry> &access, con
 // The program of one ExecStart= value: the special prefixes (@ - : + ! |) and
 // the arguments stripped, quotes honoured.
 std::string exec_start_program(const std::string &value);
+
+// The commands of one ExecStart= value: systemd lets a single assignment hold
+// several, separated by a semicolon which is a word of its own.
+std::vector<std::string> split_exec_start(const std::string &value);
 // The file systemd would run for `program`: an absolute path as it is, a bare
 // name looked up in `search` (systemd's own fixed list, not $PATH). Empty with
 // `error` set when it is not on that list, or when the text holds a specifier

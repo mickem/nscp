@@ -401,8 +401,15 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
     const check::access::decision decision = access.resolve(path);
     if (!decision.allowed) return nscapi::protobuf::functions::set_response_bad(*response, decision.error);
     if (!decision.whole_tree && max_depth > 0) {
-      boost::system::error_code ec;
-      if (boost::filesystem::is_directory(decision.value, ec)) return nscapi::protobuf::functions::set_response_bad(*response, access.tree_refusal(path));
+      // Converted the way the walk converts it, or the two disagree about
+      // which directory a non-ASCII name is.
+#ifdef WIN32
+      const boost::filesystem::path root(utf8::cvt<std::wstring>(decision.value));
+#else
+      const boost::filesystem::path root(decision.value);
+#endif
+      if (!check::access::path_policy::known_not_a_directory(root))
+        return nscapi::protobuf::functions::set_response_bad(*response, access.tree_refusal(path));
     }
     path = decision.value;
   }

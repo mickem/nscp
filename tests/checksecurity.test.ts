@@ -521,6 +521,8 @@ describeOnUnix("CheckSecurity file access modes", () => {
     });
 
     it("a wildcard entry lets a directory in, but not a walk into it", async () => {
+      fs.mkdirSync(path.join(allowedDir, "日本語"), { recursive: true });
+      fs.writeFileSync(path.join(allowedDir, "日本語", "inner.conf"), "x");
       // `<allowed>/*` matches `sub` and nothing inside it.
       await setAccess("allowed", `${allowedDir}/*`);
       try {
@@ -533,6 +535,13 @@ describeOnUnix("CheckSecurity file access modes", () => {
         expect(walked.code).toBe(UNKNOWN);
         expect(walked.out).toMatch(/Refusing to look inside/);
         expect(walked.out).not.toMatch(/deep\.conf/);
+
+        // A name outside ASCII is refused like any other (on Windows the gate
+        // has to convert it the way the walk does).
+        const wide = await query([`path=${path.join(allowedDir, "日本語")}`, "max-depth=3", ...quiet]);
+        expect(wide.code).toBe(UNKNOWN);
+        expect(wide.out).toMatch(/Refusing to look inside/);
+        expect(wide.out).not.toMatch(/inner\.conf/);
 
         await setAccess("allowed", `${allowedDir}/**`);
         const covered = await query([`path=${sub}`, "max-depth=3", ...quiet]);

@@ -390,6 +390,31 @@ TEST(check_file_security_unix, every_exec_start_of_a_unit_is_returned) {
   EXPECT_EQ("/opt/third", programs[2].program);
 }
 
+TEST(check_file_security_unix, a_semicolon_word_separates_the_commands_of_one_exec_start) {
+  using v = std::vector<std::string>;
+  EXPECT_EQ(v({"/usr/bin/true", "/opt/app/run.sh --x"}), posix::split_exec_start("/usr/bin/true ; /opt/app/run.sh --x"));
+  EXPECT_EQ(v({"/a", "/b", "/c"}), posix::split_exec_start(" /a ;\t/b ; ; /c ; "));
+  // Only a semicolon standing alone separates.
+  EXPECT_EQ(v({"/bin/sh -c a;b"}), posix::split_exec_start("/bin/sh -c a;b"));
+  EXPECT_EQ(v({"/bin/echo \\; /not/a/program"}), posix::split_exec_start("/bin/echo \\; /not/a/program"));
+  EXPECT_EQ(v({"/bin/sh -c \"a ; b\" ';'"}), posix::split_exec_start("/bin/sh -c \"a ; b\" ';'"));
+  EXPECT_EQ(v({"/bin/sh -c \"say \\\" ; x\""}), posix::split_exec_start("/bin/sh -c \"say \\\" ; x\""));
+  EXPECT_EQ(v(), posix::split_exec_start("  "));
+}
+
+TEST(check_file_security_unix, every_command_of_a_semicolon_separated_exec_start_is_returned) {
+  const scratch_dir dirs;
+  const std::string lib = (dirs.root / "lib").string();
+  dirs.file("lib/setup.service", 0644, "[Service]\nType=oneshot\nExecStart=/usr/bin/true ; -/opt/app/run.sh --now ; \\\n  /opt/app/last\n");
+
+  std::string error;
+  const std::vector<posix::unit_command> programs = posix::unit_programs({lib}, {}, "setup", error);
+  ASSERT_EQ(3u, programs.size()) << error;
+  EXPECT_EQ("/usr/bin/true", programs[0].program);
+  EXPECT_EQ("/opt/app/run.sh", programs[1].program);
+  EXPECT_EQ("/opt/app/last", programs[2].program);
+}
+
 TEST(check_file_security_unix, a_program_named_without_a_path_is_looked_up_like_systemd_does) {
   const scratch_dir dirs;
   const std::string sbin = (dirs.root / "sbin").string(), bin = (dirs.root / "bin").string();

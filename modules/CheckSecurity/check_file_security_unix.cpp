@@ -166,6 +166,41 @@ bool build_entries(const identity &id, const std::vector<acl_entry> &access, con
   return extended;
 }
 
+std::vector<std::string> split_exec_start(const std::string &value) {
+  std::vector<std::string> commands;
+  std::size_t start = 0, at = 0;
+  const auto cut = [&](std::size_t end) {
+    const std::string command = boost::trim_copy(value.substr(start, end - start));
+    if (!command.empty()) commands.push_back(command);
+  };
+  while (at < value.size()) {
+    while (at < value.size() && (value[at] == ' ' || value[at] == '\t')) ++at;
+    const std::size_t word = at;
+    char quote = 0;
+    for (; at < value.size(); ++at) {
+      const char c = value[at];
+      if (quote != 0) {
+        if (c == '\\' && at + 1 < value.size())
+          ++at;
+        else if (c == quote)
+          quote = 0;
+      } else if (c == '"' || c == '\'') {
+        quote = c;
+      } else if (c == ' ' || c == '\t') {
+        break;
+      }
+    }
+    // Only a semicolon which is a word of its own separates; `a;b`, `\;` and
+    // a quoted one are arguments.
+    if (at - word == 1 && value[word] == ';') {
+      cut(word);
+      start = at;
+    }
+  }
+  cut(value.size());
+  return commands;
+}
+
 std::string exec_start_program(const std::string &value) {
   std::size_t at = 0;
   while (at < value.size() && (value[at] == ' ' || value[at] == '\t')) ++at;
@@ -228,10 +263,12 @@ void read_exec_start(const std::string &file, std::vector<std::string> &commands
     const std::size_t equals = line.find('=');
     if (equals == std::string::npos || boost::trim_copy(line.substr(0, equals)) != "ExecStart") continue;
     const std::string value = boost::trim_copy(line.substr(equals + 1));
-    if (value.empty())
+    if (value.empty()) {
       commands.clear();
-    else
-      commands.push_back(value);
+    } else {
+      // One assignment may hold several commands (`a ; b`).
+      for (const std::string &command : split_exec_start(value)) commands.push_back(command);
+    }
   }
 }
 

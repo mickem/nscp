@@ -440,6 +440,23 @@ TEST_F(path_access_test, a_one_level_glob_accepts_a_directory_but_not_its_tree) 
   EXPECT_FALSE(p.resolve(at("logs/sub")).whole_tree);
 }
 
+// The question a check asks before it skips a tree refusal: anything it
+// cannot tell is a directory.
+TEST_F(path_access_test, only_a_path_known_not_to_be_a_directory_is_one) {
+  using check::access::path_policy;
+  EXPECT_FALSE(path_policy::known_not_a_directory(root_ / "logs"));
+  EXPECT_TRUE(path_policy::known_not_a_directory(root_ / "logs" / "app.log"));
+  EXPECT_TRUE(path_policy::known_not_a_directory(root_ / "logs" / "missing"));
+#ifndef WIN32
+  // A name too long to stat is an error, not "no such file". (Windows reports
+  // it as a path which is not there.)
+  EXPECT_FALSE(path_policy::known_not_a_directory(root_ / std::string(5000, 'x')));
+#endif
+  // A name outside ASCII is the directory it names.
+  fs::create_directories(root_ / "logs" / "\xE6\x97\xA5\xE6\x9C\xAC");
+  EXPECT_FALSE(path_policy::known_not_a_directory(root_ / "logs" / "\xE6\x97\xA5\xE6\x9C\xAC"));
+}
+
 TEST_F(path_access_test, a_glob_ending_in_a_double_star_covers_the_tree) {
   check::access::path_policy p("file", "files", "/settings/logfile");
   p.set_mode("allowed");
