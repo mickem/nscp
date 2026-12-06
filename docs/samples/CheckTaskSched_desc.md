@@ -17,3 +17,7 @@ are not skipped. Each record has the full task path as its `id`, plus `name`,
 accounts and run results are excluded. Collection starts on the first scheduled
 facts round or a manual `facts refresh`. See [Host Facts](../../concepts/facts.md#tasksscheduled)
 for limits and failure behavior. Turning the switch off on reload removes the set.
+
+On Linux the inventory is the system manager's systemd timers, transient ones
+included: `id` is the timer unit (`logrotate.timer`), `folder` is `system` and
+`hidden` marks a transient timer. Reading them needs no privileges.

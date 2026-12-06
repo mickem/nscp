@@ -1,8 +1,4 @@
-module: CheckTaskSched
-namespace: windows
-platforms:
-- windows
-windows:
+common:
   info:
     description: Check status of your scheduled jobs.
     title: CheckTaskSched
@@ -24,6 +20,196 @@ windows:
             error.'
           sample: false
           title: SCHEDULED TASK FACTS
+module: CheckTaskSched
+namespace: check
+platforms:
+- unix
+- windows
+unix:
+  queries:
+    check_tasksched:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: exit_code < 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${folder}/${title}: ${task_status} (${result}, exit_code ${exit_code})'
+        empty-state: warning
+        empty-syntax: '%(status): No tasks found'
+        escape-html: 'false'
+        filter: enabled = 1
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All tasks are ok'
+        perf-config: ''
+        perf-syntax: ${title}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: exit_code != 0 or task_status = 'failed'
+      fields:
+      - generic: false
+        long_description: 'The program the task runs. Windows: legacy ITask API only. Linux: the ExecStart
+          path of the timer''s service.'
+        name: application
+        short_description: ''
+      - generic: false
+        long_description: 'The task''s description. Linux: the timer''s Description.'
+        name: comment
+        short_description: ''
+      - generic: false
+        long_description: The task's author. Windows only.
+        name: creator
+        short_description: ''
+      - generic: false
+        long_description: 'Linux only: seconds the last run of the timer''s service took (still running:
+          so far; -1 if it never ran); takes durations, e.g. duration > 1h.'
+        name: duration
+        short_description: ''
+      - generic: false
+        long_description: '1 if the task is enabled. Linux: the timer''s unit file is enabled, static
+          or transient (it is installed to run; whether it is running now is task_status).'
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: 'The last run''s result. Windows: the LastTaskResult (267011 if it has never
+          run, 267009 while running). Linux: the exit status of the timer''s service, minus the signal
+          when a signal killed it (-9), 0 if it never ran.'
+        name: exit_code
+        short_description: ''
+      - generic: false
+        long_description: 'The task folder (e.g. \Microsoft\Windows\Defrag). Linux: always ''system''
+          (the system manager''s timers).'
+        name: folder
+        short_description: ''
+      - generic: false
+        long_description: 'True if the task has ever executed. Linux: the timer has fired.'
+        name: has_run
+        short_description: ''
+      - generic: false
+        long_description: 'True if the task is marked hidden (ITaskSettings Hidden flag; always false
+          on the legacy ITask API). Linux: a transient timer (systemd-run). Hidden tasks are only listed
+          with hidden=true.'
+        name: hidden
+        short_description: ''
+      - generic: false
+        long_description: Seconds since the task last ran (-1 if it has never run); takes durations, e.g.
+          last_run_age > 1d to alert on stale tasks.
+        name: last_run_age
+        short_description: ''
+      - generic: false
+        long_description: The longest the task may run before Task Scheduler stops it, in seconds (0 when
+          there is no limit); takes durations, e.g. max_run_time > 1d. Windows only.
+        name: max_run_time
+        short_description: ''
+      - generic: false
+        long_description: 'The most recent time the task began running. Comparable to relative times,
+          e.g. most_recent_run_time < -1d. Linux: when the timer last fired.'
+        name: most_recent_run_time
+        short_description: ''
+      - generic: false
+        long_description: 'The next time the task is scheduled to run. Rendered as ''none'' (value 0)
+          when the task has no upcoming run (disabled, on-demand, or no more triggers). Linux: the timer''s
+          next elapse, monotonic triggers placed on the wall clock.'
+        name: next_run_time
+        short_description: ''
+      - generic: false
+        long_description: 'Number of times the task was scheduled to run but did not (0 on the legacy
+          ITask API). Windows only: systemd keeps no count.'
+        name: number_of_missed_runs
+        short_description: ''
+      - generic: false
+        long_description: 'The program''s arguments. Windows: legacy ITask API only. Linux: the ExecStart
+          arguments of the timer''s service.'
+        name: parameters
+        short_description: ''
+      - generic: false
+        long_description: The task's priority. Windows only.
+        name: priority
+        short_description: ''
+      - generic: false
+        long_description: 'Linux only: the Result of the timer''s service: success, exit-code, signal,
+          core-dump, timeout, oom-kill, ... (empty if it has no service).'
+        name: result
+        short_description: ''
+      - generic: false
+        long_description: 'The task state. Windows: ready, running, disabled, queued or unknown (the legacy
+          ITask API instead uses ready, running, disabled, not_scheduled, has_not_run, no_more_runs or
+          no_valid_triggers). Linux: running (the service is running), disabled (the timer is stopped
+          and will not fire), failed (the service''s last run failed) or ready.'
+        name: task_status
+        short_description: ''
+      - generic: false
+        long_description: 'The task name. Linux: the timer unit without .timer (logrotate for logrotate.timer).'
+        name: title
+        short_description: ''
+      - generic: false
+        long_description: 'The task''s full path / URI (e.g. \Microsoft\Windows\Defrag\ScheduledDefrag;
+          empty on the legacy ITask API). Linux: the timer unit (logrotate.timer).'
+        name: uri
+        short_description: ''
+      - generic: false
+        long_description: 'The working directory of the task. Windows: legacy ITask API only. Linux: the
+          service''s WorkingDirectory.'
+        name: working_directory
+        short_description: ''
+      info:
+        description: Check status of scheduled jobs.
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Which timers to read. Only 'system' (the system manager's timers, the default)
+          on Linux.
+        name: folder
+        repeatable: false
+        required: false
+        short_description: Which timers to read. Only 'system' (the system manager's timers, the default)
+          on Linux.
+      - content_type: 4
+        default_value: ''
+        is_simple: true
+        long_description: Accepted for portability; timers have no subfolders on Linux.
+        name: recursive
+        repeatable: false
+        required: false
+        short_description: Accepted for portability; timers have no subfolders on Linux.
+      - content_type: 4
+        default_value: 'true'
+        is_simple: false
+        long_description: Include transient timers (systemd-run --on-*), which come and go with their
+          job.
+        name: hidden
+        repeatable: false
+        required: false
+        short_description: Include transient timers (systemd-run --on-*), which come and go with their
+          job.
+windows:
   queries:
     check_tasksched:
       common_fields:
@@ -72,36 +258,47 @@ windows:
         warning: exit_code != 0
       fields:
       - generic: false
-        long_description: Retrieves the name of the application that the task is associated with.
+        long_description: 'The program the task runs. Windows: legacy ITask API only. Linux: the ExecStart
+          path of the timer''s service.'
         name: application
         short_description: ''
       - generic: false
-        long_description: Retrieves the comment or description for the work item.
+        long_description: 'The task''s description. Linux: the timer''s Description.'
         name: comment
         short_description: ''
       - generic: false
-        long_description: Retrieves the creator of the work item.
+        long_description: The task's author. Windows only.
         name: creator
         short_description: ''
       - generic: false
-        long_description: TODO.
+        long_description: 'Linux only: seconds the last run of the timer''s service took (still running:
+          so far; -1 if it never ran); takes durations, e.g. duration > 1h.'
+        name: duration
+        short_description: ''
+      - generic: false
+        long_description: '1 if the task is enabled. Linux: the timer''s unit file is enabled, static
+          or transient (it is installed to run; whether it is running now is task_status).'
         name: enabled
         short_description: ''
       - generic: false
-        long_description: The task's last run result (last exit code).
+        long_description: 'The last run''s result. Windows: the LastTaskResult (267011 if it has never
+          run, 267009 while running). Linux: the exit status of the timer''s service, minus the signal
+          when a signal killed it (-9), 0 if it never ran.'
         name: exit_code
         short_description: ''
       - generic: false
-        long_description: The task folder
+        long_description: 'The task folder (e.g. \Microsoft\Windows\Defrag). Linux: always ''system''
+          (the system manager''s timers).'
         name: folder
         short_description: ''
       - generic: false
-        long_description: True if the task has ever executed.
+        long_description: 'True if the task has ever executed. Linux: the timer has fired.'
         name: has_run
         short_description: ''
       - generic: false
-        long_description: True if the task is marked hidden (ITaskSettings Hidden flag). Always false
-          on the legacy ITask API.
+        long_description: 'True if the task is marked hidden (ITaskSettings Hidden flag; always false
+          on the legacy ITask API). Linux: a transient timer (systemd-run). Hidden tasks are only listed
+          with hidden=true.'
         name: hidden
         short_description: ''
       - generic: false
@@ -110,48 +307,59 @@ windows:
         name: last_run_age
         short_description: ''
       - generic: false
-        long_description: Retrieves the maximum length of time the task can run.
+        long_description: The longest the task may run before Task Scheduler stops it, in seconds (0 when
+          there is no limit); takes durations, e.g. max_run_time > 1d. Windows only.
         name: max_run_time
         short_description: ''
       - generic: false
-        long_description: The most recent time the task began running. Comparable to relative times, e.g.
-          most_recent_run_time < -1d.
+        long_description: 'The most recent time the task began running. Comparable to relative times,
+          e.g. most_recent_run_time < -1d. Linux: when the timer last fired.'
         name: most_recent_run_time
         short_description: ''
       - generic: false
-        long_description: The next time the task is scheduled to run. Rendered as 'none' (value 0) when
-          the task has no upcoming run (disabled, on-demand, or no more triggers).
+        long_description: 'The next time the task is scheduled to run. Rendered as ''none'' (value 0)
+          when the task has no upcoming run (disabled, on-demand, or no more triggers). Linux: the timer''s
+          next elapse, monotonic triggers placed on the wall clock.'
         name: next_run_time
         short_description: ''
       - generic: false
-        long_description: Number of times the task was scheduled to run but did not (0 on the legacy ITask
-          API).
+        long_description: 'Number of times the task was scheduled to run but did not (0 on the legacy
+          ITask API). Windows only: systemd keeps no count.'
         name: number_of_missed_runs
         short_description: ''
       - generic: false
-        long_description: Retrieves the command-line parameters of a task.
+        long_description: 'The program''s arguments. Windows: legacy ITask API only. Linux: the ExecStart
+          arguments of the timer''s service.'
         name: parameters
         short_description: ''
       - generic: false
-        long_description: Retrieves the priority for the task.
+        long_description: The task's priority. Windows only.
         name: priority
         short_description: ''
       - generic: false
-        long_description: 'The task state: ready, running, disabled, queued or unknown (the legacy ITask
-          API instead uses ready, running, disabled, not_scheduled, has_not_run, no_more_runs or no_valid_triggers).'
+        long_description: 'Linux only: the Result of the timer''s service: success, exit-code, signal,
+          core-dump, timeout, oom-kill, ... (empty if it has no service).'
+        name: result
+        short_description: ''
+      - generic: false
+        long_description: 'The task state. Windows: ready, running, disabled, queued or unknown (the legacy
+          ITask API instead uses ready, running, disabled, not_scheduled, has_not_run, no_more_runs or
+          no_valid_triggers). Linux: running (the service is running), disabled (the timer is stopped
+          and will not fire), failed (the service''s last run failed) or ready.'
         name: task_status
         short_description: ''
       - generic: false
-        long_description: The task title
+        long_description: 'The task name. Linux: the timer unit without .timer (logrotate for logrotate.timer).'
         name: title
         short_description: ''
       - generic: false
-        long_description: The task's full path / URI (e.g. \Microsoft\Windows\Defrag\ScheduledDefrag).
-          Empty on the legacy ITask API.
+        long_description: 'The task''s full path / URI (e.g. \Microsoft\Windows\Defrag\ScheduledDefrag;
+          empty on the legacy ITask API). Linux: the timer unit (logrotate.timer).'
         name: uri
         short_description: ''
       - generic: false
-        long_description: Retrieves the working directory of the task.
+        long_description: 'The working directory of the task. Windows: legacy ITask API only. Linux: the
+          service''s WorkingDirectory.'
         name: working_directory
         short_description: ''
       info:
@@ -160,11 +368,11 @@ windows:
       - content_type: 4
         default_value: 'false'
         is_simple: false
-        long_description: The name of the computer that you want to connect to.
+        long_description: Use the legacy ITask API (Windows XP and 2003).
         name: force-old
         repeatable: false
         required: false
-        short_description: The name of the computer that you want to connect to.
+        short_description: Use the legacy ITask API (Windows XP and 2003).
       - content_type: 2
         default_value: ''
         is_simple: true
@@ -216,8 +424,8 @@ windows:
         required: false
         short_description: Recurse sub folder (defaults to true).
       - content_type: 4
-        default_value: ''
-        is_simple: true
+        default_value: 'true'
+        is_simple: false
         long_description: Look for hidden tasks.
         name: hidden
         repeatable: false

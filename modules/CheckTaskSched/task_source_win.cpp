@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
-#include "TaskSched.h"
-
 #include <Mstask.h>
 #include <atlbase.h>
 #include <comdef.h>
@@ -15,14 +13,19 @@
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <win/com_helpers.hpp>
 
+#include "filter_win.hpp"
 #include "task_facts.hpp"
+#include "task_source.hpp"
 
 #pragma comment(lib, "taskschd.lib")
 #pragma comment(lib, "comsupp.lib")
 
 #define TASKS_TO_RETRIEVE 5
 
-void find_old(const TaskSched::visitor &consume, const bool strict) {
+namespace po = boost::program_options;
+
+namespace {
+void find_old(const task_source::visitor &consume, const bool strict) {
   CComPtr<ITaskScheduler> taskSched;
   HRESULT hr = CoCreateInstance(CLSID_CTaskScheduler, NULL, CLSCTX_INPROC_SERVER, IID_ITaskScheduler, reinterpret_cast<void **>(&taskSched));
   if (FAILED(hr)) {
@@ -61,16 +64,10 @@ void find_old(const TaskSched::visitor &consume, const bool strict) {
   if (strict && FAILED(hr)) throw nsclient::nsclient_exception("Failed to enumerate tasks: " + error::com::get(hr));
 }
 
-void do_get(CComPtr<ITaskService> taskSched, const TaskSched::visitor &consume, std::string folder, bool recursive, bool hidden, bool strict);
+void do_get(CComPtr<ITaskService> taskSched, const task_source::visitor &consume, std::string folder, bool recursive, bool hidden, bool strict);
 
-void TaskSched::findAll(tasksched_filter::filter &filter, std::string computer, std::string user, std::string domain, std::string password, std::string folder,
-                        bool recursive, bool hidden, bool old) {
-  visit([&filter](const std::shared_ptr<tasksched_filter::filter_obj> &record) { filter.match(record); }, computer, user, domain, password, folder, recursive,
-        hidden, old);
-}
-
-void TaskSched::visit(const visitor &consume, std::string computer, std::string user, std::string domain, std::string password, std::string folder,
-                      bool recursive, bool hidden, bool old, bool strict) {
+void visit_tasks(const task_source::visitor &consume, std::string computer, std::string user, std::string domain, std::string password, std::string folder,
+                 bool recursive, bool hidden, bool old, bool strict) {
   if (old) {
     return find_old(consume, strict);
   }
@@ -88,7 +85,7 @@ void TaskSched::visit(const visitor &consume, std::string computer, std::string 
   _variant_t vDomain;
   if (!domain.empty()) vDomain = utf8::cvt<std::wstring>(domain).c_str();
   _variant_t vPassword;
-  if (password.empty()) vPassword = utf8::cvt<std::wstring>(password).c_str();
+  if (!password.empty()) vPassword = utf8::cvt<std::wstring>(password).c_str();
   hr = taskSched->Connect(vComputer, vUser, vDomain, vPassword);
 
   if (FAILED(hr)) {
@@ -99,7 +96,7 @@ void TaskSched::visit(const visitor &consume, std::string computer, std::string 
   do_get(taskSched, consume, folder, recursive, hidden, strict);
 }
 
-void do_get(CComPtr<ITaskService> taskSched, const TaskSched::visitor &consume, std::string folder, bool recursive, bool hidden, bool strict) {
+void do_get(CComPtr<ITaskService> taskSched, const task_source::visitor &consume, std::string folder, bool recursive, bool hidden, bool strict) {
   CComPtr<ITaskFolder> pRootFolder;
   HRESULT hr = taskSched->GetFolder(_bstr_t(utf8::cvt<std::wstring>(folder).c_str()), &pRootFolder);
   if (FAILED(hr)) {
@@ -153,12 +150,38 @@ void do_get(CComPtr<ITaskService> taskSched, const TaskSched::visitor &consume, 
   }
 }
 
+}  // namespace
+
+void task_source::add_options(po::options_description &desc, options &opts) {
+  // clang-format off
+  desc.add_options()
+    ("force-old", po::value<bool>(&opts.old)->implicit_value(true)->default_value(false), "Use the legacy ITask API (Windows XP and 2003).")
+    ("computer", po::value<std::string>(&opts.computer), "The name of the computer that you want to connect to.")
+    ("user", po::value<std::string>(&opts.user), "The user name that is used during the connection to the computer.")
+    ("domain", po::value<std::string>(&opts.domain), "The domain of the user specified in the user parameter.")
+    ("password", po::value<std::string>(&opts.password), "The password that is used to connect to the computer. If the user name and password are not specified, then the current token is used.")
+    ("folder", po::value<std::string>(&opts.folder), "The folder in which the tasks to check reside.")
+    ("recursive", po::value<bool>(&opts.recursive), "Recurse sub folder (defaults to true).")
+    ("hidden", po::value<bool>(&opts.hidden)->implicit_value(true), "Look for hidden tasks.")
+    ;
+  // clang-format on
+}
+
+void task_source::visit(const options &opts, const visitor &consume) {
+  visit_tasks(consume, opts.computer, opts.user, opts.domain, opts.password, opts.folder, opts.recursive, opts.hidden, opts.old, false);
+}
+
+// exit_code (lasttaskresult) is emitted anyway: it drives the default
+// thresholds.
+std::string task_source::default_perf_config() { return "extra(task_status;number_of_missed_runs)"; }
+std::string task_source::default_warning() { return "exit_code != 0"; }
+std::string task_source::default_detail_syntax() { return "${folder}/${title}: ${exit_code} != 0"; }
+
 std::vector<task_facts::task> task_facts::gather() {
   const com_helper::mta_scope com;
   if (!com.is_ready()) throw nsclient::nsclient_exception("Failed to initialize COM: " + error::com::get(com.result()));
   std::vector<task> tasks;
-  TaskSched query;
-  query.visit(
+  visit_tasks(
       [&tasks](const std::shared_ptr<tasksched_filter::filter_obj> &row) {
         task t;
         t.name = row->get_title();
