@@ -718,7 +718,13 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
             ping_win_cpl: 90,
           },
         ],
-        ["network-windows", "check_network", { network_no_isatap: true, network_win_crit: "!-1" }],
+        // The plugin compared the sum of all interfaces, so this is the
+        // query's total and nothing else.
+        [
+          "network-windows",
+          "check_network total=only",
+          { network_no_isatap: true, network_win_crit: "!-1" },
+        ],
       ];
       for (const [command, query, macros] of commands) {
         let cr: Json = {};

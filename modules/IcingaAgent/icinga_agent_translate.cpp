@@ -198,10 +198,14 @@ translated_command uptime_windows(const json::object &macros) {
   return out;
 }
 
-// check_network.exe: bytes per second, in and out.
+// check_network.exe: bytes per second, in and out, of all interfaces added
+// up - the plugin compares the one sum, so the query reports its total alone.
+// -n (network_no_isatap) only kept ISATAP interfaces out of the plugin's
+// performance data; they counted towards the sum, and still do.
 translated_command network_windows(const json::object &macros) {
   translated_command out;
   out.query = "check_network";
+  out.arguments.push_back("total=only");
   add_sides(out.arguments, macros, "network_win_warn", "network_win_crit", bound());
   return out;
 }
