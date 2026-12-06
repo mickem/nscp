@@ -233,6 +233,48 @@ TEST_F(NetworkDataTest, FetchedDataHasNames) {
   }
 }
 
+// total=true: one more record that adds up the interfaces.
+TEST(NetworkInterface, ATotalAddsUpInterfaces) {
+  network_check::network_interface total = network_check::make_total();
+  EXPECT_EQ("total", total.get_name());
+  EXPECT_EQ("total", total.get_source());
+  EXPECT_EQ(1, total.get_is_total());
+  EXPECT_EQ(0, total.getBytesTotalPersec());
+
+  network_check::network_interface nic;
+  nic.name = "Ethernet";
+  nic.SpeedBps = 1000LL * 1000 * 1000;
+  nic.BytesReceivedPersec = 1000;
+  nic.BytesSentPersec = 500;
+  nic.BytesTotalPersec = 1500;
+  nic.PacketsReceivedPersec = 10;
+  nic.PacketsSentPersec = 5;
+  nic.PacketsReceivedErrors = 2;
+  nic.PacketsOutboundErrors = 1;
+  nic.PacketsReceivedDiscarded = 4;
+  nic.PacketsOutboundDiscarded = 3;
+  EXPECT_EQ(0, nic.get_is_total());
+
+  total.add(network_check::network_interface());  // an interface that carries nothing
+  EXPECT_EQ(0, total.getBytesTotalPersec());
+  total.add(nic);
+  total.add(nic);
+  EXPECT_EQ(2000, total.getBytesReceivedPersec());
+  EXPECT_EQ(1000, total.getBytesSentPersec());
+  EXPECT_EQ(3000, total.getBytesTotalPersec());
+  EXPECT_EQ(20, total.getPacketsReceivedPersec());
+  EXPECT_EQ(10, total.getPacketsSentPersec());
+  EXPECT_EQ(4, total.getPacketsReceivedErrors());
+  EXPECT_EQ(2, total.getPacketsOutboundErrors());
+  EXPECT_EQ(8, total.getPacketsReceivedDiscarded());
+  EXPECT_EQ(6, total.getPacketsOutboundDiscarded());
+  // A sum has no link speed: usage reads 0, as for any interface whose speed
+  // is unknown.
+  EXPECT_EQ(0, total.getSpeedBps());
+  EXPECT_EQ(0, total.getUsageTotalPct());
+  EXPECT_EQ("total", total.get_name());
+}
+
 TEST_F(NetworkDataTest, FetchedInterfacesAreComplete) {
   network_check::network_data data;
   data.fetch();
