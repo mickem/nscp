@@ -22,7 +22,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
            const check::access::path_policy &access) {
   modern_filter::data_container data;
   modern_filter::cli_helper<file_filter::filter> filter_helper(request, response, data);
-  std::vector<std::string> file_list;
+  std::vector<std::string> file_list, file_aliases;
   std::string files_string;
   std::string mode;
   file_finder::scanner_context context;
@@ -38,7 +38,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   filter_helper.get_desc().add_options()
     ("path", po::value<std::vector<std::string> >(&file_list), "The path to search for files under.\nNotice that specifying multiple path will create an aggregate set you will not check each path individually."
         "In other words if one path contains an error the entire check will result in error.")
-    ("file", po::value<std::vector<std::string> >(&file_list), "Alias for path.")
+    ("file", po::value<std::vector<std::string> >(&file_aliases), "Alias for path.")
     ("paths", po::value<std::string>(&files_string), "A comma separated list of paths to scan")
     ("pattern", po::value<std::string>(&context.pattern)->default_value("*.*"), "The pattern of files to search for (works like a filter but is faster and can be combined with a filter).\n"
         "This is a file mask, not a path: while 'file access' in [/settings/disk] is restricted it may not contain a path separator or '..', since the "
@@ -66,7 +66,16 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   if (ignore_missing && data.empty_state == "unknown") data.empty_state = "ok";
   context.ignore_missing = ignore_missing;
 
-  if (!files_string.empty()) boost::split(file_list, files_string, boost::is_any_of(","));
+  // path=, file= and paths= add up. Each has storage of its own: two options
+  // storing into one vector would have the second replace the first, and
+  // boost::split clears what it is handed, so a root the caller named would
+  // go unscanned without a word.
+  file_list.insert(file_list.end(), file_aliases.begin(), file_aliases.end());
+  if (!files_string.empty()) {
+    std::vector<std::string> listed;
+    boost::split(listed, files_string, boost::is_any_of(","));
+    file_list.insert(file_list.end(), listed.begin(), listed.end());
+  }
 
   if (file_list.empty()) return nscapi::protobuf::functions::set_response_bad(*response, "No path specified");
 

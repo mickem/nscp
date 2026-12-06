@@ -78,6 +78,24 @@ describeWithModules("CheckDisk")("CheckDisk file access modes", () => {
       expect(out).toMatch(/credentials/);
     });
 
+    it("check_files scans every root when path=, file= and paths= are mixed", async () => {
+      // Each used to replace what the others had named.
+      const { out, code } = await query("check_files", [
+        `file=${secretDir}`,
+        `path=${allowedDir}`,
+        `paths=${path.join(allowedDir, "sub")}`,
+        "pattern=*",
+        "max-depth=0", // no recursion, or path= alone would reach sub/deep.log
+        "detail-syntax=%(filename)",
+        "top-syntax=${list}",
+        "ok-syntax=${list}",
+      ]);
+      expect(code).not.toBe(UNKNOWN);
+      expect(out).toMatch(/credentials/);
+      expect(out).toMatch(/app\.log/);
+      expect(out).toMatch(/deep\.log/);
+    });
+
     it("check_single_file stats any file the caller names", async () => {
       const { out, code } = await query("check_single_file", [`file=${secretFile}`]);
       expect(code).not.toBe(UNKNOWN);
@@ -109,6 +127,19 @@ describeWithModules("CheckDisk")("CheckDisk file access modes", () => {
       expect(code).toBe(UNKNOWN);
       expect(out).toMatch(/Refusing file/);
       expect(out).not.toMatch(/credentials/);
+    });
+
+    it("check_files gates a file= root named next to an allowed path=", async () => {
+      for (const args of [
+        [`file=${secretDir}`, `path=${allowedDir}`],
+        [`path=${allowedDir}`, `file=${secretDir}`],
+        [`path=${secretDir}`, `paths=${allowedDir}`],
+      ]) {
+        const { out, code } = await query("check_files", [...args, "pattern=*", "detail-syntax=%(filename)", "top-syntax=${list}"]);
+        expect(code).toBe(UNKNOWN);
+        expect(out).toMatch(/Refusing file/);
+        expect(out).not.toMatch(/credentials/);
+      }
     });
 
     it("check_files gates the paths= alias too", async () => {

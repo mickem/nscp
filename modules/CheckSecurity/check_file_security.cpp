@@ -329,7 +329,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   modern_filter::data_container data;
   modern_filter::cli_helper<file_security_filter::filter> filter_helper(request, response, data);
 
-  std::vector<std::string> paths, services, expected_owners, expected_groups, allow_write;
+  std::vector<std::string> paths, files, services, expected_owners, expected_groups, allow_write;
   int max_depth = 0;
 
   file_security_filter::filter filter;
@@ -345,7 +345,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   // clang-format off
   filter_helper.get_desc().add_options()
     ("path", po::value<std::vector<std::string>>(&paths), "File or directory to inspect (repeatable).")
-    ("file", po::value<std::vector<std::string>>(&paths), "Alias for path (repeatable).")
+    ("file", po::value<std::vector<std::string>>(&files), "Alias for path (repeatable).")
     ("service", po::value<std::vector<std::string>>(&services),
      "Service whose binary is inspected (repeatable): the image path of a Windows service, the ExecStart= program of a systemd unit.")
     ("expected-owner", po::value<std::vector<std::string>>(&expected_owners),
@@ -366,6 +366,11 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
 
   if (!filter_helper.parse_options()) return;
   if (!filter_helper.build_filter(filter)) return;
+
+  // The alias has a vector of its own: two options storing into one would have
+  // the second replace the first, and a path the caller named would go
+  // unchecked without a word.
+  paths.insert(paths.end(), files.begin(), files.end());
 
   if (paths.empty() && services.empty()) {
     return nscapi::protobuf::functions::set_response_bad(*response, "No path specified, use path=<file or folder> and/or service=<service name>");
