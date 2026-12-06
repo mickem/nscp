@@ -1,0 +1,358 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#include "icinga_agent_ifw.hpp"
+
+#include <json/accessors.hpp>
+
+#include <initializer_list>
+
+#include "icinga_agent_arguments.hpp"
+#include "icinga_agent_ifw_thresholds.hpp"
+#include "icinga_agent_json.hpp"
+
+namespace json = boost::json;
+
+namespace icinga_agent {
+
+namespace {
+
+std::string lower(const std::string &text) {
+  std::string out = text;
+  for (char &c : out) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+  return out;
+}
+
+const char *const plugin_prefix = "invoke-icingacheck";
+
+// Values are sometimes quoted for PowerShell on the way in ('C:').
+std::string unquoted(const std::string &value) {
+  if (value.size() >= 2 && value.front() == '\'' && value.back() == '\'') return value.substr(1, value.size() - 2);
+  return value;
+}
+
+// ---------------------------------------------------------------------------
+// The parameters of one call, each used at most once. What is left when a
+// translation is done is what it had no use for.
+// ---------------------------------------------------------------------------
+class call {
+ public:
+  call(const std::string &command, const json::object &macros) : parameters_(read_ifw_parameters(command, macros)) {}
+
+  // The value of a parameter, none when it was not given.
+  boost::optional<std::string> value(const char *name) {
+    const auto it = parameters_.find(name);
+    if (it == parameters_.end() || it->second.values.empty()) return boost::none;
+    const std::string first = it->second.values.front();
+    parameters_.erase(it);
+    return first;
+  }
+
+  std::vector<std::string> values(const char *name) {
+    const auto it = parameters_.find(name);
+    if (it == parameters_.end()) return {};
+    const std::vector<std::string> out = it->second.values;
+    parameters_.erase(it);
+    return out;
+  }
+
+  bool flag(const char *name) {
+    const auto it = parameters_.find(name);
+    if (it == parameters_.end()) return false;
+    // A switch that arrived as a value ("true") counts as set.
+    parameters_.erase(it);
+    return true;
+  }
+
+  // Parameters that change how the plugin prints, not what it checks.
+  void ignore(std::initializer_list<const char *> names) {
+    for (const char *name : names) parameters_.erase(name);
+  }
+
+  // Everything still here was asked for and has no counterpart.
+  void done() const {
+    if (parameters_.empty()) return;
+    std::string names;
+    for (const auto &entry : parameters_) names += (names.empty() ? "-" : ", -") + entry.first;
+    throw translation_error("the parameter" + std::string(parameters_.size() > 1 ? "s " : " ") + names +
+                            (parameters_.size() > 1 ? " have" : " has") + " no counterpart in the NSClient++ query");
+  }
+
+ private:
+  ifw_parameters parameters_;
+};
+
+std::string range_of(const std::string &threshold, const ifw_measure measure, const char *parameter) {
+  try {
+    return ifw_range(threshold, measure);
+  } catch (const threshold_error &e) {
+    throw translation_error(std::string("-") + parameter + ": " + e.what());
+  }
+}
+
+std::string expression_of(const std::string &threshold, const ifw_measure measure, const std::string &keyword, const char *parameter) {
+  try {
+    return ifw_expression(threshold, measure, keyword);
+  } catch (const threshold_error &e) {
+    throw translation_error(std::string("-") + parameter + ": " + e.what());
+  }
+}
+
+// -Warning and -Critical as the query's -w / -c, when the query's short form
+// bounds the value the plugin compares. A side without a threshold never
+// alerted in the plugin, so the query's own default must not apply either.
+void short_sides(call &c, std::list<std::string> &arguments, const ifw_measure measure) {
+  const boost::optional<std::string> warning = c.value("warning");
+  const boost::optional<std::string> critical = c.value("critical");
+  arguments.push_back("w=" + (warning ? range_of(warning.value(), measure, "Warning") : std::string("none")));
+  arguments.push_back("c=" + (critical ? range_of(critical.value(), measure, "Critical") : std::string("none")));
+}
+
+// The same two as expressions on `keyword`, for a query whose short form
+// bounds something else.
+void expression_sides(call &c, std::list<std::string> &arguments, const ifw_measure measure, const std::string &keyword) {
+  const boost::optional<std::string> warning = c.value("warning");
+  const boost::optional<std::string> critical = c.value("critical");
+  arguments.push_back("warning=" + (warning ? expression_of(warning.value(), measure, keyword, "Warning") : std::string("none")));
+  arguments.push_back("critical=" + (critical ? expression_of(critical.value(), measure, keyword, "Critical") : std::string("none")));
+}
+
+// "C", "c:", "C:\" as the drive the query takes; anything else (a volume
+// label, a mount point) as it is.
+std::string drive_of(const std::string &partition) {
+  std::string letter = unquoted(partition);
+  while (!letter.empty() && (letter.back() == ':' || letter.back() == '\\' || letter.back() == '/')) letter.pop_back();
+  if (letter.size() == 1 && ((letter[0] >= 'a' && letter[0] <= 'z') || (letter[0] >= 'A' && letter[0] <= 'Z'))) {
+    return std::string(1, static_cast<char>(letter[0] >= 'a' ? letter[0] - 'a' + 'A' : letter[0])) + ":";
+  }
+  return unquoted(partition);
+}
+
+std::string quoted(const std::string &value, const char *parameter) {
+  if (value.find('\'') != std::string::npos) throw translation_error(std::string("-") + parameter + " cannot contain a quote");
+  return "'" + value + "'";
+}
+
+// ---------------------------------------------------------------------------
+// The plugins.
+// ---------------------------------------------------------------------------
+
+// Invoke-IcingaCheckCPU: the load of every core and of the system, in
+// percent, against the same two thresholds.
+translated_command check_cpu(call &c) {
+  translated_command out;
+  out.query = "check_cpu";
+  // -ThresholdInterval asks for an average the Icinga for Windows daemon
+  // collected; the collector here keeps the same kind of windows.
+  if (const boost::optional<std::string> interval = c.value("thresholdinterval")) out.arguments.push_back("time=" + unquoted(interval.value()));
+  const bool overall_only = c.flag("overallonly");
+  const std::string core = lower(unquoted(c.value("core").get_value_or("*")));
+  std::string bare;
+  for (const char ch : core) {
+    if (ch != '_') bare += ch;
+  }
+  if (overall_only || bare.find("total") != std::string::npos) {
+    // The query's own default: the total alone.
+  } else if (bare == "*") {
+    out.arguments.push_back("filter=none");
+  } else if (!bare.empty() && bare.find_first_not_of("0123456789") == std::string::npos) {
+    out.arguments.push_back("filter=core = 'core " + bare + "'");
+  } else {
+    throw translation_error("-Core '" + core + "' is not a core number, * or _Total");
+  }
+  short_sides(c, out.arguments, ifw_measure::percent);
+  // The load here never exceeds 100, and the process list is the plugin's
+  // own extra output.
+  c.ignore({"limit100percent", "disableprocesslist"});
+  return out;
+}
+
+// Invoke-IcingaCheckMemory: the physical memory in use. Its page file and
+// pages/sec thresholds are separate measurements with queries of their own.
+translated_command check_memory(call &c) {
+  translated_command out;
+  out.query = "check_memory";
+  out.arguments.push_back("type=physical");
+  expression_sides(c, out.arguments, ifw_measure::size, "used");
+  // Which page files the plugin lists only matters with a page file threshold.
+  c.ignore({"includepagefile", "excludepagefile"});
+  return out;
+}
+
+// Invoke-IcingaCheckPartitionSpace (free space) and
+// Invoke-IcingaCheckUsedPartitionSpace (the same plugin with -CheckUsedSpace).
+translated_command partition_space(call &c, const bool used_by_default) {
+  translated_command out;
+  out.query = "check_drivesize";
+  const bool used = c.flag("checkusedspace") || used_by_default;
+  for (const std::string &partition : c.values("include")) out.arguments.push_back("drive=" + drive_of(partition));
+  for (const std::string &partition : c.values("exclude")) out.arguments.push_back("exclude=" + drive_of(partition));
+  for (const std::string &partition : c.values("requiredpartition")) out.arguments.push_back("require=" + drive_of(partition));
+  if (used) {
+    expression_sides(c, out.arguments, ifw_measure::size, "used");
+  } else {
+    short_sides(c, out.arguments, ifw_measure::size);
+  }
+  if (c.flag("ignoreemptychecks")) out.arguments.push_back("empty-state=ok");
+  return out;
+}
+
+// Invoke-IcingaCheckUptime: the uptime in seconds.
+translated_command check_uptime(call &c) {
+  translated_command out;
+  out.query = "check_uptime";
+  short_sides(c, out.arguments, ifw_measure::duration);
+  return out;
+}
+
+// The state names of Get-Service as the query spells them.
+std::string service_state(const std::string &status) {
+  static const std::map<std::string, std::string> states = {
+      {"running", "running"},       {"stopped", "stopped"},           {"paused", "paused"},         {"startpending", "starting"},
+      {"stoppending", "stopping"},  {"continuepending", "continuing"}, {"pausepending", "pausing"},
+  };
+  const auto it = states.find(lower(unquoted(status)));
+  if (it == states.end()) throw translation_error("-Status '" + status + "' is not a service state");
+  return it->second;
+}
+
+std::string start_type(const std::string &type) {
+  static const std::map<std::string, std::string> types = {
+      {"automatic", "auto"}, {"manual", "demand"}, {"disabled", "disabled"}, {"boot", "boot"}, {"system", "system"},
+  };
+  const auto it = types.find(lower(unquoted(type)));
+  if (it == types.end()) throw translation_error("-FilterStartupType '" + type + "' has no counterpart");
+  return it->second;
+}
+
+// Invoke-IcingaCheckService: the named services are in -Status (Running by
+// default), and one that is not counts as -OverrideNotOk (Critical). Without
+// a service it is every automatic service, which is the query's own default.
+translated_command check_service(call &c) {
+  translated_command out;
+  out.query = "check_service";
+  const std::vector<std::string> services = c.values("service");
+  const boost::optional<std::string> status = c.value("status");
+  const std::string not_ok = lower(unquoted(c.value("overridenotok").get_value_or("critical")));
+  const std::vector<std::string> startup = c.values("filterstartuptype");
+  for (const std::string &service : c.values("exclude")) out.arguments.push_back("exclude=" + unquoted(service));
+  // -MitigateUnknown only changes what an empty result is called.
+  c.ignore({"mitigateunknown"});
+  if (services.empty()) {
+    if (status || not_ok != "critical" || !startup.empty()) {
+      throw translation_error("-Status, -OverrideNotOk and -FilterStartupType need -Service: without one the query checks every automatic service its own way");
+    }
+    return out;
+  }
+  for (const std::string &service : services) out.arguments.push_back("service=" + unquoted(service));
+  if (!startup.empty()) {
+    std::string types;
+    for (const std::string &type : startup) types += (types.empty() ? "" : ", ") + quoted(start_type(type), "FilterStartupType");
+    out.arguments.push_back("filter=start_type in (" + types + ")");
+  }
+  const std::string wrong = "state != " + quoted(service_state(status.get_value_or("Running")), "Status");
+  if (not_ok == "critical") {
+    out.arguments.push_back("warning=none");
+    out.arguments.push_back("critical=" + wrong);
+  } else if (not_ok == "warning") {
+    out.arguments.push_back("warning=" + wrong);
+    out.arguments.push_back("critical=none");
+  } else if (not_ok == "ok") {
+    out.arguments.push_back("warning=none");
+    out.arguments.push_back("critical=none");
+  } else {
+    throw translation_error("-OverrideNotOk '" + not_ok + "' has no counterpart (Ok, Warning or Critical)");
+  }
+  return out;
+}
+
+// Invoke-IcingaCheckProcessCount without -Process: the number of processes.
+translated_command process_count(call &c) {
+  translated_command out;
+  out.query = "check_process";
+  if (!c.values("process").empty()) {
+    throw translation_error("-Process is not translated yet: the plugin counts each named process on its own. Use check_process in an alias");
+  }
+  out.arguments.push_back("process=*");
+  expression_sides(c, out.arguments, ifw_measure::count, "count");
+  out.arguments.push_back("top-syntax=${status}: ${count} processes");
+  out.arguments.push_back("ok-syntax=${status}: ${count} processes");
+  return out;
+}
+
+typedef translated_command (*translator)(call &);
+
+const std::map<std::string, translator> &plugins() {
+  static const std::map<std::string, translator> table = {
+      {"invoke-icingacheckcpu", check_cpu},
+      {"invoke-icingacheckmemory", check_memory},
+      {"invoke-icingacheckpartitionspace", [](call &c) { return partition_space(c, false); }},
+      {"invoke-icingacheckusedpartitionspace", [](call &c) { return partition_space(c, true); }},
+      {"invoke-icingacheckuptime", check_uptime},
+      {"invoke-icingacheckservice", check_service},
+      {"invoke-icingacheckprocesscount", process_count},
+  };
+  return table;
+}
+
+}  // namespace
+
+bool is_ifw_plugin(const std::string &command) { return lower(command).compare(0, std::string(plugin_prefix).size(), plugin_prefix) == 0; }
+
+ifw_parameters read_ifw_parameters(const std::string &command, const json::object &macros) {
+  ifw_parameters out;
+  if (const json::object *arguments = json_accessors::get_obj(macros, "ifw_api_arguments")) {
+    for (const auto &entry : *arguments) {
+      const argument_spec spec = parse_argument_spec(std::string(entry.key()), entry.value());
+      if (spec.key.empty() || !argument_enabled(spec, macros)) continue;
+      const boost::optional<std::vector<std::string>> values = resolve_argument_values(spec, macros);
+      if (!values) continue;
+      ifw_parameter parameter;
+      parameter.is_switch = values.value().empty();
+      parameter.values = values.value();
+      out[lower(spec.key)] = parameter;
+    }
+    return out;
+  }
+  // Icinga<Plugin>_<Type>_<Parameter>: "invoke-icingacheckcpu" owns the
+  // macros that start with "icingacheckcpu_".
+  const std::string prefix = lower(command).substr(std::string("invoke-").size()) + "_";
+  for (const auto &entry : macros) {
+    const std::string key = lower(std::string(entry.key()));
+    if (key.compare(0, prefix.size(), prefix) != 0) continue;
+    const std::size_t type_end = key.find('_', prefix.size());
+    if (type_end == std::string::npos || type_end + 1 >= key.size()) continue;
+    const std::string type = key.substr(prefix.size(), type_end - prefix.size());
+    const std::string name = key.substr(type_end + 1);
+    ifw_parameter parameter;
+    if (type == "switchparameter") {
+      if (!json_util::is_truthy(entry.value())) continue;
+      parameter.is_switch = true;
+    } else {
+      parameter.values = json_util::text_list(macros, std::string(entry.key()).c_str());
+      if (parameter.values.empty()) continue;
+    }
+    out[name] = parameter;
+  }
+  return out;
+}
+
+boost::optional<translated_command> translate_ifw_plugin(const std::string &command, const json::object &macros) {
+  const auto plugin = plugins().find(lower(command));
+  if (plugin == plugins().end()) return boost::none;
+  call c(command, macros);
+  // How much the plugin prints, and whether it prints performance data, are
+  // the plugin's own: the query's output is its own too.
+  c.ignore({"verbosity", "noperfdata"});
+  translated_command out = plugin->second(c);
+  c.done();
+  return out;
+}
+
+std::vector<std::string> ifw_translations() {
+  std::vector<std::string> names;
+  for (const auto &entry : plugins()) names.push_back(entry.first);
+  return names;
+}
+
+}  // namespace icinga_agent

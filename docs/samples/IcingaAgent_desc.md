@@ -219,6 +219,70 @@ Translated or aliased, the query is what the permission policy sees (`CheckDisk.
 `disk-windows`), and the thresholds count as arguments from the parent: with `allow arguments = false` only an alias
 whose arguments are all its own still runs.
 
+#### Icinga for Windows plugins
+
+A host that ran Icinga for Windows has services on its PowerShell plugins, `Invoke-IcingaCheckCPU` and the like. A
+plugin's name is never an NSClient++ query, so the agent answers the ones below with the matching query, built from
+the plugin's own parameters, and the services stay as they are:
+
+| Plugin                                  | Runs                         | Parameters understood                                                        |
+|-----------------------------------------|------------------------------|------------------------------------------------------------------------------|
+| `Invoke-IcingaCheckCPU`                 | `check_cpu`                  | `-Warning`, `-Critical` (load in percent), `-Core`, `-OverallOnly`, `-ThresholdInterval` |
+| `Invoke-IcingaCheckMemory`              | `check_memory type=physical` | `-Warning`, `-Critical` on the memory in use, as a size or a percentage      |
+| `Invoke-IcingaCheckUsedPartitionSpace`  | `check_drivesize`            | `-Warning`, `-Critical` on the space in use, `-Include`, `-Exclude`, `-RequiredPartition`, `-IgnoreEmptyChecks` |
+| `Invoke-IcingaCheckPartitionSpace`      | `check_drivesize`            | the same on the free space; on the space in use with `-CheckUsedSpace`       |
+| `Invoke-IcingaCheckUptime`              | `check_uptime`               | `-Warning`, `-Critical`                                                      |
+| `Invoke-IcingaCheckService`             | `check_service`              | `-Service`, `-Exclude`, `-Status`, `-FilterStartupType`, `-OverrideNotOk`    |
+| `Invoke-IcingaCheckProcessCount`        | `check_process process=*`    | `-Warning`, `-Critical` on the number of processes                           |
+
+It works with the `CheckCommand` definitions the plugins ship, which import `PowerShell Base` and take each parameter
+from a macro named `Icinga<Plugin>_<Type>_<Parameter>` (`IcingaCheckCPU_Object_Warning`), and with a command that
+imports `ifw-api` and lists the parameters in `ifw_api_arguments`. Either way the parameters are found by name.
+
+The plugins' thresholds are ranges in the monitoring plugins format, with units of their own, and are converted to
+what the query reads:
+
+| Plugin threshold | Alerts when the value is         | Passed as |
+|------------------|----------------------------------|-----------|
+| `20`             | above 20                         | `~:20`    |
+| `20:`            | below 20                         | `20:`     |
+| `~:20`           | above 20                         | `~:20`    |
+| `10:20`          | outside 10 to 20                 | `10:20`   |
+| `@10:20`         | inside 10 to 20, ends included   | `@10:20`  |
+
+| Plugin unit                                   | Becomes                                             |
+|-----------------------------------------------|-----------------------------------------------------|
+| `B`, `KB`, `MB`, `GB`, `TB`, `PB` (powers of 1000) | whole bytes: `5GB` is `5000000000b`             |
+| `KiB`, `MiB`, `GiB`, `TiB`, `PiB` (powers of 1024) | whole bytes: `5GiB` is `5368709120b`            |
+| `%`                                           | stays a percentage                                  |
+| `ms`, `s`, `m`, `h`, `d`, `w`, `M`, `y`       | seconds: `20d` is `1728000`; `M` is 30 days         |
+
+Sizes are passed in bytes because the two disagree on the rest: the plugins' `GB` is 1000³ bytes and a query's `g` is
+1024³. A threshold on the space or memory in use becomes an expression on `used` (`warning=used > 80%`), since the
+`-w` / `-c` of those queries bound what is free. A side without a threshold is passed as `none`.
+
+A parameter that has no counterpart is refused by name, and the service goes `UNKNOWN` instead of running as a
+check that quietly watches something else: `-SocketFilter` and `-OverallTotalAsSum` on the CPU plugin, the page file
+and pages-per-second thresholds of the memory plugin, `-Process` on the process count, `-OverrideNotFound` on the
+service plugin, a date as a threshold, a unit that does not fit the value (`5GB` of uptime). `-Verbosity` and
+`-NoPerfData` shape the plugin's output and are ignored, as are `-Limit100Percent`, `-DisableProcessList` and
+`-MitigateUnknown`.
+
+Some things come out differently, because the query is not the plugin:
+
+- **Output and performance data** are the query's. Graphs start new series under the query's labels.
+- **`Invoke-IcingaCheckCPU`** reports every core and the system unless `-OverallOnly` is set, as the plugin does, but
+  without `-ThresholdInterval` the query alerts when any of its averages (5 seconds, 1 minute, 5 minutes) is over,
+  where the plugin compares the current sample.
+- **`Invoke-IcingaCheckMemory`** is the physical memory only; the plugin's page file part is `check_pagefile`.
+- **`Invoke-IcingaCheckService`** without `-Service` checks the automatic services with the query's own defaults,
+  which is what the plugin does there too, though the two do not exclude the same services.
+
+A plugin that is not in the table is passed on as before and answered with `Unknown command`. An entry under
+`commands` for the service's Icinga command (`Invoke-IcingaCheckEventlog = check_eventlog ...`) answers it instead,
+and takes precedence over the built-in translation, as does a query the agent already has under the plugin's name.
+`translate commands = false` turns these translations off together with the ITL's.
+
 #### Which checks the parent may run
 
 The core permission policy decides, as for every other transport: each check runs as the principal

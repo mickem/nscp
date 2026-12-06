@@ -139,6 +139,81 @@ object Service "itl-disk" {
   vars.disk_win_warn = "2%"
   vars.disk_win_crit = "1"
 }
+
+// A service on a plugin of Icinga for Windows, with a CheckCommand in the shape
+// the plugins ship theirs (config/icinga/*.conf in icinga-powershell-plugins,
+// cut down to the parameters used here): it imports "PowerShell Base", a plain
+// plugin command that starts powershell.exe, names the plugin in
+// ifw_api_command, and takes each parameter from an
+// Icinga<Plugin>_<Type>_<Parameter> macro. It also carries ifw_api_arguments,
+// which nothing on the command line refers to.
+object CheckCommand "PowerShell Base" {
+  import "plugin-check-command"
+  command = [ "C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" ]
+  timeout = 3m
+  arguments += {
+    "-NoProfile" = { order = -3, skip_key = true, value = "-NoProfile" }
+    "-NoLogo" = { order = -2, skip_key = true, value = "-NoLogo" }
+    "-ExecutionPolicy" = { order = -1, value = "$IcingaPowerShellBase_String_ExecutionPolicy$" }
+    "-C" = { order = 0, value = "Use-Icinga -Minimal; Exit-IcingaExecutePlugin -Command '$ifw_api_command$' " }
+  }
+  vars.IcingaPowerShellBase_String_ExecutionPolicy = "ByPass"
+}
+
+object CheckCommand "Invoke-IcingaCheckUsedPartitionSpace" {
+  import "PowerShell Base"
+  arguments += {
+    "-Include" = {
+      value = {{
+        var arr = macro("$IcingaCheckUsedPartitionSpace_Array_Include$");
+        if (len(arr) == 0) { return "@()"; }
+        return "@(" + arr.map(x => "'" + x + "'").join(",") + ")";
+      }}
+      order = 4
+    }
+    "-Exclude" = {
+      value = {{
+        var arr = macro("$IcingaCheckUsedPartitionSpace_Array_Exclude$");
+        if (len(arr) == 0) { return "@()"; }
+        return "@(" + arr.map(x => "'" + x + "'").join(",") + ")";
+      }}
+      order = 5
+    }
+    "-Warning" = { value = "$IcingaCheckUsedPartitionSpace_Object_Warning$", order = 2 }
+    "-Critical" = { value = "$IcingaCheckUsedPartitionSpace_Object_Critical$", order = 3 }
+    "-Verbosity" = { value = "$IcingaCheckUsedPartitionSpace_Int32_Verbosity$", order = 6 }
+    "-NoPerfData" = { set_if = "$IcingaCheckUsedPartitionSpace_Switchparameter_NoPerfData$", order = 99 }
+    "-CheckUsedSpace" = { set_if = "$IcingaCheckUsedPartitionSpace_Switchparameter_CheckUsedSpace$", order = 99 }
+    "-IgnoreEmptyChecks" = { set_if = "$IcingaCheckUsedPartitionSpace_Switchparameter_IgnoreEmptyChecks$", order = 99 }
+    "-SkipUnknown" = { set_if = "$IcingaCheckUsedPartitionSpace_Switchparameter_SkipUnknown$", order = 99 }
+  }
+  vars.ifw_api_arguments = {
+    "Include" = { value = "$IcingaCheckUsedPartitionSpace_Array_Include$" }
+    "Exclude" = { value = "$IcingaCheckUsedPartitionSpace_Array_Exclude$" }
+    "Warning" = { value = "$IcingaCheckUsedPartitionSpace_Object_Warning$" }
+    "Critical" = { value = "$IcingaCheckUsedPartitionSpace_Object_Critical$" }
+    "Verbosity" = { value = "$IcingaCheckUsedPartitionSpace_Int32_Verbosity$" }
+    "NoPerfData" = { set_if = "$IcingaCheckUsedPartitionSpace_Switchparameter_NoPerfData$" }
+    "CheckUsedSpace" = { set_if = "$IcingaCheckUsedPartitionSpace_Switchparameter_CheckUsedSpace$" }
+    "IgnoreEmptyChecks" = { set_if = "$IcingaCheckUsedPartitionSpace_Switchparameter_IgnoreEmptyChecks$" }
+    "SkipUnknown" = { set_if = "$IcingaCheckUsedPartitionSpace_Switchparameter_SkipUnknown$" }
+  }
+  vars.ifw_api_command = "invoke-icingacheckusedpartitionspace"
+  vars.IcingaCheckUsedPartitionSpace_Switchparameter_CheckUsedSpace = false
+  vars.IcingaCheckUsedPartitionSpace_Switchparameter_IgnoreEmptyChecks = false
+  vars.IcingaCheckUsedPartitionSpace_Switchparameter_NoPerfData = false
+  vars.IcingaCheckUsedPartitionSpace_Switchparameter_SkipUnknown = false
+}
+
+// As a host that ran Icinga for Windows has it: the plugin's parameters, in
+// the plugin's units. 0% is in use on any disk and an exabyte on none.
+object Service "ifw-disk" {
+  import "agent-service"
+  check_command = "Invoke-IcingaCheckUsedPartitionSpace"
+  vars.IcingaCheckUsedPartitionSpace_Array_Include = [ "${DISK}" ]
+  vars.IcingaCheckUsedPartitionSpace_Object_Warning = "0%"
+  vars.IcingaCheckUsedPartitionSpace_Object_Critical = "1000PB"
+}
 `;
 
 interface ServiceState {
@@ -321,6 +396,18 @@ describeIf(enabled)(`IcingaAgent against a real Icinga 2 master (${IMAGE})`, () 
       expect([0, 1, 2]).toContain(disk?.state);
       expect(disk?.output).not.toMatch(/Cannot translate|Invalid|not valid|not allowed/i);
       expect(disk?.output).toMatch(/drive|used|\/|C:/i);
+    });
+
+    it("answers an Icinga for Windows plugin from the macros a real master sends", () => {
+      const disk = results.get("ifw-disk");
+      // The plugin's name and its parameters, recovered from what the master
+      // sends for a command that imports "PowerShell Base", and its units
+      // turned into the query's.
+      expect(disk?.command).toBe(
+        `check_drivesize drive=${DISK} warning=used > 0% critical=used > 1000000000000000000b`,
+      );
+      expect(disk?.state).toBe(1);
+      expect(disk?.output).toMatch(/used/i);
     });
 
     it("runs checks as IcingaAgent:<master> under the permission policy", () => {

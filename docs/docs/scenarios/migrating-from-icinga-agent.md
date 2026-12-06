@@ -19,7 +19,8 @@ How much there is to do depends on what the host's services run today:
 |-------------------------------------------------------------------------------|------------------------------------------------------------------------------------------|
 | The ITL's Windows plugins: `disk-windows`, `load-windows`, `service-windows`... | **Swap the agent.** NSClient++ answers these commands under their Icinga names.          |
 | The ITL's `nscp-local` commands                                               | **Swap the agent.** The queries are the same ones, now answered by a running agent.      |
-| **Icinga for Windows** plugins (`Invoke-IcingaCheck*`)                        | Swap the agent **and** move the services to NSClient++ commands ([step 6](#step-6-move-to-native-commands)). |
+| **Icinga for Windows** plugins: CPU, memory, partition space, uptime, services, process count | **Swap the agent.** NSClient++ answers these plugins from their own parameters. |
+| Other **Icinga for Windows** plugins (`Invoke-IcingaCheck*`)                  | Swap the agent **and** move the services to NSClient++ commands ([step 6](#step-6-move-to-native-commands)). |
 | Your own plugins and scripts                                                  | Swap the agent and register them as [external scripts](external-scripts.md).             |
 
 ---
@@ -102,9 +103,13 @@ each command becomes.
 
 ### Commands that need a new definition
 
-- **Icinga for Windows plugins.** An `Invoke-IcingaCheck*` command names a PowerShell plugin and passes that
-  plugin's arguments (`-Warning 80`); neither means anything to NSClient++. Move these services to NSClient++
-  commands as in [step 6](#step-6-move-to-native-commands), before or together with the swap.
+- **Icinga for Windows plugins without a translation.** NSClient++ answers `Invoke-IcingaCheckCPU`, `-Memory`,
+  `-PartitionSpace`, `-UsedPartitionSpace`, `-Uptime`, `-Service` and `-ProcessCount` from the parameters the service
+  already sets, units included (`-Warning 80%`, `-Critical 5GB`, `-Warning 20d`); the
+  [IcingaAgent reference](../reference/client/IcingaAgent.md) lists which parameters. Any other
+  `Invoke-IcingaCheck*` command, and a service that uses a parameter without a counterpart, goes `UNKNOWN` and says
+  why. Move those to NSClient++ commands as in [step 6](#step-6-move-to-native-commands), before or together with
+  the swap, or map the command to a query under `[/settings/Icinga/agent/commands]`.
 - **Your own plugins and scripts.** A plugin or PowerShell script the Icinga agent runs today keeps working as an
   external script. Register it under the name of its Icinga command and the service needs no change either, as long
   as it takes no arguments from the master:
@@ -318,8 +323,8 @@ Certificate renewal needs nothing from you: the master renews the certificate as
 ## Step 6 — Move to native commands
 
 The translated commands do what the Icinga plugins did, which is a small part of what the queries behind them can
-do. Services on Icinga for Windows plugins have to move; for the others it is worth doing where you want more than
-a number per side: several conditions in one threshold, filters, your own output.
+do. Services on Icinga for Windows plugins that have no translation have to move; for the others it is worth doing
+where you want more than a number per side: several conditions in one threshold, filters, your own output.
 
 A native command imports `ifw-api` (Icinga 2.14 or later on the master) and names the query and its arguments
 itself:
@@ -368,6 +373,9 @@ apply Service "cpu" {
 ```
 
 Set `vars.agent = "nscp"` on the host in the same change that swaps its agent.
+
+The first rows are answered as they are; the table says where each plugin's check lives when you write the native
+command yourself.
 
 | Icinga for Windows plugin                | NSClient++ query                    | Module         |
 |------------------------------------------|-------------------------------------|----------------|

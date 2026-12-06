@@ -244,7 +244,12 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
 
     async function configureAgent(overrides: Record<string, string> = {}): Promise<void> {
       await nscp.configure({
-        "/modules": { IcingaAgent: "enabled", CheckHelpers: "enabled" },
+        "/modules": {
+          IcingaAgent: "enabled",
+          CheckHelpers: "enabled",
+          CheckSystem: "enabled",
+          CheckDisk: "enabled",
+        },
         "/settings/log": { level: "debug" },
         "/settings/Icinga/agent": {
           "parent host": "127.0.0.1",
@@ -266,7 +271,8 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
         "/settings/permissions": { enabled: "true" },
         "/settings/permissions/policies": {
           [`IcingaAgent:${PARENT}`]:
-            "CheckHelpers.check_ok, CheckHelpers.check_warning, CheckHelpers.users-windows",
+            "CheckHelpers.check_ok, CheckHelpers.check_warning, CheckHelpers.users-windows, " +
+            "CheckSystem.check_uptime, CheckSystem.check_memory, CheckDisk.check_drivesize",
         },
       });
     }
@@ -439,6 +445,91 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
       expect(cr.exit_status).toBe(0);
       expect(cr.output).toBe("the local users-windows");
       expect(String(cr.command)).toBe("users-windows");
+    });
+
+    describe("Icinga for Windows plugins", () => {
+      // What a master sends for a CheckCommand the plugins ship: it imports
+      // "PowerShell Base", so there is the plugin's name in ifw_api_command
+      // and the Icinga<Plugin>_<Type>_<Parameter> macros of its command line.
+      const base = { IcingaPowerShellBase_String_ExecutionPolicy: "ByPass" };
+
+      it("answers Invoke-IcingaCheckUptime with check_uptime", async () => {
+        const cr = await session.execute("ifw-uptime", "Invoke-IcingaCheckUptime", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckuptime",
+          // More than ten years up, or less than a second: neither is so.
+          IcingaCheckUptime_String_Warning: "10y",
+          IcingaCheckUptime_String_Critical: "1s:",
+          IcingaCheckUptime_Switchparameter_NoPerfData: false,
+        });
+        expect(String(cr.command)).toBe("check_uptime w=~:315360000 c=1:");
+        expect(cr.exit_status).toBe(0);
+        expect(String(cr.output)).toMatch(/uptime/i);
+      });
+
+      it("turns a plugin's units into the query's", async () => {
+        // The space in use, as a percentage and as a size: 1000PB is not in
+        // use on any disk, and 0% is on every one.
+        const cr = await session.execute("ifw-disk", "Invoke-IcingaCheckUsedPartitionSpace", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckusedpartitionspace",
+          IcingaCheckUsedPartitionSpace_Array_Include: [onWindows ? "C:" : "/"],
+          IcingaCheckUsedPartitionSpace_Object_Warning: "0%",
+          IcingaCheckUsedPartitionSpace_Object_Critical: "1000PB",
+          IcingaCheckUsedPartitionSpace_Switchparameter_CheckUsedSpace: false,
+          IcingaCheckUsedPartitionSpace_Switchparameter_IgnoreEmptyChecks: false,
+        });
+        expect(String(cr.command)).toBe(
+          `check_drivesize drive=${onWindows ? "C:" : "/"} warning=used > 0% ` +
+            "critical=used > 1000000000000000000b",
+        );
+        expect(cr.exit_status).toBe(1);
+      });
+
+      it("reads the parameters of an ifw-api command by their names", async () => {
+        // The same plugin on a command that imports ifw-api: the parameters
+        // arrive in ifw_api_arguments, on macros the user named.
+        const cr = await session.execute("ifw-memory", "my-memory", {
+          ifw_api_command: "Invoke-IcingaCheckMemory",
+          ifw_api_arguments: {
+            Warning: { value: "$mem_warn$" },
+            Critical: { value: "$mem_crit$" },
+            NoPerfData: { set_if: "$mem_quiet$" },
+          },
+          mem_warn: "100%",
+          mem_crit: "1000PB",
+          mem_quiet: true,
+        });
+        expect(String(cr.command)).toBe(
+          "check_memory type=physical warning=used > 100% critical=used > 1000000000000000000b",
+        );
+        // Not more than all of the memory, and not an exabyte of it.
+        expect(cr.exit_status).toBe(0);
+      });
+
+      it("names the parameter it has no counterpart for", async () => {
+        const cr = await session.execute("ifw-refused", "Invoke-IcingaCheckMemory", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckmemory",
+          IcingaCheckMemory_Object_Warning: "80%",
+          IcingaCheckMemory_Object_PageFileCritical: "90%",
+        });
+        expect(cr.exit_status).toBe(3);
+        expect(String(cr.output)).toContain(
+          "Cannot translate the Icinga for Windows plugin 'Invoke-IcingaCheckMemory'",
+        );
+        expect(String(cr.output)).toContain("-pagefilecritical");
+      });
+
+      it("refuses a threshold it cannot read rather than dropping it", async () => {
+        const cr = await session.execute("ifw-bad", "Invoke-IcingaCheckUptime", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckuptime",
+          IcingaCheckUptime_String_Warning: "5GB",
+        });
+        expect(cr.exit_status).toBe(3);
+        expect(String(cr.output)).toContain("-Warning");
+      });
     });
 
     it("answers a configured command alias with the master's macros", async () => {
