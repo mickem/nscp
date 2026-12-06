@@ -91,7 +91,7 @@ TEST(IcingaAgentTranslate, CountsAndTimes) {
   EXPECT_EQ(t.arguments, (args{"total=only", "w=~:1000000", "c=none"}));
   t = builtin("network-windows", R"({"network_win_warn":"[1000-2000]","network_win_crit":"!100"})");
   EXPECT_EQ(t.arguments, (args{"total=only", "w=@1000:2000", "c=@~:100"}));
-  // No thresholds: the total is still what is reported, and never alerts.
+  // No thresholds: the total is still what is reported, and no rate alerts.
   t = builtin("network-windows", "{}");
   EXPECT_EQ(t.arguments, (args{"total=only", "w=none", "c=none"}));
 
