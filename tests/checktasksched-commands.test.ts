@@ -1,6 +1,6 @@
 /**
- * Exercises CheckTaskSched's check_tasksched end-to-end (Windows only —
- * CheckTaskSched is a Windows module). Focus: the `uri` (task path) and
+ * Exercises CheckTaskSched's check_tasksched end-to-end: Task Scheduler on
+ * Windows, systemd timers on Linux (the second half of this file). Focus: the `uri` (task path) and
  * `hidden` keywords, and the interplay with the `hidden=true` enumeration
  * option (hidden tasks are excluded unless it is passed).
  *
@@ -9,7 +9,7 @@
  * then removed in afterAll.
  */
 import { execFileSync, execSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,7 +21,12 @@ import {
   messageOf,
   perfValue,
   setupQueryNscp,
+  CRITICAL,
+  UNKNOWN,
+  describeOnLinux,
   describeOnWindows,
+  describeIf,
+  itIf,
 } from "@fixtures/index";
 
 jest.setTimeout(300_000);
@@ -552,6 +557,467 @@ describeOnWindows("CheckTaskSched check_tasksched", () => {
         exit_code: String(TERMINATED),
         has_run: "1",
       });
+    });
+  });
+});
+
+/**
+ * check_tasksched on Linux reads the system manager's timers. Every record is
+ * checked against what systemctl itself says about the same unit, so the test
+ * validates content on whatever timers the host has, without privileges.
+ * With root it also creates timers in known states (systemd-run, cleaned up
+ * afterwards).
+ */
+describeOnLinux("CheckTaskSched check_tasksched (systemd timers)", () => {
+  let nscp: NscpInstance;
+  let key: string;
+  const SEP = ";;";
+  const FIELDS = [
+    "title",
+    "folder",
+    "uri",
+    "task_status",
+    "enabled",
+    "exit_code",
+    "result",
+    "has_run",
+    "most_recent_run_time",
+    "next_run_time",
+    "application",
+    "parameters",
+    "comment",
+    "hidden",
+  ] as const;
+  type Row = Record<(typeof FIELDS)[number], string>;
+  const systemdRunning = existsSync("/run/systemd/system");
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+
+  beforeAll(async () => {
+    nscp = new NscpInstance();
+    key = await setupQueryNscp(nscp, "CheckTaskSched");
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+  });
+
+  async function readTasks(
+    filter: string,
+    extra: Record<string, string> = {},
+  ): Promise<Record<string, Row>> {
+    const q = await executeQuery(key, "check_tasksched", {
+      ...extra,
+      filter,
+      warning: "none",
+      critical: "none",
+      "empty-state": "ok",
+      "empty-syntax": "-",
+      "list-separator": SEP,
+      "top-syntax": "${list}",
+      "detail-syntax": FIELDS.map((f) => `\${${f}}`).join("|"),
+    });
+    if (q.result !== OK)
+      throw new Error(`check_tasksched filter=${filter}: ${q.result}: ${messageOf(q)}`);
+    const rows: Record<string, Row> = {};
+    const message = messageOf(q);
+    if (message === "-") return rows;
+    for (const record of message.split(SEP)) {
+      const values = record.split("|");
+      // parameters may itself hold a "|" (sh -c 'a | b'): fold the surplus back.
+      const extraParts = values.length - FIELDS.length;
+      const at = FIELDS.indexOf("parameters");
+      if (extraParts > 0)
+        values.splice(at, extraParts + 1, values.slice(at, at + extraParts + 1).join("|"));
+      const row = Object.fromEntries(FIELDS.map((f, i) => [f, values[i]])) as Row;
+      rows[row.title] = row;
+    }
+    return rows;
+  }
+
+  // ---- systemctl's own answer ---------------------------------------------
+
+  function systemctl(args: string[]): string {
+    return execFileSync("systemctl", ["--no-pager", ...args], {
+      encoding: "utf8",
+      env: { ...process.env, TZ: "UTC", LC_ALL: "C" },
+    });
+  }
+
+  function parseShow(output: string): Record<string, string>[] {
+    return output
+      .split(/\n\s*\n/)
+      .map((block) => {
+        const props: Record<string, string> = {};
+        for (const line of block.split("\n")) {
+          const eq = line.indexOf("=");
+          if (eq > 0) props[line.slice(0, eq)] = line.slice(eq + 1);
+        }
+        return props;
+      })
+      .filter((p) => p.Id);
+  }
+
+  /** "Sun 2026-12-06 05:12:47 UTC" as check_tasksched renders it. */
+  function rendered(stamp: string): string {
+    const m = /(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC$/.exec(stamp);
+    return m ? m[1] : "1970-01-01 00:00:00";
+  }
+
+  const ENABLED_STATES = new Set([
+    "enabled",
+    "enabled-runtime",
+    "static",
+    "transient",
+    "generated",
+    "alias",
+  ]);
+  const RUNNING_STATES = new Set([
+    "activating",
+    "active",
+    "deactivating",
+    "reloading",
+    "refreshing",
+  ]);
+
+  /** What check_tasksched must say about every timer, from systemctl. */
+  function expectedRows(includeTransient = false): Record<string, Partial<Row>> {
+    const names = new Set<string>();
+    for (const args of [
+      ["list-units", "--type=timer", "--all", "--no-legend", "--plain"],
+      ["list-unit-files", "--type=timer", "--no-legend"],
+    ]) {
+      for (const line of systemctl(args).split("\n")) {
+        const name = line.trim().split(/\s+/)[0];
+        if (name && name.endsWith(".timer") && !name.includes("@.")) names.add(name);
+      }
+    }
+    if (names.size === 0) return {};
+    const timers = parseShow(
+      systemctl([
+        "show",
+        "--property=Id,Description,LoadState,ActiveState,UnitFileState,Transient,Unit,LastTriggerUSec,NextElapseUSecRealtime,NextElapseUSecMonotonic",
+        "--",
+        ...names,
+      ]),
+    ).filter((t) => t.LoadState !== "not-found" && (includeTransient || t.Transient !== "yes"));
+    const units = timers.map((t) => t.Unit).filter((u) => u);
+    const services = new Map(
+      parseShow(
+        units.length === 0
+          ? ""
+          : systemctl([
+              "show",
+              "--property=Id,LoadState,ActiveState,Result,ExecStart,ExecMainCode,ExecMainStatus",
+              "--",
+              ...units,
+            ]),
+      ).map((s) => [s.Id, s]),
+    );
+    const out: Record<string, Partial<Row>> = {};
+    for (const t of timers) {
+      const title = t.Id.replace(/\.timer$/, "");
+      const svc = services.get(t.Unit);
+      const loaded = svc !== undefined && svc.LoadState !== "not-found";
+      const code = Number(loaded ? svc.ExecMainCode || 0 : 0);
+      const status = Number(loaded ? svc.ExecMainStatus || 0 : 0);
+      const active = t.ActiveState === "active";
+      const monotonicOnly = !t.NextElapseUSecRealtime && t.NextElapseUSecMonotonic !== "infinity";
+      const serviceState = loaded ? svc.ActiveState : "";
+      const row: Partial<Row> = {
+        title,
+        folder: "system",
+        uri: t.Id,
+        enabled: ENABLED_STATES.has(t.UnitFileState) ? "1" : "0",
+        task_status: RUNNING_STATES.has(serviceState)
+          ? "running"
+          : !active
+            ? "disabled"
+            : serviceState === "failed"
+              ? "failed"
+              : "ready",
+        exit_code: String(code === 2 || code === 3 ? -status : status),
+        result: loaded ? svc.Result : "",
+        has_run: t.LastTriggerUSec ? "1" : "0",
+        most_recent_run_time: rendered(t.LastTriggerUSec),
+        application: loaded ? (/path=(\S+)/.exec(svc.ExecStart)?.[1] ?? "") : "",
+        comment: t.Description,
+        hidden: t.Transient === "yes" ? "1" : "0",
+      };
+      // A realtime-only trigger has one exact answer; a monotonic one is
+      // placed on the wall clock by the agent, so only "some date" is pinned.
+      if (!active) row.next_run_time = "none";
+      else if (!monotonicOnly && t.NextElapseUSecMonotonic === "0")
+        row.next_run_time = rendered(t.NextElapseUSecRealtime);
+      out[title] = row;
+    }
+    return out;
+  }
+
+  /** Expected rows of the timers that did not change while the check ran. */
+  async function compare(
+    filter: string,
+    extra: Record<string, string> = {},
+    includeTransient = false,
+  ) {
+    const before = expectedRows(includeTransient);
+    const actual = await readTasks(filter, extra);
+    const after = expectedRows(includeTransient);
+    const stable = Object.keys(after).filter(
+      (k) => JSON.stringify(after[k]) === JSON.stringify(before[k]),
+    );
+    return { before, after, actual, stable };
+  }
+
+  const itWithSystemd = itIf(systemdRunning);
+  const itWithoutSystemd = itIf(!systemdRunning);
+
+  itWithSystemd("lists every timer systemctl knows, enabled or not, and nothing else", async () => {
+    const { before, after, actual } = await compare("enabled = 1 or enabled = 0");
+    // A timer may appear or vanish mid-test; the stable set must match exactly.
+    const settled = Object.keys(after).filter((k) => k in before);
+    expect(
+      Object.keys(actual)
+        .filter((k) => settled.includes(k) || !(k in after))
+        .sort(),
+    ).toEqual(settled.sort());
+    expect(Object.keys(actual).length).toBeGreaterThan(0);
+  });
+
+  itWithSystemd(
+    "every record matches systemctl's view of the same timer and its service",
+    async () => {
+      const { after, actual, stable } = await compare("enabled = 1 or enabled = 0");
+      expect(stable.length).toBeGreaterThan(0);
+      for (const title of stable) {
+        expect(actual[title]).toEqual({ ...actual[title], ...after[title] });
+        if (actual[title].next_run_time !== "none") {
+          expect(actual[title].next_run_time).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+        }
+      }
+    },
+  );
+
+  itWithSystemd(
+    "the default filter keeps the enabled timers, and the default thresholds follow their exit codes",
+    async () => {
+      const before = expectedRows();
+      const q = await executeQuery(key, "check_tasksched", {});
+      const after = expectedRows();
+      const enabled = Object.values(after).filter((r) => r.enabled === "1");
+      const failing = enabled.filter((r) => Number(r.exit_code) !== 0);
+      if (failing.length === 0) {
+        expect({ result: q.result, message: messageOf(q) }).toEqual({
+          result: OK,
+          message: "OK: All tasks are ok",
+        });
+      } else {
+        expect(q.result).toBe(failing.some((r) => Number(r.exit_code) < 0) ? CRITICAL : WARNING);
+        for (const r of failing)
+          expect(messageOf(q)).toContain(`system/${r.title}: ${r.exit_code} != 0`);
+      }
+      // task_status rides the default perfdata, one series per enabled timer:
+      // 1 disabled, 3 ready, 4 running, 5 failed.
+      const codes: Record<string, number> = { disabled: 1, ready: 3, running: 4, failed: 5 };
+      for (const r of enabled) {
+        const title = r.title as string;
+        if (JSON.stringify(before[title]) !== JSON.stringify(r)) continue;
+        expect({ title, perf: perfValue(q, `${title}_task_status`) }).toEqual({
+          title,
+          perf: codes[r.task_status as string],
+        });
+      }
+    },
+  );
+
+  itWithSystemd(
+    "task_status and has_run filters select the timers systemctl says they should",
+    async () => {
+      const { after, stable } = await compare("enabled = 1 or enabled = 0");
+      for (const status of ["ready", "disabled", "running", "failed"]) {
+        const got = Object.keys(await readTasks(`task_status = '${status}'`)).filter((k) =>
+          stable.includes(k),
+        );
+        const want = stable.filter((k) => after[k].task_status === status);
+        expect({ status, titles: got.sort() }).toEqual({ status, titles: want.sort() });
+      }
+      const ran = Object.keys(await readTasks("has_run = 1")).filter((k) => stable.includes(k));
+      expect(ran.sort()).toEqual(stable.filter((k) => after[k].has_run === "1").sort());
+    },
+  );
+
+  it("a keyword systemd has no value for is an error, not a silent zero", async () => {
+    for (const keyword of ["number_of_missed_runs", "creator", "priority", "max_run_time"]) {
+      const q = await executeQuery(key, "check_tasksched", {
+        filter: "enabled = 1 or enabled = 0",
+        warning: `${keyword} = 1`,
+        critical: "none",
+        "empty-state": "ok",
+      });
+      if (!systemdRunning || messageOf(q).match(/No tasks found/)) continue;
+      expect({ keyword, result: q.result }).toEqual({ keyword, result: UNKNOWN });
+      expect(messageOf(q)).toContain(`${keyword} is not available on Linux`);
+    }
+  });
+
+  it("folder is 'system' or nothing: another folder is refused", async () => {
+    const ok = await executeQuery(key, "check_tasksched", {
+      folder: "system",
+      warning: "none",
+      critical: "none",
+      "empty-state": "ok",
+    });
+    expect(ok.result).toBe(OK);
+    const q = await executeQuery(key, "check_tasksched", { folder: "\\Microsoft" });
+    expect(q.result).toBe(UNKNOWN);
+    expect(messageOf(q)).toContain(
+      "only the system manager's timers (folder=system) are read on Linux",
+    );
+  });
+
+  itWithoutSystemd("without systemd there are no timers: the documented empty state", async () => {
+    const q = await executeQuery(key, "check_tasksched", {});
+    expect(q.result).toBe(WARNING);
+    expect(messageOf(q)).toMatch(/No tasks found/);
+    const relaxed = await executeQuery(key, "check_tasksched", { "empty-state": "ok" });
+    expect(relaxed.result).toBe(OK);
+  });
+
+  /**
+   * Timers in known states, created with systemd-run (needs root and a
+   * running systemd; cleaned up in afterAll). Transient timers are hidden
+   * unless hidden=true, which these tests also pin.
+   */
+  describeIf(systemdRunning && isRoot)("timers in known states (root)", () => {
+    const tag = `nscp-it-${process.pid}`;
+    const unit = (name: string) => `${tag}-${name}`;
+    const created: string[] = [];
+
+    function run(name: string, args: string[]): void {
+      execFileSync(
+        "systemd-run",
+        ["--quiet", `--unit=${unit(name)}`, "--timer-property=AccuracySec=1s", ...args],
+        {
+          stdio: "ignore",
+        },
+      );
+      created.push(unit(name));
+    }
+
+    async function waitFor(
+      name: string,
+      until: (r: Row | undefined) => boolean,
+      what: string,
+    ): Promise<Row> {
+      const deadline = Date.now() + 60_000;
+      for (;;) {
+        const row = (await readTasks(`title = '${unit(name)}'`, { hidden: "true" }))[unit(name)];
+        if (until(row)) return row as Row;
+        if (Date.now() > deadline)
+          throw new Error(`${unit(name)} never ${what}: ${JSON.stringify(row)}`);
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+
+    beforeAll(async () => {
+      // OnCalendar in UTC far ahead: a pinned next_run_time and no run.
+      run("future", ["--on-calendar=2099-07-15 13:45:00 UTC", "/bin/true"]);
+      // Monotonic triggers that fire at once, then wait an hour to re-fire.
+      run("ok", ["--on-active=1s", "--on-unit-active=1h", "/bin/true"]);
+      run("fail", ["--on-active=1s", "--on-unit-active=1h", "/bin/sh", "-c", "exit 3"]);
+      // systemd expands $$ in ExecStart to "$": $$$$ reaches the shell as $$.
+      run("killed", ["--on-active=1s", "--on-unit-active=1h", "/bin/sh", "-c", "kill -KILL $$$$"]);
+      run("busy", ["--on-active=1s", "--on-unit-active=1h", "/bin/sleep", "600"]);
+      await waitFor("ok", (r) => r?.has_run === "1" && r.result === "success", "ran");
+      await waitFor("fail", (r) => r?.exit_code === "3", "exited 3");
+      await waitFor("killed", (r) => r?.result === "signal", "was killed");
+      await waitFor("busy", (r) => r?.task_status === "running", "started running");
+    });
+
+    afterAll(() => {
+      for (const u of created) {
+        try {
+          execFileSync("systemctl", ["stop", `${u}.timer`, `${u}.service`], { stdio: "ignore" });
+        } catch {
+          /* already gone */
+        }
+        try {
+          execFileSync("systemctl", ["reset-failed", `${u}.timer`, `${u}.service`], {
+            stdio: "ignore",
+          });
+        } catch {
+          /* not failed */
+        }
+      }
+    });
+
+    it("transient timers are hidden unless hidden=true", async () => {
+      expect(Object.keys(await readTasks(`title = '${unit("future")}'`))).toEqual([]);
+      expect(
+        Object.keys(await readTasks(`title = '${unit("future")}'`, { hidden: "true" })),
+      ).toEqual([unit("future")]);
+    });
+
+    it("a calendar timer that has not fired: ready, never run, next run on its calendar", async () => {
+      const row = (await readTasks(`title = '${unit("future")}'`, { hidden: "true" }))[
+        unit("future")
+      ];
+      expect(row).toEqual({
+        title: unit("future"),
+        folder: "system",
+        uri: `${unit("future")}.timer`,
+        task_status: "ready",
+        enabled: "1",
+        exit_code: "0",
+        result: "success",
+        has_run: "0",
+        most_recent_run_time: "1970-01-01 00:00:00",
+        next_run_time: "2099-07-15 13:45:00",
+        application: "/bin/true",
+        parameters: "",
+        comment: expect.any(String),
+        hidden: "1",
+      });
+    });
+
+    it.each([
+      ["ok", "0", "success", "ready"],
+      ["fail", "3", "exit-code", "failed"],
+      ["killed", "-9", "signal", "failed"],
+    ])(
+      "the %s timer ran: exit_code %s, result %s, task_status %s",
+      async (name, code, result, status) => {
+        const row = (await readTasks(`title = '${unit(name)}'`, { hidden: "true" }))[unit(name)];
+        expect(row).toMatchObject({ has_run: "1", exit_code: code, result, task_status: status });
+        // Fired within the last minute, and re-fires in about an hour.
+        const last = Date.parse(`${row.most_recent_run_time.replace(" ", "T")}Z`);
+        expect(Math.abs(Date.now() - last)).toBeLessThan(120_000);
+        const next = Date.parse(`${row.next_run_time.replace(" ", "T")}Z`);
+        expect(next - last).toBeGreaterThan(55 * 60_000);
+        expect(next - last).toBeLessThan(65 * 60_000);
+      },
+    );
+
+    it("default thresholds: the failed run warns, the killed one is critical", async () => {
+      const q = await executeQuery(key, "check_tasksched", {
+        hidden: "true",
+        filter: `title like '${tag}'`,
+      });
+      expect(q.result).toBe(CRITICAL);
+      expect(messageOf(q)).toContain(`system/${unit("fail")}: 3 != 0`);
+      expect(messageOf(q)).toContain(`system/${unit("killed")}: -9 != 0`);
+      expect(messageOf(q)).not.toContain(unit("ok"));
+    });
+
+    it("a running job: task_status running, and stopping it ends the run", async () => {
+      const row = (await readTasks(`title = '${unit("busy")}'`, { hidden: "true" }))[unit("busy")];
+      expect(row).toMatchObject({
+        task_status: "running",
+        has_run: "1",
+        application: "/bin/sleep",
+        parameters: "600",
+      });
+      execFileSync("systemctl", ["stop", `${unit("busy")}.service`], { stdio: "ignore" });
+      await waitFor("busy", (r) => r?.task_status !== "running", "stopped");
     });
   });
 });
