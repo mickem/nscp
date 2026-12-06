@@ -9,8 +9,13 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/xattr.h>
+#endif
 
 #include <boost/filesystem.hpp>
+#include <cerrno>
+#include <cstring>
 #include <fstream>
 
 #include "check_file_security_unix.hpp"
@@ -99,6 +104,16 @@ result run(const std::vector<std::string> &args) {
 }
 
 const std::string me = std::to_string(static_cast<unsigned long>(::getuid()));
+
+#ifdef __linux__
+// Give `path` a real POSIX ACL the way setfacl does, without needing setfacl.
+// False when the file system under the temp directory keeps no ACLs, or when
+// the tests run in a user namespace that has no mapping for the ids used.
+bool set_acl(const std::string &path, const bool default_acl, const std::vector<acl_entry> &entries) {
+  const std::vector<unsigned char> blob = acl_blob(entries);
+  return ::setxattr(path.c_str(), default_acl ? "system.posix_acl_default" : "system.posix_acl_access", blob.data(), blob.size(), 0) == 0;
+}
+#endif
 
 }  // namespace
 
@@ -343,9 +358,33 @@ TEST(check_file_security_unix, inspect_reports_a_missing_path_without_an_error) 
 
 TEST(check_file_security_unix, command_is_critical_for_a_world_writable_file) {
   const scratch_dir dir;
-  const result r = run({"path=" + dir.file("open.conf", 0666), "expected-owner=" + me});
+  // 0606, not 0666: the group class would be named as a writer too unless the
+  // tests happen to run with the root group (as they do in a build container).
+  const result r = run({"path=" + dir.file("open.conf", 0606), "expected-owner=" + me});
   EXPECT_EQ(PB::Common::ResultCode::CRITICAL, r.code);
   EXPECT_NE(std::string::npos, r.text.find("world writable by other")) << r.text;
+}
+
+TEST(check_file_security_unix, command_names_every_unexpected_writer_of_a_world_writable_file) {
+  const scratch_dir dir;
+  const std::string file = dir.file("open.conf", 0666);
+  const std::string gid = std::to_string(static_cast<unsigned long>(::getgid()));
+
+  // Root's own group is the system and is never named; any other group is.
+  const result r = run({"path=" + file, "expected-owner=" + me});
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, r.code);
+  if (::getgid() == 0)
+    EXPECT_NE(std::string::npos, r.text.find("world writable by other")) << r.text;
+  else
+    EXPECT_NE(std::string::npos, r.text.find(", other")) << r.text;
+
+  // Allow-listing "other" alone leaves a non-root group as a plain warning.
+  const result other = run({"path=" + file, "expected-owner=" + me, "allow-write=other"});
+  EXPECT_EQ(::getgid() == 0 ? PB::Common::ResultCode::OK : PB::Common::ResultCode::WARNING, other.code) << other.text;
+  EXPECT_EQ(std::string::npos, other.text.find("world writable")) << other.text;
+
+  const result both = run({"path=" + file, "expected-owner=" + me, "allow-write=other", "allow-write=gid:" + gid});
+  EXPECT_EQ(PB::Common::ResultCode::OK, both.code) << both.text;
 }
 
 TEST(check_file_security_unix, command_is_ok_for_a_private_file_of_the_expected_owner) {
@@ -409,6 +448,146 @@ TEST(check_file_security_unix, command_walks_a_tree_and_finds_the_bad_file_insid
   EXPECT_NE(std::string::npos, found.text.find("b.conf: world writable by other")) << found.text;
   EXPECT_EQ(std::string::npos, found.text.find("a.conf")) << found.text;
 }
+
+TEST(check_file_security_unix, a_symlink_is_followed_when_named_and_skipped_inside_a_tree) {
+  const scratch_dir dir;
+  const std::string target = dir.file("outside/target.conf", 0606, "12345");
+  dir.file("tree/a.conf", 0600);
+  const std::string root = (dir.root / "tree").string();
+  ASSERT_EQ(0, ::chmod(root.c_str(), 0700));
+  ASSERT_EQ(0, ::symlink(target.c_str(), (dir.root / "tree" / "link.conf").string().c_str()));
+  ASSERT_EQ(0, ::symlink((dir.root / "outside").string().c_str(), (dir.root / "tree" / "linkdir").string().c_str()));
+
+  // Named by the caller: judged by what it leads to.
+  const result named = run({"path=" + root + "/link.conf", "expected-owner=" + me, "top-syntax=${status}: ${list}", "detail-syntax=${mode} ${size} ${state}"});
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, named.code) << named.text;
+  EXPECT_NE(std::string::npos, named.text.find("0606 5 world writable by other")) << named.text;
+
+  // Met inside a tree: neither inspected nor descended into.
+  const result walked = run({"path=" + root, "expected-owner=" + me, "max-depth=5", "top-syntax=${list}", "ok-syntax=${list}", "detail-syntax=<${path}>"});
+  EXPECT_EQ(PB::Common::ResultCode::OK, walked.code) << walked.text;
+  EXPECT_EQ("<" + root + ">, <" + root + "/a.conf>", walked.text);
+}
+
+TEST(check_file_security_unix, a_directory_that_cannot_be_listed_is_a_finding) {
+  if (::getuid() == 0) GTEST_SKIP() << "root lists any directory";
+  const scratch_dir dir;
+  dir.file("tree/locked/hidden.conf", 0666);
+  const std::string root = (dir.root / "tree").string();
+  const std::string locked = (dir.root / "tree" / "locked").string();
+  ASSERT_EQ(0, ::chmod(root.c_str(), 0700));
+  ASSERT_EQ(0, ::chmod(locked.c_str(), 0));
+
+  const result walked = run({"path=" + root, "expected-owner=" + me, "max-depth=5", "top-syntax=${status}: ${count} checked, ${problem_list}"});
+  // A path behind it cannot even be stat'ed, which is not "does not exist".
+  const result behind = run({"path=" + locked + "/hidden.conf"});
+  ASSERT_EQ(0, ::chmod(locked.c_str(), 0700));  // or the scratch tree cannot be removed
+
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, walked.code) << walked.text;
+  EXPECT_NE(std::string::npos, walked.text.find("2 checked")) << walked.text;
+  EXPECT_NE(std::string::npos, walked.text.find("locked: security descriptor unreadable: cannot list directory")) << walked.text;
+
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, behind.code) << behind.text;
+  EXPECT_NE(std::string::npos, behind.text.find("Permission denied")) << behind.text;
+  EXPECT_EQ(std::string::npos, behind.text.find("does not exist")) << behind.text;
+}
+
+TEST(check_file_security_unix, command_reports_a_sticky_world_writable_directory) {
+  const scratch_dir dir;
+  const std::string tmp = (dir.root / "tmp").string();
+  boost::filesystem::create_directories(tmp);
+  ASSERT_EQ(0, ::chmod(tmp.c_str(), 01777));
+
+  const result r = run({"path=" + tmp, "expected-owner=" + me, "allow-write=gid:" + std::to_string(static_cast<unsigned long>(::getgid())),
+                        "top-syntax=${status}: ${list}", "detail-syntax=${mode} sticky=${sticky} dir=${is_dir} acl=${has_acl} aces=${ace_count} ${unexpected}"});
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, r.code) << r.text;
+  EXPECT_NE(std::string::npos, r.text.find("1777 sticky=1 dir=1 acl=0 aces=3 other")) << r.text;
+}
+
+TEST(check_file_security_unix, command_checks_every_path_when_file_and_path_are_mixed) {
+  const scratch_dir dir;
+  const std::string a = dir.file("a.conf", 0600), b = dir.file("b.conf", 0600), c = dir.file("c.conf", 0606);
+  const result r = run({"file=" + c, "path=" + a, "file=" + b, "expected-owner=" + me, "top-syntax=${status}: ${count} checked, ${problem_list}"});
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, r.code) << r.text;
+  EXPECT_NE(std::string::npos, r.text.find("3 checked")) << r.text;
+  EXPECT_NE(std::string::npos, r.text.find("c.conf: world writable by other")) << r.text;
+}
+
+TEST(check_file_security_unix, command_is_unknown_when_the_filter_leaves_nothing) {
+  const scratch_dir dir;
+  const result r = run({"path=" + dir.file("private.conf", 0600), "filter=path = 'no-such-path'"});
+  EXPECT_EQ(PB::Common::ResultCode::UNKNOWN, r.code) << r.text;
+  EXPECT_NE(std::string::npos, r.text.find("No paths checked")) << r.text;
+}
+
+#ifdef __linux__
+// ── Real POSIX ACLs, read back through the extended attribute ────────────────
+
+TEST(check_file_security_unix, inspect_reads_a_real_access_acl) {
+  const scratch_dir dir;
+  filter_obj obj;
+  obj.path = dir.file("shared.conf", 0640);
+  // setfacl -m u:4242:rw -m g:4343:rwx with a mask of rw-: the named group
+  // loses its x to the mask and the group mode bits turn into that mask.
+  if (!set_acl(obj.path, false,
+               {{posix::tag_user_obj, 6, 0xffffffff},
+                {posix::tag_user, 6, 4242},
+                {posix::tag_group_obj, 4, 0xffffffff},
+                {posix::tag_group, 7, 4343},
+                {posix::tag_mask, 6, 0xffffffff},
+                {posix::tag_other, 0, 0xffffffff}}))
+    GTEST_SKIP() << "cannot set a POSIX ACL under " << dir.root.string() << ": " << std::strerror(errno);
+
+  std::vector<ace> aces;
+  file_security_source::inspect(obj, aces);
+  EXPECT_EQ(1, obj.get_readable()) << obj.get_error();
+  EXPECT_EQ(1, obj.get_has_acl());
+  EXPECT_EQ("0660", obj.get_mode());  // what `ls -l` shows: the mask, not the group
+  ASSERT_EQ(5u, aces.size());
+  EXPECT_EQ("uid:4242", aces[1].sid);
+  EXPECT_EQ("rw-", aces[1].rights);
+  EXPECT_EQ("r--", aces[2].rights);  // the owning group, from the ACL
+  EXPECT_EQ("gid:4343", aces[3].sid);
+  EXPECT_EQ("rw-", aces[3].rights);
+}
+
+TEST(check_file_security_unix, command_finds_a_named_acl_user_behind_a_harmless_mode) {
+  const scratch_dir dir;
+  const std::string file = dir.file("shared.conf", 0640);
+  if (!set_acl(file, false,
+               {{posix::tag_user_obj, 6, 0xffffffff},
+                {posix::tag_user, 6, 4242},
+                {posix::tag_group_obj, 4, 0xffffffff},
+                {posix::tag_mask, 6, 0xffffffff},
+                {posix::tag_other, 0, 0xffffffff}}))
+    GTEST_SKIP() << "cannot set a POSIX ACL under " << dir.root.string() << ": " << std::strerror(errno);
+
+  const result r = run({"path=" + file, "expected-owner=" + me});
+  EXPECT_EQ(PB::Common::ResultCode::WARNING, r.code) << r.text;
+  EXPECT_NE(std::string::npos, r.text.find("shared.conf: writable by user:4242")) << r.text;
+
+  EXPECT_EQ(PB::Common::ResultCode::OK, run({"path=" + file, "expected-owner=" + me, "allow-write=uid:4242"}).code);
+  const result flagged = run({"path=" + file, "warning=none", "critical=has_acl = 1", "top-syntax=${status}: ${list}", "detail-syntax=${dacl}"});
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, flagged.code) << flagged.text;
+  EXPECT_NE(std::string::npos, flagged.text.find("user:4242(rw-), group:")) << flagged.text;
+}
+
+TEST(check_file_security_unix, command_judges_a_real_default_acl_on_a_directory) {
+  const scratch_dir dir;
+  const std::string drop = (dir.root / "drop").string();
+  boost::filesystem::create_directories(drop);
+  ASSERT_EQ(0, ::chmod(drop.c_str(), 0700));
+  // setfacl -d -m o::rwx: the directory itself is private, what is created in
+  // it is not.
+  if (!set_acl(drop, true,
+               {{posix::tag_user_obj, 7, 0xffffffff}, {posix::tag_group_obj, 0, 0xffffffff}, {posix::tag_other, 7, 0xffffffff}}))
+    GTEST_SKIP() << "cannot set a POSIX ACL under " << dir.root.string() << ": " << std::strerror(errno);
+
+  const result r = run({"path=" + drop, "expected-owner=" + me});
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, r.code) << r.text;
+  EXPECT_NE(std::string::npos, r.text.find("world writable by default:other")) << r.text;
+}
+#endif
 
 TEST(check_file_security_unix, command_reports_a_service_that_does_not_exist) {
   const result r = run({"service=nscp-no-such-unit-zzz"});

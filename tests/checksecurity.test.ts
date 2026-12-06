@@ -96,6 +96,18 @@ describeOnUnix("CheckSecurity", () => {
     expect(out).toMatch(/all 2 certificate/);
   });
 
+  it("checks every certificate when file= and path= are mixed", async () => {
+    // The alias used to replace what file= had named, so the certificate
+    // about to expire went unchecked and the result was a clean OK.
+    for (const args of [
+      [`file=${soonCert}`, `path=${validCert}`],
+      [`path=${soonCert}`, `file=${validCert}`],
+    ]) {
+      const out = await query("check_certificate", [...args, "top-syntax=${status}: ${count} checked, ${problem_list}"]);
+      expect(out).toMatch(/^CRITICAL: 2 checked, .*soon\.example\.com/m);
+    }
+  });
+
   it("returns UNKNOWN for a missing file rather than a silent OK", async () => {
     const out = await query("check_certificate", ["file=/no/such/cert.pem"]);
     expect(out).toMatch(/No certificates found|not found/i);
@@ -198,7 +210,10 @@ describeOnUnix("CheckSecurity", () => {
     const file = fileWithMode("open.conf", 0o666);
     const out = await query("check_file_security", [`path=${file}`, `expected-owner=${me}`]);
     expect(out).toMatch(/^CRITICAL/m);
-    expect(out).toMatch(/world writable by other/);
+    // The group class is named as well unless it is the root group, which is
+    // the system: so "by other" as root in a container, "by group:x, other" for
+    // an ordinary user.
+    expect(out).toMatch(/world writable by (group:\S+, )?other$/m);
 
     // Naming the class in allow-write accepts it again, as a SID does on Windows.
     const allowed = await query("check_file_security", [`path=${file}`, `expected-owner=${me}`, "allow-write=other", `allow-write=gid:${process.getgid?.() ?? 0}`]);
@@ -255,6 +270,113 @@ describeOnUnix("CheckSecurity", () => {
     expect(out).not.toMatch(/a\.conf/);
   });
 
+  it("check_file_security warns about a group with write access until it is allow-listed", async () => {
+    const file = fileWithMode("shared.conf", 0o660);
+    // The root group is the system and never questioned, so as root hand the
+    // file to a gid that is not (a number is enough, it needs no group entry).
+    let gid = process.getgid?.() ?? 0;
+    if (gid === 0) {
+      if (me !== "0") return; // an ordinary user in the root group cannot chgrp away from it
+      gid = 54321;
+      fs.chownSync(file, 0, gid);
+    }
+    const out = await query("check_file_security", [`path=${file}`, `expected-owner=${me}`]);
+    expect(out).toMatch(/^WARNING/m);
+    expect(out).toMatch(/shared\.conf: writable by group:\S+$/m);
+    expect(out).not.toMatch(/world writable/);
+
+    const allowed = await query("check_file_security", [`path=${file}`, `expected-owner=${me}`, `allow-write=gid:${gid}`]);
+    expect(allowed).toMatch(/^OK/m);
+  });
+
+  it("check_file_security reports a sticky world-writable directory", async () => {
+    const dir = path.join(nscp.scratch("file_security"), "spool");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.chmodSync(dir, 0o1777);
+    const out = await query("check_file_security", [
+      `path=${dir}`,
+      `expected-owner=${me}`,
+      "top-syntax=${status}: ${list}",
+      "detail-syntax=mode=${mode} sticky=${sticky} dir=${is_dir} acl=${has_acl} world=${world_writable} aces=${ace_count}",
+    ]);
+    expect(out).toMatch(/^CRITICAL: mode=1777 sticky=1 dir=1 acl=0 world=1 aces=3/m);
+  });
+
+  it("check_file_security follows a symlink it is given and skips those inside a tree", async () => {
+    const target = fileWithMode("linked/target.conf", 0o606);
+    const dir = path.join(nscp.scratch("file_security"), "links");
+    fileWithMode("links/a.conf", 0o600);
+    fs.chmodSync(dir, 0o700);
+    for (const [to, name] of [[target, "link.conf"], [path.dirname(target), "linkdir"]]) {
+      fs.rmSync(path.join(dir, name), { force: true });
+      fs.symlinkSync(to, path.join(dir, name));
+    }
+
+    // Named by the caller: judged by what it leads to.
+    const named = await query("check_file_security", [`path=${path.join(dir, "link.conf")}`, `expected-owner=${me}`]);
+    expect(named).toMatch(/^CRITICAL/m);
+    expect(named).toMatch(/link\.conf: world writable by other/);
+
+    // Met during a walk: neither inspected nor descended into.
+    const walked = await query("check_file_security", [
+      `path=${dir}`,
+      `expected-owner=${me}`,
+      "max-depth=5",
+      "top-syntax=${status}: ${list}",
+      "ok-syntax=${status}: ${list}",
+      "detail-syntax=<${path}>",
+    ]);
+    expect(walked).toMatch(/^OK: <[^>]*links>, <[^>]*a\.conf>$/m);
+  });
+
+  it("check_file_security reports what it is not allowed to look at", async () => {
+    // Root reads and lists everything, so there is nothing to refuse it.
+    if (me === "0") return;
+    const dir = path.join(nscp.scratch("file_security"), "guarded");
+    const locked = path.join(dir, "locked");
+    fs.mkdirSync(dir, { recursive: true });
+    if (fs.existsSync(locked)) fs.chmodSync(locked, 0o700);
+    fileWithMode("guarded/locked/hidden.conf", 0o666);
+    fs.chmodSync(dir, 0o700);
+    fs.chmodSync(locked, 0o000);
+    try {
+      // The walk cannot see inside, which must not read as a clean directory.
+      const walked = await query("check_file_security", [`path=${dir}`, `expected-owner=${me}`, "max-depth=5"]);
+      expect(walked).toMatch(/^CRITICAL/m);
+      expect(walked).toMatch(/locked: security descriptor unreadable: cannot list directory/);
+
+      // A path behind it cannot be stat'ed; that is an error, not "gone".
+      const behind = await query("check_file_security", [`path=${path.join(locked, "hidden.conf")}`]);
+      expect(behind).toMatch(/^CRITICAL/m);
+      expect(behind).toMatch(/hidden\.conf: Permission denied/);
+      expect(behind).not.toMatch(/does not exist/);
+    } finally {
+      fs.chmodSync(locked, 0o700); // or the scratch directory cannot be removed
+    }
+  });
+
+  it("check_file_security emits size and age perfdata when a threshold uses them", async () => {
+    const file = fileWithMode("sized.conf", 0o600);
+    const out = await query("check_file_security", [`path=${file}`, "warning=size > 100", "critical=age > 100000"]);
+    expect(out).toMatch(/^OK/m);
+    expect(out).toMatch(/sized\.conf_age'=\d+s;;100000/);
+    expect(out).toMatch(/sized\.conf_size'=1B;100/);
+  });
+
+  it("check_file_security accepts file= and several paths in one call", async () => {
+    const a = fileWithMode("multi-a.conf", 0o600);
+    const b = fileWithMode("multi-b.conf", 0o606);
+    const out = await query("check_file_security", [`file=${a}`, `path=${b}`, `expected-owner=${me}`, "top-syntax=${status}: ${count} checked, ${problem_list}"]);
+    expect(out).toMatch(/^CRITICAL: 2 checked, \S*multi-b\.conf: world writable by other$/m);
+  });
+
+  it("check_file_security with a filter that matches nothing returns UNKNOWN", async () => {
+    const file = fileWithMode("filtered.conf", 0o600);
+    const out = await query("check_file_security", [`path=${file}`, "filter=path = 'nosuchpath-1499'"]);
+    expect(out).toMatch(/^UNKNOWN/m);
+    expect(out).toMatch(/No paths checked/);
+  });
+
   it("check_file_security goes CRITICAL for a path that is gone", async () => {
     const out = await query("check_file_security", ["path=/nscp-no-such-dir-zzz/file"]);
     expect(out).toMatch(/^CRITICAL/m);
@@ -272,6 +394,76 @@ describeOnUnix("CheckSecurity", () => {
   it("check_file_security requires something to inspect", async () => {
     const out = await query("check_file_security", []);
     expect(out).toMatch(/No path specified/i);
+  });
+});
+
+// ── check_file_security against what a Linux host really has ─────────────────
+//
+// The scratch-file cases above pin the classification; these read live system
+// files, so they assert what holds on every Linux install and pin the
+// thresholds wherever the host's own posture would otherwise decide.
+
+describeOnLinux("CheckSecurity (Linux file security)", () => {
+  let nscp: NscpInstance;
+
+  async function query(command: string, args: string[] = []): Promise<string> {
+    const r = await nscp.run(["client", "--module", "CheckSecurity", "--boot", "--query", command, ...args], {
+      allowFailure: true,
+    });
+    return r.all ?? `${r.stdout}\n${r.stderr}`;
+  }
+
+  beforeAll(() => {
+    nscp = new NscpInstance();
+  });
+
+  it("check_file_security finds a root-owned system file in order", async () => {
+    // /etc/passwd is root's and nobody else writes it, on every distribution;
+    // root is matched by name, by uid, and as the system for write access.
+    const st = fs.statSync("/etc/passwd");
+    const mode = (st.mode & 0o7777).toString(8).padStart(4, "0");
+    for (const owner of ["root", "0"]) {
+      const out = await query("check_file_security", ["path=/etc/passwd", `expected-owner=${owner}`, `expected-group=${st.gid}`]);
+      expect(out).toMatch(new RegExp(`^OK: /etc/passwd: owner root:\\S+ mode ${mode}, no unexpected write access`, "m"));
+    }
+    const wrong = await query("check_file_security", ["path=/etc/passwd", "expected-owner=nscp-no-such-user-zzz"]);
+    expect(wrong).toMatch(/^CRITICAL: \/etc\/passwd: unexpected owner root/m);
+  });
+
+  it("check_file_security sees /tmp as the sticky world-writable directory it is", async () => {
+    const st = fs.statSync("/tmp");
+    if ((st.mode & 0o7777) !== 0o1777) return; // a host that locked /tmp down
+    const out = await query("check_file_security", ["path=/tmp", "top-syntax=${status}: ${list}", "detail-syntax=${mode} sticky=${sticky} ${state}"]);
+    expect(out).toMatch(/^CRITICAL: 1777 sticky=1 .*world writable by (.*, )?other$/m);
+    // The usual way to accept it: other may write as long as the sticky bit is on.
+    const accepted = await query("check_file_security", [
+      "path=/tmp",
+      `allow-write=uid:${st.uid}`,
+      `allow-write=gid:${st.gid}`,
+      "warning=none",
+      "critical=world_writable = 1 and sticky = 0",
+    ]);
+    expect(accepted).toMatch(/^OK/m);
+  });
+
+  it("check_file_security resolves a systemd unit to its program", async () => {
+    // Same search path as the check. A build container has no unit files at
+    // all, a real host has this one; either way the answer is pinned down.
+    const dirs = ["/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"];
+    const unit = "systemd-journald";
+    const installed = dirs.some((d) => fs.existsSync(path.join(d, `${unit}.service`)));
+    const out = await query("check_file_security", [
+      `service=${unit}`,
+      "warning=none",
+      "critical=none",
+      "top-syntax=${status}: ${list}",
+      "detail-syntax=${service} -> ${path}: ${state}",
+    ]);
+    if (installed) {
+      expect(out).toMatch(/^OK: systemd-journald -> \/\S*\/systemd-journald: /m);
+    } else {
+      expect(out).toMatch(/Service not found: systemd-journald/);
+    }
   });
 });
 
