@@ -59,7 +59,9 @@ tasksched_filter::filter_obj_handler::filter_obj_handler() {
 
   registry_.add_int_var("exit_code", &filter_obj::get_exit_code, "The task's last run result (last exit code).")
       .add_int_var("enabled", &filter_obj::is_enabled, "TODO.")
-      .add_int_var("max_run_time", &filter_obj::get_max_run_time, "Retrieves the maximum length of time the task can run.")
+      .add_int_var("max_run_time", parsers::where::type_custom_int_2, &filter_obj::get_max_run_time,
+                   "The longest the task may run before Task Scheduler stops it, in seconds (0 when there is no limit); takes durations, e.g. "
+                   "max_run_time > 1d.")
       .add_int_var("priority", &filter_obj::get_priority, "Retrieves the priority for the task.")
       .add_int_var("task_status", type_custom_state, &filter_obj::get_status,
                    "The task state: ready, running, disabled, queued or unknown (the legacy ITask API instead uses ready, running, disabled, not_scheduled, "
