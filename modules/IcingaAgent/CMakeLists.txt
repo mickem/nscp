@@ -11,6 +11,8 @@ set(PROTOCOL_SRCS
     icinga_agent_arguments.cpp
     icinga_agent_execute.cpp
     icinga_agent_fingerprint.cpp
+    icinga_agent_ifw.cpp
+    icinga_agent_ifw_thresholds.cpp
     icinga_agent_import.cpp
     icinga_agent_json.cpp
     icinga_agent_macros.cpp
@@ -44,6 +46,8 @@ if(WIN32)
         icinga_agent_arguments.hpp
         icinga_agent_execute.hpp
         icinga_agent_fingerprint.hpp
+        icinga_agent_ifw.hpp
+        icinga_agent_ifw_thresholds.hpp
         icinga_agent_import.hpp
         icinga_agent_import_command.hpp
         icinga_agent_json.hpp
@@ -88,6 +92,8 @@ NSCP_CREATE_TEST(
         icinga_agent_arguments_test.cpp
         icinga_agent_execute_test.cpp
         icinga_agent_fingerprint_test.cpp
+        icinga_agent_ifw_test.cpp
+        icinga_agent_ifw_thresholds_test.cpp
         icinga_agent_import_test.cpp
         icinga_agent_json_test.cpp
         icinga_agent_macros_test.cpp

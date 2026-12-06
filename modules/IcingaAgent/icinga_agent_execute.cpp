@@ -6,6 +6,7 @@
 #include <json/accessors.hpp>
 
 #include "icinga_agent_arguments.hpp"
+#include "icinga_agent_ifw.hpp"
 #include "icinga_agent_json.hpp"
 
 namespace json = boost::json;
@@ -66,6 +67,35 @@ query_request parse_execute_command(const json::value &params_value, const trans
     return req;
   }
   const json::object macros = macros_of(params);
+  // An Icinga for Windows plugin names a PowerShell command, never a query:
+  // whatever its CheckCommand imports, it is answered by a translation (or by
+  // an alias, or a query, the agent has under the command's name).
+  const std::string plugin = query_name(req.icinga_command, macros);
+  if (is_ifw_plugin(plugin)) {
+    try {
+      const auto alias = translation.aliases.find(req.icinga_command);
+      const bool local = translation.is_local_query && translation.is_local_query(plugin);
+      boost::optional<translated_command> translated;
+      if (alias != translation.aliases.end()) {
+        translation_config only_aliases;
+        only_aliases.builtin = false;
+        only_aliases.aliases = translation.aliases;
+        translated = translate_command(only_aliases, req.icinga_command, macros);
+      } else if (translation.builtin && !local) {
+        translated = translate_ifw_plugin(plugin, macros);
+      }
+      if (translated) {
+        req.query = translated.value().query;
+        req.arguments = translated.value().arguments;
+        req.fixed_arguments = translated.value().fixed_arguments;
+        return req;
+      }
+    } catch (const std::exception &e) {
+      req.query = plugin;
+      req.error = "Cannot translate the Icinga for Windows plugin '" + req.icinga_command + "': " + e.what();
+      return req;
+    }
+  }
   if (!follows_ifw_api(macros)) {
     try {
       if (const boost::optional<translated_command> translated = translate_command(translation, req.icinga_command, macros)) {
