@@ -18,9 +18,10 @@
 // still needs it to link. Off Windows the real source is linked in and has
 // tests of its own (check_file_security_unix_test.cpp).
 namespace file_security_source {
-std::string service_binary(const std::string &, std::string &error) {
-  error = "not available in the unit test";
-  return {};
+std::vector<service_target> service_binaries(const std::string &) {
+  service_target target;
+  target.error = "not available in the unit test";
+  return std::vector<service_target>(1, target);
 }
 void inspect(file_security_filter::filter_obj &obj, std::vector<file_security_filter::ace> &) { obj.error = "not available in the unit test"; }
 }  // namespace file_security_source

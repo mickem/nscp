@@ -355,6 +355,36 @@ describeOnUnix("CheckSecurity", () => {
     }
   });
 
+  it("check_file_security refuses a tree larger than it will inspect", async () => {
+    // The caller picks the root and the depth, so the walk has a fixed bound:
+    // 10000 paths a call. One past it is refused outright - a listing cut
+    // short would read as a verdict on the whole tree.
+    const dir = path.join(nscp.scratch("file_security"), "huge");
+    fs.mkdirSync(path.join(dir, "sub"), { recursive: true });
+    for (let i = 0; i < 9_999; i++) fs.writeFileSync(path.join(dir, "sub", `f${i}`), "");
+    const args = [`path=${dir}`, "max-depth=9", "warning=none", "critical=none", "top-syntax=${status}: ${count} checked", "ok-syntax=${status}: ${count} checked"];
+
+    // dir + sub + 9999 files = 10001.
+    const refused = await query("check_file_security", args);
+    expect(refused).toMatch(/Refusing to inspect more than 10000 paths in one call/);
+    expect(refused).not.toMatch(/^(OK|WARNING|CRITICAL)/m);
+
+    // Exactly at the bound it still answers, and depth keeps a call under it.
+    fs.rmSync(path.join(dir, "sub", "f0"));
+    expect(await query("check_file_security", args)).toMatch(/^OK: 10000 checked/m);
+    expect(await query("check_file_security", [...args.slice(0, 1), "max-depth=1", ...args.slice(2)])).toMatch(/^OK: 2 checked/m);
+  });
+
+  it("check_file_security matches Unix account names exactly", async () => {
+    const file = fileWithMode("cased.conf", 0o600);
+    const name = (await query("check_file_security", [`path=${file}`, "warning=none", "critical=none", "top-syntax=${list}", "detail-syntax=<${owner}>"])).match(/<([^>]+)>/)?.[1] ?? "";
+    if (name === name.toUpperCase()) return; // a numeric owner has no case to get wrong
+    expect(await query("check_file_security", [`path=${file}`, `expected-owner=${name}`])).toMatch(/^OK/m);
+    const shouted = await query("check_file_security", [`path=${file}`, `expected-owner=${name.toUpperCase()}`]);
+    expect(shouted).toMatch(/^CRITICAL/m);
+    expect(shouted).toMatch(/unexpected owner/);
+  });
+
   it("check_file_security emits size and age perfdata when a threshold uses them", async () => {
     const file = fileWithMode("sized.conf", 0o600);
     const out = await query("check_file_security", [`path=${file}`, "warning=size > 100", "critical=age > 100000"]);
@@ -394,6 +424,131 @@ describeOnUnix("CheckSecurity", () => {
   it("check_file_security requires something to inspect", async () => {
     const out = await query("check_file_security", []);
     expect(out).toMatch(/No path specified/i);
+  });
+});
+
+// ── check_file_security behind [/settings/security] 'file access' ────────────
+//
+// The same three modes as the disk checks (checkdisk-access.test.ts), with a
+// section of its own. The one-shot client reads the instance's nsclient.ini, so
+// each mode is written there before the queries run.
+
+describeOnUnix("CheckSecurity file access modes", () => {
+  let nscp: NscpInstance;
+  let allowedDir: string;
+  let secretDir: string;
+  let allowedFile: string;
+  let secretFile: string;
+  const UNKNOWN = 3;
+
+  async function query(args: string[]): Promise<{ out: string; code: number }> {
+    const r = await nscp.run(["client", "--module", "CheckSecurity", "--boot", "--query", "check_file_security", ...args], {
+      allowFailure: true,
+    });
+    return { out: r.all ?? `${r.stdout}\n${r.stderr}`, code: r.exitCode ?? -1 };
+  }
+
+  async function setAccess(mode: string, allowed = "-", files: Record<string, string> = {}): Promise<void> {
+    await nscp.configure({
+      "/modules": { CheckSecurity: "enabled" },
+      "/settings/security": { "file access": mode, "allowed files": allowed },
+      "/settings/security/files": files,
+    });
+  }
+
+  const quiet = ["warning=none", "critical=none", "top-syntax=${status}: ${list}", "ok-syntax=${status}: ${list}", "detail-syntax=<${path}> ${mode}"];
+
+  beforeAll(() => {
+    nscp = new NscpInstance();
+    // realpath: the allow list is matched against resolved paths, and a temp
+    // directory is a symlink on some hosts.
+    const root = fs.realpathSync(nscp.scratch("file_access"));
+    allowedDir = path.join(root, "allowed");
+    secretDir = path.join(root, "secret");
+    fs.mkdirSync(path.join(allowedDir, "sub"), { recursive: true });
+    fs.mkdirSync(secretDir, { recursive: true });
+    allowedFile = path.join(allowedDir, "app.conf");
+    secretFile = path.join(secretDir, "credentials");
+    fs.writeFileSync(allowedFile, "x");
+    fs.writeFileSync(path.join(allowedDir, "sub", "deep.conf"), "x");
+    fs.writeFileSync(secretFile, "x");
+    for (const f of [allowedFile, secretFile]) fs.chmodSync(f, 0o600);
+    fs.symlinkSync(secretFile, path.join(allowedDir, "link"));
+    fs.symlinkSync(secretDir, path.join(allowedDir, "linkdir"));
+  });
+
+  describe("any (default)", () => {
+    beforeAll(() => setAccess("any"));
+
+    it("inspects any path the caller names", async () => {
+      const { out, code } = await query([`path=${secretFile}`, ...quiet]);
+      expect(code).not.toBe(UNKNOWN);
+      expect(out).toMatch(/credentials> 0600/);
+    });
+  });
+
+  describe("allowed", () => {
+    beforeAll(() => setAccess("allowed", allowedDir));
+
+    it("inspects a path inside the allowed directory, and walks it", async () => {
+      const { out, code } = await query([`path=${allowedDir}`, "max-depth=5", ...quiet]);
+      expect(code).not.toBe(UNKNOWN);
+      expect(out).toMatch(/app\.conf> 0600/);
+      expect(out).toMatch(/deep\.conf>/);
+      // Links inside the tree are skipped, so the walk never leaves it.
+      expect(out).not.toMatch(/credentials|link/);
+    });
+
+    it("refuses a path outside it, by any spelling", async () => {
+      for (const p of [secretFile, secretDir, path.join(allowedDir, "..", "secret", "credentials"), path.join(allowedDir, "link"), path.join(allowedDir, "linkdir", "credentials"), "/"]) {
+        const { out, code } = await query([`path=${p}`, "max-depth=5", ...quiet]);
+        expect(code).toBe(UNKNOWN);
+        expect(out).toMatch(/Refusing file/);
+        expect(out).not.toMatch(/0600/);
+      }
+    });
+
+    it("refuses the call when one of several paths is outside, whichever option names it", async () => {
+      for (const args of [
+        [`path=${allowedFile}`, `file=${secretFile}`],
+        [`file=${allowedFile}`, `path=${secretFile}`],
+      ]) {
+        const { out, code } = await query([...args, ...quiet]);
+        expect(code).toBe(UNKNOWN);
+        expect(out).toMatch(/Refusing file/);
+        expect(out).not.toMatch(/0600/);
+      }
+    });
+
+    it("still reports a missing path inside the allowed directory as a finding", async () => {
+      const { out } = await query([`path=${path.join(allowedDir, "gone.conf")}`]);
+      expect(out).toMatch(/^CRITICAL/m);
+      expect(out).toMatch(/does not exist/);
+    });
+  });
+
+  describe("predefined", () => {
+    beforeAll(() => setAccess("predefined", "-", { appconf: allowedFile }));
+
+    it("accepts a configured name and nothing else", async () => {
+      const named = await query(["path=appconf", ...quiet]);
+      expect(named.code).not.toBe(UNKNOWN);
+      expect(named.out).toMatch(/app\.conf> 0600/);
+
+      const byPath = await query([`path=${allowedFile}`, ...quiet]);
+      expect(byPath.code).toBe(UNKNOWN);
+      expect(byPath.out).not.toMatch(/0600/);
+    });
+  });
+
+  describe("an unknown mode", () => {
+    beforeAll(() => setAccess("no-such-mode", allowedDir));
+
+    it("fails closed", async () => {
+      const { out, code } = await query([`path=${allowedFile}`, ...quiet]);
+      expect(code).toBe(UNKNOWN);
+      expect(out).not.toMatch(/0600/);
+    });
   });
 });
 

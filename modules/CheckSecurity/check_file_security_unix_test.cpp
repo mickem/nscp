@@ -14,6 +14,7 @@
 #endif
 
 #include <boost/filesystem.hpp>
+#include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <fstream>
@@ -91,12 +92,21 @@ struct result {
   PB::Common::ResultCode code;
   std::string text;
 };
-result run(const std::vector<std::string> &args) {
+// A freshly constructed policy is in `any` mode: no gate at all.
+check::access::path_policy unrestricted() { return check::access::path_policy("file", "files", "/settings/security"); }
+check::access::path_policy allowing(const std::string &list) {
+  check::access::path_policy policy = unrestricted();
+  policy.set_mode("allowed");
+  policy.set_allow_list(list);
+  return policy;
+}
+
+result run(const std::vector<std::string> &args, const check::access::path_policy &access = unrestricted()) {
   PB::Commands::QueryRequestMessage::Request request;
   request.set_command("check_file_security");
   for (const std::string &a : args) request.add_arguments(a);
   PB::Commands::QueryResponseMessage::Response response;
-  check_file_security_command::check(request, &response);
+  check_file_security_command::check(request, &response, access);
   result r;
   r.code = response.result();
   for (int i = 0; i < response.lines_size(); ++i) r.text += response.lines(i).message();
@@ -104,6 +114,13 @@ result run(const std::vector<std::string> &args) {
 }
 
 const std::string me = std::to_string(static_cast<unsigned long>(::getuid()));
+
+// The first program of a unit, for the cases that are about finding the unit.
+std::string first_program(const std::vector<std::string> &dirs, const std::string &service, std::string &error) {
+  error.clear();
+  const std::vector<posix::unit_command> programs = posix::unit_programs(dirs, {}, service, error);
+  return programs.empty() ? std::string() : programs.front().program;
+}
 
 #ifdef __linux__
 // Give `path` a real POSIX ACL the way setfacl does, without needing setfacl.
@@ -212,6 +229,44 @@ TEST(check_file_security_unix, the_acl_mask_caps_named_entries_and_the_owning_gr
   EXPECT_EQ(0, obj.get_unexpected_write());
 }
 
+TEST(check_file_security_unix, a_named_acl_entry_for_the_owner_grants_nothing) {
+  // alice owns the file read-only and also has a named rw- entry. The kernel
+  // answers from the owner class and never reads the named one.
+  const std::vector<acl_entry> access = {{posix::tag_user_obj, 4, 0}, {posix::tag_user, 6, 1000}, {posix::tag_user, 6, 33}, {posix::tag_group_obj, 4, 0},
+                                         {posix::tag_mask, 6, 0},     {posix::tag_other, 0, 0}};
+  std::vector<ace> aces;
+  posix::build_entries(file_of(1000, 0, 0100460), access, {}, fake_user, fake_group, aces);
+  EXPECT_EQ("user:alice(r--), user:alice(rw-), user:www-data(rw-), group:root(r--), other(---)", render(aces));  // shown as stored
+
+  filter_obj obj;
+  file_security_filter::apply_aces(obj, aces, {});
+  EXPECT_EQ("user:www-data", obj.get_writable());
+  EXPECT_EQ("user:www-data", obj.get_unexpected());
+}
+
+TEST(check_file_security_unix, account_names_tell_case_apart) {
+  std::vector<ace> aces;
+  posix::build_entries(file_of(1000, 4, 0100660), {}, {}, fake_user, fake_group, aces);
+
+  const auto verdict = [&aces](const std::string &owner, const std::string &group, const std::string &allow) {
+    filter_obj obj;
+    obj.case_sensitive = true;  // what inspect() sets on Unix
+    obj.owner = "alice";
+    obj.owner_sid = "1000";
+    obj.group = "adm";
+    obj.group_sid = "4";
+    file_security_filter::apply_aces(obj, aces, {allow}, {owner});
+    file_security_filter::apply_owner(obj, {owner});
+    file_security_filter::apply_group(obj, {group});
+    return std::to_string(obj.get_owner_expected()) + std::to_string(obj.get_group_expected()) + std::to_string(obj.get_unexpected_write());
+  };
+  EXPECT_EQ("110", verdict("alice", "adm", "group:adm"));
+  EXPECT_EQ("011", verdict("Alice", "adm", "group:adm"));  // not the owner, so the owner class is a surprise too
+  EXPECT_EQ("100", verdict("alice", "ADM", "group:adm"));
+  EXPECT_EQ("111", verdict("alice", "adm", "group:ADM"));
+  EXPECT_EQ("110", verdict("1000", "4", "gid:4"));
+}
+
 TEST(check_file_security_unix, a_minimal_acl_says_nothing_the_mode_does_not) {
   const std::vector<acl_entry> access = {{posix::tag_user_obj, 6, 0}, {posix::tag_group_obj, 4, 0}, {posix::tag_other, 4, 0}};
   std::vector<ace> aces;
@@ -256,13 +311,13 @@ TEST(check_file_security_unix, a_unit_resolves_to_the_program_it_starts) {
             "[Install]\nWantedBy=multi-user.target\n");
 
   std::string error;
-  EXPECT_EQ("/usr/bin/app", posix::unit_program({etc, lib}, "app", error));          // ".service" is implied
-  EXPECT_EQ("/usr/bin/app", posix::unit_program({etc, lib}, "app.service", error));
+  EXPECT_EQ("/usr/bin/app", first_program({etc, lib}, "app", error));          // ".service" is implied
+  EXPECT_EQ("/usr/bin/app", first_program({etc, lib}, "app.service", error));
   EXPECT_EQ("", error);
 
   // A unit of the same name earlier on the search path replaces it outright.
   dirs.file("etc/app.service", 0644, "[Service]\nExecStart=/usr/local/bin/app\n");
-  EXPECT_EQ("/usr/local/bin/app", posix::unit_program({etc, lib}, "app", error));
+  EXPECT_EQ("/usr/local/bin/app", first_program({etc, lib}, "app", error));
 }
 
 TEST(check_file_security_unix, a_drop_in_can_replace_the_command) {
@@ -273,11 +328,11 @@ TEST(check_file_security_unix, a_drop_in_can_replace_the_command) {
 
   // Adding to a unit that already has a command does not change which one runs.
   dirs.file("lib/app.service.d/10-extra.conf", 0644, "[Service]\nEnvironment=A=b\n");
-  EXPECT_EQ("/usr/bin/app", posix::unit_program({etc, lib}, "app", error));
+  EXPECT_EQ("/usr/bin/app", first_program({etc, lib}, "app", error));
 
   // The documented override: clear, then set.
   dirs.file("etc/app.service.d/override.conf", 0644, "[Service]\nExecStart=\nExecStart=/opt/patched/app\n");
-  EXPECT_EQ("/opt/patched/app", posix::unit_program({etc, lib}, "app", error));
+  EXPECT_EQ("/opt/patched/app", first_program({etc, lib}, "app", error));
 }
 
 TEST(check_file_security_unix, an_instance_is_started_from_its_template) {
@@ -286,8 +341,8 @@ TEST(check_file_security_unix, an_instance_is_started_from_its_template) {
   dirs.file("lib/getty@.service", 0644, "[Service]\nExecStart=-/sbin/agetty -o '-p -- \\\\u' --noclear %I $TERM\n");
 
   std::string error;
-  EXPECT_EQ("/sbin/agetty", posix::unit_program({lib}, "getty@tty1.service", error));
-  EXPECT_EQ("/sbin/agetty", posix::unit_program({lib}, "getty@tty1", error));
+  EXPECT_EQ("/sbin/agetty", first_program({lib}, "getty@tty1.service", error));
+  EXPECT_EQ("/sbin/agetty", first_program({lib}, "getty@tty1", error));
 }
 
 TEST(check_file_security_unix, a_unit_that_is_missing_or_starts_nothing_is_an_error) {
@@ -297,13 +352,101 @@ TEST(check_file_security_unix, a_unit_that_is_missing_or_starts_nothing_is_an_er
   dirs.file("secret.service", 0644, "[Service]\nExecStart=/bin/outside\n");
 
   std::string error;
-  EXPECT_EQ("", posix::unit_program({lib}, "nope", error));
+  EXPECT_EQ("", first_program({lib}, "nope", error));
   EXPECT_EQ("Service not found: nope", error);
-  EXPECT_EQ("", posix::unit_program({lib}, "idle", error));
+  EXPECT_EQ("", first_program({lib}, "idle", error));
   EXPECT_EQ("Service idle has no ExecStart command", error);
   // A unit name is never a path out of the unit directories.
-  EXPECT_EQ("", posix::unit_program({lib}, "../secret", error));
+  EXPECT_EQ("", first_program({lib}, "../secret", error));
   EXPECT_EQ("Service not found: ../secret", error);
+}
+
+TEST(check_file_security_unix, a_unit_name_with_dots_in_it_is_still_a_service) {
+  const scratch_dir dirs;
+  const std::string lib = (dirs.root / "lib").string();
+  dirs.file("lib/snap.lxd.daemon.service", 0644, "[Service]\nExecStart=/usr/bin/snap run lxd.daemon\n");
+  dirs.file("lib/backup.timer", 0644, "[Timer]\nOnCalendar=daily\n");
+  dirs.file("lib/backup.timer.service", 0644, "[Service]\nExecStart=/bin/wrong\n");
+
+  std::string error;
+  EXPECT_EQ("/usr/bin/snap", first_program({lib}, "snap.lxd.daemon", error)) << error;
+  EXPECT_EQ("/usr/bin/snap", first_program({lib}, "snap.lxd.daemon.service", error)) << error;
+  // A name that already says what kind of unit it is, is taken at its word.
+  EXPECT_EQ("", first_program({lib}, "backup.timer", error));
+  EXPECT_EQ("Service backup.timer has no ExecStart command", error);
+}
+
+TEST(check_file_security_unix, every_exec_start_of_a_unit_is_returned) {
+  const scratch_dir dirs;
+  const std::string lib = (dirs.root / "lib").string();
+  dirs.file("lib/setup.service", 0644,
+            "[Service]\nType=oneshot\nExecStart=/usr/bin/first --a\nExecStart=-/opt/second\nExecStart=/usr/bin/first --b\nExecStart=/opt/third\n");
+
+  std::string error;
+  const std::vector<posix::unit_command> programs = posix::unit_programs({lib}, {}, "setup", error);
+  ASSERT_EQ(3u, programs.size()) << error;  // the repeated program once
+  EXPECT_EQ("/usr/bin/first", programs[0].program);
+  EXPECT_EQ("/opt/second", programs[1].program);
+  EXPECT_EQ("/opt/third", programs[2].program);
+}
+
+TEST(check_file_security_unix, a_program_named_without_a_path_is_looked_up_like_systemd_does) {
+  const scratch_dir dirs;
+  const std::string sbin = (dirs.root / "sbin").string(), bin = (dirs.root / "bin").string();
+  dirs.file("bin/python3", 0755);
+  dirs.file("bin/both", 0755);
+  dirs.file("sbin/both", 0755);
+
+  std::string error;
+  EXPECT_EQ("/usr/sbin/sshd", posix::resolve_program("/usr/sbin/sshd", {sbin, bin}, error));
+  EXPECT_EQ(bin + "/python3", posix::resolve_program("python3", {sbin, bin}, error));
+  EXPECT_EQ(sbin + "/both", posix::resolve_program("both", {sbin, bin}, error));  // first directory wins
+  EXPECT_EQ("", error);
+
+  EXPECT_EQ("", posix::resolve_program("no-such-tool", {sbin, bin}, error));
+  EXPECT_EQ("program 'no-such-tool' is not on systemd's search path", error);
+  EXPECT_EQ("", posix::resolve_program("bin/python3", {sbin, bin}, error));
+  EXPECT_EQ("program 'bin/python3' is not an absolute path", error);
+  // Nothing here can expand these, and a guess would vouch for the wrong file.
+  for (const char *unknown : {"%h/bin/app", "${BIN}", "$BIN", "/opt/%i/run"}) {
+    EXPECT_EQ("", posix::resolve_program(unknown, {sbin, bin}, error));
+    EXPECT_NE(std::string::npos, error.find("only systemd can expand")) << unknown << ": " << error;
+  }
+}
+
+TEST(check_file_security_unix, a_command_that_cannot_be_resolved_is_reported_next_to_those_that_can) {
+  const scratch_dir dirs;
+  const std::string lib = (dirs.root / "lib").string(), bin = (dirs.root / "bin").string();
+  dirs.file("bin/python3", 0755);
+  dirs.file("lib/app.service", 0644, "[Service]\nExecStart=python3 app.py\nExecStart=%h/bin/app\nExecStart=/usr/bin/real\n");
+
+  std::string error;
+  const std::vector<posix::unit_command> programs = posix::unit_programs({lib}, {bin}, "app", error);
+  ASSERT_EQ(3u, programs.size()) << error;
+  EXPECT_EQ(bin + "/python3", programs[0].program);
+  EXPECT_EQ("", programs[0].error);
+  EXPECT_EQ("", programs[1].program);
+  EXPECT_EQ("Service app: program '%h/bin/app' holds a specifier or variable only systemd can expand", programs[1].error);
+  EXPECT_EQ("/usr/bin/real", programs[2].program);
+}
+
+TEST(check_file_security_unix, a_masked_unit_does_not_resolve_to_the_copy_it_hides) {
+  const scratch_dir dirs;
+  const std::string etc = (dirs.root / "etc").string(), lib = (dirs.root / "lib").string();
+  dirs.file("lib/app.service", 0644, "[Service]\nExecStart=/usr/bin/app\n");
+  dirs.file("lib/quiet.service", 0644, "[Service]\nExecStart=/usr/bin/quiet\n");
+  boost::filesystem::create_directories(etc);
+  ASSERT_EQ(0, ::symlink("/dev/null", (etc + "/app.service").c_str()));  // systemctl mask
+  dirs.file("etc/quiet.service", 0644, "");                              // an empty file masks too
+
+  std::string error;
+  EXPECT_EQ("", first_program({etc, lib}, "app", error));
+  EXPECT_EQ("Service app is masked", error);
+  EXPECT_EQ("", first_program({etc, lib}, "quiet", error));
+  EXPECT_EQ("Service quiet is masked", error);
+  // An alias link to a real unit file is followed as before.
+  ASSERT_EQ(0, ::symlink((lib + "/app.service").c_str(), (etc + "/alias.service").c_str()));
+  EXPECT_EQ("/usr/bin/app", first_program({etc, lib}, "alias", error)) << error;
 }
 
 // ── inspect() against real files ─────────────────────────────────────────────
@@ -511,6 +654,116 @@ TEST(check_file_security_unix, command_checks_every_path_when_file_and_path_are_
   EXPECT_EQ(PB::Common::ResultCode::CRITICAL, r.code) << r.text;
   EXPECT_NE(std::string::npos, r.text.find("3 checked")) << r.text;
   EXPECT_NE(std::string::npos, r.text.find("c.conf: world writable by other")) << r.text;
+}
+
+TEST(check_file_security_unix, the_walk_stops_at_its_limit) {
+  const scratch_dir dir;
+  for (int i = 0; i < 12; ++i) dir.file("tree/sub/f" + std::to_string(i), 0600);
+  const std::string root = (dir.root / "tree").string();
+
+  std::vector<std::string> found;
+  std::vector<std::pair<std::string, std::string>> failed;
+  EXPECT_TRUE(file_security_filter::walk(root, 5, found, failed, 13));  // sub + 12 files
+  EXPECT_EQ(13u, found.size());
+  found.clear();
+  EXPECT_FALSE(file_security_filter::walk(root, 5, found, failed, 12));
+  EXPECT_LE(found.size(), 13u);
+  found.clear();
+  EXPECT_TRUE(file_security_filter::walk(root, 1, found, failed, 1));  // depth keeps it under
+}
+
+TEST(check_file_security_unix, command_matches_the_owner_name_exactly) {
+  const scratch_dir dir;
+  const std::string file = dir.file("private.conf", 0600);
+  filter_obj probe;
+  probe.path = file;
+  std::vector<ace> aces;
+  file_security_source::inspect(probe, aces);
+  std::string shouted = probe.get_owner();
+  for (char &c : shouted) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  if (shouted == probe.get_owner()) GTEST_SKIP() << "owner '" << shouted << "' has no letters to change the case of";
+
+  EXPECT_EQ(PB::Common::ResultCode::OK, run({"path=" + file, "expected-owner=" + probe.get_owner()}).code);
+  const result r = run({"path=" + file, "expected-owner=" + shouted});
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, r.code) << r.text;
+  EXPECT_NE(std::string::npos, r.text.find("unexpected owner")) << r.text;
+}
+
+// ── [/settings/security] file access ─────────────────────────────────────────
+
+TEST(check_file_security_unix, a_restricted_agent_inspects_only_what_is_allowed) {
+  const scratch_dir dir;
+  const std::string inside = dir.file("allowed/app.conf", 0600), outside = dir.file("secret/key.pem", 0600);
+  const std::string allowed_dir = boost::filesystem::canonical(dir.root / "allowed").string();
+  const check::access::path_policy access = allowing(allowed_dir);
+
+  EXPECT_EQ(PB::Common::ResultCode::OK, run({"path=" + inside, "expected-owner=" + me}, access).code);
+  EXPECT_EQ(PB::Common::ResultCode::OK, run({"path=" + allowed_dir, "max-depth=3", "expected-owner=" + me, "allow-write=gid:" + std::to_string(::getgid())}, access).code);
+
+  for (const std::string &refused : {outside, (dir.root / "secret").string(), allowed_dir + "/../secret/key.pem", std::string("/")}) {
+    const result r = run({"path=" + refused, "max-depth=3"}, access);
+    EXPECT_EQ(PB::Common::ResultCode::UNKNOWN, r.code) << refused << ": " << r.text;
+    EXPECT_NE(std::string::npos, r.text.find("Refusing file")) << r.text;
+    EXPECT_EQ(std::string::npos, r.text.find("mode 0600")) << r.text;
+  }
+  // One refused path refuses the call: nothing is said about the others.
+  const result mixed = run({"path=" + inside, "file=" + outside}, access);
+  EXPECT_EQ(PB::Common::ResultCode::UNKNOWN, mixed.code) << mixed.text;
+  EXPECT_EQ(std::string::npos, mixed.text.find("app.conf: owner")) << mixed.text;
+}
+
+TEST(check_file_security_unix, a_link_inside_an_allowed_directory_does_not_widen_it) {
+  const scratch_dir dir;
+  dir.file("allowed/app.conf", 0600);
+  const std::string outside = dir.file("secret/key.pem", 0600);
+  const std::string allowed_dir = boost::filesystem::canonical(dir.root / "allowed").string();
+  ASSERT_EQ(0, ::symlink(outside.c_str(), (allowed_dir + "/link.pem").c_str()));
+  ASSERT_EQ(0, ::symlink((dir.root / "secret").string().c_str(), (allowed_dir + "/linkdir").c_str()));
+  const check::access::path_policy access = allowing(allowed_dir);
+
+  // Named: resolved first, and what it resolves to is outside.
+  for (const char *link : {"/link.pem", "/linkdir", "/linkdir/key.pem"}) {
+    const result r = run({"path=" + allowed_dir + link}, access);
+    EXPECT_EQ(PB::Common::ResultCode::UNKNOWN, r.code) << link << ": " << r.text;
+    EXPECT_NE(std::string::npos, r.text.find("Refusing file")) << r.text;
+  }
+  // Walked: links are skipped, so the tree stays what was allowed.
+  const result walked = run({"path=" + allowed_dir, "max-depth=5", "warning=none", "critical=none", "top-syntax=${list}", "ok-syntax=${list}", "detail-syntax=<${path}>"}, access);
+  EXPECT_EQ("<" + allowed_dir + ">, <" + allowed_dir + "/app.conf>", walked.text);
+}
+
+TEST(check_file_security_unix, a_predefined_name_is_the_path_it_stands_for) {
+  const scratch_dir dir;
+  const std::string file = dir.file("app.conf", 0606);
+  check::access::path_policy access = unrestricted();
+  access.set_mode("predefined");
+  access.add_predefined("appconf", file);
+
+  const result named = run({"path=appconf", "expected-owner=" + me}, access);
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, named.code) << named.text;
+  EXPECT_NE(std::string::npos, named.text.find("app.conf: world writable by other")) << named.text;
+  // The same file by its path is not a name.
+  EXPECT_EQ(PB::Common::ResultCode::UNKNOWN, run({"path=" + file}, access).code);
+}
+
+TEST(check_file_security_unix, a_restricted_agent_refuses_a_service_whose_program_is_outside) {
+  // No unit of this name exists, so it stays a finding in any mode...
+  const check::access::path_policy nothing = allowing("/nscp-no-such-dir-zzz");
+  const result missing = run({"service=nscp-no-such-unit-zzz"}, nothing);
+  EXPECT_EQ(PB::Common::ResultCode::CRITICAL, missing.code) << missing.text;
+  EXPECT_NE(std::string::npos, missing.text.find("Service not found")) << missing.text;
+
+  // ...while a real one resolves to a program, which has to be allowed.
+  const std::vector<file_security_source::service_target> real = file_security_source::service_binaries("systemd-journald");
+  if (real.empty() || !real.front().error.empty()) GTEST_SKIP() << "no systemd-journald unit on this host";
+  const result refused = run({"service=systemd-journald"}, nothing);
+  EXPECT_EQ(PB::Common::ResultCode::UNKNOWN, refused.code) << refused.text;
+  EXPECT_NE(std::string::npos, refused.text.find("Refusing service 'systemd-journald'")) << refused.text;
+  EXPECT_EQ(std::string::npos, refused.text.find(real.front().path)) << refused.text;  // the path is not handed back
+
+  const std::string program_dir = boost::filesystem::canonical(real.front().path).parent_path().string();
+  const result allowed = run({"service=systemd-journald", "warning=none", "critical=none"}, allowing(program_dir));
+  EXPECT_EQ(PB::Common::ResultCode::OK, allowed.code) << allowed.text;
 }
 
 TEST(check_file_security_unix, command_is_unknown_when_the_filter_leaves_nothing) {

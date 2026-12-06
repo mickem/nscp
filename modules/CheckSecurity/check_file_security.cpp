@@ -53,8 +53,11 @@ std::string bare_name(const std::string &trustee) {
 }
 
 // A trustee matches an allow-list entry by SID, by full "DOMAIN\name" or by the
-// bare name - whichever the user found natural to write.
-bool matches(const ace &entry, const std::string &candidate) {
+// bare name - whichever the user found natural to write. Windows names do not
+// tell case apart; Unix ones do, and folding it there would accept "Deploy"
+// where the caller asked for "deploy".
+bool matches(const ace &entry, const std::string &candidate, const bool case_sensitive) {
+  if (case_sensitive) return entry.sid == candidate || entry.trustee == candidate || bare_name(entry.trustee) == candidate;
   return boost::iequals(entry.sid, candidate) || boost::iequals(entry.trustee, candidate) || boost::iequals(bare_name(entry.trustee), candidate);
 }
 
@@ -88,7 +91,7 @@ bool is_world_trustee(const ace &entry) {
   return false;
 }
 
-bool is_allowed_trustee(const ace &entry, const std::vector<std::string> &allowed) {
+bool is_allowed_trustee(const ace &entry, const std::vector<std::string> &allowed, const bool case_sensitive) {
   if (entry.trusted) return true;
   for (const char *sid : trusted_sids) {
     if (boost::iequals(entry.sid, sid)) return true;
@@ -99,7 +102,7 @@ bool is_allowed_trustee(const ace &entry, const std::vector<std::string> &allowe
     }
   }
   for (const std::string &candidate : allowed) {
-    if (matches(entry, candidate)) return true;
+    if (matches(entry, candidate, case_sensitive)) return true;
   }
   return false;
 }
@@ -127,7 +130,7 @@ void apply_aces(filter_obj &obj, const std::vector<ace> &raw_aces, const std::ve
   bool owner_listed = false;
   const ace owner_entry(obj.owner, obj.owner_sid, 0, true);
   for (const std::string &candidate : expected_owners) {
-    if (matches(owner_entry, candidate)) owner_listed = true;
+    if (matches(owner_entry, candidate, obj.case_sensitive)) owner_listed = true;
   }
   obj.ace_count = static_cast<long long>(aces.size());
   obj.world_writable = 0;
@@ -143,13 +146,13 @@ void apply_aces(filter_obj &obj, const std::vector<ace> &raw_aces, const std::ve
     // first, so subtract what is denied before deciding what is granted.
     unsigned long effective = entry.mask;
     for (const ace &other : aces) {
-      if (!other.allow && matches(entry, other.sid.empty() ? other.trustee : other.sid)) effective &= ~other.mask;
+      if (!other.allow && matches(entry, other.sid.empty() ? other.trustee : other.sid, obj.case_sensitive)) effective &= ~other.mask;
     }
     if ((effective & write_bits) == 0) continue;
 
     if (std::find(writers.begin(), writers.end(), label) != writers.end()) continue;
     writers.push_back(label);
-    if (is_allowed_trustee(entry, allow_write)) continue;
+    if (is_allowed_trustee(entry, allow_write, obj.case_sensitive)) continue;
     if (entry.owner && owner_listed) continue;
     unexpected.push_back(label);
     obj.unexpected_write = 1;
@@ -169,7 +172,7 @@ void apply_owner(filter_obj &obj, const std::vector<std::string> &expected_owner
   const ace owner_entry(obj.owner, obj.owner_sid, 0, true);
   obj.owner_expected = 0;
   for (const std::string &candidate : expected_owners) {
-    if (matches(owner_entry, candidate)) obj.owner_expected = 1;
+    if (matches(owner_entry, candidate, obj.case_sensitive)) obj.owner_expected = 1;
   }
 }
 
@@ -181,7 +184,7 @@ void apply_group(filter_obj &obj, const std::vector<std::string> &expected_group
   const ace group_entry(obj.group, obj.group_sid, 0, true);
   obj.group_expected = 0;
   for (const std::string &candidate : expected_groups) {
-    if (matches(group_entry, candidate)) obj.group_expected = 1;
+    if (matches(group_entry, candidate, obj.case_sensitive)) obj.group_expected = 1;
   }
 }
 
@@ -202,17 +205,21 @@ std::string from_path(const boost::filesystem::path &path) {
 #endif
 }
 
-void walk_level(const boost::filesystem::path &dir, const int depth_left, std::vector<std::string> &found,
-                std::vector<std::pair<std::string, std::string>> &failed) {
+// False once `found` has outgrown `limit`; the walk is abandoned there.
+bool walk_level(const boost::filesystem::path &dir, const int depth_left, std::vector<std::string> &found,
+                std::vector<std::pair<std::string, std::string>> &failed, const std::size_t limit) {
   boost::system::error_code ec;
   boost::filesystem::directory_iterator it(dir, ec);
   if (ec) {
     failed.emplace_back(from_path(dir), "cannot list directory: " + ec.message());
-    return;
+    return true;
   }
   std::vector<boost::filesystem::path> entries;
   const boost::filesystem::directory_iterator end;
   while (it != end) {
+    // One directory can be the whole problem (a spool, a cache): give up
+    // before sorting it rather than after reading all of it.
+    if (found.size() + entries.size() > limit) return false;
     entries.push_back(it->path());
     it.increment(ec);
     if (ec) {
@@ -227,19 +234,22 @@ void walk_level(const boost::filesystem::path &dir, const int depth_left, std::v
     const boost::filesystem::file_status status = boost::filesystem::symlink_status(entry, ec);
     if (!ec && boost::filesystem::is_symlink(status)) continue;
     found.push_back(from_path(entry));
-    if (depth_left > 1 && !ec && boost::filesystem::is_directory(status)) walk_level(entry, depth_left - 1, found, failed);
+    if (found.size() > limit) return false;
+    if (depth_left > 1 && !ec && boost::filesystem::is_directory(status) && !walk_level(entry, depth_left - 1, found, failed, limit)) return false;
   }
+  return true;
 }
 
 }  // namespace
 
-void walk(const std::string &root, const int max_depth, std::vector<std::string> &found, std::vector<std::pair<std::string, std::string>> &failed) {
-  if (max_depth <= 0) return;
+bool walk(const std::string &root, const int max_depth, std::vector<std::string> &found, std::vector<std::pair<std::string, std::string>> &failed,
+          const std::size_t limit) {
+  if (max_depth <= 0) return true;
   boost::system::error_code ec;
   const boost::filesystem::path dir = to_path(root);
   // Follows a link given as the root on purpose: the caller named it.
-  if (!boost::filesystem::is_directory(dir, ec) || ec) return;
-  walk_level(dir, max_depth, found, failed);
+  if (!boost::filesystem::is_directory(dir, ec) || ec) return true;
+  return walk_level(dir, max_depth, found, failed, limit);
 }
 
 long long filter_obj::get_age() const { return written == 0 ? 0 : parsers::where::constants::get_now() - written; }
@@ -325,7 +335,8 @@ filter_obj_handler::filter_obj_handler() {
 
 namespace check_file_security_command {
 
-void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
+           const check::access::path_policy &access) {
   modern_filter::data_container data;
   modern_filter::cli_helper<file_security_filter::filter> filter_helper(request, response, data);
 
@@ -347,7 +358,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
     ("path", po::value<std::vector<std::string>>(&paths), "File or directory to inspect (repeatable).")
     ("file", po::value<std::vector<std::string>>(&files), "Alias for path (repeatable).")
     ("service", po::value<std::vector<std::string>>(&services),
-     "Service whose binary is inspected (repeatable): the image path of a Windows service, the ExecStart= program of a systemd unit.")
+     "Service whose binary is inspected (repeatable): the image path of a Windows service, the program of every ExecStart= of a systemd unit.")
     ("expected-owner", po::value<std::vector<std::string>>(&expected_owners),
      "An acceptable owner (repeatable), matched against the SID, 'DOMAIN\\name' or the bare name on Windows and against the user name or the "
      "numeric uid on Unix. Any other owner is CRITICAL. When omitted the owner is only reported.")
@@ -360,7 +371,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
      "'gid:N' or 'other'.")
     ("max-depth", po::value<int>(&max_depth)->default_value(0),
      "Also inspect what is inside a directory, this many levels down (1 = its direct children). 0, the default, inspects only the paths given. "
-     "Symbolic links inside the tree are not followed.")
+     "Symbolic links inside the tree are not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not cut short.")
     ;
   // clang-format on
 
@@ -376,29 +387,62 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
     return nscapi::protobuf::functions::set_response_bad(*response, "No path specified, use path=<file or folder> and/or service=<service name>");
   }
 
+  // Hold every path against [/settings/security] 'file access' before any of
+  // them is looked at. Only the roots need checking: the max-depth walk skips
+  // symbolic links, so everything it adds is genuinely beneath a root which
+  // passed. In a restricted mode the resolved path is what gets inspected, so
+  // what was matched and what is opened cannot differ.
+  for (std::string &path : paths) {
+    const check::access::decision decision = access.resolve(path);
+    if (!decision.allowed) return nscapi::protobuf::functions::set_response_bad(*response, decision.error);
+    path = decision.value;
+  }
+
   std::vector<file_security_filter::filter_obj_ptr> targets;
   std::vector<std::pair<std::string, std::string>> unlistable;
+  // What gets inspected is bounded for the call as a whole. The caller picks
+  // the roots and the depth, so without a bound path=/ max-depth=99 has the
+  // agent stat the entire file system and hand back a listing of it. Too much
+  // is refused outright rather than cut short: a partial walk would read as a
+  // verdict on the whole tree.
+  std::vector<std::string> expanded;
   for (const std::string &path : paths) {
-    std::vector<std::string> expanded;
     expanded.push_back(path);
-    file_security_filter::walk(path, max_depth, expanded, unlistable);
-    for (const std::string &entry : expanded) {
-      auto o = std::make_shared<file_security_filter::filter_obj>();
-      o->path = entry;
-      targets.push_back(o);
+    if (!file_security_filter::walk(path, max_depth, expanded, unlistable, file_security_filter::max_walk_entries) ||
+        expanded.size() > file_security_filter::max_walk_entries) {
+      return nscapi::protobuf::functions::set_response_bad(
+          *response, "Refusing to inspect more than " + std::to_string(file_security_filter::max_walk_entries) + " paths in one call (reached under " + path +
+                         "): name a narrower path or lower max-depth");
     }
   }
-  for (const std::string &service : services) {
+  for (const std::string &entry : expanded) {
     auto o = std::make_shared<file_security_filter::filter_obj>();
-    o->service = service;
-    std::string error;
-    o->path = file_security_source::service_binary(service, error);
-    if (o->path.empty()) {
-      // Keep the row: an unresolvable service is a finding, not a silent pass.
-      o->path = service;
-      o->error = error;
-    }
+    o->path = entry;
     targets.push_back(o);
+  }
+  for (const std::string &service : services) {
+    for (const file_security_source::service_target &target : file_security_source::service_binaries(service)) {
+      auto o = std::make_shared<file_security_filter::filter_obj>();
+      o->service = service;
+      o->path = target.path;
+      // The caller names the service and the host's configuration names the
+      // file, but it is a file all the same: a restricted mode has to allow
+      // it. The refusal names the service, not the path it resolved to.
+      if (access.is_restricted() && target.error.empty() && !target.path.empty()) {
+        const check::access::decision decision = access.resolve(target.path);
+        if (!decision.allowed) {
+          return nscapi::protobuf::functions::set_response_bad(
+              *response, "Refusing service '" + service + "': the program it runs is outside what 'file access' allows (see [/settings/security] in the configuration)");
+        }
+        o->path = decision.value;
+      }
+      if (!target.error.empty() || target.path.empty()) {
+        // Keep the row: an unresolvable service is a finding, not a silent pass.
+        o->path = service;
+        o->error = target.error.empty() ? "Could not determine the program of service " + service : target.error;
+      }
+      targets.push_back(o);
+    }
   }
 
   for (const file_security_filter::filter_obj_ptr &o : targets) {

@@ -128,7 +128,13 @@ bool build_entries(const identity &id, const std::vector<acl_entry> &access, con
   out.push_back(owner);
   if (extended) {
     for (const acl_entry &entry : access) {
-      if (entry.tag == tag_user) out.push_back(user_entry("", entry.id, entry.perm & mask, user_name));
+      if (entry.tag != tag_user) continue;
+      ace named = user_entry("", entry.id, entry.perm & mask, user_name);
+      // The kernel stops at the owner class for the file's owner and never
+      // reaches a named entry for the same uid: shown as it is stored, but it
+      // grants nothing, so it must not make the owner a writer.
+      if (entry.id == id.uid) named.mask = 0;
+      out.push_back(named);
     }
   }
   out.push_back(group_entry("", id.gid, group_perm, group_name));
@@ -164,7 +170,7 @@ std::string exec_start_program(const std::string &value) {
   std::size_t at = 0;
   while (at < value.size() && (value[at] == ' ' || value[at] == '\t')) ++at;
   // systemd's executable prefixes; any combination may precede the path.
-  while (at < value.size() && std::strchr("@-:+!", value[at]) != nullptr) ++at;
+  while (at < value.size() && std::strchr("@-:+!|", value[at]) != nullptr) ++at;
   if (at >= value.size()) return {};
   if (value[at] == '"' || value[at] == '\'') {
     const char quote = value[at];
@@ -173,6 +179,25 @@ std::string exec_start_program(const std::string &value) {
   }
   const std::size_t end = value.find_first_of(" \t", at);
   return end == std::string::npos ? value.substr(at) : value.substr(at, end - at);
+}
+
+std::string resolve_program(const std::string &program, const std::vector<std::string> &search, std::string &error) {
+  if (program.find('%') != std::string::npos || program.find('$') != std::string::npos) {
+    error = "program '" + program + "' holds a specifier or variable only systemd can expand";
+    return {};
+  }
+  if (!program.empty() && program[0] == '/') return program;
+  if (program.find('/') == std::string::npos) {
+    for (const std::string &dir : search) {
+      boost::system::error_code ec;
+      const std::string candidate = dir + "/" + program;
+      if (boost::filesystem::is_regular_file(candidate, ec) && !ec) return candidate;
+    }
+    error = "program '" + program + "' is not on systemd's search path";
+    return {};
+  }
+  error = "program '" + program + "' is not an absolute path";
+  return {};
 }
 
 namespace {
@@ -210,14 +235,38 @@ void read_exec_start(const std::string &file, std::vector<std::string> &commands
   }
 }
 
-bool is_regular(const std::string &path) {
+// What one directory of the search path holds under a unit's name.
+enum class unit_state { absent, usable, masked };
+unit_state probe_unit(const std::string &path) {
   boost::system::error_code ec;
-  return boost::filesystem::is_regular_file(path, ec) && !ec;
+  const boost::filesystem::file_status link = boost::filesystem::symlink_status(path, ec);
+  if (ec || !boost::filesystem::exists(link)) return unit_state::absent;
+  // `systemctl mask` leaves a link to /dev/null, and systemd reads an empty
+  // file the same way. Either one ends the search: the copy further down the
+  // path is exactly what it is there to hide.
+  if (boost::filesystem::is_symlink(link)) {
+    const boost::filesystem::path target = boost::filesystem::canonical(path, ec);
+    if (!ec && target == "/dev/null") return unit_state::masked;
+  }
+  if (!boost::filesystem::is_regular_file(path, ec) || ec) return unit_state::absent;
+  const boost::uintmax_t size = boost::filesystem::file_size(path, ec);
+  return !ec && size == 0 ? unit_state::masked : unit_state::usable;
+}
+
+// The unit types systemd knows. A name ending in none of them is a service
+// whose own name has dots in it ("snap.lxd.daemon").
+bool has_unit_suffix(const std::string &name) {
+  static const char *suffixes[] = {".service", ".socket", ".device", ".mount", ".automount", ".swap", ".target", ".path", ".timer", ".slice", ".scope"};
+  for (const char *suffix : suffixes) {
+    if (boost::ends_with(name, suffix)) return true;
+  }
+  return false;
 }
 
 }  // namespace
 
-std::string unit_program(const std::vector<std::string> &dirs, const std::string &service, std::string &error) {
+std::vector<unit_command> unit_programs(const std::vector<std::string> &dirs, const std::vector<std::string> &search, const std::string &service,
+                                        std::string &error) {
   // A unit name is a file name, never a path: do not let one walk out of the
   // unit directories.
   if (service.empty() || service.find('/') != std::string::npos || service == "." || service == "..") {
@@ -225,7 +274,7 @@ std::string unit_program(const std::vector<std::string> &dirs, const std::string
     return {};
   }
   std::string unit = service;
-  if (unit.find('.') == std::string::npos) unit += ".service";
+  if (!has_unit_suffix(unit)) unit += ".service";
   // An instance ("getty@tty1.service") is started from its template
   // ("getty@.service") unless it has a unit file of its own.
   std::vector<std::string> names = {unit};
@@ -236,10 +285,14 @@ std::string unit_program(const std::vector<std::string> &dirs, const std::string
   std::string unit_file;
   for (const std::string &name : names) {
     for (const std::string &dir : dirs) {
-      if (is_regular(dir + "/" + name)) {
-        unit_file = dir + "/" + name;
-        break;
+      const unit_state state = probe_unit(dir + "/" + name);
+      if (state == unit_state::absent) continue;
+      if (state == unit_state::masked) {
+        error = "Service " + service + " is masked";
+        return {};
       }
+      unit_file = dir + "/" + name;
+      break;
     }
     if (!unit_file.empty()) break;
   }
@@ -272,9 +325,25 @@ std::string unit_program(const std::vector<std::string> &dirs, const std::string
     error = "Service " + service + " has no ExecStart command";
     return {};
   }
-  const std::string program = exec_start_program(commands.front());
-  if (program.empty()) error = "Could not determine the program of service " + service;
-  return program;
+  // Every command, not the first: a oneshot unit runs them all, and a writable
+  // second program is as good a way in as a writable first one.
+  std::vector<unit_command> programs;
+  for (const std::string &command : commands) {
+    unit_command entry;
+    const std::string named = exec_start_program(command);
+    if (named.empty()) {
+      entry.error = "Could not determine the program of service " + service;
+    } else {
+      entry.program = resolve_program(named, search, entry.error);
+      if (entry.program.empty()) entry.error = "Service " + service + ": " + entry.error;
+    }
+    bool seen = false;
+    for (const unit_command &other : programs) {
+      if (other.program == entry.program && other.error == entry.error) seen = true;
+    }
+    if (!seen) programs.push_back(entry);
+  }
+  return programs;
 }
 
 }  // namespace file_security_posix
@@ -318,14 +387,31 @@ std::string group_name(const unsigned long gid) {
 
 }  // namespace
 
-std::string service_binary(const std::string &service, std::string &error) {
+std::vector<service_target> service_binaries(const std::string &service) {
   // systemd's unit search path, highest precedence first.
   static const std::vector<std::string> dirs = {"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system",
                                                 "/lib/systemd/system"};
-  return file_security_posix::unit_program(dirs, service, error);
+  // Where systemd looks for a program named without a path. Compiled into
+  // systemd, and deliberately not the agent's $PATH.
+  static const std::vector<std::string> search = {"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"};
+  std::vector<service_target> targets;
+  service_target failure;
+  for (const file_security_posix::unit_command &command : file_security_posix::unit_programs(dirs, search, service, failure.error)) {
+    service_target target;
+    target.path = command.program;
+    target.error = command.error;
+    targets.push_back(target);
+  }
+  if (targets.empty()) {
+    if (failure.error.empty()) failure.error = "Could not determine the program of service " + service;
+    targets.push_back(failure);
+  }
+  return targets;
 }
 
 void inspect(filter_obj &obj, std::vector<ace> &aces) {
+  // "deploy" and "Deploy" are two accounts here.
+  obj.case_sensitive = true;
   // stat, not lstat: a path the caller names is judged by what it leads to.
   struct stat st;
   if (::stat(obj.path.c_str(), &st) != 0) {

@@ -16,7 +16,7 @@ windows:
   - source: 'Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` > 0'
     provides: the paths inside a directory that are inspected as rows of their own
     privilege: conditional
-    note: The agent account must be allowed to list each directory in the tree. Symbolic links inside the tree are skipped.
+    note: The agent account must be allowed to list each directory in the tree. Symbolic links inside the tree are skipped. One call inspects at most 10000 paths; a larger tree is refused (UNKNOWN) rather than cut short.
     without: 'The directory that could not be listed gets readable = 0 with "cannot list directory: ..." in `error`, so what went unchecked is reported rather than passed'
 linux:
   - source: '`stat(2)` on the path (follows a symbolic link the caller names)'
@@ -34,13 +34,13 @@ linux:
     privilege: none
     without: The numeric uid or gid is used instead
   - source: 'systemd unit files: `<unit>` and its `<unit>.d/*.conf` drop-ins in `/etc/systemd/system`, `/run/systemd/system`, `/usr/local/lib/systemd/system`, `/usr/lib/systemd/system` and `/lib/systemd/system` (a template `name@.service` for an instance)'
-    provides: 'the `ExecStart=` program inspected for `service=`'
-    note: The files are parsed directly; systemctl and a running systemd are not needed. User units are not searched.
-    without: 'The row is kept with the error ("Service not found: <name>", "Service <name> has no ExecStart command") instead of being dropped'
+    provides: 'the program of every `ExecStart=`, each inspected as a row of its own for `service=`'
+    note: 'The files are parsed directly; systemctl and a running systemd are not needed. User units are not searched. A program named without a path is looked up in `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`, the list systemd itself uses.'
+    without: 'The row is kept with the error ("Service not found: <name>", "Service <name> is masked", "Service <name> has no ExecStart command", or a program that is not on the search path or holds a specifier or variable only systemd can expand) instead of being dropped'
   - source: 'Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` > 0'
     provides: the paths inside a directory that are inspected as rows of their own
     privilege: conditional
-    note: The agent account needs read and search permission on each directory in the tree. Symbolic links inside the tree are skipped.
+    note: The agent account needs read and search permission on each directory in the tree. Symbolic links inside the tree are skipped. One call inspects at most 10000 paths; a larger tree is refused (UNKNOWN) rather than cut short.
     without: 'The directory that could not be listed gets readable = 0 with "cannot list directory: ..." in `error`, so what went unchecked is reported rather than passed'
 macos:
   - source: '`stat(2)` on the path (follows a symbolic link the caller names)'
@@ -55,5 +55,5 @@ macos:
   - source: 'Directory listing (`boost::filesystem::directory_iterator`), only with `max-depth` > 0'
     provides: the paths inside a directory that are inspected as rows of their own
     privilege: conditional
-    note: The agent account needs read and search permission on each directory in the tree. Symbolic links inside the tree are skipped.
+    note: The agent account needs read and search permission on each directory in the tree. Symbolic links inside the tree are skipped. One call inspects at most 10000 paths; a larger tree is refused (UNKNOWN) rather than cut short.
     without: 'The directory that could not be listed gets readable = 0 with "cannot list directory: ..." in `error`, so what went unchecked is reported rather than passed'

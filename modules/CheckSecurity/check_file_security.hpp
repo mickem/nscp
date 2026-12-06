@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include <check/path_access_policy.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <parsers/filter/modern_filter.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
@@ -43,6 +44,11 @@ enum access_bits : unsigned long {
 const unsigned long write_bits = mask_write_data | mask_append | mask_delete | mask_delete_child | mask_write_dac | mask_write_owner | mask_generic_write |
                                  mask_generic_all;
 
+// The most paths one call inspects, the ones named and the ones a max-depth
+// walk finds taken together. Not an option: whoever may run the check chooses
+// its arguments, so a limit they could raise would bound nothing.
+const std::size_t max_walk_entries = 10000;
+
 // One access entry: a Windows DACL entry (inherited ones included) or one
 // POSIX permission class / ACL entry. POSIX permissions are mapped onto the
 // same mask bits (r = mask_read_data, w = mask_write_data | mask_append,
@@ -74,6 +80,7 @@ struct filter_obj {
         group_expected(1),
         ace_count(0),
         has_acl(0),
+        case_sensitive(false),
         setuid(0),
         setgid(0),
         sticky(0),
@@ -139,6 +146,7 @@ struct filter_obj {
   long long group_expected;    // 1 when the group is on the expected-group list (or no list was given)
   long long ace_count;         // number of access entries (DACL entries; permission classes plus ACL entries on Unix)
   long long has_acl;           // Unix: 1 when the path carries a POSIX ACL beyond its mode bits
+  bool case_sensitive;         // names on this path tell case apart (Unix accounts); Windows names do not
   long long setuid;            // Unix: 1 when the set-user-ID bit is set
   long long setgid;            // Unix: 1 when the set-group-ID bit is set
   long long sticky;            // Unix: 1 when the sticky bit is set
@@ -153,8 +161,10 @@ struct filter_obj {
 bool is_world_trustee(const ace &entry);
 // True when the trustee is one Windows itself owns (SYSTEM, Administrators,
 // TrustedInstaller, CREATOR OWNER) or one the caller allow-listed. Names match
-// either the full "DOMAIN\\name", the bare name or the SID, case insensitively.
-bool is_allowed_trustee(const ace &entry, const std::vector<std::string> &allowed);
+// either the full "DOMAIN\\name", the bare name or the SID - case insensitively
+// unless `case_sensitive`, which the Unix source asks for: there "deploy" and
+// "Deploy" are two accounts.
+bool is_allowed_trustee(const ace &entry, const std::vector<std::string> &allowed, bool case_sensitive = false);
 // Render an access mask as "F" (full) or a subset of R(ead) W(rite) e(X)ecute
 // D(elete) P(ermissions).
 std::string rights_summary(unsigned long mask);
@@ -173,7 +183,10 @@ void apply_group(filter_obj &obj, const std::vector<std::string> &expected_group
 // symbolic links left out: what a link points at is either outside the tree or
 // visited in its own right. A directory that cannot be listed is reported
 // through `failed` (path, reason) instead of being skipped silently.
-void walk(const std::string &root, int max_depth, std::vector<std::string> &found, std::vector<std::pair<std::string, std::string>> &failed);
+// Stops and returns false once `found` holds more than `limit` paths: the
+// caller chooses the root and the depth, so the walk needs a bound of its own.
+bool walk(const std::string &root, int max_depth, std::vector<std::string> &found, std::vector<std::pair<std::string, std::string>> &failed,
+          std::size_t limit = max_walk_entries);
 
 typedef std::shared_ptr<filter_obj> filter_obj_ptr;
 typedef parsers::where::filter_handler_impl<filter_obj_ptr> native_context;
@@ -185,10 +198,16 @@ typedef modern_filter::modern_filters<filter_obj, filter_obj_handler> filter;
 }  // namespace file_security_filter
 
 namespace file_security_source {
-// Resolve the binary a service runs, so its ownership/ACL can be checked: the
-// image path of a Windows service, the ExecStart= program of a systemd unit.
-// Returns an empty string and sets `error` when the service cannot be read.
-std::string service_binary(const std::string &service, std::string &error);
+// One program a service runs, or why it could not be worked out.
+struct service_target {
+  std::string path;   // the binary to inspect (empty when `error` is set)
+  std::string error;  // why there is no path: no such service, a program that cannot be resolved, ...
+};
+// Resolve the binaries a service runs, so their ownership/ACL can be checked:
+// the image path of a Windows service, the program of every ExecStart= of a
+// systemd unit. Never empty: a service that cannot be read yields one entry
+// with `error` set, and so does each command whose program cannot be found.
+std::vector<service_target> service_binaries(const std::string &service);
 // Read owner, group, metadata and access entries of one path into `obj`
 // (obj.path must be set). Never fails hard: a missing path or an unreadable
 // descriptor is reported on the object.
@@ -196,5 +215,9 @@ void inspect(file_security_filter::filter_obj &obj, std::vector<file_security_fi
 }  // namespace file_security_source
 
 namespace check_file_security_command {
-void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+// `access` is the module's [/settings/security] 'file access' policy: every
+// path the caller names, and the program behind every service, is held
+// against it before anything is inspected.
+void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response,
+           const check::access::path_policy &access);
 }

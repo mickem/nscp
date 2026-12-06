@@ -6,7 +6,7 @@
 // The pure half of the Unix check_file_security source: turning mode bits and a
 // POSIX ACL into the access entries the shared classification judges, and
 // finding the program a systemd unit starts. Nothing here touches the file
-// system except unit_program(), which reads the directories it is handed - so
+// system except unit_programs(), which reads the directories it is handed - so
 // all of it is unit tested with made-up owners and scratch directories.
 
 #include <functional>
@@ -63,14 +63,29 @@ typedef std::function<std::string(unsigned long)> name_lookup;
 bool build_entries(const identity &id, const std::vector<acl_entry> &access, const std::vector<acl_entry> &defaults, const name_lookup &user_name,
                    const name_lookup &group_name, std::vector<file_security_filter::ace> &out);
 
-// The program of one ExecStart= value: the special prefixes (@ - : + !) and the
-// arguments stripped, quotes honoured.
+// The program of one ExecStart= value: the special prefixes (@ - : + ! |) and
+// the arguments stripped, quotes honoured.
 std::string exec_start_program(const std::string &value);
-// The program the systemd unit `service` starts, looked up in `dirs` in the
-// order given (first match wins, as systemd does), drop-ins included. Returns
-// an empty string and sets `error` when there is no such unit or it starts
+// The file systemd would run for `program`: an absolute path as it is, a bare
+// name looked up in `search` (systemd's own fixed list, not $PATH). Empty with
+// `error` set when it is not on that list, or when the text holds a specifier
+// (%h) or a variable (${BIN}) only systemd can expand - guessing either would
+// have the check vouch for a file the unit may never run.
+std::string resolve_program(const std::string &program, const std::vector<std::string> &search, std::string &error);
+
+// One command of a unit: the file it runs, or why that could not be worked out.
+struct unit_command {
+  std::string program;  // absolute path (empty when `error` is set)
+  std::string error;
+};
+// Every program the systemd unit `service` starts, one per ExecStart= (a
+// oneshot unit may have several) and each program once. The unit is looked up
+// in `dirs` in the order given (first match wins, as systemd does), drop-ins
+// included; a name without a unit type suffix is a ".service". Returns nothing
+// and sets `error` when there is no such unit, it is masked or it starts
 // nothing.
-std::string unit_program(const std::vector<std::string> &dirs, const std::string &service, std::string &error);
+std::vector<unit_command> unit_programs(const std::vector<std::string> &dirs, const std::vector<std::string> &search, const std::string &service,
+                                        std::string &error);
 
 // Read the raw access (or default) ACL of a path. Platform specific: the
 // extended attribute on Linux, nothing elsewhere. True with an empty `blob`

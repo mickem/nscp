@@ -12,6 +12,7 @@ the first place*:
 | `check_files`, `check_single_file` | `path=`, `file=` | any directory tree the agent can read: every name, size and timestamp, plus a checksum of any file |
 | `check_largest_files` | `path=` | the names and sizes of the largest files and folders in any directory tree; on Windows read from the NTFS Master File Table, past per-folder permissions |
 | `check_disk_write` | `file=` | creates and deletes a test file at any path the agent can write |
+| `check_file_security` | `path=`, `file=`, `service=` | the owner, group, permissions, size and timestamps of any path the agent can reach, and with `max-depth` every name in a directory tree |
 | `check_registry_key`, `check_registry_value` | `key=` | any registry key, and the value data itself, with binary rendered as hex |
 | `check_eventlog` | `file=`, `log=` | any event log channel, and the event text itself |
 
@@ -42,6 +43,7 @@ Each module has one mode setting and, where it applies, one allow list:
 | `check_wmi` | `[/settings/wmi]` | `query access` | `allowed classes`, `allowed namespaces` |
 | `check_pdh` | `[/settings/system/windows]` | `counter access` | `allowed counters` |
 | `check_files`, `check_single_file`, `check_largest_files`, `check_disk_write` | `[/settings/disk]` | `file access` | `allowed files` |
+| `check_file_security` | `[/settings/security]` | `file access` | `allowed files` |
 | `check_registry_key`, `check_registry_value` | `[/settings/system/windows]` | `registry access` | `allowed registry keys` |
 | `check_eventlog` | `[/settings/eventlog]` | `log access` | `allowed logs` |
 
@@ -213,6 +215,49 @@ checks.
 `check_disk_write` cannot overwrite anything — the test file is created
 exclusively, capped at 1 MB and deleted afterwards — but where you have narrowed
 which paths a caller may name, that applies to writing them too.
+
+## check_file_security
+
+```ini
+[/settings/security]
+file access = allowed
+allowed files = /etc/myapp, /var/lib/myapp, /usr/sbin
+
+; or, tighter:
+file access = predefined
+
+[/settings/security/files]
+appconf = /etc/myapp
+```
+
+`check_file_security` has a section of its own, `[/settings/security]`, rather
+than sharing the disk checks' list: what you let a caller measure for size is
+not necessarily what you let it audit for ownership, and `CheckSecurity` can be
+loaded without `CheckDisk`. Entry shapes and path resolution are exactly as
+for `check_logfile` above.
+
+The check returns no file contents. What it describes is who owns a path and
+who may write it, with its size and timestamps, and with `max-depth` the same
+for everything inside a directory. Three things follow from how it is gated:
+
+* Only the paths the caller names are held against the list. The `max-depth`
+  walk does not follow symbolic links, so what it adds is genuinely beneath a
+  root which passed. A link the caller names is resolved first, and it is the
+  target that has to be allowed.
+* `service=` is gated too. The caller names a service and the host's
+  configuration names the file, but the answer is still a description of that
+  file, so in a restricted mode the program has to be inside `allowed files`
+  (add `/usr/sbin`, or wherever your services live). A refusal names the
+  service, not the path it resolved to. In `predefined` mode `service=` is
+  always refused: a program path is not a name.
+* One refused path refuses the whole call, as everywhere else.
+
+Independently of the mode, one call inspects at most 10000 paths and refuses a
+larger tree instead of cutting it short, so `path=/ max-depth=99` is not a way
+to have the agent walk the file system even where access is left at `any`.
+
+`check_certificate` lives in the same module and takes a `file=`, but is not
+behind this setting.
 
 ## check_wmi
 

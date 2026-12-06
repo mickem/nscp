@@ -112,6 +112,7 @@ std::string image_path_from_command_line(const std::string &command_line) {
 
 }  // namespace
 
+namespace {
 std::string service_binary(const std::string &service, std::string &error) {
   const SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
   if (scm == nullptr) {
@@ -149,6 +150,14 @@ std::string service_binary(const std::string &service, std::string &error) {
   CloseServiceHandle(handle);
   CloseServiceHandle(scm);
   return result;
+}
+}  // namespace
+
+// A Windows service has one image path.
+std::vector<service_target> service_binaries(const std::string &service) {
+  service_target target;
+  target.path = service_binary(service, target.error);
+  return std::vector<service_target>(1, target);
 }
 
 void inspect(filter_obj &obj, std::vector<ace> &aces) {
