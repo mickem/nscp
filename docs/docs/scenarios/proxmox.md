@@ -60,8 +60,8 @@ nscp settings --activate-module CheckProxmox
 
 ## Quick path on a node: `nscp-proxmox-setup`
 
-On a Proxmox VE node with the Linux package installed, steps 1 and 2 below
-can be done in one go. As root:
+On a Proxmox VE node with the Linux package installed, the first-time setup
+of steps 1 and 2 below can be done in one go. As root:
 
 ```
 nscp-proxmox-setup --dry-run   # print what it would do, change nothing
@@ -71,60 +71,35 @@ nscp client --module CheckProxmox --boot --query check_proxmox
 ```
 
 The helper (`/usr/sbin/nscp-proxmox-setup`, shipped with the `.deb` and
-`.rpm` packages) automates the manual steps of this page and grants nothing
-beyond them:
+`.rpm` packages) runs the commands of steps 1 and 2 and grants nothing
+beyond them: the user `nscp@pve` with PVEAuditor on `/`, a new `--privsep 0`
+token, the secret in `/etc/nsclient/pve-token` (`root:nsclient`, `0640`), a
+copy of the cluster CA, and `[/settings/proxmox]` pointing at
+`https://localhost:8006` with `verify mode = peer`. The secret is never
+printed and never passed on a command line. `--user` and `--token` change
+the names, and `--node` sets `node`.
 
-* creates the user `nscp@pve` if it does not exist, and gives it the
-  PVEAuditor role on `/`;
-* creates an API token for it with `--privsep 0` - by default one per node,
-  `monitoring-<short host name>`, because users and tokens are cluster-wide
-  and a token shared between nodes cannot be re-created on one of them
-  without breaking the others;
-* writes the token secret to `/etc/nsclient/pve-token`, `root:nsclient`
-  `0640`, and copies `/etc/pve/pve-root-ca.pem` to
-  `/etc/nsclient/pve-root-ca.pem`;
-* sets `url = https://localhost:8006`, `token id`, `token file`, `ca` and
-  `verify mode = peer` under `[/settings/proxmox]`, clears an inline
-  `token secret`, and enables the module.
+The token is named `monitoring-<short host name>` by default, one per node:
+tokens are cluster-wide, and a name shared between nodes can only hold one
+secret.
 
-The secret is never printed and never passed on a command line: the helper
-reads it from `pveum`'s output and writes it to the file with the shell's
-built-in `printf`, and the configuration only names the file.
+It only ever creates a token. Proxmox VE shows a secret once, so when the
+token already exists the helper stops before changing anything and prints
+the command that removes it. To take the setup away again, as root:
 
-Running it again changes nothing that is already in place. It never replaces
-an existing token on its own: Proxmox VE shows a secret only once, so when
-the token exists but `/etc/nsclient/pve-token` does not hold its secret it
-stops and asks for `--rotate` (which removes the token and creates a new
-one - anything else using it stops working) or another `--token` name.
-The same holds when the file holds a secret but the configuration does not
-already pair it with that token. It also stops, changing nothing, when
-`pvesh` cannot list the users or tokens - it does not take "could not ask"
-for "does not exist". A new token whose secret could not be written to the
-file is removed again.
-
-| Option | Default |
-|--------|---------|
-| `--user USER@REALM` | `nscp@pve` |
-| `--token NAME` | `monitoring-<short host name>` |
-| `--token-file PATH` | `/etc/nsclient/pve-token` |
-| `--ca PATH` | `/etc/nsclient/pve-root-ca.pem` (copied from `--pve-ca`, `/etc/pve/pve-root-ca.pem`) |
-| `--url URL` | `https://localhost:8006` |
-| `--node NODES` | `node` left as it is (empty: this host) |
-| `--rotate` | replace an existing token |
-| `--remove` | remove the token and the token file the configuration names (so no `--user`, `--token` or `--token-file` has to be repeated) and the CA copy, clear the token settings and disable the module; the user and its role stay, other nodes may use them |
-| `--dry-run` | print the plan, change nothing |
+```
+pveum user token remove nscp@pve monitoring-<short host name>
+rm /etc/nsclient/pve-token /etc/nsclient/pve-root-ca.pem
+nscp settings --path /modules --key CheckProxmox --set disabled
+systemctl restart nsclient
+```
 
 !!! note
-    The helper runs exactly the commands of steps 1 and 2 below, and its
-    test suite runs it against stand-in `pveum` and `pvesh` commands, but it
-    has not yet been run on a real Proxmox VE node. Use `--dry-run` first,
-    and fall back to the manual steps if anything in its plan looks wrong.
-
-The settings it writes expect the certificate Proxmox VE generates for the
-node, which is signed by the cluster CA and is expected to name `localhost`.
-A node serving another certificate (an ACME one, say) does not fit them:
-follow the manual steps there. When the cluster CA is renewed,
-run the helper again to refresh the copy.
+    The helper's test suite runs it against stand-in `pveum` and `pvesh`
+    commands; it has not yet been run on a real Proxmox VE node. Use
+    `--dry-run` first, and fall back to the manual steps if anything in its
+    plan looks wrong - as on a node serving another certificate than the
+    one Proxmox VE generated (an ACME one, say).
 
 ---
 

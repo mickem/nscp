@@ -68,10 +68,11 @@ where the operator put it:
   `printf` to a temporary file created `0600` beside the target, then made
   `root:nsclient` `0640` and renamed to `/etc/nsclient/pve-token`. It is
   never printed, never an argument of any program (`ps` does not show it),
-  and never in `nsclient.ini`, which only names the file. An existing token
-  is not replaced unless `--rotate` is given, and `--remove` deletes the
-  token and the file. It is not reachable from a check or over REST: it is
-  installed in `/usr/sbin`, not in the scripts folder.
+  and never in `nsclient.ini`, which only names the file. It only creates a
+  token: one that already exists is never replaced or removed, and a new
+  one whose secret could not be stored is removed again. It is not
+  reachable from a check or over REST: it is installed in `/usr/sbin`, not
+  in the scripts folder.
 
 **What to do:** nothing unless you enable the module. When you do, give it a
 dedicated, read-only token (PVEAuditor), prefer `token file` with permissions

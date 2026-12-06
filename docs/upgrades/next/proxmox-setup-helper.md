@@ -14,7 +14,8 @@ creates an API token for it (by default one per node,
 passing it on a command line, copies the cluster CA, and writes
 `[/settings/proxmox]` (`url = https://localhost:8006`, `token id`,
 `token file`, `ca`, `verify mode = peer`) and enables `CheckProxmox`. It is
-safe to re-run, never replaces an existing token unless given `--rotate`,
-has `--dry-run` to print its plan and `--remove` to undo it. It is installed
-only where the module is built, and not on Windows or macOS. See the
+a first-time setup only: it never replaces a token that already exists
+(it stops and prints the command that removes it), and undoing it is a few
+manual commands listed in the scenario. `--dry-run` prints its plan. It is
+installed only where the module is built, and not on Windows or macOS. See the
 [security notice](../security/notices.md#checkproxmox-stores-a-proxmox-ve-api-token-and-sends-it-to-the-configured-urls).

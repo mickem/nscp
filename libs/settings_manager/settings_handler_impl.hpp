@@ -336,14 +336,7 @@ class settings_handler_impl : public settings_core {
     // Prefer adding a name here over dropping a needle: a needle covers every
     // module's spelling of a real credential, including modules that are not
     // installed on this host, and the collisions are countable.
-    //
-    // `token id` and `token file` name a credential without holding it: the
-    // id is the public half of an API token (`user@realm!name`, sent in the
-    // clear with every request and listed by the service that issued it) and
-    // the file is a path. Masking them left `settings --show` unable to say
-    // which token a host is configured for, which is what nscp-proxmox-setup
-    // asks before it removes or reuses one.
-    static const char *const never_secret[] = {"use credential manager", "token id", "token file"};
+    static const char *const never_secret[] = {"use credential manager"};
     for (const char *name : never_secret) {
       if (lower_key == name) return false;
     }

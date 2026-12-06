@@ -2,37 +2,24 @@
 # SPDX-FileCopyrightText: 2004-2026 Michael Medin
 # SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 #
-# nscp-proxmox-setup - set up CheckProxmox on a Proxmox VE node in one step.
+# nscp-proxmox-setup - first-time setup of CheckProxmox on a Proxmox VE node.
 #
-# Run as root on a Proxmox VE node where NSClient++ is installed. It does what
-# the manual steps in the Proxmox VE scenario (docs/docs/scenarios/proxmox.md)
-# do, and nothing more:
+# Run as root on a node where NSClient++ is installed. It does the manual
+# steps of the Proxmox VE scenario (docs/docs/scenarios/proxmox.md) and
+# nothing more: a PVE user with the read-only PVEAuditor role on /, a new API
+# token for it, the secret in a file root and the service account can read, a
+# copy of the cluster CA, and [/settings/proxmox] pointing at the local API.
 #
-#   1. a dedicated PVE user (default nscp@pve), created if missing;
-#   2. the PVEAuditor role for that user on / (read-only);
-#   3. an API token for it without privilege separation, created if missing -
-#      by default one per node (monitoring-<host>), because users and tokens
-#      are cluster-wide and a token shared between nodes cannot be re-created
-#      on one without breaking the others;
-#   4. the token secret in a file only root and the service account can read;
-#   5. a copy of the cluster CA beside it;
-#   6. [/settings/proxmox] pointing at the local API with that token and CA,
-#      TLS verification on, and the module enabled.
+# It only ever creates a token. PVE shows a token secret once, so when the
+# token already exists it stops before changing anything; replacing or
+# removing one is the operator's decision and a manual command.
 #
-# Re-running it changes nothing that is already in place. An existing token is
-# never replaced unless --rotate is given: PVE shows a token secret once, at
-# creation, so replacing it is a decision, not a side effect.
+# The secret goes from `pveum`'s stdout into a shell variable and from there,
+# through the shell builtin `printf`, into a 0600 temporary file that is then
+# renamed to the token file. It is never printed and never an argument of any
+# program; the agent reads it through `token file`.
 #
-# How the secret travels: `pveum user token add` prints it on its stdout, which
-# this script reads through a pipe into a shell variable, and `printf` - a
-# shell builtin, so no process is started and nothing appears on a command
-# line - writes it to a temporary file created 0600 in the target directory.
-# The file is then given to root:<service group> 0640 and renamed over the
-# token file. The secret is never printed, never passed as an argument to any
-# program (the agent reads it through `token file`, so `nscp settings` never
-# sees it), and never written anywhere else.
-#
-# Paths below were filled in when the package was built.
+# The two paths below were filled in when the package was built.
 
 set -eu
 
@@ -48,41 +35,25 @@ CA_FILE="$CONF_DIR/pve-root-ca.pem"
 URL='https://localhost:8006'
 NODE=''
 NODE_SET=0
-USER_SET=0
-TOKEN_SET=0
-TOKEN_FILE_SET=0
 ROLE='PVEAuditor'
 SERVICE_USER='nsclient'
 DRY_RUN=0
-ROTATE=0
-REMOVE=0
 
 usage() {
     cat <<EOF
-Usage: $PROG [options]
+Usage: $PROG [--user USER@REALM] [--token NAME] [--node NODES] [--dry-run]
 
-Set up the CheckProxmox module of NSClient++ on this Proxmox VE node: a
-read-only PVE user and API token, the token secret in a protected file, the
-cluster CA, and [/settings/proxmox]. Run as root. Safe to re-run.
+First-time setup of CheckProxmox on this Proxmox VE node, as root: a
+read-only PVE user and a new API token, its secret in $TOKEN_FILE,
+the cluster CA in $CA_FILE, and [/settings/proxmox].
 
-Options:
   --user USER@REALM   PVE user to create or reuse (default: $PVE_USER)
-  --token NAME        API token name (default: monitoring-<short host name>)
-  --token-file PATH   where the secret is stored (default: $TOKEN_FILE)
-  --ca PATH           where the cluster CA is copied (default: $CA_FILE)
-  --pve-ca PATH       the cluster CA to copy (default: $CA_SOURCE)
-  --url URL           the API the agent calls (default: $URL)
-  --node NODES        set \`node\` (default: leave it as it is; empty means
-                      this host when it is a node of the cluster)
-  --nscp PATH         the nscp binary (default: $NSCP)
-  --rotate            the token exists: remove it and create a new one. Any
-                      other agent using that token stops working.
-  --remove            undo: remove the token and the token file the
-                      configuration names, and the CA copy, clear the token
-                      settings and disable the module. The user and its role
-                      are kept (other nodes may use them).
+  --token NAME        token to create (default: monitoring-<short host name>)
+  --node NODES        set \`node\` (default: leave it as it is)
   --dry-run           print what would be done; change nothing
-  -h, --help          this text
+
+A token that already exists is never replaced: the run stops and says how
+to remove it.
 EOF
 }
 
@@ -98,80 +69,52 @@ need_arg() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-    --user) need_arg "$@"; PVE_USER=$2; USER_SET=1; shift 2 ;;
-    --token) need_arg "$@"; TOKEN_NAME=$2; TOKEN_SET=1; shift 2 ;;
-    --token-file) need_arg "$@"; TOKEN_FILE=$2; TOKEN_FILE_SET=1; shift 2 ;;
-    --ca) need_arg "$@"; CA_FILE=$2; shift 2 ;;
-    --pve-ca) need_arg "$@"; CA_SOURCE=$2; shift 2 ;;
-    --url) need_arg "$@"; URL=$2; shift 2 ;;
+    --user) need_arg "$@"; PVE_USER=$2; shift 2 ;;
+    --token) need_arg "$@"; TOKEN_NAME=$2; shift 2 ;;
     --node) need_arg "$@"; NODE=$2; NODE_SET=1; shift 2 ;;
-    --nscp) need_arg "$@"; NSCP=$2; shift 2 ;;
-    --rotate) ROTATE=1; shift ;;
-    --remove) REMOVE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown option '$1' (see --help)" ;;
     esac
 done
 
-[ "$ROTATE" = 1 ] && [ "$REMOVE" = 1 ] && die "--rotate and --remove cannot be combined"
-
-# --- validate the names before anything is run with them -----------------------
-
 # user@realm: the agent's `token id` is user@realm!token, so neither part may
 # carry '!', '=' or whitespace (pve_settings.hpp, valid_token_id()).
-# $1 the value, $2 where it came from (for the message).
-check_user() {
-    case "$1" in
-    *@*@* | *'!'* | *=* | *[[:space:]]* | @* | *@ | '') die "invalid $2 '$1': expected user@realm, e.g. nscp@pve" ;;
-    *@*) ;;
-    *) die "invalid $2 '$1': expected user@realm, e.g. nscp@pve" ;;
-    esac
-}
-# PVE's token name format: a letter, then letters, digits, '.', '-' or '_'.
-check_token_name() {
-    case "$1" in
-    [A-Za-z]*) ;;
-    *) die "invalid $2 '$1': it must start with a letter" ;;
-    esac
-    case "$1" in
-    ?*[!A-Za-z0-9._-]* | ?) die "invalid $2 '$1': use at least two of letters, digits, '.', '-' and '_'" ;;
-    esac
-}
-check_user "$PVE_USER" --user
+case "$PVE_USER" in
+*@*@* | *'!'* | *=* | *[[:space:]]* | @* | *@ | '') die "invalid --user '$PVE_USER': expected user@realm, e.g. nscp@pve" ;;
+*@*) ;;
+*) die "invalid --user '$PVE_USER': expected user@realm, e.g. nscp@pve" ;;
+esac
 
 if [ -z "$TOKEN_NAME" ]; then
     host=$(uname -n)
     host=${host%%.*}
     TOKEN_NAME="monitoring-$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_')"
 fi
-check_token_name "$TOKEN_NAME" --token
-TOKEN_ID="$PVE_USER!$TOKEN_NAME"
-
-case "$URL" in
-https://*) ;;
-*) die "invalid --url '$URL': the API is https only" ;;
+# PVE's token name format: a letter, then letters, digits, '.', '-' or '_'.
+case "$TOKEN_NAME" in
+[A-Za-z]*) ;;
+*) die "invalid --token '$TOKEN_NAME': it must start with a letter" ;;
 esac
-case "$TOKEN_FILE" in /*) ;; *) die "--token-file must be an absolute path" ;; esac
-case "$CA_FILE" in /*) ;; *) die "--ca must be an absolute path" ;; esac
-
-# --- preconditions -------------------------------------------------------------
+case "$TOKEN_NAME" in
+?*[!A-Za-z0-9._-]* | ?) die "invalid --token '$TOKEN_NAME': use at least two of letters, digits, '.', '-' and '_'" ;;
+esac
+TOKEN_ID="$PVE_USER!$TOKEN_NAME"
 
 [ "$(id -u)" = 0 ] || die "must be run as root (it creates a PVE user and token and writes $TOKEN_FILE)"
 command -v pveum >/dev/null 2>&1 || die "pveum not found: run this on a Proxmox VE node"
 command -v pvesh >/dev/null 2>&1 || die "pvesh not found: run this on a Proxmox VE node"
-[ -x "$NSCP" ] || die "nscp not found at $NSCP: install NSClient++ first (or pass --nscp)"
+[ -x "$NSCP" ] || die "nscp not found at $NSCP: install NSClient++ first"
+[ -d "$CONF_DIR" ] || die "$CONF_DIR does not exist: install NSClient++ first"
+[ -r "$CA_SOURCE" ] || die "cluster CA $CA_SOURCE not found: is this a Proxmox VE node?"
 
-# The group the service account reads its configuration through, decided the
-# way the package's postinst decides it.
+# The service account's group, decided the way the package's postinst does.
 if id -nG "$SERVICE_USER" 2>/dev/null | tr ' ' '\n' | grep -qx "$SERVICE_USER"; then
     SERVICE_GROUP=$SERVICE_USER
 else
     SERVICE_GROUP=$(id -gn "$SERVICE_USER" 2>/dev/null) ||
         die "no '$SERVICE_USER' account: is the NSClient++ package installed?"
 fi
-
-# --- helpers -------------------------------------------------------------------
 
 # Run a command that changes something, or only print it under --dry-run.
 # Never call this with a secret in the arguments.
@@ -184,66 +127,22 @@ run() {
     fi
 }
 
+# $1 key, $2 value. Never a secret: the agent reads the secret from
+# `token file`.
 nscp_set() {
-    # $1 path, $2 key, $3 value. Never a secret: the agent reads the secret
-    # from `token file`.
     if [ "$DRY_RUN" = 1 ]; then
-        say "  would set [$1] $2 = $3"
+        say "  would set [/settings/proxmox] $1 = $2"
         return 0
     fi
-    say "  setting [$1] $2 = $3"
-    "$NSCP" settings --path "$1" --key "$2" --set "$3" >/dev/null ||
-        die "nscp settings failed to set [$1] $2"
-}
-
-# Print the value stored for a key, or nothing when it is not set. Only ever
-# asked for `token id` and `token file`, neither of which is a secret.
-nscp_get() {
-    stored=$("$NSCP" settings --path "$1" --key "$2" --show) ||
-        die "nscp settings failed to read [$1] $2"
-    printf '%s\n' "$stored" | tail -n 1
-}
-
-# Whether the user and the token exist is read from the listings, not from
-# the exit status of a `pvesh get` on the object itself: that fails the same
-# way when the object is missing and when the API could not be asked (no
-# quorum, pve-cluster restarting), and acting on "missing" in the second case
-# would create over, or skip removing, something that is there. A listing
-# that cannot be fetched stops the run.
-USER_PRESENT=0
-user_exists() {
-    listing=$(pvesh get /access/users --output-format json) ||
-        die "cannot list the PVE users (pvesh get /access/users failed), so cannot tell whether $PVE_USER exists. Nothing was changed."
-    if printf '%s' "$listing" | tr -d '[:space:]' | grep -qF "\"userid\":\"$PVE_USER\""; then
-        USER_PRESENT=1
-    else
-        USER_PRESENT=0
-    fi
-    [ "$USER_PRESENT" = 1 ]
-}
-# Call user_exists first: a user that does not exist has no tokens to list.
-token_exists() {
-    [ "$USER_PRESENT" = 1 ] || return 1
-    listing=$(pvesh get "/access/users/$PVE_USER/token" --output-format json) ||
-        die "cannot list the tokens of $PVE_USER (pvesh get failed), so cannot tell whether $TOKEN_ID exists. Nothing was changed."
-    printf '%s' "$listing" | tr -d '[:space:]' | grep -qF "\"tokenid\":\"$TOKEN_NAME\""
-}
-
-# A file holding a non-empty secret, so a re-run can keep using it.
-token_file_usable() { [ -f "$TOKEN_FILE" ] && [ -s "$TOKEN_FILE" ]; }
-# A non-empty file says nothing about which token its secret belongs to. The
-# only record of that is the configuration an earlier run wrote: the file is
-# this token's when `token id` and `token file` already name the pair.
-token_file_is_for_token() {
-    [ "$(nscp_get /settings/proxmox 'token id')" = "$TOKEN_ID" ] &&
-        [ "$(nscp_get /settings/proxmox 'token file')" = "$TOKEN_FILE" ]
+    say "  setting [/settings/proxmox] $1 = $2"
+    "$NSCP" settings --path /settings/proxmox --key "$1" --set "$2" >/dev/null ||
+        die "nscp settings failed to set [/settings/proxmox] $1"
 }
 
 TMP_FILE=''
 # 1 from the moment `pveum user token add` succeeded until its secret is in
-# the token file. PVE shows a secret once, so a token left behind by a run
-# that stopped in between (a full disk, a failed chown, a signal) would be one
-# nobody can use, and the next run could only replace it with --rotate.
+# the token file: a token left behind by a run that stopped in between would
+# be one nobody can use, so the exit trap removes it again.
 TOKEN_PENDING=0
 cleanup() {
     if [ -n "$TMP_FILE" ]; then
@@ -261,20 +160,45 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-# Create the token and store its secret. Reads `pveum`'s JSON answer from a
-# pipe; the secret only ever exists in this shell's memory and in the file.
-create_token() {
-    if [ "$DRY_RUN" = 1 ]; then
-        say "  would run: pveum user token add $PVE_USER $TOKEN_NAME --privsep 0 --comment 'NSClient++ on $(uname -n)' --output-format json"
-        say "  would store the new secret in $TOKEN_FILE (root:$SERVICE_GROUP 0640); it is not shown"
-        return 0
+# What exists is read from the listings, not from the exit status of a
+# `pvesh get` on the object: that fails the same way for "missing" and for
+# "could not ask" (no quorum). A listing that cannot be fetched stops the run.
+listing=$(pvesh get /access/users --output-format json) ||
+    die "cannot list the PVE users (pvesh get /access/users failed), so cannot tell whether $PVE_USER exists. Nothing was changed."
+USER_PRESENT=0
+if printf '%s' "$listing" | tr -d '[:space:]' | grep -qF "\"userid\":\"$PVE_USER\""; then
+    USER_PRESENT=1
+    listing=$(pvesh get "/access/users/$PVE_USER/token" --output-format json) ||
+        die "cannot list the tokens of $PVE_USER (pvesh get failed), so cannot tell whether $TOKEN_ID exists. Nothing was changed."
+    if printf '%s' "$listing" | tr -d '[:space:]' | grep -qF "\"tokenid\":\"$TOKEN_NAME\""; then
+        die "token $TOKEN_ID already exists, and PVE shows a token secret only once. Nothing was changed.
+To replace it (anything else using it stops working), remove it and run this again:
+  pveum user token remove $PVE_USER $TOKEN_NAME
+or create one under another name with --token."
     fi
+fi
+
+[ "$DRY_RUN" = 1 ] && say "Dry run: nothing is changed."
+say "Setting up CheckProxmox with token $TOKEN_ID:"
+
+if [ "$USER_PRESENT" = 1 ]; then
+    say "  user $PVE_USER exists, reusing it (its other permissions, if any, are left as they are)"
+else
+    run pveum user add "$PVE_USER" --comment "NSClient++ monitoring"
+fi
+# The same role on the same path every time: re-applying it changes nothing.
+run pveum acl modify / --users "$PVE_USER" --roles "$ROLE"
+
+if [ -e "$TOKEN_FILE" ]; then
+    say "  $TOKEN_FILE exists and is replaced with the new token's secret"
+fi
+if [ "$DRY_RUN" = 1 ]; then
+    say "  would run: pveum user token add $PVE_USER $TOKEN_NAME --privsep 0 --comment 'NSClient++ on $(uname -n)' --output-format json"
+    say "  would store the new secret in $TOKEN_FILE (root:$SERVICE_GROUP 0640); it is not shown"
+else
     say "  running: pveum user token add $PVE_USER $TOKEN_NAME --privsep 0 --comment 'NSClient++ on $(uname -n)' --output-format json"
-    dir=$(dirname "$TOKEN_FILE")
-    [ -d "$dir" ] || die "$dir does not exist"
-    # The temporary file comes first, so there is somewhere to put the secret
-    # before it exists at all; created 0600 by mktemp.
-    TMP_FILE=$(umask 077 && mktemp "$dir/.pve-token.XXXXXX") || die "cannot create a temporary file in $dir"
+    # The temporary file comes first, so the secret has somewhere to go.
+    TMP_FILE=$(umask 077 && mktemp "$CONF_DIR/.pve-token.XXXXXX") || die "cannot create a temporary file in $CONF_DIR"
     answer=$(pveum user token add "$PVE_USER" "$TOKEN_NAME" --privsep 0 \
         --comment "NSClient++ on $(uname -n)" --output-format json) ||
         die "pveum user token add failed"
@@ -285,11 +209,7 @@ create_token() {
     case "$secret" in
     '' | *[!A-Za-z0-9-]*)
         secret=''
-        # The token exists now but its secret could not be read: remove it,
-        # so a re-run starts clean instead of finding a token nobody can use.
-        TOKEN_PENDING=0
-        pveum user token remove "$PVE_USER" "$TOKEN_NAME" >/dev/null 2>&1 || true
-        die "could not read the secret from pveum's answer; the token was removed again. Nothing was stored."
+        die "could not read the secret from pveum's answer"
         ;;
     esac
     printf '%s\n' "$secret" >"$TMP_FILE"
@@ -300,114 +220,23 @@ create_token() {
     TMP_FILE=''
     TOKEN_PENDING=0
     say "  stored the secret in $TOKEN_FILE (root:$SERVICE_GROUP 0640); it is not shown"
-}
-
-# --- undo ----------------------------------------------------------------------
-
-if [ "$REMOVE" = 1 ]; then
-    # What is undone is what the configuration names, not this script's
-    # defaults: a setup made with --user, --token or --token-file would
-    # otherwise leave its token valid in PVE while its settings and its secret
-    # are cleared here.
-    configured_id=$(nscp_get /settings/proxmox 'token id')
-    if [ -n "$configured_id" ]; then
-        if [ "$USER_SET" = 0 ] && [ "$TOKEN_SET" = 0 ]; then
-            case "$configured_id" in
-            *'!'*) ;;
-            *) die "the configured token id '$configured_id' is not user@realm!token: pass --user and --token to say which token to remove" ;;
-            esac
-            PVE_USER=${configured_id%%!*}
-            TOKEN_NAME=${configured_id#*!}
-            check_user "$PVE_USER" "user of the configured token id"
-            check_token_name "$TOKEN_NAME" "token name of the configured token id"
-            TOKEN_ID="$PVE_USER!$TOKEN_NAME"
-        elif [ "$configured_id" != "$TOKEN_ID" ]; then
-            die "the configuration uses the token $configured_id, not $TOKEN_ID.
-Run --remove without --user and --token to undo the configured setup. Nothing was changed."
-        fi
-    fi
-    if [ "$TOKEN_FILE_SET" = 0 ]; then
-        configured_file=$(nscp_get /settings/proxmox 'token file')
-        case "$configured_file" in /*) TOKEN_FILE=$configured_file ;; esac
-    fi
-
-    [ "$DRY_RUN" = 1 ] && say "Dry run: nothing is changed."
-    say "Removing the CheckProxmox setup for token $TOKEN_ID:"
-    user_exists || say "  user $PVE_USER does not exist"
-    if token_exists; then
-        run pveum user token remove "$PVE_USER" "$TOKEN_NAME"
-    else
-        say "  token $TOKEN_ID does not exist"
-    fi
-    if [ -e "$TOKEN_FILE" ]; then run rm -f "$TOKEN_FILE"; fi
-    if [ -e "$CA_FILE" ]; then run rm -f "$CA_FILE"; fi
-    nscp_set /settings/proxmox 'token id' ''
-    nscp_set /settings/proxmox 'token file' ''
-    nscp_set /modules CheckProxmox disabled
-    say ""
-    say "The user $PVE_USER and its $ROLE role on / are kept: other nodes may use them."
-    say "When no node needs them any more: pveum user delete $PVE_USER"
-    say "Restart the agent to unload the module: systemctl restart nsclient"
-    exit 0
 fi
 
-# --- set up --------------------------------------------------------------------
+# /etc/pve is not readable by the service account, so the agent gets its own
+# copy of the cluster CA. A certificate is public: 0644.
+run cp "$CA_SOURCE" "$CA_FILE"
+run chown root:root "$CA_FILE"
+run chmod 0644 "$CA_FILE"
 
-[ -r "$CA_SOURCE" ] || die "cluster CA $CA_SOURCE not found: is this a Proxmox VE node? (or pass --pve-ca)"
-
-[ "$DRY_RUN" = 1 ] && say "Dry run: nothing is changed."
-say "Setting up CheckProxmox with token $TOKEN_ID:"
-
-if user_exists; then
-    say "  user $PVE_USER exists, reusing it (its other permissions, if any, are left as they are)"
-else
-    run pveum user add "$PVE_USER" --comment "NSClient++ monitoring"
-fi
-# The same role on the same path every time: re-applying it changes nothing.
-run pveum acl modify / --users "$PVE_USER" --roles "$ROLE"
-
-if token_exists; then
-    if [ "$ROTATE" = 1 ]; then
-        say "  token $TOKEN_ID exists, replacing it (--rotate): agents still using the old secret stop working"
-        run pveum user token remove "$PVE_USER" "$TOKEN_NAME"
-        create_token
-    elif token_file_usable && token_file_is_for_token; then
-        say "  token $TOKEN_ID exists and $TOKEN_FILE holds its secret, keeping both"
-        run chown "root:$SERVICE_GROUP" "$TOKEN_FILE"
-        run chmod 0640 "$TOKEN_FILE"
-    else
-        die "token $TOKEN_ID exists, but $TOKEN_FILE is not known to hold its secret, and PVE shows a secret only once.
-Re-run with --rotate to replace the token (anything else using it stops working),
-or use another token name with --token, or write the secret into $TOKEN_FILE yourself."
-    fi
-else
-    if token_file_usable; then
-        say "  $TOKEN_FILE exists but token $TOKEN_ID does not: its secret is useless and is replaced"
-    fi
-    create_token
-fi
-
-# The node certificates are signed by the cluster CA, which the system trust
-# store does not know. /etc/pve is not readable by the service account, so the
-# agent gets its own copy. A certificate is public: 0644.
-if [ -f "$CA_FILE" ] && cmp -s "$CA_SOURCE" "$CA_FILE"; then
-    say "  $CA_FILE is up to date"
-else
-    run cp "$CA_SOURCE" "$CA_FILE"
-    run chown root:root "$CA_FILE"
-    run chmod 0644 "$CA_FILE"
-fi
-
-nscp_set /settings/proxmox url "$URL"
-nscp_set /settings/proxmox 'token id' "$TOKEN_ID"
-nscp_set /settings/proxmox 'token file' "$TOKEN_FILE"
-# `token file` wins over `token secret`; an old inline secret is cleared so it
-# does not linger in the configuration.
-nscp_set /settings/proxmox 'token secret' ''
-nscp_set /settings/proxmox ca "$CA_FILE"
-nscp_set /settings/proxmox 'verify mode' peer
+nscp_set url "$URL"
+nscp_set 'token id' "$TOKEN_ID"
+nscp_set 'token file' "$TOKEN_FILE"
+# An old inline secret is cleared; `token file` replaces it.
+nscp_set 'token secret' ''
+nscp_set ca "$CA_FILE"
+nscp_set 'verify mode' peer
 if [ "$NODE_SET" = 1 ]; then
-    nscp_set /settings/proxmox node "$NODE"
+    nscp_set node "$NODE"
 fi
 if [ "$DRY_RUN" = 1 ]; then
     say "  would run: $NSCP settings --activate-module CheckProxmox"
