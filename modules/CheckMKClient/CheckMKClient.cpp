@@ -3,6 +3,7 @@
 
 #include "CheckMKClient.h"
 
+#include <discovery/target_settings.hpp>
 #include <config.h>
 
 #include <memory>
@@ -271,9 +272,12 @@ bool CheckMKClient::install_server(const PB::Commands::ExecuteRequestMessage::Re
 
     std::stringstream result;
     pf::settings_query s(get_id());
-    for (const char *module : mi::required_modules) s.set(MAIN_MODULES_SECTION, module, "enabled");
-    s.set(mi::server_path, "port", port);
-    s.set(mi::server_path, "allowed hosts", allowed_hosts);
+    // The modules and the listener's keys are worked out by the code `nscp
+    // setup` shares (discovery/target_settings.hpp).
+    target_settings::checkmk_server wanted;
+    wanted.allowed_hosts = allowed_hosts;
+    wanted.port = port;
+    for (const target_settings::setting &v : target_settings::checkmk_server_settings(wanted)) s.set(v.path, v.key, v.value);
     result << "Checkmk agent enabled on port " << port << ", for: " << allowed_hosts << std::endl;
     result << "Modules enabled: CheckMKServer, CheckSystem, CheckDisk" << std::endl;
     if (mi::loopback_only(allowed_hosts))

@@ -12,7 +12,7 @@
 #include "../libs/settings_manager/settings_manager_impl.h"
 #include "registry_query_handler.hpp"
 
-nsclient_core::discovery_client::discovery_client(std::shared_ptr<NSClient> core) : core_(std::move(core)), started_(false), loaded_system_module_(false) {
+nsclient_core::discovery_client::discovery_client(std::shared_ptr<NSClient> core) : core_(std::move(core)), started_(false) {
   if (!core_->load_configuration_1()) {
     std::cerr << "Discovery: failed to read the boot configuration (see the log above)" << std::endl;
     return;
@@ -32,7 +32,7 @@ nsclient_core::discovery_client::discovery_client(std::shared_ptr<NSClient> core
   // under an alias is not loaded a second time.
   if (discovery_api::list_modules(agent()).loaded.count(discovery_api::system_module) == 0) {
     if (core_->boot_load_single_plugin(discovery_api::system_module)) {
-      loaded_system_module_ = true;
+      loaded_for_run_.insert(discovery_api::system_module);
     } else {
       std::cerr << "Discovery: could not load " << discovery_api::system_module << ", which says what is installed and running on this host" << std::endl;
     }
@@ -144,6 +144,33 @@ int nsclient_core::discovery_client::suggest(const bool json) {
   return ret;
 }
 
+void nsclient_core::discovery_client::load_suggested(const discovery_api::suggestions &all) {
+  for (const discovery_recommender::recommendation &r : all.found) {
+    if (r.loaded || loaded_for_run(r.module)) continue;
+    if (core_->get_plugin_manager()->load_single_plugin_unstarted(r.module)) loaded_for_run_.insert(r.module);
+  }
+}
+
+discovery_setup::proposals nsclient_core::discovery_client::proposals(const discovery_api::suggestions &all) {
+  load_suggested(all);
+  return discovery_setup::gather_proposals(agent(), all);
+}
+
+int nsclient_core::discovery_client::suggest_checks(const bool json) {
+  const discovery_api::suggestions all = discovery_api::suggest(agent());
+  discovery_setup::proposals found = proposals(all);
+  if (json) {
+    // What could not be looked at for the modules goes for their checks too.
+    found.notes.insert(found.notes.begin(), all.notes.begin(), all.notes.end());
+    std::cout << discovery_setup::to_json(found) << std::endl;
+    return saw_nothing(all) ? 1 : 0;
+  }
+  for (const std::string &note : all.notes) std::cerr << "Could not look at all of the host: " << note << std::endl;
+  std::cout << discovery_setup::to_text(found) << std::endl;
+  if (!found.found.empty()) std::cout << "Add them with: nscp setup --target <monitoring system>" << std::endl;
+  return saw_nothing(all) ? 1 : 0;
+}
+
 int nsclient_core::discovery_client::enable_suggested() {
   const discovery_api::suggestions all = discovery_api::suggest(agent());
   for (const std::string &note : all.notes) std::cerr << "Could not look at all of the host: " << note << std::endl;
@@ -158,7 +185,7 @@ int nsclient_core::discovery_client::enable_suggested() {
     // Loaded by the configuration without a key of its own name: enabled
     // under an alias (`sys = CheckSystem`). The one module that can be loaded
     // without the configuration saying so is the one this run loaded itself.
-    if (r.loaded && !(loaded_system_module_ && r.module == discovery_api::system_module)) {
+    if (r.loaded && !loaded_for_run(r.module)) {
       std::cout << r.module << ": already enabled (under another name)" << std::endl;
       continue;
     }

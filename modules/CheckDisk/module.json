@@ -27,5 +27,8 @@
 	},
 	"metrics" : "produce",
 	"diagnostics" : "produce",
-	"facts" : true
+	"facts" : true,
+	"discovery" : {
+		"disk.checks"	: { "kind": "suggest", "description": "The checks worth adding for this host's volumes: free space per fixed drive, for the setup wizard" }
+	}
 }

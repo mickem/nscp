@@ -1153,9 +1153,10 @@ diagnostics = False
 # NSFetchDiscovery glue, which answers LIST from this declaration and passes
 # only a declared probe on to fetchDiscovery() on the module class.
 discovery = []
-# The two layers a probe can belong to: what the host has, and what a loaded
-# module sees through its own settings.
-PROBE_KINDS = ('presence', 'detail')
+# What a probe can be about: what the host has, what a loaded module sees
+# through its own settings, and the checks a module proposes for this host
+# (the setup wizard reads those; nscapi::discovery::response::propose()).
+PROBE_KINDS = ('presence', 'detail', 'suggest')
 
 # The kinds a module can declare itself as (module.json "category"); keep in
 # step with web/src/modules/groups.ts and docs/hooks/reference_nav.py.

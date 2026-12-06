@@ -39,6 +39,8 @@ set(service_SRCS
     cli_parser.cpp
     settings_client.cpp
     discovery_client.cpp
+    setup_client.cpp
+    ${NSCP_INCLUDEDIR}/nscp/password_hash.cpp
     ${NSCP_INCLUDEDIR}/scheduler/simple_scheduler.cpp
     scheduler_handler.cpp
     ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_convert.cpp
@@ -84,6 +86,7 @@ if(WIN32)
         fatal_handler.hpp
         settings_client.hpp
         discovery_client.hpp
+        setup_client.hpp
         cli_parser.hpp
         ${NSCP_INCLUDEDIR}/scheduler/simple_scheduler.hpp
         scheduler_handler.hpp
@@ -190,9 +193,18 @@ if(OPENSSL_FOUND)
             COMPILE_DEFINITIONS
                 USE_SSL
     )
+    # `nscp setup` hashes the password of a web user it adds, as the web
+    # server's own commands do; without OpenSSL it is stored as typed.
+    set_source_files_properties(
+        ${NSCP_INCLUDEDIR}/nscp/password_hash.cpp
+        PROPERTIES
+            COMPILE_DEFINITIONS
+                USE_SSL
+    )
     set(EXTRA_LIBS
         ${EXTRA_LIBS}
         onboarding
+        ${OPENSSL_LIBRARIES}
     )
     # The sync itself, stepped by hand against a scripted fleet server (see
     # fleet_seams). It needs what the service links for it: the http client's

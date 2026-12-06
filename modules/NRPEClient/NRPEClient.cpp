@@ -6,6 +6,7 @@
 #include <config.h>
 
 #include <boost/filesystem.hpp>
+#include <discovery/target_settings.hpp>
 #include <memory>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
@@ -261,23 +262,21 @@ bool NRPEClient::install_server(const PB::Commands::ExecuteRequestMessage::Reque
 
     nscapi::protobuf::functions::settings_query s(get_id());
     result << "Enabling NRPE via SSL from: " << allowed_hosts << " on port " << port << "." << std::endl;
-    s.set("/settings/default", "allowed hosts", allowed_hosts);
-    s.set(MAIN_MODULES_SECTION, "NRPEServer", "enabled");
-    s.set("/settings/NRPE/server", "port", port);
-    // `use ssl`, not `ssl`: the server registers the former, so writing `ssl`
-    // reported that NRPE was enabled via SSL while leaving a key nothing reads.
-    // On a host where an operator had previously set `use ssl = false` the
-    // listener then stayed plaintext while this command claimed otherwise.
-    s.set("/settings/NRPE/server", "use ssl", "true");
+    // What is written is worked out by the code `nscp setup` shares
+    // (discovery/target_settings.hpp), so the two set NRPE up the same way.
+    target_settings::nrpe_server wanted;
+    wanted.allowed_hosts = allowed_hosts;
+    wanted.port = port;
+    wanted.insecure = insecure == "true";
+    wanted.verify = verify;
+    wanted.ca = ca;
+    wanted.certificate = cert;
+    wanted.certificate_key = key;
+    wanted.arguments = arguments;
+    wanted.payload_length = str::xtos(length);
+    for (const target_settings::setting &v : target_settings::nrpe_server_settings(wanted)) s.set(v.path, v.key, v.value);
     if (insecure == "true") {
       result << "WARNING: NRPE is currently insecure." << std::endl;
-      s.set("/settings/NRPE/server", "insecure", "true");
-      s.set("/settings/NRPE/server", "allowed ciphers", "ALL:!MD5:@STRENGTH:@SECLEVEL=0");
-      s.set("/settings/NRPE/server", "ssl options", "");
-      s.set("/settings/NRPE/server", "verify mode", "");
-      s.set("/settings/NRPE/server", "ca", "");
-      s.set("/settings/NRPE/server", "certificate", "");
-      s.set("/settings/NRPE/server", "certificate key", "");
     } else {
       if (verify == "peer") {
         result << "WARNING: Setting verify to peer means we also allow connections without certificates." << std::endl;
@@ -302,32 +301,14 @@ bool NRPEClient::install_server(const PB::Commands::ExecuteRequestMessage::Reque
       for (const auto &e : messages) {
         result << "Certificate validation: " << e << std::endl;
       }
-
-      s.set("/settings/NRPE/server", "insecure", "false");
-      // Same string as the module's own secure default. !aNULL covers both
-      // families of anonymous suites (ADH is the finite-field half, AECDH the
-      // elliptic-curve one); !ADH stays for readers who look for it.
-      s.set("/settings/NRPE/server", "allowed ciphers", "ALL:!aNULL:!ADH:!LOW:!EXP:!MD5:@STRENGTH");
-      s.set("/settings/NRPE/server", "ssl options", "no-sslv2,no-sslv3");
-      s.set("/settings/NRPE/server", "verify mode", verify);
-      s.set("/settings/NRPE/server", "ca", ca);
-      s.set("/settings/NRPE/server", "certificate", cert);
-      s.set("/settings/NRPE/server", "certificate key", key);
     }
     if (arguments == "all" || arguments == "unsafe") {
       result << "UNSAFE Arguments are allowed." << std::endl;
-      s.set(path, "allow arguments", "true");
-      s.set(path, "allow nasty characters", "true");
     } else if (arguments == "safe" || arguments == "true") {
       result << "SAFE Arguments are allowed." << std::endl;
-      s.set(path, "allow arguments", "true");
-      s.set(path, "allow nasty characters", "false");
     } else {
       result << "Arguments are NOT allowed." << std::endl;
-      s.set(path, "allow arguments", "false");
-      s.set(path, "allow nasty characters", "false");
     }
-    s.set(path, "payload length", str::xtos(length));
     if (length != 1024) result << "WARNING: NRPE is using non standard payload length " << length << " it is better to use NRPE version 3." << std::endl;
     s.save();
     get_core()->settings_query(s.request(), s.response());

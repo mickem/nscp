@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
-#include "exec_command.h"
-
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <process/exec_command.hpp>
 #include <stdexcept>
 
 namespace {

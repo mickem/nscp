@@ -30,8 +30,9 @@ import "facts.proto";
 message Probe {
 	// Dotted, lower case: `pdh.counters`, `host.services`.
 	string name = 1;
-	// "presence" (what is installed and running on this host) or "detail"
-	// (what a loaded module sees through its own settings).
+	// "presence" (what is installed and running on this host), "detail"
+	// (what a loaded module sees through its own settings) or "suggest" (the
+	// checks a module proposes for this host; the setup wizard reads those).
 	string kind = 2;
 	string description = 3;
 	// The module that answers it. Filled in by the core, which knows which

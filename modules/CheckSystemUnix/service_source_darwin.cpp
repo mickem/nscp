@@ -15,12 +15,12 @@
 
 #include <cstring>
 #include <ctime>
+#include <process/exec_command.hpp>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "check_service.h"
-#include "exec_command.h"
 #include "mach_stats_darwin.h"
 
 namespace checks {

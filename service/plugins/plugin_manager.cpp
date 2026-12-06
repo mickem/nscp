@@ -490,6 +490,27 @@ bool nsclient::core::plugin_manager::load_single_plugin(const std::string &plugi
   return false;
 }
 
+bool nsclient::core::plugin_manager::load_single_plugin_unstarted(const std::string &plugin) {
+  const boost::recursive_mutex::scoped_lock lifecycle(lifecycle_mutex_);
+  try {
+    const plugin_type instance = add_plugin(plugin, "");
+    if (!instance) return false;
+    if (!instance->load_plugin(NSCAPI::dontStart)) {
+      // As in load_single_plugin: a module whose loadModuleEx failed must not
+      // stay in the list for the next call to reach.
+      purge_broken_plugin(instance->get_id());
+      return false;
+    }
+    check_probe_clashes();
+    return true;
+  } catch (const std::exception &e) {
+    LOG_DEBUG_CORE_STD("Module " + plugin + " was not loaded: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_DEBUG_CORE_STD("Module " + plugin + " was not loaded");
+  }
+  return false;
+}
+
 void nsclient::core::plugin_manager::start_plugins(NSCAPI::moduleLoadMode mode) {
   const boost::recursive_mutex::scoped_lock lifecycle(lifecycle_mutex_);
   std::set<long> broken;

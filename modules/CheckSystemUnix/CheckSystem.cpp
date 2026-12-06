@@ -341,6 +341,24 @@ void CheckSystem::fetchDiscovery(const nscapi::discovery::request &request, nsca
   } else if (request.probe() == "host.services") {
     // The systemd units check_service reads (launchd on macOS), with state.
     presence::describe_services(presence::services(), response);
+  } else if (request.probe() == "system.checks") {
+    response.propose("cpu", "check_cpu", "", "CPU load: worth watching on every host.", "recommended");
+    response.propose("memory", "check_memory", "", "Free memory and swap: worth watching on every host.", "recommended");
+    // Only where there is a service manager to ask: in a container without
+    // systemd the check has nothing to read and would be unknown for ever.
+    try {
+      const std::size_t count = presence::services().size();
+      if (count > 0) {
+        response.propose("services", "check_service", "",
+                         "The " + std::to_string(count) + " services this host's service manager knows: tells when one that should run does not.",
+                         "recommended");
+      }
+    } catch (const std::exception &) {
+      // No service manager: nothing to propose.
+    }
+    response.propose("load", "check_load", "", "The load average, which also counts what waits on disk.", "optional");
+    response.propose("uptime", "check_uptime", "", "Tells a reboot nobody planned.", "optional");
+    response.propose("os_updates", "check_os_updates", "", "Pending package updates. Asks the package manager, so it is scheduled rarely.", "optional", "6h");
   }
 }
 

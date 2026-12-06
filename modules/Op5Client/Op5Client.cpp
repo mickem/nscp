@@ -3,6 +3,7 @@
 
 #include "Op5Client.h"
 
+#include <discovery/target_settings.hpp>
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/asio.hpp>
 #include <boost/json.hpp>
@@ -275,18 +276,18 @@ bool Op5Client::cli_install(const PB::Commands::ExecuteRequestMessage::Request &
     nscapi::protobuf::functions::settings_query s(get_id());
     result << "Sending status every " << str::format::stox_as_time_sec<unsigned long long>(interval, "s") << " seconds to " << server << " as " << user
            << " identified by " << password << std::endl;
-    s.set(path, "server", server);
-    s.set(path, "user", user);
-    s.set(path, "password", password);
-    s.set(path, "interval", interval);
-    if (!hostgroups.empty()) {
-      result << "The following hostgroups will be added: " << hostgroups << std::endl;
-      s.set(path, "hostgroups", hostgroups);
-    }
-    if (!contactgroups.empty()) {
-      result << "The following contactgroups will be added: " << contactgroups << std::endl;
-      s.set(path, "contactgroups", contactgroups);
-    }
+    // What is written is worked out by the code `nscp setup` shares
+    // (discovery/target_settings.hpp), so the two set Op5 up the same way.
+    target_settings::op5_client wanted;
+    wanted.server = server;
+    wanted.user = user;
+    wanted.password = password;
+    wanted.interval = interval;
+    wanted.hostgroups = hostgroups;
+    wanted.contactgroups = contactgroups;
+    for (const target_settings::setting &v : target_settings::op5_client_settings(wanted)) s.set(v.path, v.key, v.value);
+    if (!hostgroups.empty()) result << "The following hostgroups will be added: " << hostgroups << std::endl;
+    if (!contactgroups.empty()) result << "The following contactgroups will be added: " << contactgroups << std::endl;
     s.save();
     get_core()->settings_query(s.request(), s.response());
     if (!s.validate_response()) {
