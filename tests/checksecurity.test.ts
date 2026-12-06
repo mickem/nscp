@@ -520,6 +520,29 @@ describeOnUnix("CheckSecurity file access modes", () => {
       }
     });
 
+    it("a wildcard entry lets a directory in, but not a walk into it", async () => {
+      // `<allowed>/*` matches `sub` and nothing inside it.
+      await setAccess("allowed", `${allowedDir}/*`);
+      try {
+        const sub = path.join(allowedDir, "sub");
+        const itself = await query([`path=${sub}`, ...quiet]);
+        expect(itself.code).not.toBe(UNKNOWN);
+        expect(itself.out).toMatch(/sub> \d{4}/);
+
+        const walked = await query([`path=${sub}`, "max-depth=3", ...quiet]);
+        expect(walked.code).toBe(UNKNOWN);
+        expect(walked.out).toMatch(/Refusing to look inside/);
+        expect(walked.out).not.toMatch(/deep\.conf/);
+
+        await setAccess("allowed", `${allowedDir}/**`);
+        const covered = await query([`path=${sub}`, "max-depth=3", ...quiet]);
+        expect(covered.code).not.toBe(UNKNOWN);
+        expect(covered.out).toMatch(/deep\.conf>/);
+      } finally {
+        await setAccess("allowed", allowedDir);
+      }
+    });
+
     it("still reports a missing path inside the allowed directory as a finding", async () => {
       const { out } = await query([`path=${path.join(allowedDir, "gone.conf")}`]);
       expect(out).toMatch(/^CRITICAL/m);

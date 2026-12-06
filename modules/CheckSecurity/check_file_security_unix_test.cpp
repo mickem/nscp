@@ -732,6 +732,33 @@ TEST(check_file_security_unix, a_link_inside_an_allowed_directory_does_not_widen
   EXPECT_EQ("<" + allowed_dir + ">, <" + allowed_dir + "/app.conf>", walked.text);
 }
 
+TEST(check_file_security_unix, a_wildcard_entry_allows_a_directory_but_not_a_walk_into_it) {
+  const scratch_dir dir;
+  dir.file("srv/app/conf/key.pem", 0600);
+  const std::string srv = boost::filesystem::canonical(dir.root / "srv").string();
+  const std::string gid = "allow-write=gid:" + std::to_string(static_cast<unsigned long>(::getgid()));
+  const std::vector<std::string> quiet = {"warning=none", "critical=none", "top-syntax=${list}", "ok-syntax=${list}", "detail-syntax=<${path}>"};
+  const auto with = [&quiet](std::vector<std::string> args) {
+    args.insert(args.end(), quiet.begin(), quiet.end());
+    return args;
+  };
+
+  // <srv>/* accepts <srv>/app and nothing inside it.
+  const check::access::path_policy one_level = allowing(srv + "/*");
+  EXPECT_EQ("<" + srv + "/app>", run(with({"path=" + srv + "/app"}), one_level).text);  // the directory itself
+  const result walked = run(with({"path=" + srv + "/app", "max-depth=9"}), one_level);
+  EXPECT_EQ(PB::Common::ResultCode::UNKNOWN, walked.code) << walked.text;
+  EXPECT_NE(std::string::npos, walked.text.find("Refusing to look inside")) << walked.text;
+  EXPECT_EQ(std::string::npos, walked.text.find("key.pem")) << walked.text;
+
+  // <srv>/** and the directory itself both say "and everything beneath".
+  for (const std::string &list : {srv + "/**", srv}) {
+    const result r = run(with({"path=" + srv + "/app", "max-depth=9"}), allowing(list));
+    EXPECT_EQ(PB::Common::ResultCode::OK, r.code) << list << ": " << r.text;
+    EXPECT_NE(std::string::npos, r.text.find("key.pem>")) << r.text;
+  }
+}
+
 TEST(check_file_security_unix, a_predefined_name_is_the_path_it_stands_for) {
   const scratch_dir dir;
   const std::string file = dir.file("app.conf", 0606);

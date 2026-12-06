@@ -84,9 +84,17 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   // links - directories and files alike, on both platforms - so everything it
   // yields is genuinely beneath a root which passed, and the inner loop stays
   // free of policy work.
+  //
+  // That holds when the list allows the root as a directory. A wildcard entry
+  // allows what it matches and nothing inside it, so a directory which got in
+  // that way is refused rather than scanned: even max-depth=0 lists its files.
   for (std::string &path : file_list) {
     const check::access::decision decision = access.resolve(path);
     if (!decision.allowed) return nscapi::protobuf::functions::set_response_bad(*response, decision.error);
+    if (!decision.whole_tree) {
+      boost::system::error_code ec;
+      if (boost::filesystem::is_directory(decision.value, ec)) return nscapi::protobuf::functions::set_response_bad(*response, access.tree_refusal(path));
+    }
     path = decision.value;
   }
 

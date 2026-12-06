@@ -204,6 +204,25 @@ everything it yields is genuinely beneath a root which passed. It also keeps
 the inner loop free of policy work on a check that may visit many thousands of
 files.
 
+"Beneath a root which passed" only answers the question when the list allows
+the root *as a directory*. A wildcard entry allows what it matches and nothing
+inside it — `/srv/*` matches `/srv/app` and not `/srv/app/conf/key.pem`,
+because `*` does not cross a separator — so a directory that got in through
+one is **refused rather than scanned**:
+
+```
+Refusing to look inside '/srv/app': 'allowed files' allows it through a wildcard
+which does not cover what is beneath it - allow the directory itself, or end the
+entry in ** (see [/settings/disk] in the configuration)
+```
+
+Write the entry the way you mean it: `/srv/app` (or `/srv`) for a directory and
+everything in it, `/srv/**` for the same thing as a wildcard, `/srv/*` for the
+names directly in `/srv` and no further. A *file* matched by a wildcard is
+unaffected — `D:/data/incoming/*.csv` still lets `check_files` and
+`check_single_file` take one of those files. The same rule holds for
+`check_largest_files` and for a `max-depth` walk in `check_file_security`.
+
 `check_largest_files` is gated the same way, on its scan root only, and does
 not follow links either. On Windows it may read the NTFS Master File Table
 straight off the volume rather than asking for folder listings, and that read
@@ -243,7 +262,9 @@ for everything inside a directory. Three things follow from how it is gated:
 * Only the paths the caller names are held against the list. The `max-depth`
   walk does not follow symbolic links, so what it adds is genuinely beneath a
   root which passed. A link the caller names is resolved first, and it is the
-  target that has to be allowed.
+  target that has to be allowed. A directory that only a one-level wildcard
+  let in (`/srv/*`) can be inspected itself but not walked, as described for
+  `check_files` above.
 * `service=` is gated too. The caller names a service and the host's
   configuration names the file, but the answer is still a description of that
   file, so in a restricted mode the program has to be inside `allowed files`

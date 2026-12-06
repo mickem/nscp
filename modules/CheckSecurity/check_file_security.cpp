@@ -392,9 +392,18 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   // symbolic links, so everything it adds is genuinely beneath a root which
   // passed. In a restricted mode the resolved path is what gets inspected, so
   // what was matched and what is opened cannot differ.
+  //
+  // "Beneath a root which passed" is only an answer when the list allows the
+  // root as a directory. A wildcard entry allows what it matches and nothing
+  // inside it, so a directory which got in that way is inspected on its own
+  // but not walked.
   for (std::string &path : paths) {
     const check::access::decision decision = access.resolve(path);
     if (!decision.allowed) return nscapi::protobuf::functions::set_response_bad(*response, decision.error);
+    if (!decision.whole_tree && max_depth > 0) {
+      boost::system::error_code ec;
+      if (boost::filesystem::is_directory(decision.value, ec)) return nscapi::protobuf::functions::set_response_bad(*response, access.tree_refusal(path));
+    }
     path = decision.value;
   }
 

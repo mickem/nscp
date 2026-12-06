@@ -142,6 +142,37 @@ describeWithModules("CheckDisk")("CheckDisk file access modes", () => {
       }
     });
 
+    it("a wildcard entry lets a directory in, but not a scan of it", async () => {
+      // `<logs>/*` matches the directory `sub` and nothing inside it: `*` does
+      // not cross a separator. Holding only the scan root against the list
+      // would list what is inside anyway.
+      await setAccess("allowed", `${allowedDir}/*`);
+      try {
+        const sub = path.join(allowedDir, "sub");
+        for (const args of [
+          ["check_files", `path=${sub}`, "pattern=*", "max-depth=0"],
+          ["check_files", `path=${sub}`, "pattern=*"],
+          ["check_largest_files", `path=${sub}`, "method=walk"],
+        ]) {
+          const { out, code } = await query(args[0], args.slice(1));
+          expect(code).toBe(UNKNOWN);
+          expect(out).toMatch(/Refusing to look inside/);
+          expect(out).not.toMatch(/deep\.log/);
+        }
+        // A file the same entry matches is still one file.
+        const file = await query("check_single_file", [`file=${allowedLog}`]);
+        expect(file.code).not.toBe(UNKNOWN);
+
+        // `**` is how a wildcard entry says "and everything beneath".
+        await setAccess("allowed", `${allowedDir}/**`);
+        const covered = await query("check_files", [`path=${sub}`, "pattern=*", "detail-syntax=%(filename)", "top-syntax=${list}", "ok-syntax=${list}"]);
+        expect(covered.code).not.toBe(UNKNOWN);
+        expect(covered.out).toMatch(/deep\.log/);
+      } finally {
+        await setAccess("allowed", allowedDir);
+      }
+    });
+
     it("check_files gates the paths= alias too", async () => {
       const { out, code } = await query("check_files", [`paths=${allowedDir},${secretDir}`, "pattern=*"]);
       expect(code).toBe(UNKNOWN);
