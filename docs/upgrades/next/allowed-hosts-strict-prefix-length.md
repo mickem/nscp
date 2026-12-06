@@ -1,6 +1,6 @@
 ---
 icon: "🔒 🔧"
-modules: [NRPEServer, NSClientServer, NSCAServer, CheckMKServer, WEBServer]
+modules: [NRPEServer, NSClientServer, NSCAServer, CheckMKServer, NCPAServer, WEBServer]
 action: conditional
 ---
 **`allowed hosts` refuses a malformed `/prefix` instead of guessing what it meant.**

@@ -2,7 +2,7 @@
 title: "`allowed hosts`: a malformed prefix length is refused instead of guessed"
 fixed_in: next
 severity: "Low"
-modules: [NRPEServer, NSClientServer, NSCAServer, CheckMKServer, WEBServer]
+modules: [NRPEServer, NSClientServer, NSCAServer, CheckMKServer, NCPAServer, WEBServer]
 action: conditional
 ---
 The `/N` suffix of an `allowed hosts` entry was read by taking the first run of
