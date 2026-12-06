@@ -48,6 +48,9 @@ CA_FILE="$CONF_DIR/pve-root-ca.pem"
 URL='https://localhost:8006'
 NODE=''
 NODE_SET=0
+USER_SET=0
+TOKEN_SET=0
+TOKEN_FILE_SET=0
 ROLE='PVEAuditor'
 SERVICE_USER='nsclient'
 DRY_RUN=0
@@ -74,9 +77,10 @@ Options:
   --nscp PATH         the nscp binary (default: $NSCP)
   --rotate            the token exists: remove it and create a new one. Any
                       other agent using that token stops working.
-  --remove            undo: remove the token, the token file and the CA copy,
-                      clear the token settings and disable the module. The
-                      user and its role are kept (other nodes may use them).
+  --remove            undo: remove the token and the token file the
+                      configuration names, and the CA copy, clear the token
+                      settings and disable the module. The user and its role
+                      are kept (other nodes may use them).
   --dry-run           print what would be done; change nothing
   -h, --help          this text
 EOF
@@ -94,9 +98,9 @@ need_arg() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-    --user) need_arg "$@"; PVE_USER=$2; shift 2 ;;
-    --token) need_arg "$@"; TOKEN_NAME=$2; shift 2 ;;
-    --token-file) need_arg "$@"; TOKEN_FILE=$2; shift 2 ;;
+    --user) need_arg "$@"; PVE_USER=$2; USER_SET=1; shift 2 ;;
+    --token) need_arg "$@"; TOKEN_NAME=$2; TOKEN_SET=1; shift 2 ;;
+    --token-file) need_arg "$@"; TOKEN_FILE=$2; TOKEN_FILE_SET=1; shift 2 ;;
     --ca) need_arg "$@"; CA_FILE=$2; shift 2 ;;
     --pve-ca) need_arg "$@"; CA_SOURCE=$2; shift 2 ;;
     --url) need_arg "$@"; URL=$2; shift 2 ;;
@@ -116,25 +120,32 @@ done
 
 # user@realm: the agent's `token id` is user@realm!token, so neither part may
 # carry '!', '=' or whitespace (pve_settings.hpp, valid_token_id()).
-case "$PVE_USER" in
-*@*@* | *'!'* | *=* | *[[:space:]]* | @* | *@ | '') die "invalid --user '$PVE_USER': expected user@realm, e.g. nscp@pve" ;;
-*@*) ;;
-*) die "invalid --user '$PVE_USER': expected user@realm, e.g. nscp@pve" ;;
-esac
+# $1 the value, $2 where it came from (for the message).
+check_user() {
+    case "$1" in
+    *@*@* | *'!'* | *=* | *[[:space:]]* | @* | *@ | '') die "invalid $2 '$1': expected user@realm, e.g. nscp@pve" ;;
+    *@*) ;;
+    *) die "invalid $2 '$1': expected user@realm, e.g. nscp@pve" ;;
+    esac
+}
+# PVE's token name format: a letter, then letters, digits, '.', '-' or '_'.
+check_token_name() {
+    case "$1" in
+    [A-Za-z]*) ;;
+    *) die "invalid $2 '$1': it must start with a letter" ;;
+    esac
+    case "$1" in
+    ?*[!A-Za-z0-9._-]* | ?) die "invalid $2 '$1': use at least two of letters, digits, '.', '-' and '_'" ;;
+    esac
+}
+check_user "$PVE_USER" --user
 
 if [ -z "$TOKEN_NAME" ]; then
     host=$(uname -n)
     host=${host%%.*}
     TOKEN_NAME="monitoring-$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_')"
 fi
-# PVE's token name format: a letter, then letters, digits, '.', '-' or '_'.
-case "$TOKEN_NAME" in
-[A-Za-z]*) ;;
-*) die "invalid --token '$TOKEN_NAME': it must start with a letter" ;;
-esac
-case "$TOKEN_NAME" in
-?*[!A-Za-z0-9._-]* | ?) die "invalid --token '$TOKEN_NAME': use at least two of letters, digits, '.', '-' and '_'" ;;
-esac
+check_token_name "$TOKEN_NAME" --token
 TOKEN_ID="$PVE_USER!$TOKEN_NAME"
 
 case "$URL" in
@@ -185,16 +196,66 @@ nscp_set() {
         die "nscp settings failed to set [$1] $2"
 }
 
-user_exists() { pvesh get "/access/users/$PVE_USER" --output-format json >/dev/null 2>&1; }
-token_exists() { pvesh get "/access/users/$PVE_USER/token/$TOKEN_NAME" --output-format json >/dev/null 2>&1; }
+# Print the value stored for a key, or nothing when it is not set. Only ever
+# asked for `token id` and `token file`, neither of which is a secret.
+nscp_get() {
+    stored=$("$NSCP" settings --path "$1" --key "$2" --show) ||
+        die "nscp settings failed to read [$1] $2"
+    printf '%s\n' "$stored" | tail -n 1
+}
+
+# Whether the user and the token exist is read from the listings, not from
+# the exit status of a `pvesh get` on the object itself: that fails the same
+# way when the object is missing and when the API could not be asked (no
+# quorum, pve-cluster restarting), and acting on "missing" in the second case
+# would create over, or skip removing, something that is there. A listing
+# that cannot be fetched stops the run.
+USER_PRESENT=0
+user_exists() {
+    listing=$(pvesh get /access/users --output-format json) ||
+        die "cannot list the PVE users (pvesh get /access/users failed), so cannot tell whether $PVE_USER exists. Nothing was changed."
+    if printf '%s' "$listing" | tr -d '[:space:]' | grep -qF "\"userid\":\"$PVE_USER\""; then
+        USER_PRESENT=1
+    else
+        USER_PRESENT=0
+    fi
+    [ "$USER_PRESENT" = 1 ]
+}
+# Call user_exists first: a user that does not exist has no tokens to list.
+token_exists() {
+    [ "$USER_PRESENT" = 1 ] || return 1
+    listing=$(pvesh get "/access/users/$PVE_USER/token" --output-format json) ||
+        die "cannot list the tokens of $PVE_USER (pvesh get failed), so cannot tell whether $TOKEN_ID exists. Nothing was changed."
+    printf '%s' "$listing" | tr -d '[:space:]' | grep -qF "\"tokenid\":\"$TOKEN_NAME\""
+}
 
 # A file holding a non-empty secret, so a re-run can keep using it.
 token_file_usable() { [ -f "$TOKEN_FILE" ] && [ -s "$TOKEN_FILE" ]; }
+# A non-empty file says nothing about which token its secret belongs to. The
+# only record of that is the configuration an earlier run wrote: the file is
+# this token's when `token id` and `token file` already name the pair.
+token_file_is_for_token() {
+    [ "$(nscp_get /settings/proxmox 'token id')" = "$TOKEN_ID" ] &&
+        [ "$(nscp_get /settings/proxmox 'token file')" = "$TOKEN_FILE" ]
+}
 
 TMP_FILE=''
+# 1 from the moment `pveum user token add` succeeded until its secret is in
+# the token file. PVE shows a secret once, so a token left behind by a run
+# that stopped in between (a full disk, a failed chown, a signal) would be one
+# nobody can use, and the next run could only replace it with --rotate.
+TOKEN_PENDING=0
 cleanup() {
     if [ -n "$TMP_FILE" ]; then
         rm -f "$TMP_FILE"
+    fi
+    if [ "$TOKEN_PENDING" = 1 ]; then
+        TOKEN_PENDING=0
+        if pveum user token remove "$PVE_USER" "$TOKEN_NAME" >/dev/null 2>&1; then
+            printf '%s: the secret of the new token %s could not be stored; the token was removed again.\n' "$PROG" "$TOKEN_ID" >&2
+        else
+            printf '%s: the secret of the new token %s could not be stored, and removing the token failed too: pveum user token remove %s %s\n' "$PROG" "$TOKEN_ID" "$PVE_USER" "$TOKEN_NAME" >&2
+        fi
     fi
 }
 trap cleanup EXIT
@@ -217,6 +278,7 @@ create_token() {
     answer=$(pveum user token add "$PVE_USER" "$TOKEN_NAME" --privsep 0 \
         --comment "NSClient++ on $(uname -n)" --output-format json) ||
         die "pveum user token add failed"
+    TOKEN_PENDING=1
     # {"full-tokenid":"user@realm!name","info":{...},"value":"<uuid>"}
     secret=$(printf '%s' "$answer" | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
     answer=''
@@ -225,6 +287,7 @@ create_token() {
         secret=''
         # The token exists now but its secret could not be read: remove it,
         # so a re-run starts clean instead of finding a token nobody can use.
+        TOKEN_PENDING=0
         pveum user token remove "$PVE_USER" "$TOKEN_NAME" >/dev/null 2>&1 || true
         die "could not read the secret from pveum's answer; the token was removed again. Nothing was stored."
         ;;
@@ -235,14 +298,42 @@ create_token() {
     chmod 0640 "$TMP_FILE"
     mv -f "$TMP_FILE" "$TOKEN_FILE"
     TMP_FILE=''
+    TOKEN_PENDING=0
     say "  stored the secret in $TOKEN_FILE (root:$SERVICE_GROUP 0640); it is not shown"
 }
 
 # --- undo ----------------------------------------------------------------------
 
 if [ "$REMOVE" = 1 ]; then
+    # What is undone is what the configuration names, not this script's
+    # defaults: a setup made with --user, --token or --token-file would
+    # otherwise leave its token valid in PVE while its settings and its secret
+    # are cleared here.
+    configured_id=$(nscp_get /settings/proxmox 'token id')
+    if [ -n "$configured_id" ]; then
+        if [ "$USER_SET" = 0 ] && [ "$TOKEN_SET" = 0 ]; then
+            case "$configured_id" in
+            *'!'*) ;;
+            *) die "the configured token id '$configured_id' is not user@realm!token: pass --user and --token to say which token to remove" ;;
+            esac
+            PVE_USER=${configured_id%%!*}
+            TOKEN_NAME=${configured_id#*!}
+            check_user "$PVE_USER" "user of the configured token id"
+            check_token_name "$TOKEN_NAME" "token name of the configured token id"
+            TOKEN_ID="$PVE_USER!$TOKEN_NAME"
+        elif [ "$configured_id" != "$TOKEN_ID" ]; then
+            die "the configuration uses the token $configured_id, not $TOKEN_ID.
+Run --remove without --user and --token to undo the configured setup. Nothing was changed."
+        fi
+    fi
+    if [ "$TOKEN_FILE_SET" = 0 ]; then
+        configured_file=$(nscp_get /settings/proxmox 'token file')
+        case "$configured_file" in /*) TOKEN_FILE=$configured_file ;; esac
+    fi
+
     [ "$DRY_RUN" = 1 ] && say "Dry run: nothing is changed."
     say "Removing the CheckProxmox setup for token $TOKEN_ID:"
+    user_exists || say "  user $PVE_USER does not exist"
     if token_exists; then
         run pveum user token remove "$PVE_USER" "$TOKEN_NAME"
     else
@@ -280,12 +371,12 @@ if token_exists; then
         say "  token $TOKEN_ID exists, replacing it (--rotate): agents still using the old secret stop working"
         run pveum user token remove "$PVE_USER" "$TOKEN_NAME"
         create_token
-    elif token_file_usable; then
-        say "  token $TOKEN_ID exists and $TOKEN_FILE holds a secret, keeping both"
+    elif token_file_usable && token_file_is_for_token; then
+        say "  token $TOKEN_ID exists and $TOKEN_FILE holds its secret, keeping both"
         run chown "root:$SERVICE_GROUP" "$TOKEN_FILE"
         run chmod 0640 "$TOKEN_FILE"
     else
-        die "token $TOKEN_ID exists, but $TOKEN_FILE holds no secret for it, and PVE shows a secret only once.
+        die "token $TOKEN_ID exists, but $TOKEN_FILE is not known to hold its secret, and PVE shows a secret only once.
 Re-run with --rotate to replace the token (anything else using it stops working),
 or use another token name with --token, or write the secret into $TOKEN_FILE yourself."
     fi

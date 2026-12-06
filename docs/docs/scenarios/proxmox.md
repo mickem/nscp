@@ -96,6 +96,11 @@ an existing token on its own: Proxmox VE shows a secret only once, so when
 the token exists but `/etc/nsclient/pve-token` does not hold its secret it
 stops and asks for `--rotate` (which removes the token and creates a new
 one - anything else using it stops working) or another `--token` name.
+The same holds when the file holds a secret but the configuration does not
+already pair it with that token. It also stops, changing nothing, when
+`pvesh` cannot list the users or tokens - it does not take "could not ask"
+for "does not exist". A new token whose secret could not be written to the
+file is removed again.
 
 | Option | Default |
 |--------|---------|
@@ -106,7 +111,7 @@ one - anything else using it stops working) or another `--token` name.
 | `--url URL` | `https://localhost:8006` |
 | `--node NODES` | `node` left as it is (empty: this host) |
 | `--rotate` | replace an existing token |
-| `--remove` | remove the token, the token file and the CA copy, clear the token settings and disable the module; the user and its role stay, other nodes may use them |
+| `--remove` | remove the token and the token file the configuration names (so no `--user`, `--token` or `--token-file` has to be repeated) and the CA copy, clear the token settings and disable the module; the user and its role stay, other nodes may use them |
 | `--dry-run` | print the plan, change nothing |
 
 !!! note

@@ -8,10 +8,12 @@
  * first entry holds stubs:
  *
  *   - `pveum` / `pvesh` keep the users and tokens as files in a state
- *     directory and answer the way the script expects PVE to (exit status of
- *     `pvesh get`, the JSON of `pveum user token add --output-format json`);
+ *     directory and answer the way the script expects PVE to (the JSON
+ *     listings of `pvesh get /access/users[/<user>/token]`, the JSON of
+ *     `pveum user token add --output-format json`);
  *   - `id` says the caller is root and that the `nsclient` account exists;
- *   - `chown` records and does nothing, so the suite runs unprivileged;
+ *   - `chown` records and does nothing, so the suite runs unprivileged
+ *     (and fails on demand, to stand in for a secret that cannot be stored);
  *   - `nscp` hands the call to the real binary under test, with
  *     `--settings ini://<temporary ini>`, so the settings are written by the
  *     agent's own CLI;
@@ -70,16 +72,27 @@ esac
 const STUB_PVESH = `#!/bin/sh
 printf 'pvesh' >>"$STUB_LOG"; for a in "$@"; do printf '\\037%s' "$a" >>"$STUB_LOG"; done; printf '\\n' >>"$STUB_LOG"
 [ "$1" = get ] || { echo "stub pvesh: unexpected $*" >&2; exit 2; }
+# The API cannot be asked at all: what pvesh says without quorum.
+[ "\${STUB_PVESH_FAIL:-0}" = 1 ] && { echo "cluster not ready - no quorum?" >&2; exit 2; }
 case "$2" in
-/access/users/*/token/*)
-    rest=\${2#/access/users/}; user=\${rest%%/*}; tok=\${rest##*/}
-    [ -e "$STUB_STATE/token.$user!$tok" ] && { echo '{}'; exit 0; }
-    echo "no such token '$tok' for user '$user'" >&2; exit 2 ;;
-/access/users/*)
-    user=\${2#/access/users/}
-    [ -e "$STUB_STATE/user.$user" ] && { echo '{}'; exit 0; }
-    echo "no such user ('$user')" >&2; exit 2 ;;
+/access/users)
+    printf '['; sep=''
+    for f in "$STUB_STATE"/user.*; do
+        [ -e "$f" ] || continue
+        printf '%s{"enable":1,"expire":0,"userid":"%s"}' "$sep" "\${f##*/user.}"; sep=','
+    done
+    echo ']'; exit 0 ;;
+/access/users/*/token)
+    rest=\${2#/access/users/}; user=\${rest%/token}
+    [ -e "$STUB_STATE/user.$user" ] || { echo "no such user ('$user')" >&2; exit 2; }
+    printf '['; sep=''
+    for f in "$STUB_STATE/token.$user!"*; do
+        [ -e "$f" ] || continue
+        printf '%s{"expire":0,"privsep":0,"tokenid":"%s"}' "$sep" "\${f##*!}"; sep=','
+    done
+    echo ']'; exit 0 ;;
 esac
+echo "stub pvesh: unexpected $*" >&2
 exit 2
 `;
 
@@ -94,6 +107,8 @@ esac
 
 const STUB_CHOWN = `#!/bin/sh
 printf 'chown' >>"$STUB_LOG"; for a in "$@"; do printf '\\037%s' "$a" >>"$STUB_LOG"; done; printf '\\n' >>"$STUB_LOG"
+[ "\${STUB_CHOWN_FAIL:-0}" = 1 ] && { echo "chown: invalid group" >&2; exit 1; }
+exit 0
 `;
 
 const STUB_PRINTF = `#!/bin/sh
@@ -321,6 +336,56 @@ describeOnLinux("nscp-proxmox-setup (stubbed Proxmox VE)", () => {
     expect(r.calls.filter((c) => c[0] === "nscp")).toEqual([]);
   });
 
+  it("does not pair an existing token with a token file written for another one", () => {
+    const e = fresh();
+    expect(run(e, BASE).status).toBe(0);
+    const tokenFile = path.join(e.conf, "pve-token");
+    const iniBefore = fs.readFileSync(e.ini, "utf8");
+    // A token created elsewhere in the cluster: it exists, and the token file
+    // holds a secret - but the secret of `monitoring`, not of this one.
+    fs.writeFileSync(path.join(e.state, `token.${USER}!shared`), "");
+
+    const r = run(e, ["--user", USER, "--token", "shared"], { STUB_SECRET: SECRET2 });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("is not known to hold its secret");
+    expect(r.out).toContain("--rotate");
+    expect(pveumCalls(r).filter((c) => c.startsWith("user token"))).toEqual([]);
+    expect(fs.readFileSync(tokenFile, "utf8")).toBe(`${SECRET}\n`);
+    expect(fs.readFileSync(e.ini, "utf8")).toBe(iniBefore);
+  });
+
+  it("removes the new token again when its secret cannot be stored", () => {
+    const e = fresh();
+    const r = run(e, BASE, { STUB_CHOWN_FAIL: "1" });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("the token was removed again");
+    expect(r.out).not.toContain(SECRET);
+    expect(pveumCalls(r).slice(-1)).toEqual([`user token remove ${USER} ${TOKEN}`]);
+    expect(fs.readdirSync(e.state)).toEqual([`user.${USER}`]);
+    expect(filesContaining(e.conf, SECRET)).toEqual([]);
+    expect(fs.readdirSync(e.conf).filter((f) => f.startsWith(".pve-token."))).toEqual([]);
+    expect(r.calls.filter((c) => c[0] === "nscp")).toEqual([]);
+    // Nothing is left that a second run would have to --rotate.
+    expect(run(e, BASE).status).toBe(0);
+  });
+
+  it("stops rather than guess when PVE cannot be asked what exists", () => {
+    const e = fresh();
+    expect(run(e, BASE).status).toBe(0);
+    const tokenFile = path.join(e.conf, "pve-token");
+    const iniBefore = fs.readFileSync(e.ini, "utf8");
+
+    for (const args of [BASE, [...BASE, "--rotate"], [...BASE, "--remove"]]) {
+      const r = run(e, args, { STUB_PVESH_FAIL: "1", STUB_SECRET: SECRET2 });
+      expect(r.status).toBe(1);
+      expect(r.out).toContain("cannot list the PVE users");
+      expect(pveumCalls(r)).toEqual([]);
+      expect(fs.readFileSync(tokenFile, "utf8")).toBe(`${SECRET}\n`);
+      expect(fs.readFileSync(e.ini, "utf8")).toBe(iniBefore);
+    }
+    expect(fs.readdirSync(e.state).sort()).toEqual([`token.${USER}!${TOKEN}`, `user.${USER}`]);
+  });
+
   it("--rotate replaces the token and the stored secret", () => {
     const e = fresh();
     expect(run(e, BASE).status).toBe(0);
@@ -392,6 +457,38 @@ describeOnLinux("nscp-proxmox-setup (stubbed Proxmox VE)", () => {
     expect(ini["/settings/proxmox"]["token id"] ?? "").toBe("");
     expect(ini["/settings/proxmox"]["token file"] ?? "").toBe("");
     expect(fs.readdirSync(e.state)).toEqual([`user.${USER}`]);
+  });
+
+  it("--remove without options undoes the token the configuration names", () => {
+    const e = fresh();
+    const custom = path.join(e.conf, "other-token");
+    expect(run(e, ["--user", "mon@pve", "--token", "agent1", "--token-file", custom]).status).toBe(
+      0,
+    );
+    expect(fs.existsSync(custom)).toBe(true);
+
+    const r = run(e, ["--remove"]);
+    expect(r.status).toBe(0);
+    expect(pveumCalls(r)).toEqual(["user token remove mon@pve agent1"]);
+    expect(fs.existsSync(custom)).toBe(false);
+    expect(fs.readdirSync(e.state)).toEqual(["user.mon@pve"]);
+    const ini = readIni(e.ini);
+    expect(ini["/modules"]["CheckProxmox"]).toBe("disabled");
+    expect(ini["/settings/proxmox"]["token id"] ?? "").toBe("");
+  });
+
+  it("--remove refuses a token other than the configured one", () => {
+    const e = fresh();
+    expect(run(e, BASE).status).toBe(0);
+    const iniBefore = fs.readFileSync(e.ini, "utf8");
+
+    const r = run(e, ["--user", USER, "--token", "another", "--remove"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain(`the configuration uses the token ${USER}!${TOKEN}`);
+    expect(pveumCalls(r)).toEqual([]);
+    expect(fs.existsSync(path.join(e.conf, "pve-token"))).toBe(true);
+    expect(fs.readFileSync(e.ini, "utf8")).toBe(iniBefore);
+    expect(fs.readdirSync(e.state).sort()).toEqual([`token.${USER}!${TOKEN}`, `user.${USER}`]);
   });
 
   it("refuses to run as anyone but root", () => {
