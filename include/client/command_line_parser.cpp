@@ -313,6 +313,16 @@ std::string client::configuration::check_request_overrides(const po::variables_m
   return refused;
 }
 
+// The forward paths hand the request to the module as it arrived, so there is
+// no parsed command line to name options from - every refusal falls back to
+// naming the keys that changed. They used to skip the guard altogether, which
+// was harmless while no forward command carried a credential and stopped being
+// so once remote_nscpforward started sending the target's password.
+std::string client::configuration::check_forward_overrides(const destination_container &d) {
+  const po::variables_map no_options;
+  return check_request_overrides(no_options, d);
+}
+
 std::string client::destination_container::to_string() const {
   std::stringstream ss;
   // to_log_safe_string(), not to_string(): a target address is free to carry
@@ -567,6 +577,12 @@ void client::configuration::i_do_query(destination_container &s, destination_con
           }
         }
       }
+      // No arguments are parsed here, but the header still decides where the
+      // request goes: apply() has already laid its host entry for this target
+      // over the configured one, so a forwarded request is held to the same
+      // terms as one built from options.
+      const std::string refused = check_forward_overrides(d);
+      if (!refused.empty()) return nscapi::protobuf::functions::set_response_bad(*response.add_payload(), refused);
       if (!handler->query(s, d, request, response)) nscapi::protobuf::functions::set_response_bad(*response.add_payload(), command + " failed");
     } else {
       po::options_description desc = create_descriptor(command, s, d);
@@ -734,6 +750,11 @@ bool client::configuration::i_do_exec(destination_container &s, destination_cont
       // TODO: Build argument vector here!
     }
     if (command.substr(0, 8) == "forward_") {
+      const std::string refused = check_forward_overrides(d);
+      if (!refused.empty()) {
+        nscapi::protobuf::functions::set_response_bad(*response.add_payload(), refused);
+        return true;
+      }
       if (!handler->exec(s, d, request, response)) {
         nscapi::protobuf::functions::set_response_bad(*response.add_payload(), command + " failed");
         return true;
@@ -899,6 +920,11 @@ void client::configuration::i_do_submit(const destination_container &s, destinat
       // TODO: Build argument vector here!
     }
     if (command.substr(0, 8) == "forward_") {
+      // Every passive result reaches its client through here (do_submit_item
+      // forwards each one as forward_raw), so this is the guard for anything
+      // a submission's header host entry tries to change.
+      const std::string refused = check_forward_overrides(d);
+      if (!refused.empty()) return nscapi::protobuf::functions::set_response_bad(*response.add_payload(), refused);
       if (!handler->submit(s, d, request, response)) return nscapi::protobuf::functions::set_response_bad(*response.add_payload(), command + " failed");
     } else {
       return nscapi::protobuf::functions::set_response_bad(*response.add_payload(), command + " not found");

@@ -468,6 +468,8 @@ struct configuration : public boost::noncopyable {
   static std::string check_recipient_override(const boost::program_options::variables_map &vm, const destination_container &d);
   // The three guards in order; the first refusal wins.
   static std::string check_request_overrides(const boost::program_options::variables_map &vm, const destination_container &d);
+  // check_request_overrides() for the forward_ paths, which parse no options.
+  static std::string check_forward_overrides(const destination_container &d);
   void i_do_query(destination_container &s, destination_container &d, std::string command, const PB::Commands::QueryRequestMessage &request,
                   PB::Commands::QueryResponseMessage &response, bool use_header);
   bool i_do_exec(destination_container &s, destination_container &d, std::string command, const PB::Commands::ExecuteRequestMessage &request,

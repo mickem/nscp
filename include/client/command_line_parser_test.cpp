@@ -1477,3 +1477,145 @@ TEST(client_metrics, metrics_are_sent_to_every_configured_target) {
   EXPECT_EQ(f.handler->metrics_calls, 1);
   EXPECT_EQ(f.handler->last_target.get_host(), "metrics.example.com");
 }
+
+// ---------------------------------------------------------------------------
+// The forward_ paths hand the request over without parsing options, but the
+// header's host entry for the target is applied all the same - so the guard
+// has to hold there too (audit finding C-7).
+// ---------------------------------------------------------------------------
+
+namespace {
+PB::Common::Host *header_host(PB::Common::Header *header, const std::string &id, const std::string &address) {
+  PB::Common::Host *host = header->add_hosts();
+  host->set_id(id);
+  if (!address.empty()) host->set_address(address);
+  return host;
+}
+
+PB::Commands::SubmitRequestMessage one_result(const std::string &recipient = "") {
+  PB::Commands::SubmitRequestMessage request;
+  if (!recipient.empty()) request.mutable_header()->set_recipient_id(recipient);
+  PB::Commands::QueryResponseMessage::Response *payload = request.add_payload();
+  payload->set_command("check_cpu");
+  payload->set_result(PB::Common::ResultCode::OK);
+  return request;
+}
+}  // namespace
+
+TEST(client_forward_override, a_forwarded_query_cannot_move_a_credentialed_target) {
+  fixture f;
+  f.add_target("default", {{"address", "https://remote.example.com:8443"}, {"password", "s3cret"}});
+  PB::Commands::QueryRequestMessage request = fixture::query_request("forward_check", {"whatever=1"}, "default");
+  header_host(request.mutable_header(), "default", "https://attacker.example:8443");
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(request, response);
+
+  EXPECT_EQ(f.handler->query_calls, 0) << "nothing must go on the wire";
+  EXPECT_NE(first_message(response).find("carries credentials"), std::string::npos) << first_message(response);
+  EXPECT_NE(first_message(response).find("the request changed address"), std::string::npos) << first_message(response);
+}
+
+TEST(client_forward_override, a_forwarded_query_to_the_configured_target_goes_through) {
+  fixture f;
+  f.add_target("default", {{"address", "https://remote.example.com:8443"}, {"password", "s3cret"}});
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(fixture::query_request("forward_check", {"whatever=1"}, "default"), response);
+
+  ASSERT_EQ(f.handler->query_calls, 1) << first_message(response);
+  EXPECT_EQ(f.handler->last_target.get_host(), "remote.example.com");
+}
+
+TEST(client_forward_override, a_forwarded_query_cannot_change_the_transport_either) {
+  fixture f;
+  f.add_target("default", {{"address", "https://remote.example.com:8443"}, {"password", "s3cret"}});
+  PB::Commands::QueryRequestMessage request = fixture::query_request("forward_check", {}, "default");
+  PB::Common::KeyValue *kvp = header_host(request.mutable_header(), "default", "")->add_metadata();
+  kvp->set_key("verify mode");
+  kvp->set_value("none");
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(request, response);
+
+  EXPECT_EQ(f.handler->query_calls, 0);
+  EXPECT_NE(first_message(response).find("transport security"), std::string::npos) << first_message(response);
+}
+
+TEST(client_forward_override, a_forwarded_exec_cannot_move_a_credentialed_target) {
+  fixture f;
+  f.add_target("default", {{"address", "https://remote.example.com:8443"}, {"password", "s3cret"}});
+  PB::Commands::ExecuteRequestMessage request;
+  request.mutable_header()->set_recipient_id("default");
+  header_host(request.mutable_header(), "default", "https://attacker.example:8443");
+  request.add_payload()->set_command("forward_command");
+  PB::Commands::ExecuteResponseMessage response;
+
+  f.config.do_exec(request, response, "");
+
+  EXPECT_EQ(f.handler->exec_calls, 0);
+  ASSERT_GE(response.payload_size(), 1);
+  EXPECT_NE(response.payload(0).message().find("carries credentials"), std::string::npos) << response.payload(0).message();
+}
+
+TEST(client_forward_override, a_submission_cannot_move_a_credentialed_target) {
+  fixture f;
+  f.add_target("default", {{"address", "nsca://nsca.example.com:5667"}, {"password", "s3cret"}});
+  PB::Commands::SubmitRequestMessage request = one_result("default");
+  header_host(request.mutable_header(), "default", "nsca://attacker.example:5667");
+  PB::Commands::SubmitResponseMessage response;
+
+  f.config.do_submit(request, response);
+
+  EXPECT_EQ(f.handler->submit_calls, 0);
+  ASSERT_GE(response.payload_size(), 1);
+  EXPECT_NE(response.payload(0).result().message().find("carries credentials"), std::string::npos) << response.payload(0).result().message();
+}
+
+TEST(client_forward_override, a_submission_cannot_reroute_through_a_proxy) {
+  fixture f;
+  f.add_target("default", {{"address", "https://nrdp.example.com/nrdp/"}, {"token", "s3cret"}});
+  PB::Commands::SubmitRequestMessage request = one_result("default");
+  PB::Common::KeyValue *kvp = header_host(request.mutable_header(), "default", "")->add_metadata();
+  kvp->set_key("proxy");
+  kvp->set_value("http://attacker.example:3128/");
+  PB::Commands::SubmitResponseMessage response;
+
+  f.config.do_submit(request, response);
+
+  EXPECT_EQ(f.handler->submit_calls, 0);
+  ASSERT_GE(response.payload_size(), 1);
+  EXPECT_NE(response.payload(0).result().message().find("proxy"), std::string::npos) << response.payload(0).result().message();
+}
+
+TEST(client_forward_override, an_ordinary_submission_still_reaches_the_handler) {
+  // What the Scheduler and the NSCA server send: a recipient and a sender host
+  // entry, but nothing that names a different destination for the target.
+  fixture f;
+  f.add_target("default", {{"address", "nsca://nsca.example.com:5667"}, {"password", "s3cret"}});
+  PB::Commands::SubmitRequestMessage request = one_result("default");
+  request.mutable_header()->set_sender_id("this-host");
+  header_host(request.mutable_header(), "this-host", "this-host");
+  PB::Commands::SubmitResponseMessage response;
+
+  f.config.do_submit(request, response);
+
+  EXPECT_EQ(f.handler->submit_calls, 1);
+  EXPECT_EQ(f.handler->last_target.get_host(), "nsca.example.com");
+}
+
+TEST(client_forward_override, a_submission_that_brings_its_own_password_may_name_a_host) {
+  fixture f;
+  f.add_target("default", {{"address", "nsca://nsca.example.com:5667"}, {"password", "s3cret"}});
+  PB::Commands::SubmitRequestMessage request = one_result("default");
+  PB::Common::Host *host = header_host(request.mutable_header(), "default", "nsca://other.example:5667");
+  PB::Common::KeyValue *kvp = host->add_metadata();
+  kvp->set_key("password");
+  kvp->set_value("mine");
+  PB::Commands::SubmitResponseMessage response;
+
+  f.config.do_submit(request, response);
+
+  EXPECT_EQ(f.handler->submit_calls, 1);
+  EXPECT_EQ(f.handler->last_target.get_string_data("password"), "mine");
+}
