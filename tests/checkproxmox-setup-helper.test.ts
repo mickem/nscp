@@ -563,8 +563,9 @@ describeOnLinux("nscp-proxmox-setup (stubbed Proxmox VE)", () => {
     expect(r.out).toContain(
       `https://pve1.example.org:8006 does not verify against ${e.systemCa}: verify return code 20 (unable to get local issuer certificate)`,
     );
-    expect(r.out).toContain("subject=CN = www.example.org");
-    expect(r.out).toContain("issuer=CN = www.example.org");
+    // openssl 3.0 prints "CN = name", 3.2 and later "CN=name".
+    expect(r.out).toMatch(/subject=CN ?= ?www\.example\.org/);
+    expect(r.out).toMatch(/issuer=CN ?= ?www\.example\.org/);
     expect(r.out).toContain("--ca");
     nothingChanged(e, r);
 
