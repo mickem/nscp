@@ -74,10 +74,40 @@ The helper (`/usr/sbin/nscp-proxmox-setup`, shipped with the `.deb` and
 `.rpm` packages) runs the commands of steps 1 and 2 and grants nothing
 beyond them: the user `nscp@pve` with PVEAuditor on `/`, a new `--privsep 0`
 token, the secret in `/etc/nsclient/pve-token` (`root:nsclient`, `0640`), a
-copy of the cluster CA, and `[/settings/proxmox]` pointing at
-`https://localhost:8006` with `verify mode = peer`. The secret is never
-printed and never passed on a command line. `--user` and `--token` change
-the names, and `--node` sets `node`.
+CA to verify the API with, and `[/settings/proxmox]` with that `url`, `ca`
+and `verify mode = peer`. The secret is never printed and never passed on a
+command line.
+
+Which `url` and `ca` depends on the certificate the node's pveproxy serves:
+
+| Node certificate                                                    | `url`                                    | `ca`                                                                 |
+|---------------------------------------------------------------------|------------------------------------------|----------------------------------------------------------------------|
+| The one Proxmox VE generated (no `/etc/pve/local/pveproxy-ssl.pem`) | `https://localhost:8006`                 | a copy of the cluster CA, `/etc/nsclient/pve-root-ca.pem`            |
+| A custom one, e.g. ACME (`/etc/pve/local/pveproxy-ssl.pem` exists)  | `https://<name on the certificate>:8006` | the system CA bundle, `/etc/ssl/certs/ca-certificates.crt`, in place |
+
+For a custom certificate the name is a DNS name it carries (one starting
+with the node's short host name first), else its subject CN; a wildcard
+names no host, so with only wildcards the helper stops and asks for `--url`.
+Either way, before it creates anything, it checks that the `url` verifies
+against that CA, as the agent will:
+
+```
+openssl s_client -connect <host>:<port> -CAfile <ca> -verify_hostname <host> -verify_return_error </dev/null
+```
+
+(`-verify_ip` for an address). When it does not, the helper stops, changes
+nothing, and prints the subject and issuer of the certificate served, so
+the token is not created for an agent that cannot connect. `--dry-run` runs
+the same check.
+
+| Option              | Default                        | What it does                                                                                                                                                         |
+|---------------------|--------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--user USER@REALM` | `nscp@pve`                     | The PVE user to create, or to reuse with its other permissions as they are.                                                                                          |
+| `--token NAME`      | `monitoring-<short host name>` | The token to create. One that already exists stops the run.                                                                                                          |
+| `--url URL`         | as in the table above          | The API the agent calls, in either certificate case; its host must be a name the certificate carries. One https url.                                                 |
+| `--ca FILE`         | as in the table above          | The CA bundle to verify with, written as `ca` and used in place, not copied: the `nsclient` account must be able to read it. For a certificate from a private CA. |
+| `--node NODES`      | left as it is                  | Sets `node`.                                                                                                                                                         |
+| `--dry-run`         |                                | Prints what it would do and runs the certificate check; changes nothing.                                                                                             |
 
 The token is named `monitoring-<short host name>` by default, one per node:
 tokens are cluster-wide, and a name shared between nodes can only hold one
@@ -89,17 +119,21 @@ the command that removes it. To take the setup away again, as root:
 
 ```
 pveum user token remove nscp@pve monitoring-<short host name>
-rm /etc/nsclient/pve-token /etc/nsclient/pve-root-ca.pem
+rm -f /etc/nsclient/pve-token /etc/nsclient/pve-root-ca.pem
 nscp settings --path /modules --key CheckProxmox --set disabled
 systemctl restart nsclient
 ```
 
 !!! note
-    The helper's test suite runs it against stand-in `pveum` and `pvesh`
-    commands; it has not yet been run on a real Proxmox VE node. Use
-    `--dry-run` first, and fall back to the manual steps if anything in its
-    plan looks wrong - as on a node serving another certificate than the
-    one Proxmox VE generated (an ACME one, say).
+    The helper's test suite runs it against stand-in `pveum`, `pvesh` and
+    `openssl` commands. An earlier version has been run on a real Proxmox
+    VE 9.3.1 node: reusing the user, the ACL, creating the token and
+    storing its secret, and the settings worked there. That node served a
+    custom certificate, which that version did not handle (it wrote
+    `localhost` and the cluster CA); the certificate handling described
+    above - either case, and the check before the token is created - has
+    not been run on a real node yet. Use `--dry-run` first: it shows the
+    `url` and `ca` it would write and runs the certificate check.
 
 ---
 

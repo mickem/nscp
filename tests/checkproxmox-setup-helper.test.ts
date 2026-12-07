@@ -4,9 +4,11 @@
  * with its paths pointed at a temporary directory, and run with stubs first
  * on PATH: `pveum`/`pvesh` keep users and tokens as files, `id` says the
  * caller is root, `chown` does nothing (or fails on demand), `printf` records
- * any call (the secret may only pass through the shell builtin), and `nscp`
- * hands over to the real binary with a temporary ini. Every stub logs its
- * argv, which is what "the secret was on no command line" is asserted on.
+ * any call (the secret may only pass through the shell builtin), `openssl`
+ * plays pveproxy for `s_client` and hands everything else (reading the
+ * certificates the test generates) to the real openssl, and `nscp` hands
+ * over to the real binary with a temporary ini. Every stub logs its argv,
+ * which is what "the secret was on no command line" is asserted on.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -20,6 +22,14 @@ jest.setTimeout(120_000);
 const TEMPLATE = path.resolve(__dirname, "..", "modules", "CheckProxmox", "nscp-proxmox-setup.in");
 const SECRET = "3c9d2f4e-7a1b-4e8c-9d0f-5b6a7c8d9e01";
 const PVE_CA = "/etc/pve/pve-root-ca.pem";
+const CUSTOM_CERT = "/etc/pve/local/pveproxy-ssl.pem";
+const SYSTEM_CA = "/etc/ssl/certs/ca-certificates.crt";
+
+function which(cmd: string): string | undefined {
+  const r = spawnSync("/bin/sh", ["-c", `command -v ${cmd}`], { encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : undefined;
+}
+const REAL_OPENSSL = which("openssl") ?? "openssl";
 
 // The stubs log each argv as one line: the command name and its arguments
 // separated by a unit separator, so arguments with spaces stay whole.
@@ -96,11 +106,92 @@ const STUB_PRINTF = `#!/bin/sh
 exec /usr/bin/printf "$@"
 `;
 
+// pveproxy for `s_client`: the handshake verifies when the CA given is
+// $STUB_TLS_CA and the name checked is one of $STUB_TLS_NAMES; what it serves
+// is $STUB_TLS_CERT. Everything else is the real openssl.
+const STUB_OPENSSL = `#!/bin/sh
+printf 'openssl' >>"$STUB_LOG"; for a in "$@"; do printf '\\037%s' "$a" >>"$STUB_LOG"; done; printf '\\n' >>"$STUB_LOG"
+[ "$1" = s_client ] || exec "$REAL_OPENSSL" "$@"
+shift
+connect=''; ca=''; name=''; stop=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+    -connect) connect=$2; shift 2 ;;
+    -CAfile | -CApath) ca=$2; shift 2 ;;
+    -verify_hostname | -verify_ip) name=$2; shift 2 ;;
+    -verify_return_error) stop=1; shift ;;
+    *) echo "stub openssl: unexpected s_client option $1" >&2; exit 2 ;;
+    esac
+done
+[ "\${STUB_TLS_DOWN:-0}" = 1 ] && { echo "connect:errno=111" >&2; exit 1; }
+[ "\${connect##*:}" = "\${STUB_TLS_PORT:-8006}" ] || { echo "connect:errno=111" >&2; exit 1; }
+echo "CONNECTED(00000003)"
+code="20 (unable to get local issuer certificate)"
+if [ "$ca" = "$STUB_TLS_CA" ]; then
+    code="62 (hostname mismatch)"
+    for n in $STUB_TLS_NAMES; do [ "$n" = "$name" ] && code="0 (ok)"; done
+fi
+if [ "$code" != "0 (ok)" ] && [ "$stop" = 1 ]; then
+    echo "Verify return code: $code"
+    exit 1
+fi
+cat "$STUB_TLS_CERT"
+echo "Verify return code: $code"
+exit 0
+`;
+
 const STUB_NSCP = `#!/bin/sh
 printf 'nscp' >>"$STUB_LOG"; for a in "$@"; do printf '\\037%s' "$a" >>"$STUB_LOG"; done; printf '\\n' >>"$STUB_LOG"
 mode=$1; shift
 exec "$REAL_NSCP" "$mode" --settings "ini://$STUB_INI" "$@"
 `;
+
+// Real certificates, made once with the real openssl: what the stub serves,
+// and what the script reads names from.
+let certDir = "";
+const certCache = new Map<string, string>();
+function makeCert(subject: string, sans?: string): string {
+  const key = `${subject}|${sans ?? ""}`;
+  const known = certCache.get(key);
+  if (known) return known;
+  if (!certDir) certDir = fs.mkdtempSync(path.join(os.tmpdir(), "nscp-pve-certs-"));
+  const n = certCache.size;
+  const out = path.join(certDir, `cert${n}.pem`);
+  const args = [
+    "req",
+    "-x509",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:prime256v1",
+    "-nodes",
+  ];
+  args.push(
+    "-keyout",
+    path.join(certDir, `key${n}.pem`),
+    "-out",
+    out,
+    "-days",
+    "2",
+    "-subj",
+    subject,
+  );
+  if (sans) args.push("-addext", `subjectAltName=${sans}`);
+  const r = spawnSync(REAL_OPENSSL, args, { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`openssl req failed: ${r.stderr}`);
+  certCache.set(key, out);
+  return out;
+}
+// What Proxmox VE generates (pve-ssl.pem): the node and localhost.
+const generatedCert = () =>
+  makeCert(
+    "/OU=PVE Cluster Node/CN=pve1.example.org",
+    "IP:127.0.0.1,DNS:localhost,DNS:pve1,DNS:pve1.example.org",
+  );
+// An ACME one: a wildcard first, then the node's name; the CN is another name.
+const acmeCert = () => makeCert("/CN=www.example.org", "DNS:*.example.org,DNS:pve1.example.org");
+const wildcardCert = () => makeCert("/CN=*.example.org", "DNS:*.example.org");
+const cnOnlyCert = () => makeCert("/CN=pve2.example.org");
 
 interface Env {
   root: string;
@@ -111,6 +202,8 @@ interface Env {
   log: string;
   ini: string;
   pveCa: string;
+  customCert: string; // pveproxy-ssl.pem: created only for a custom certificate
+  systemCa: string;
   script: string;
 }
 
@@ -135,27 +228,37 @@ function makeEnv(omit: string[] = []): Env {
     log: path.join(root, "calls.log"),
     ini: path.join(root, "etc", "nsclient.ini"),
     pveCa: path.join(root, "pve-root-ca.pem"),
+    customCert: path.join(root, "pveproxy-ssl.pem"),
+    systemCa: path.join(root, "ca-certificates.crt"),
     script: path.join(root, "nscp-proxmox-setup"),
   };
   for (const d of [e.bin, e.sbin, e.conf, e.state]) fs.mkdirSync(d);
   fs.writeFileSync(e.log, "");
   fs.writeFileSync(e.ini, "[/modules]\n", { mode: 0o640 });
   fs.writeFileSync(e.pveCa, "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n");
+  fs.writeFileSync(
+    e.systemCa,
+    "-----BEGIN CERTIFICATE-----\nMIIBsystem\n-----END CERTIFICATE-----\n",
+  );
   const stubs: Record<string, string> = {
     pveum: STUB_PVEUM,
     pvesh: STUB_PVESH,
     id: STUB_ID,
     chown: STUB_CHOWN,
     printf: STUB_PRINTF,
+    openssl: STUB_OPENSSL,
   };
   for (const [name, body] of Object.entries(stubs)) {
     if (!omit.includes(name)) writeExe(path.join(e.bin, name), body);
   }
   if (!omit.includes("nscp")) writeExe(path.join(e.sbin, "nscp"), STUB_NSCP);
   // Rendered as configure_file(@ONLY) would: only these two tokens. The CA
-  // source is not an option of the script, so the test moves it the same way.
+  // source, the custom certificate and the system bundle are not options of
+  // the script, so the test moves them the same way.
   const tpl = fs.readFileSync(TEMPLATE, "utf8");
   expect(tpl).toContain(`CA_SOURCE='${PVE_CA}'`);
+  expect(tpl).toContain(`CUSTOM_CERT='${CUSTOM_CERT}'`);
+  expect(tpl).toContain(`SYSTEM_CA='${SYSTEM_CA}'`);
   writeExe(
     e.script,
     tpl
@@ -164,7 +267,11 @@ function makeEnv(omit: string[] = []): Env {
       .split("@NSCP_SBINDIR@")
       .join(e.sbin)
       .split(PVE_CA)
-      .join(e.pveCa),
+      .join(e.pveCa)
+      .split(CUSTOM_CERT)
+      .join(e.customCert)
+      .split(SYSTEM_CA)
+      .join(e.systemCa),
   );
   return e;
 }
@@ -181,6 +288,12 @@ function run(e: Env, args: string[], extra: Record<string, string> = {}): Run {
       STUB_SECRET: SECRET,
       STUB_INI: e.ini,
       REAL_NSCP: process.env.NSCP_BIN ?? "nscp",
+      REAL_OPENSSL,
+      // The certificate Proxmox VE generates: localhost, signed by the
+      // cluster CA.
+      STUB_TLS_CA: e.pveCa,
+      STUB_TLS_NAMES: "localhost 127.0.0.1",
+      STUB_TLS_CERT: generatedCert(),
       ...extra,
     },
   });
@@ -240,7 +353,26 @@ describeOnLinux("nscp-proxmox-setup (stubbed Proxmox VE)", () => {
   };
   afterAll(() => {
     for (const e of envs) fs.rmSync(e.root, { recursive: true, force: true });
+    if (certDir) fs.rmSync(certDir, { recursive: true, force: true });
   });
+  /** An environment whose pveproxy serves `cert` from pveproxy-ssl.pem. */
+  const custom = (cert: string) => {
+    const e = fresh();
+    fs.copyFileSync(cert, e.customCert);
+    return e;
+  };
+  const sClients = (r: Run) =>
+    r.calls
+      .filter((c) => c[0] === "openssl" && c[1] === "s_client")
+      .map((c) => c.slice(2).join(" "));
+  /** Nothing was created in PVE, written to the configuration or copied. */
+  const nothingChanged = (e: Env, r: Run) => {
+    expect(r.out).toContain("Nothing was changed");
+    expect(pveumCalls(r)).toEqual([]);
+    expect(mutating(r)).toEqual([]);
+    expect(fs.readdirSync(e.state)).toEqual([]);
+    expect(fs.readdirSync(e.conf)).toEqual(["nsclient.ini"]);
+  };
 
   it("creates the user, role and token, stores the secret 0640 and configures the module", () => {
     const e = fresh();
@@ -264,6 +396,14 @@ describeOnLinux("nscp-proxmox-setup (stubbed Proxmox VE)", () => {
     ).toBe(true);
     // No temporary file is left behind.
     expect(fs.readdirSync(e.conf).filter((f) => f.startsWith(".pve-token."))).toEqual([]);
+
+    // The url was checked against the cluster CA before the token existed.
+    expect(sClients(r)).toEqual([
+      `-connect localhost:8006 -CAfile ${e.pveCa} -verify_hostname localhost -verify_return_error`,
+    ]);
+    expect(r.calls.findIndex((c) => c[0] === "openssl" && c[1] === "s_client")).toBeLessThan(
+      r.calls.findIndex((c) => c[0] === "pveum"),
+    );
 
     const caCopy = path.join(e.conf, "pve-root-ca.pem");
     expect(fs.readFileSync(caCopy, "utf8")).toBe(fs.readFileSync(e.pveCa, "utf8"));
@@ -345,11 +485,188 @@ describeOnLinux("nscp-proxmox-setup (stubbed Proxmox VE)", () => {
     expect(r.out).toContain(`would run: pveum user token add ${USER} monitoring-${host}`);
     expect(r.out).toContain(`[/settings/proxmox] token id = ${USER}!monitoring-${host}`);
     expect(r.out).toContain("[/settings/proxmox] node = pve1");
-    // Only read-only lookups were made.
-    expect(r.calls.every((c) => c[0] === "pvesh" && c[1] === "get")).toBe(true);
+    // Only read-only lookups were made: the listings and the TLS check.
+    expect(r.calls.every((c) => (c[0] === "pvesh" && c[1] === "get") || c[0] === "openssl")).toBe(
+      true,
+    );
+    expect(r.out).toContain("[/settings/proxmox] url = https://localhost:8006");
     expect(fs.readdirSync(e.conf)).toEqual(["nsclient.ini"]);
     expect(fs.readFileSync(e.ini, "utf8")).toBe(iniBefore);
     expect(fs.readdirSync(e.state)).toEqual([]);
+  });
+
+  it("uses a name from a custom certificate and the system CA bundle, and copies no cluster CA", () => {
+    const e = custom(acmeCert());
+    const r = run(e, BASE, {
+      STUB_TLS_CA: e.systemCa,
+      STUB_TLS_NAMES: "pve1.example.org",
+      STUB_TLS_CERT: acmeCert(),
+    });
+    expect(r.out).toContain("Done.");
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("custom certificate");
+    // The DNS name: not the wildcard before it, not the CN.
+    expect(sClients(r)).toEqual([
+      `-connect pve1.example.org:8006 -CAfile ${e.systemCa} -verify_hostname pve1.example.org -verify_return_error`,
+    ]);
+    expect(pveumCalls(r).length).toBe(3);
+    expect(fs.existsSync(path.join(e.conf, "pve-root-ca.pem"))).toBe(false);
+    expect(
+      r.calls.filter((c) => c[0] === "chown" && c[2] === path.join(e.conf, "pve-root-ca.pem")),
+    ).toEqual([]);
+    expect(readIni(e.ini)["/settings/proxmox"]).toMatchObject({
+      url: "https://pve1.example.org:8006",
+      ca: e.systemCa,
+      "verify mode": "peer",
+    });
+    // Used where it is, not copied or touched.
+    expect(fs.readFileSync(e.systemCa, "utf8")).toContain("MIIBsystem");
+  });
+
+  it("falls back to the subject CN of a custom certificate without a DNS name", () => {
+    const e = custom(cnOnlyCert());
+    const r = run(e, [...BASE, "--dry-run"], {
+      STUB_TLS_CA: e.systemCa,
+      STUB_TLS_NAMES: "pve2.example.org",
+      STUB_TLS_CERT: cnOnlyCert(),
+    });
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("[/settings/proxmox] url = https://pve2.example.org:8006");
+    expect(r.out).toContain(`[/settings/proxmox] ca = ${e.systemCa}`);
+    expect(r.out).not.toContain("would run: cp");
+  });
+
+  it("stops, changing nothing, when a custom certificate only carries wildcards", () => {
+    const e = custom(wildcardCert());
+    const r = run(e, BASE, {
+      STUB_TLS_CA: e.systemCa,
+      STUB_TLS_NAMES: "pve1.example.org",
+      STUB_TLS_CERT: wildcardCert(),
+    });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("names no host to call");
+    expect(r.out).toContain("--url");
+    expect(sClients(r)).toEqual([]);
+    nothingChanged(e, r);
+  });
+
+  it("stops before any pveum write when the url does not verify against the CA", () => {
+    // A custom certificate the system bundle does not verify: the run names
+    // what is served and how to fix it.
+    let e = custom(acmeCert());
+    let r = run(e, BASE, {
+      STUB_TLS_CA: path.join(e.root, "private-ca.pem"),
+      STUB_TLS_NAMES: "pve1.example.org",
+      STUB_TLS_CERT: acmeCert(),
+    });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain(
+      `https://pve1.example.org:8006 does not verify against ${e.systemCa}: verify return code 20 (unable to get local issuer certificate)`,
+    );
+    expect(r.out).toContain("subject=CN = www.example.org");
+    expect(r.out).toContain("issuer=CN = www.example.org");
+    expect(r.out).toContain("--ca");
+    nothingChanged(e, r);
+
+    // The generated certificate, but what pveproxy serves lacks localhost.
+    e = fresh();
+    r = run(e, BASE, { STUB_TLS_NAMES: "pve1.example.org" });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain(
+      `https://localhost:8006 does not verify against ${e.pveCa}: verify return code 62 (hostname mismatch)`,
+    );
+    expect(r.out).toContain("--url");
+    nothingChanged(e, r);
+
+    // Nothing answers.
+    e = fresh();
+    r = run(e, BASE, { STUB_TLS_DOWN: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("could not connect to localhost:8006");
+    nothingChanged(e, r);
+
+    // --dry-run runs the same check and stops the same way.
+    e = fresh();
+    r = run(e, [...BASE, "--dry-run"], { STUB_TLS_NAMES: "pve1.example.org" });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("does not verify");
+    nothingChanged(e, r);
+  });
+
+  it("--url and --ca win in either certificate case", () => {
+    // A custom certificate from a private CA, called by another name and port.
+    let e = custom(acmeCert());
+    const privateCa = path.join(e.root, "private-ca.pem");
+    fs.writeFileSync(
+      privateCa,
+      "-----BEGIN CERTIFICATE-----\nMIIBprivate\n-----END CERTIFICATE-----\n",
+    );
+    let r = run(e, [...BASE, "--url", "pve.example.org:8443", "--ca", privateCa], {
+      STUB_TLS_CA: privateCa,
+      STUB_TLS_NAMES: "pve.example.org",
+      STUB_TLS_PORT: "8443",
+      STUB_TLS_CERT: acmeCert(),
+    });
+    expect(r.out).toContain("Done.");
+    expect(r.status).toBe(0);
+    expect(sClients(r)).toEqual([
+      `-connect pve.example.org:8443 -CAfile ${privateCa} -verify_hostname pve.example.org -verify_return_error`,
+    ]);
+    expect(readIni(e.ini)["/settings/proxmox"]).toMatchObject({
+      url: "pve.example.org:8443",
+      ca: privateCa,
+    });
+    expect(fs.existsSync(path.join(e.conf, "pve-root-ca.pem"))).toBe(false);
+
+    // The generated certificate, called by an address it carries: the
+    // cluster CA is still copied, and an address is verified as one.
+    e = fresh();
+    r = run(e, [...BASE, "--url", "https://127.0.0.1/api2/json"], { STUB_TLS_NAMES: "127.0.0.1" });
+    expect(r.out).toContain("Done.");
+    expect(r.status).toBe(0);
+    expect(sClients(r)).toEqual([
+      `-connect 127.0.0.1:8006 -CAfile ${e.pveCa} -verify_ip 127.0.0.1 -verify_return_error`,
+    ]);
+    expect(readIni(e.ini)["/settings/proxmox"]).toMatchObject({
+      url: "https://127.0.0.1/api2/json",
+      ca: path.join(e.conf, "pve-root-ca.pem"),
+    });
+
+    // A url the agent would refuse, or a relative --ca, is refused before
+    // anything is asked.
+    for (const args of [
+      ["--url", "http://localhost:8006"],
+      ["--url", "https://user@localhost"],
+      ["--url", "https://a:8006,https://b:8006"],
+      ["--url", "https://localhost:0"],
+      ["--url", "https://localhost:x"],
+      ["--url", "https://"],
+      ["--ca", "relative.pem"],
+    ]) {
+      r = run(fresh(), [...BASE, ...args]);
+      expect(r.status).toBe(1);
+      expect(r.calls).toEqual([]);
+    }
+  });
+
+  it("stops, changing nothing, without openssl", () => {
+    // A PATH with every tool but openssl.
+    const e = fresh(["openssl"]);
+    const sys = path.join(e.root, "sysbin");
+    fs.mkdirSync(sys);
+    const linked = new Set<string>(["openssl"]);
+    for (const dir of ["/usr/bin", "/bin"]) {
+      for (const name of fs.readdirSync(dir)) {
+        if (linked.has(name)) continue;
+        linked.add(name);
+        fs.symlinkSync(path.join(dir, name), path.join(sys, name));
+      }
+    }
+    const r = run(e, BASE, { PATH: `${e.bin}:${sys}` });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("openssl not found");
+    expect(r.calls).toEqual([]);
+    nothingChanged(e, r);
   });
 
   it("refuses to run unless it is root on a PVE node with NSClient++ installed", () => {
