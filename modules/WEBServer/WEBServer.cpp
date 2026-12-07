@@ -143,6 +143,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   std::string max_request_size;
   int threads;
   bool allow_insecure = false;
+  bool allow_method_override = false;
   bool log_errors = true;
   bool log_info = false;
   bool log_debug = false;
@@ -223,6 +224,11 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
                 "When false (the default) the WEB server refuses to start if the TLS certificate is missing, rather than silently serving HTTP in clear. "
                 "Set to true to explicitly accept unencrypted HTTP when no certificate is present - session tokens and Basic-auth credentials will then be "
                 "transmitted unencrypted, so only do this behind a TLS-terminating proxy or on a trusted loopback interface.")
+      .add_bool("allow method override", sh::bool_key(&allow_method_override, false), "ALLOW METHOD OVERRIDE",
+                "When false (the default) the X-HTTP-Method-Override header is ignored and every request is dispatched as the method it was sent "
+                "with. Set to true only for a client that can send nothing but GET and POST: honoured, the header turns a GET into a PUT or a "
+                "DELETE, which gets past a reverse proxy or firewall in front of the agent that allows only some methods through. Nothing "
+                "bundled with NSClient++ sends it.")
       .add_int("auth rate limit max failures",
                nscapi::settings_helper::int_fun_key([this](auto value) { this->session->set_auth_rate_limit_max_failures(value); },
                                                     auth_rate_limiter::kDefaultMaxFailures),
@@ -570,6 +576,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     // every other request, the web UI and the metrics endpoint.
     server->setWorkerThreads(static_cast<std::size_t>(threads < 1 ? 1 : threads));
     net::apply_tls_options(*server, tls_version, allowed_ciphers);
+    server->setMethodOverride(allow_method_override);
     {
       // Falls back rather than refusing to start: the default is the safe
       // side of this setting, and a REST API that is down over a typo in a

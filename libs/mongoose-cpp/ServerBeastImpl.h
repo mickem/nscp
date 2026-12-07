@@ -59,6 +59,7 @@ class NSCP_MONGOOSE_EXPORT ServerBeastImpl final : public Server {
   bool isServerThread() const override;
   void setThreadReporting(const std::string& thread_name, thread_reporter reporter) override;
   void setTlsOptions(const std::string& tls_version, const std::string& ciphers) override;
+  void setMethodOverride(bool allow) override;
 
   // How long a connection may sit waiting on its client - for the handshake,
   // for the next request on a kept-alive connection - and how long one write
@@ -202,6 +203,7 @@ class NSCP_MONGOOSE_EXPORT ServerBeastImpl final : public Server {
   std::set<boost::thread::id> thread_ids_;
   std::size_t worker_threads_ = 1;
   accept_filter accept_filter_;
+  bool method_override_ = false;
   std::string thread_name_ = "web server";
   thread_reporter thread_reporter_;
   std::atomic<bool> stopping_{false};

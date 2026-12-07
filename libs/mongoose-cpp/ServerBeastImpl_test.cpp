@@ -180,7 +180,8 @@ struct RawResponse {
   bool error = false;
 };
 
-RawResponse beast_fetch(const std::string& host, int port, const std::string& target) {
+RawResponse beast_fetch(const std::string& host, int port, const std::string& target,
+                        const std::vector<std::pair<std::string, std::string>>& extra_headers = {}) {
   RawResponse out;
   try {
     asio::io_context ioc;
@@ -193,6 +194,8 @@ RawResponse beast_fetch(const std::string& host, int port, const std::string& ta
     http::request<http::string_body> req{http::verb::get, target, 11};
     req.set(http::field::host, host + ":" + std::to_string(port));
     req.set(http::field::user_agent, "ServerBeastImpl_test/1");
+    // insert(), not set(): a header sent twice has to arrive twice.
+    for (const auto& h : extra_headers) req.insert(h.first, h.second);
     req.keep_alive(false);
 
     stream.expires_after(std::chrono::seconds(2));
@@ -1620,4 +1623,60 @@ TEST(ServerBeastImpl, AHandlerCanReleaseItsOwnServer) {
   // controllers' destructors run.
   ASSERT_TRUE(state->releaser);
   state->releaser->join();
+}
+
+// ---- X-HTTP-Method-Override (audit finding W-10) ---------------------------
+// Honoured, the header lets a GET reach a DELETE or PUT route, which defeats a
+// proxy in front of the agent that classifies requests by method. It is
+// ignored unless the server was told otherwise.
+
+TEST(ServerBeastImpl, MethodOverrideIsIgnoredByDefault) {
+  auto* controller = new MatchController();
+  controller->registerRoute("DELETE", "/thing", new FixedHandler(200, "deleted"));
+  const ServerFixture fx;
+  const int port = fx.start(choose_port_base() + 76, controller);
+  ASSERT_TRUE(wait_listening(port, std::chrono::seconds(2)));
+
+  const auto resp = beast_fetch("127.0.0.1", port, "/thing", {{"X-HTTP-Method-Override", "DELETE"}});
+  fx.server->stop();
+
+  ASSERT_TRUE(resp.received);
+  EXPECT_EQ(resp.status, 404) << "the GET was dispatched as a DELETE";
+}
+
+TEST(ServerBeastImpl, MethodOverrideIsHonouredWhenAllowed) {
+  auto* controller = new MatchController();
+  controller->registerRoute("DELETE", "/thing", new FixedHandler(200, "deleted"));
+  const ServerFixture fx;
+  fx.server->setMethodOverride(true);
+  const int port = fx.start(choose_port_base() + 77, controller);
+  ASSERT_TRUE(wait_listening(port, std::chrono::seconds(2)));
+
+  const auto once = beast_fetch("127.0.0.1", port, "/thing", {{"x-http-method-override", "DELETE"}});
+  // Even when allowed, a repeated override is ambiguous and dropped.
+  const auto twice = beast_fetch("127.0.0.1", port, "/thing", {{"X-HTTP-Method-Override", "DELETE"}, {"X-HTTP-Method-Override", "GET"}});
+  fx.server->stop();
+
+  ASSERT_TRUE(once.received);
+  EXPECT_EQ(once.status, 200);
+  EXPECT_EQ(once.body, "deleted");
+  ASSERT_TRUE(twice.received);
+  EXPECT_EQ(twice.status, 404);
+}
+
+TEST(ServerBeastImpl, SetMethodOverrideAfterStartIsRejected) {
+  auto* controller = new MatchController();
+  controller->registerRoute("DELETE", "/thing", new FixedHandler(200, "deleted"));
+  const ServerFixture fx;
+  const int port = fx.start(choose_port_base() + 78, controller);
+  ASSERT_TRUE(wait_listening(port, std::chrono::seconds(2)));
+  const std::size_t errors_before = fx.logger->error_count();
+
+  fx.server->setMethodOverride(true);
+  const auto resp = beast_fetch("127.0.0.1", port, "/thing", {{"X-HTTP-Method-Override", "DELETE"}});
+  fx.server->stop();
+
+  EXPECT_EQ(fx.logger->error_count(), errors_before + 1);
+  ASSERT_TRUE(resp.received);
+  EXPECT_EQ(resp.status, 404);
 }

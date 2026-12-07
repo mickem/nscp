@@ -97,6 +97,7 @@ class NSCP_MONGOOSE_EXPORT ServerMongooseImpl final : public Server {
   bool isServerThread() const override;
   void setThreadReporting(const std::string &thread_name, thread_reporter reporter) override;
   void setTlsOptions(const std::string &tls_version, const std::string &ciphers) override;
+  void setMethodOverride(bool allow) override;
 
   /**
    * Does the server handles url?
@@ -212,6 +213,7 @@ class NSCP_MONGOOSE_EXPORT ServerMongooseImpl final : public Server {
   // address per minute, with the count of the rest. Poll thread only.
   net::connection_log_throttle oversized_log_;
   accept_filter accept_filter_;
+  bool method_override_ = false;
   std::string thread_name_ = "web server";
   thread_reporter thread_reporter_;
   // False until start() succeeds and again from the moment stop() begins: no

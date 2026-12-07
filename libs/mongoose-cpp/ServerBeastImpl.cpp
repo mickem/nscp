@@ -122,10 +122,11 @@ BindEndpoint parse_bind(const std::string& bind) {
 }
 
 // Build a Mongoose::Request from a Beast HTTP request. Method overrides
-// (X-HTTP-Method-Override) and URL/query split match the mongoose
-// implementation in ServerMongooseImpl.cpp:onHttpRequest so controllers
-// see identical input on either backend.
-Mongoose::Request beast_to_request(const http::request<http::string_body>& req, const std::string& remote_ip, const bool is_ssl) {
+// (X-HTTP-Method-Override, only when `method_override` is set) and URL/query
+// split match the mongoose implementation in
+// ServerMongooseImpl.cpp:onHttpRequest so controllers see identical input on
+// either backend.
+Mongoose::Request beast_to_request(const http::request<http::string_body>& req, const std::string& remote_ip, const bool is_ssl, const bool method_override) {
   std::string target(req.target().begin(), req.target().end());
   std::string url = target;
   std::string query;
@@ -163,7 +164,7 @@ Mongoose::Request beast_to_request(const http::request<http::string_body>& req, 
     override_value = std::move(value);
     override_count++;
   }
-  if (override_count == 1) {
+  if (method_override && override_count == 1) {
     method = override_value;
   }
 
@@ -295,6 +296,14 @@ void ServerBeastImpl::setAcceptFilter(accept_filter filter) {
   accept_filter_ = std::move(filter);
 }
 
+void ServerBeastImpl::setMethodOverride(const bool allow) {
+  if (!threads_.empty()) {
+    logger_->log_error("setMethodOverride() called after start() — ignored; restart the server to apply");
+    return;
+  }
+  method_override_ = allow;
+}
+
 void ServerBeastImpl::setBodyLimit(std::size_t bytes) {
   if (!threads_.empty()) {
     logger_->log_error("setBodyLimit() called after start() — ignored; restart the server to apply");
@@ -365,7 +374,7 @@ void ServerBeastImpl::dispatch(const http::request<http::string_body>& req, http
     snapshot = controllers_;
   }
 
-  Request request = beast_to_request(req, remote_ip, is_ssl);
+  Request request = beast_to_request(req, remote_ip, is_ssl, method_override_);
   Response* matched = nullptr;
   for (Controller* ctrl : snapshot) {
     if (ctrl->handles(request.getMethod(), request.getUrl())) {

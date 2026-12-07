@@ -141,6 +141,23 @@ class NSCP_MONGOOSE_EXPORT Server {
   virtual void setAcceptFilter(accept_filter filter) = 0;
 
   /**
+   * Whether an `X-HTTP-Method-Override` header may change the method a
+   * request is dispatched as. Off unless this is called with true.
+   *
+   * The header exists for clients that can only send GET and POST. Honoured,
+   * it lets a GET reach a PUT or DELETE route, which defeats a reverse proxy
+   * or WAF in front of the server that classifies requests by method - one
+   * that lets only GET through can then be used to rewrite settings. Nothing
+   * bundled sends it, so it is an opt-in for a client that needs it. Even when
+   * allowed, a header sent more than once is ambiguous and ignored. Must be
+   * set before `start()`.
+   *
+   * Pure virtual for the same reason as setAcceptFilter(): a backend that
+   * forgot it would quietly keep honouring the header.
+   */
+  virtual void setMethodOverride(bool allow) = 0;
+
+  /**
    * Whether the calling thread is one of this server's own (an I/O thread or
    * a request worker) - that is, whether the caller is inside a request
    * handler of this server.

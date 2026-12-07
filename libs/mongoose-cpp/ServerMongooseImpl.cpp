@@ -205,6 +205,14 @@ void ServerMongooseImpl::setTlsOptions(const std::string &tls_version, const std
   }
 }
 
+void ServerMongooseImpl::setMethodOverride(const bool allow) {
+  if (thread_) {
+    logger_->log_error("setMethodOverride() called after start() — ignored; restart the server to apply");
+    return;
+  }
+  method_override_ = allow;
+}
+
 void ServerMongooseImpl::setBodyLimit(const std::size_t bytes) {
   if (thread_) {
     logger_->log_error("setBodyLimit() called after start() — ignored; restart the server to apply");
@@ -771,9 +779,10 @@ void ServerMongooseImpl::onHttpRequest(mg_connection *connection, mg_http_messag
       override_count++;
     }
   }
-  if (override_count == 1) {
+  // And only at all where the operator allowed it (setMethodOverride()).
+  if (method_override_ && override_count == 1) {
     method = override_value;
-  } else if (override_count > 1) {
+  } else if (method_override_ && override_count > 1) {
     logger_->log_error("Ignoring " + std::to_string(override_count) + " conflicting X-HTTP-Method-Override headers");
   }
 

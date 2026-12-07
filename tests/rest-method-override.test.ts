@@ -10,6 +10,10 @@
  * /api/v2/login is the observable pair: GET reports the session, DELETE
  * revokes the token. So "did the method change" is answerable by asking
  * whether the token survived.
+ *
+ * Since audit finding W-10 the header is ignored altogether unless
+ * `allow method override = true` is set under [/settings/WEB/server]; the
+ * matching rules above apply to a server that opted in.
  */
 import https from "node:https";
 import request from "supertest";
@@ -38,7 +42,24 @@ function rawGet(path: string, headers: Record<string, string | string[]>): Promi
 
 jest.setTimeout(900_000);
 
-describe("REST X-HTTP-Method-Override", () => {
+/** Log in with Basic auth and return a fresh session token. */
+async function login(): Promise<string> {
+  const response = await request(REST_URL)
+    .get("/api/v2/login")
+    .auth("admin", "default-password")
+    .trustLocalhost(true)
+    .expect(200);
+  expect(response.body.key).toBeDefined();
+  return response.body.key as string;
+}
+
+/** True when the token still authenticates. */
+async function tokenStillValid(token: string): Promise<boolean> {
+  const response = await request(REST_URL).get("/api/v2/info").set("X-Auth-Token", token).trustLocalhost(true);
+  return response.status === 200;
+}
+
+describe("REST X-HTTP-Method-Override, by default", () => {
   let nscp: NscpInstance;
 
   beforeAll(async () => {
@@ -50,22 +71,31 @@ describe("REST X-HTTP-Method-Override", () => {
     await nscp?.stop();
   });
 
-  /** Log in with Basic auth and return a fresh session token. */
-  async function login(): Promise<string> {
-    const response = await request(REST_URL)
+  it("is ignored: the GET stays a GET", async () => {
+    // A proxy that lets only GET through must not be a way to reach DELETE
+    // or PUT routes, settings included.
+    const token = await login();
+    await request(REST_URL)
       .get("/api/v2/login")
-      .auth("admin", "default-password")
+      .set("X-Auth-Token", token)
+      .set("X-HTTP-Method-Override", "DELETE")
       .trustLocalhost(true)
       .expect(200);
-    expect(response.body.key).toBeDefined();
-    return response.body.key as string;
-  }
+    expect(await tokenStillValid(token)).toBe(true);
+  });
+});
 
-  /** True when the token still authenticates. */
-  async function tokenStillValid(token: string): Promise<boolean> {
-    const response = await request(REST_URL).get("/api/v2/info").set("X-Auth-Token", token).trustLocalhost(true);
-    return response.status === 200;
-  }
+describe("REST X-HTTP-Method-Override, with allow method override = true", () => {
+  let nscp: NscpInstance;
+
+  beforeAll(async () => {
+    nscp = new NscpInstance();
+    await setupRestNscp(nscp, { "/settings/WEB/server": { "allow method override": "true" } });
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+  });
 
   it("honours the full header name", async () => {
     const token = await login();
