@@ -58,6 +58,85 @@ nscp settings --activate-module CheckProxmox
 
 ---
 
+## Quick path on a node: `nscp-proxmox-setup`
+
+On a Proxmox VE node with the Linux package installed, the first-time setup
+of steps 1 and 2 below can be done in one go. As root:
+
+```
+nscp-proxmox-setup --dry-run   # print what it would do, change nothing
+nscp-proxmox-setup
+systemctl restart nsclient
+nscp client --module CheckProxmox --boot --query check_proxmox
+```
+
+The helper (`/usr/sbin/nscp-proxmox-setup`, shipped with the `.deb` and
+`.rpm` packages) runs the commands of steps 1 and 2 and grants nothing
+beyond them: the user `nscp@pve` with PVEAuditor on `/`, a new `--privsep 0`
+token, the secret in `/etc/nsclient/pve-token` (`root:nsclient`, `0640`), a
+CA to verify the API with, and `[/settings/proxmox]` with that `url`, `ca`
+and `verify mode = peer`. The secret is never printed and never passed on a
+command line.
+
+Which `url` and `ca` depends on the certificate the node's pveproxy serves:
+
+| Node certificate                                                    | `url`                                    | `ca`                                                                 |
+|---------------------------------------------------------------------|------------------------------------------|----------------------------------------------------------------------|
+| The one Proxmox VE generated (no `/etc/pve/local/pveproxy-ssl.pem`) | `https://localhost:8006`                 | a copy of the cluster CA, `/etc/nsclient/pve-root-ca.pem`            |
+| A custom one, e.g. ACME (`/etc/pve/local/pveproxy-ssl.pem` exists)  | `https://<name on the certificate>:8006` | the system CA bundle, `/etc/ssl/certs/ca-certificates.crt`, in place |
+
+For a custom certificate the name is a DNS name it carries (one starting
+with the node's short host name first), else its subject CN; a wildcard
+names no host, so with only wildcards the helper stops and asks for `--url`.
+Either way, before it creates anything, it checks that the `url` verifies
+against that CA, as the agent will:
+
+```
+openssl s_client -connect <host>:<port> -CAfile <ca> -verify_hostname <host> -verify_return_error </dev/null
+```
+
+(`-verify_ip` for an address). When it does not, the helper stops, changes
+nothing, and prints the subject and issuer of the certificate served, so
+the token is not created for an agent that cannot connect. `--dry-run` runs
+the same check.
+
+| Option              | Default                        | What it does                                                                                                                                                         |
+|---------------------|--------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--user USER@REALM` | `nscp@pve`                     | The PVE user to create, or to reuse with its other permissions as they are.                                                                                          |
+| `--token NAME`      | `monitoring-<short host name>` | The token to create. One that already exists stops the run.                                                                                                          |
+| `--url URL`         | as in the table above          | The API the agent calls, in either certificate case; its host must be a name the certificate carries. One https url.                                                 |
+| `--ca FILE`         | as in the table above          | The CA bundle to verify with, written as `ca` and used in place, not copied: the `nsclient` account must be able to read it. For a certificate from a private CA. |
+| `--node NODES`      | left as it is                  | Sets `node`.                                                                                                                                                         |
+| `--dry-run`         |                                | Prints what it would do and runs the certificate check; changes nothing.                                                                                             |
+
+The token is named `monitoring-<short host name>` by default, one per node:
+tokens are cluster-wide, and a name shared between nodes can only hold one
+secret.
+
+It only ever creates a token. Proxmox VE shows a secret once, so when the
+token already exists the helper stops before changing anything and prints
+the command that removes it. To take the setup away again, as root:
+
+```
+pveum user token remove nscp@pve monitoring-<short host name>
+rm -f /etc/nsclient/pve-token /etc/nsclient/pve-root-ca.pem
+nscp settings --path /modules --key CheckProxmox --set disabled
+systemctl restart nsclient
+```
+
+!!! note
+    The helper's test suite runs it against stand-in `pveum`, `pvesh` and
+    `openssl` commands. An earlier version has been run on a real Proxmox
+    VE 9.3.1 node: reusing the user, the ACL, creating the token and
+    storing its secret, and the settings worked there. That node served a
+    custom certificate, which that version did not handle (it wrote
+    `localhost` and the cluster CA); the certificate handling described
+    above - either case, and the check before the token is created - has
+    not been run on a real node yet. Use `--dry-run` first: it shows the
+    `url` and `ca` it would write and runs the certificate check.
+
+---
+
 ## Step 1 - A read-only API token and the cluster CA
 
 The agent authenticates with an API token and only ever sends `GET`s. On any
@@ -82,7 +161,10 @@ scp root@pve1:/etc/pve/pve-root-ca.pem /etc/nsclient/
 ```
 
 Leave `ca` out only if the nodes carry a publicly trusted (ACME)
-certificate.
+certificate: left out, it is the system CA bundle
+(`/etc/ssl/certs/ca-certificates.crt` on Debian and Proxmox VE). Do not set
+it empty - an empty `ca` trusts nothing, and every connection fails
+verification.
 
 Keep the secret in a file only the agent can read. The packaged service runs
 as the `nsclient` user:
@@ -342,7 +424,7 @@ On a Proxmox VE node, `nscp discovery --suggest` recognises the node by its
 `pveproxy`, `pvedaemon` or `pve-cluster` service, or the `pve-manager`
 package, and suggests `CheckProxmox` with its four checks; `nscp discovery
 --enable-suggested` enables it. The token and the CA still have to be set up
-as above.
+as above, by hand or with `nscp-proxmox-setup`.
 
 Once the module is configured it answers two probes, `proxmox.vms` and
 `proxmox.storages`, with what the token sees on the nodes in scope. The ids
@@ -487,13 +569,19 @@ The reasons after the status code (`invalid token value!`,
 pveproxy words its own.
 
 **Certificate verification fails.** The agent does not trust the node
-certificate, so the token is never sent. Point `ca` at the cluster CA (step
-1) and use the names the certificate was issued for:
+certificate, so the token is never sent. Point `ca` at the CA that signed
+it (the cluster CA, step 1, for the certificate Proxmox VE generates; the
+system CA bundle for a publicly trusted, ACME one) and use a name the
+certificate was issued for in `url`; a custom certificate does not carry
+`localhost`:
 
 ```
 check_proxmox
-Failed to connect to the Proxmox VE API at 'https://127.0.0.1:41813': https://127.0.0.1:41813: Failed to connect to 127.0.0.1:41813: certificate verify failed (SSL routines) - if the node certificate is signed by the cluster's own CA, point `ca` under [/settings/proxmox] at it (/etc/pve/pve-root-ca.pem on any node)
+Failed to connect to the Proxmox VE API at 'https://127.0.0.1:41813': https://127.0.0.1:41813: Failed to connect to 127.0.0.1:41813: certificate verify failed (SSL routines) - the certificate must be signed by a CA in `ca` under [/settings/proxmox] and carry the host name in `url`: point `ca` at the cluster CA (/etc/pve/pve-root-ca.pem on any node) for the certificate Proxmox VE generates, or the system CA bundle (/etc/ssl/certs/ca-certificates.crt on Debian) for a publicly trusted (ACME) one, and use a name the certificate was issued for in `url` (a custom certificate does not carry localhost)
 ```
+
+With `ca` set empty the message says that instead: an empty `ca` trusts no
+certificate at all.
 
 `verify mode = none` turns verification off and is honoured, but the token
 is then sent to whoever answers; the agent logs a warning naming those urls.

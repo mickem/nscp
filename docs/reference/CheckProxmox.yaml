@@ -20,9 +20,11 @@ unix:
           advanced: false
           default_value: ${ca-path}
           description: 'CA bundle (a PEM file or a hashed directory) used to verify the API certificate.
-            Defaults to the trusted system store, which does not know a cluster''s own CA: point it at
-            /etc/pve/pve-root-ca.pem (copied from any node) unless the nodes carry a publicly trusted
-            (ACME) certificate.'
+            Left out, it is ${ca-path}: the system CA bundle (on Linux the distribution''s, /etc/ssl/certs/ca-certificates.crt
+            on Debian and Proxmox VE; on Windows the agent''s export of the trusted root store), which
+            verifies a publicly trusted (ACME) certificate but not the one Proxmox VE generates, signed
+            by the cluster''s own CA: for that, point it at /etc/pve/pve-root-ca.pem (copied from any
+            node). An empty value trusts nothing: every connection then fails verification.'
           sample: false
           title: CERTIFICATE AUTHORITY
         max response size:

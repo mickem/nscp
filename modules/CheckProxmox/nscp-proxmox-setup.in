@@ -1,0 +1,403 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2004-2026 Michael Medin
+# SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+#
+# nscp-proxmox-setup - first-time setup of CheckProxmox on a Proxmox VE node.
+#
+# Run as root on a node where NSClient++ is installed. It does the manual
+# steps of the Proxmox VE scenario (docs/docs/scenarios/proxmox.md) and
+# nothing more: a PVE user with the read-only PVEAuditor role on /, a new API
+# token for it, the secret in a file root and the service account can read,
+# a CA the API certificate verifies against, and [/settings/proxmox]
+# pointing at the API on this node.
+#
+# Which url and CA depends on the certificate pveproxy serves. The one Proxmox
+# VE generates is signed by the cluster CA and carries `localhost`, so the
+# agent calls https://localhost:8006 and trusts a copy of the cluster CA. A
+# custom (e.g. ACME) certificate in pveproxy-ssl.pem replaces it: then the
+# url names the host the certificate was issued for, and `ca` is the system
+# CA bundle. Either way the pair is checked with `openssl s_client` before
+# anything is created, because a token whose agent cannot connect is a
+# wasted secret.
+#
+# It only ever creates a token. PVE shows a token secret once, so when the
+# token already exists it stops before changing anything; replacing or
+# removing one is the operator's decision and a manual command.
+#
+# The secret goes from `pveum`'s stdout into a shell variable and from there,
+# through the shell builtin `printf`, into a 0600 temporary file that is then
+# renamed to the token file. It is never printed and never an argument of any
+# program; the agent reads it through `token file`.
+#
+# The two paths below were filled in when the package was built.
+
+set -eu
+
+PROG=nscp-proxmox-setup
+CONF_DIR='@NSCP_PKGSYSCONFDIR@'
+NSCP='@NSCP_SBINDIR@/nscp'
+
+PVE_USER='nscp@pve'
+TOKEN_NAME=''
+TOKEN_FILE="$CONF_DIR/pve-token"
+CA_SOURCE='/etc/pve/pve-root-ca.pem'
+CA_FILE="$CONF_DIR/pve-root-ca.pem"
+# pveproxy serves this one instead of the generated pve-ssl.pem when it exists.
+CUSTOM_CERT='/etc/pve/local/pveproxy-ssl.pem'
+SYSTEM_CA='/etc/ssl/certs/ca-certificates.crt'
+DEFAULT_URL='https://localhost:8006'
+URL=''
+URL_HOST=''
+URL_PORT=''
+CA=''
+NODE=''
+NODE_SET=0
+ROLE='PVEAuditor'
+SERVICE_USER='nsclient'
+DRY_RUN=0
+
+usage() {
+    cat <<EOF
+Usage: $PROG [--user USER@REALM] [--token NAME] [--url URL] [--ca FILE]
+       [--node NODES] [--dry-run]
+
+First-time setup of CheckProxmox on this Proxmox VE node, as root: a
+read-only PVE user and a new API token, its secret in $TOKEN_FILE,
+the CA to verify the API with, and [/settings/proxmox].
+
+  --user USER@REALM   PVE user to create or reuse (default: $PVE_USER)
+  --token NAME        token to create (default: monitoring-<short host name>)
+  --url URL           the API the agent calls (default: $DEFAULT_URL,
+                      or with a custom certificate in $CUSTOM_CERT
+                      https://<the name it was issued for>:8006)
+  --ca FILE           CA bundle to verify the API certificate with, used in
+                      place (default: a copy of $CA_SOURCE, or with a
+                      custom certificate $SYSTEM_CA); the
+                      agent's account must be able to read it
+  --node NODES        set \`node\` (default: leave it as it is)
+  --dry-run           print what would be done; change nothing
+
+Before anything is created, the url is checked to verify against the CA
+with openssl s_client; when it does not, the run stops.
+
+A token that already exists is never replaced: the run stops and says how
+to remove it.
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+die() {
+    printf '%s: %s\n' "$PROG" "$*" >&2
+    exit 1
+}
+
+need_arg() {
+    [ "$#" -ge 2 ] || die "$1 needs a value (see --help)"
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+    --user) need_arg "$@"; PVE_USER=$2; shift 2 ;;
+    --token) need_arg "$@"; TOKEN_NAME=$2; shift 2 ;;
+    --url) need_arg "$@"; URL=$2; shift 2 ;;
+    --ca) need_arg "$@"; CA=$2; shift 2 ;;
+    --node) need_arg "$@"; NODE=$2; NODE_SET=1; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) die "unknown option '$1' (see --help)" ;;
+    esac
+done
+
+# user@realm: the agent's `token id` is user@realm!token, so neither part may
+# carry '!', '=' or whitespace (pve_settings.hpp, valid_token_id()).
+case "$PVE_USER" in
+*@*@* | *'!'* | *=* | *[[:space:]]* | @* | *@ | '') die "invalid --user '$PVE_USER': expected user@realm, e.g. nscp@pve" ;;
+*@*) ;;
+*) die "invalid --user '$PVE_USER': expected user@realm, e.g. nscp@pve" ;;
+esac
+
+if [ -z "$TOKEN_NAME" ]; then
+    host=$(uname -n)
+    host=${host%%.*}
+    TOKEN_NAME="monitoring-$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_')"
+fi
+# PVE's token name format: a letter, then letters, digits, '.', '-' or '_'.
+case "$TOKEN_NAME" in
+[A-Za-z]*) ;;
+*) die "invalid --token '$TOKEN_NAME': it must start with a letter" ;;
+esac
+case "$TOKEN_NAME" in
+?*[!A-Za-z0-9._-]* | ?) die "invalid --token '$TOKEN_NAME': use at least two of letters, digits, '.', '-' and '_'" ;;
+esac
+TOKEN_ID="$PVE_USER!$TOKEN_NAME"
+
+# Split a url into URL_HOST and URL_PORT the way the agent reads `url`
+# (pve_settings.hpp, parse_url()): https only, the scheme may be left out, the
+# port defaults to 8006, an IPv6 literal is bracketed, a path is kept.
+parse_url() {
+    u=$1
+    case "$u" in
+    '' | *[[:space:]]* | *,*) die "invalid url '$u': one https url without spaces, e.g. https://pve1.example.org:8006" ;;
+    esac
+    case "$u" in
+    *://*)
+        scheme=$(printf '%s' "${u%%://*}" | tr '[:upper:]' '[:lower:]')
+        [ "$scheme" = https ] || die "invalid url '$u': the Proxmox VE API is https only"
+        u=${u#*://}
+        ;;
+    esac
+    authority=${u%%/*}
+    case "$authority" in
+    *@*) die "invalid url '$1': it must not carry user information" ;;
+    '') die "invalid url '$1': it has no host" ;;
+    '['*)
+        URL_HOST=${authority#\[}
+        URL_HOST=${URL_HOST%%]*}
+        case "$authority" in
+        *']') URL_PORT=8006 ;;
+        *']:'?*) URL_PORT=${authority##*]:} ;;
+        *) die "invalid url '$1': expected [address] or [address]:port" ;;
+        esac
+        ;;
+    *:*:*) URL_HOST=$authority; URL_PORT=8006 ;; # an unbracketed IPv6 address
+    *:*) URL_HOST=${authority%:*}; URL_PORT=${authority#*:} ;;
+    *) URL_HOST=$authority; URL_PORT=8006 ;;
+    esac
+    [ -n "$URL_HOST" ] || die "invalid url '$1': it has no host"
+    case "$URL_PORT" in
+    '' | *[!0-9]* | ??????*) die "invalid url '$1': invalid port '$URL_PORT'" ;;
+    esac
+    if [ "$URL_PORT" -lt 1 ] || [ "$URL_PORT" -gt 65535 ]; then
+        die "invalid url '$1': a port is 1-65535"
+    fi
+}
+[ -z "$URL" ] || parse_url "$URL"
+case "$CA" in
+'' | /*) ;;
+*) die "invalid --ca '$CA': give an absolute path" ;;
+esac
+
+[ "$(id -u)" = 0 ] || die "must be run as root (it creates a PVE user and token and writes $TOKEN_FILE)"
+command -v pveum >/dev/null 2>&1 || die "pveum not found: run this on a Proxmox VE node"
+command -v pvesh >/dev/null 2>&1 || die "pvesh not found: run this on a Proxmox VE node"
+[ -x "$NSCP" ] || die "nscp not found at $NSCP: install NSClient++ first"
+[ -d "$CONF_DIR" ] || die "$CONF_DIR does not exist: install NSClient++ first"
+[ -r "$CA_SOURCE" ] || die "cluster CA $CA_SOURCE not found: is this a Proxmox VE node?"
+command -v openssl >/dev/null 2>&1 ||
+    die "openssl not found: it is needed to check the API certificate before the token is created (apt install openssl). Nothing was changed."
+
+# The service account's group, decided the way the package's postinst does.
+if id -nG "$SERVICE_USER" 2>/dev/null | tr ' ' '\n' | grep -qx "$SERVICE_USER"; then
+    SERVICE_GROUP=$SERVICE_USER
+else
+    SERVICE_GROUP=$(id -gn "$SERVICE_USER" 2>/dev/null) ||
+        die "no '$SERVICE_USER' account: is the NSClient++ package installed?"
+fi
+
+# Run a command that changes something, or only print it under --dry-run.
+# Never call this with a secret in the arguments.
+run() {
+    if [ "$DRY_RUN" = 1 ]; then
+        say "  would run: $*"
+    else
+        say "  running: $*"
+        "$@"
+    fi
+}
+
+# $1 key, $2 value. Never a secret: the agent reads the secret from
+# `token file`.
+nscp_set() {
+    if [ "$DRY_RUN" = 1 ]; then
+        say "  would set [/settings/proxmox] $1 = $2"
+        return 0
+    fi
+    say "  setting [/settings/proxmox] $1 = $2"
+    "$NSCP" settings --path /settings/proxmox --key "$1" --set "$2" >/dev/null ||
+        die "nscp settings failed to set [/settings/proxmox] $1"
+}
+
+TMP_FILE=''
+# 1 from the moment `pveum user token add` succeeded until its secret is in
+# the token file: a token left behind by a run that stopped in between would
+# be one nobody can use, so the exit trap removes it again.
+TOKEN_PENDING=0
+cleanup() {
+    if [ -n "$TMP_FILE" ]; then
+        rm -f "$TMP_FILE"
+    fi
+    if [ "$TOKEN_PENDING" = 1 ]; then
+        TOKEN_PENDING=0
+        if pveum user token remove "$PVE_USER" "$TOKEN_NAME" >/dev/null 2>&1; then
+            printf '%s: the secret of the new token %s could not be stored; the token was removed again.\n' "$PROG" "$TOKEN_ID" >&2
+        else
+            printf '%s: the secret of the new token %s could not be stored, and removing the token failed too: pveum user token remove %s %s\n' "$PROG" "$TOKEN_ID" "$PVE_USER" "$TOKEN_NAME" >&2
+        fi
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+[ "$DRY_RUN" = 1 ] && say "Dry run: nothing is changed."
+
+# Which url and CA: decided, and checked, before anything is created.
+if [ -e "$CUSTOM_CERT" ]; then
+    say "pveproxy serves a custom certificate ($CUSTOM_CERT):"
+    say "  $(openssl x509 -in "$CUSTOM_CERT" -noout -subject 2>/dev/null || echo "subject=unreadable")"
+    say "  $(openssl x509 -in "$CUSTOM_CERT" -noout -issuer 2>/dev/null || echo "issuer=unreadable")"
+    if [ -z "$URL" ]; then
+        # A DNS name it carries: one that starts with this host's short name
+        # first, then the first other one, then the subject CN. A wildcard
+        # names no host to call.
+        short=$(uname -n)
+        short=${short%%.*}
+        names=$(openssl x509 -in "$CUSTOM_CERT" -noout -ext subjectAltName 2>/dev/null |
+            tr ',' '\n' | sed -n 's/^[[:space:]]*DNS:[[:space:]]*//p' | grep -v '^\*' || true)
+        name=$(printf '%s\n' "$names" | grep -i "^$short\." | head -n 1 || true)
+        [ -n "$name" ] || name=$(printf '%s\n' "$names" | head -n 1)
+        if [ -z "$name" ]; then
+            name=$(openssl x509 -in "$CUSTOM_CERT" -noout -subject -nameopt multiline 2>/dev/null |
+                sed -n 's/^[[:space:]]*commonName[[:space:]]*=[[:space:]]*//p' | head -n 1)
+            case "$name" in '*'*) name='' ;; esac
+        fi
+        [ -n "$name" ] || die "$CUSTOM_CERT names no host to call (no DNS name, or only wildcards). Pass the API url with --url https://<a name it is valid for>:8006. Nothing was changed."
+        URL="https://$name:8006"
+        say "  the agent calls $URL, a name the certificate carries (--url to choose another)"
+    fi
+    if [ -z "$CA" ]; then
+        [ -r "$SYSTEM_CA" ] || die "the system CA bundle $SYSTEM_CA is missing: pass the CA that issued the certificate with --ca FILE. Nothing was changed."
+        CA=$SYSTEM_CA
+    fi
+else
+    say "No custom certificate ($CUSTOM_CERT): pveproxy serves the one Proxmox VE generated, signed by the cluster CA."
+    [ -n "$URL" ] || URL=$DEFAULT_URL
+fi
+[ -n "$URL_HOST" ] || parse_url "$URL"
+# The cluster CA is copied for the agent, but checked where it is.
+VERIFY_CA=${CA:-$CA_SOURCE}
+[ -r "$VERIFY_CA" ] || die "CA $VERIFY_CA not found or not readable. Nothing was changed."
+
+# The agent verifies the url's host name against the certificate (an IP
+# literal against its IP addresses), so the check does the same.
+case "$URL_HOST" in
+*:*) connect="[$URL_HOST]:$URL_PORT"; name_opt=-verify_ip ;;
+*[!0-9.]*) connect="$URL_HOST:$URL_PORT"; name_opt=-verify_hostname ;;
+*) connect="$URL_HOST:$URL_PORT"; name_opt=-verify_ip ;;
+esac
+if [ -d "$VERIFY_CA" ]; then ca_opt=-CApath; else ca_opt=-CAfile; fi
+say "Checking that $URL verifies against $VERIFY_CA:"
+say "  running: openssl s_client -connect $connect $ca_opt $VERIFY_CA $name_opt $URL_HOST -verify_return_error </dev/null"
+if timeout 20 openssl s_client -connect "$connect" "$ca_opt" "$VERIFY_CA" "$name_opt" "$URL_HOST" \
+    -verify_return_error </dev/null >/dev/null 2>&1; then
+    say "  ok"
+else
+    # Again without stopping at the error, for what is served and why it fails.
+    served=$(timeout 20 openssl s_client -connect "$connect" "$ca_opt" "$VERIFY_CA" "$name_opt" "$URL_HOST" \
+        </dev/null 2>/dev/null || true)
+    cert=$(printf '%s\n' "$served" | openssl x509 -noout -subject -issuer 2>/dev/null || true)
+    if [ -z "$cert" ]; then
+        die "could not connect to $connect with TLS: is pveproxy running, and does $URL_HOST resolve to this node? Pass the API url with --url. Nothing was changed."
+    fi
+    why=$(printf '%s\n' "$served" | sed -n 's/^[[:space:]]*Verify return code: //p' | head -n 1)
+    die "$URL does not verify against $VERIFY_CA: ${why:+verify return code }${why:-verification failed}. The node serves:
+$cert
+The agent would fail the same way. Pass --url with a name this certificate
+was issued for, and/or --ca with the CA bundle that issued it. Nothing was changed."
+fi
+
+# What exists is read from the listings, not from the exit status of a
+# `pvesh get` on the object: that fails the same way for "missing" and for
+# "could not ask" (no quorum). A listing that cannot be fetched stops the run.
+listing=$(pvesh get /access/users --output-format json) ||
+    die "cannot list the PVE users (pvesh get /access/users failed), so cannot tell whether $PVE_USER exists. Nothing was changed."
+USER_PRESENT=0
+if printf '%s' "$listing" | tr -d '[:space:]' | grep -qF "\"userid\":\"$PVE_USER\""; then
+    USER_PRESENT=1
+    listing=$(pvesh get "/access/users/$PVE_USER/token" --output-format json) ||
+        die "cannot list the tokens of $PVE_USER (pvesh get failed), so cannot tell whether $TOKEN_ID exists. Nothing was changed."
+    if printf '%s' "$listing" | tr -d '[:space:]' | grep -qF "\"tokenid\":\"$TOKEN_NAME\""; then
+        die "token $TOKEN_ID already exists, and PVE shows a token secret only once. Nothing was changed.
+To replace it (anything else using it stops working), remove it and run this again:
+  pveum user token remove $PVE_USER $TOKEN_NAME
+or create one under another name with --token."
+    fi
+fi
+
+say "Setting up CheckProxmox with token $TOKEN_ID:"
+
+if [ "$USER_PRESENT" = 1 ]; then
+    say "  user $PVE_USER exists, reusing it (its other permissions, if any, are left as they are)"
+else
+    run pveum user add "$PVE_USER" --comment "NSClient++ monitoring"
+fi
+# The same role on the same path every time: re-applying it changes nothing.
+run pveum acl modify / --users "$PVE_USER" --roles "$ROLE"
+
+if [ -e "$TOKEN_FILE" ]; then
+    say "  $TOKEN_FILE exists and is replaced with the new token's secret"
+fi
+if [ "$DRY_RUN" = 1 ]; then
+    say "  would run: pveum user token add $PVE_USER $TOKEN_NAME --privsep 0 --comment 'NSClient++ on $(uname -n)' --output-format json"
+    say "  would store the new secret in $TOKEN_FILE (root:$SERVICE_GROUP 0640); it is not shown"
+else
+    say "  running: pveum user token add $PVE_USER $TOKEN_NAME --privsep 0 --comment 'NSClient++ on $(uname -n)' --output-format json"
+    # The temporary file comes first, so the secret has somewhere to go.
+    TMP_FILE=$(umask 077 && mktemp "$CONF_DIR/.pve-token.XXXXXX") || die "cannot create a temporary file in $CONF_DIR"
+    answer=$(pveum user token add "$PVE_USER" "$TOKEN_NAME" --privsep 0 \
+        --comment "NSClient++ on $(uname -n)" --output-format json) ||
+        die "pveum user token add failed"
+    TOKEN_PENDING=1
+    # {"full-tokenid":"user@realm!name","info":{...},"value":"<uuid>"}
+    secret=$(printf '%s' "$answer" | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    answer=''
+    case "$secret" in
+    '' | *[!A-Za-z0-9-]*)
+        secret=''
+        die "could not read the secret from pveum's answer"
+        ;;
+    esac
+    printf '%s\n' "$secret" >"$TMP_FILE"
+    secret=''
+    chown "root:$SERVICE_GROUP" "$TMP_FILE"
+    chmod 0640 "$TMP_FILE"
+    mv -f "$TMP_FILE" "$TOKEN_FILE"
+    TMP_FILE=''
+    TOKEN_PENDING=0
+    say "  stored the secret in $TOKEN_FILE (root:$SERVICE_GROUP 0640); it is not shown"
+fi
+
+if [ -z "$CA" ]; then
+    # /etc/pve is not readable by the service account, so the agent gets its
+    # own copy of the cluster CA. A certificate is public: 0644.
+    run cp "$CA_SOURCE" "$CA_FILE"
+    run chown root:root "$CA_FILE"
+    run chmod 0644 "$CA_FILE"
+    CA=$CA_FILE
+fi
+
+nscp_set url "$URL"
+nscp_set 'token id' "$TOKEN_ID"
+nscp_set 'token file' "$TOKEN_FILE"
+# An old inline secret is cleared; `token file` replaces it.
+nscp_set 'token secret' ''
+nscp_set ca "$CA"
+nscp_set 'verify mode' peer
+if [ "$NODE_SET" = 1 ]; then
+    nscp_set node "$NODE"
+fi
+if [ "$DRY_RUN" = 1 ]; then
+    say "  would run: $NSCP settings --activate-module CheckProxmox"
+else
+    say "  running: $NSCP settings --activate-module CheckProxmox"
+    "$NSCP" settings --activate-module CheckProxmox >/dev/null ||
+        die "nscp settings failed to enable CheckProxmox"
+fi
+
+say ""
+if [ "$DRY_RUN" = 1 ]; then
+    say "Dry run complete; run again without --dry-run to apply."
+    exit 0
+fi
+say "Done. Restart the agent and run the check:"
+say "  systemctl restart nsclient"
+say "  nscp client --module CheckProxmox --boot --query check_proxmox"

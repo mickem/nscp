@@ -56,7 +56,9 @@ agent redacts wherever settings are listed). The node certificates are signed
 by the cluster's own CA, which the system trust store does not know: copy it
 from any node (`/etc/pve/pve-root-ca.pem`, e.g.
 `scp root@pve1:/etc/pve/pve-root-ca.pem /etc/nsclient/`) and point `ca` at it,
-or leave `ca` alone if the nodes carry a publicly trusted (ACME) certificate.
+or leave `ca` out if the nodes carry a publicly trusted (ACME) certificate:
+left out, it is the system CA bundle. Do not set it empty - an empty `ca`
+trusts nothing, and every connection fails verification.
 Verification stays on (`verify mode = peer`) because the token crosses the
 network; use the node names in `url` - a certificate is only valid for the
 names and addresses it was issued for.

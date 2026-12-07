@@ -44,7 +44,8 @@ pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &tar
     NSC_LOG_WARNING(pve_checks::redact(target, "CheckProxmox: `verify mode = " + target.verify_mode + "` under [/settings/proxmox] sends the API token '" +
                                                    target.token_id + "' to " + target.addresses() +
                                                    " without verifying the server certificate: anyone on the path can collect it. Point `ca` at the "
-                                                   "cluster CA (/etc/pve/pve-root-ca.pem) instead. This is logged once per endpoint list while the "
+                                                   "cluster CA (/etc/pve/pve-root-ca.pem), or at the system CA bundle for a publicly trusted "
+                                                   "certificate, instead. This is logged once per endpoint list while the "
                                                    "service runs."));
   }
   http::http_client_options options("https", target.tls_version, target.verify_mode, target.ca);
@@ -130,7 +131,7 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       .add_string("node", sh::string_key(&fresh.node, ""),
         "NODE", "Which nodes' guests the checks look at. Empty: this host when it is one of the cluster's nodes (an agent on a PVE node watches its own guests), otherwise every node. * for every node, or a comma separated list of node names.")
       .add_string("ca", sh::path_key(&fresh.ca, "${ca-path}"),
-        "CERTIFICATE AUTHORITY", "CA bundle (a PEM file or a hashed directory) used to verify the API certificate. Defaults to the trusted system store, which does not know a cluster's own CA: point it at /etc/pve/pve-root-ca.pem (copied from any node) unless the nodes carry a publicly trusted (ACME) certificate.")
+        "CERTIFICATE AUTHORITY", "CA bundle (a PEM file or a hashed directory) used to verify the API certificate. Left out, it is ${ca-path}: the system CA bundle (on Linux the distribution's, /etc/ssl/certs/ca-certificates.crt on Debian and Proxmox VE; on Windows the agent's export of the trusted root store), which verifies a publicly trusted (ACME) certificate but not the one Proxmox VE generates, signed by the cluster's own CA: for that, point it at /etc/pve/pve-root-ca.pem (copied from any node). An empty value trusts nothing: every connection then fails verification.")
       .add_string("verify mode", sh::string_key(&fresh.verify_mode, "peer"),
         "TLS PEER VERIFY MODE", "Comma separated list of options: none, peer (or certificate), peer-cert, fail-if-no-cert (or fail-if-no-peer-cert, client-certificate). The default verifies the certificate chain and the host name; none disables verification and sends the API token to an unverified peer.")
       .add_string("tls version", sh::string_key(&fresh.tls_version, "tlsv1.2+"),
