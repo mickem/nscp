@@ -14,6 +14,7 @@
  * `proxmox` fact set is read after a manual refresh. No CheckProxmox option
  * is a boolean, so there is no valued-boolean (`x=true`) case.
  */
+import * as fs from "fs";
 import * as https from "https";
 import type { AddressInfo } from "net";
 import type { IncomingMessage, ServerResponse } from "http";
@@ -875,8 +876,33 @@ describe("CheckProxmox commands", () => {
     const { out, exitCode } = await query("check_proxmox", [], other);
     expect(out).toMatch(/Failed to connect to the Proxmox VE API at 'https:\/\/127\.0\.0\.1:\d+'/);
     expect(out).toMatch(
-      /point `ca` under \[\/settings\/proxmox\] at it \(\/etc\/pve\/pve-root-ca\.pem/,
+      /the certificate must be signed by a CA in `ca` under \[\/settings\/proxmox\] and carry the host name in `url`/,
     );
+    expect(out).toContain("/etc/pve/pve-root-ca.pem");
+    expect(out).toContain("/etc/ssl/certs/ca-certificates.crt");
+    // The hint says what to check, not what is configured.
+    expect(out).not.toContain(otherBundle.ca.certPath);
+    expect(out).not.toContain(SECRET);
+    expect(exitCode).toBe(3);
+    expect(api.requests).toHaveLength(0);
+  });
+
+  // An explicitly empty `ca` loads no CA at all, so nothing verifies - not
+  // even the certificate the default bundle would have. The hint says so.
+  it("an empty ca trusts nothing, and the message says so", async () => {
+    const other = await instanceWith({});
+    // `nscp settings --set ""` writes no key at all (the default would then
+    // apply), so the empty value goes into the ini by hand.
+    const ini = fs.readFileSync(other.settingsFile, "utf8");
+    const emptied = ini.replace(/^ca\s*=.*$/m, "ca =");
+    expect(emptied).not.toBe(ini);
+    fs.writeFileSync(other.settingsFile, emptied);
+    const { out, exitCode } = await query("check_proxmox", [], other);
+    expect(out).toMatch(/certificate verify failed/);
+    expect(out).toContain(
+      "`ca` under [/settings/proxmox] is set empty, which trusts no certificate: point it at the cluster CA (/etc/pve/pve-root-ca.pem on any node)",
+    );
+    expect(out).toContain("or remove the key to use the system CA bundle");
     expect(out).not.toContain(SECRET);
     expect(exitCode).toBe(3);
     expect(api.requests).toHaveLength(0);

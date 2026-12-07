@@ -77,5 +77,7 @@ where the operator put it:
 **What to do:** nothing unless you enable the module. When you do, give it a
 dedicated, read-only token (PVEAuditor), prefer `token file` with permissions
 limited to the agent's account, and keep `verify mode = peer` with `ca`
-pointing at the cluster CA. Turn on the `proxmox` fact sets only where the
-guest inventory may go to the fleet server.
+pointing at the CA that signed the node certificates (the cluster CA, or the
+system CA bundle for a publicly trusted one; an empty `ca` trusts nothing).
+Turn on the `proxmox` fact sets only where the guest inventory may go to the
+fleet server.

@@ -161,7 +161,10 @@ scp root@pve1:/etc/pve/pve-root-ca.pem /etc/nsclient/
 ```
 
 Leave `ca` out only if the nodes carry a publicly trusted (ACME)
-certificate.
+certificate: left out, it is the system CA bundle
+(`/etc/ssl/certs/ca-certificates.crt` on Debian and Proxmox VE). Do not set
+it empty - an empty `ca` trusts nothing, and every connection fails
+verification.
 
 Keep the secret in a file only the agent can read. The packaged service runs
 as the `nsclient` user:
@@ -566,13 +569,19 @@ The reasons after the status code (`invalid token value!`,
 pveproxy words its own.
 
 **Certificate verification fails.** The agent does not trust the node
-certificate, so the token is never sent. Point `ca` at the cluster CA (step
-1) and use the names the certificate was issued for:
+certificate, so the token is never sent. Point `ca` at the CA that signed
+it (the cluster CA, step 1, for the certificate Proxmox VE generates; the
+system CA bundle for a publicly trusted, ACME one) and use a name the
+certificate was issued for in `url`; a custom certificate does not carry
+`localhost`:
 
 ```
 check_proxmox
-Failed to connect to the Proxmox VE API at 'https://127.0.0.1:41813': https://127.0.0.1:41813: Failed to connect to 127.0.0.1:41813: certificate verify failed (SSL routines) - if the node certificate is signed by the cluster's own CA, point `ca` under [/settings/proxmox] at it (/etc/pve/pve-root-ca.pem on any node)
+Failed to connect to the Proxmox VE API at 'https://127.0.0.1:41813': https://127.0.0.1:41813: Failed to connect to 127.0.0.1:41813: certificate verify failed (SSL routines) - the certificate must be signed by a CA in `ca` under [/settings/proxmox] and carry the host name in `url`: point `ca` at the cluster CA (/etc/pve/pve-root-ca.pem on any node) for the certificate Proxmox VE generates, or the system CA bundle (/etc/ssl/certs/ca-certificates.crt on Debian) for a publicly trusted (ACME) one, and use a name the certificate was issued for in `url` (a custom certificate does not carry localhost)
 ```
+
+With `ca` set empty the message says that instead: an empty `ca` trusts no
+certificate at all.
 
 `verify mode = none` turns verification off and is honoured, but the token
 is then sent to whoever answers; the agent logs a warning naming those urls.

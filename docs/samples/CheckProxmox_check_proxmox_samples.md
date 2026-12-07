@@ -46,11 +46,11 @@ check_proxmox
 Proxmox VE API at 'https://127.0.0.1:33323' denied GET /cluster/status (HTTP 403 Permission check failed (/, Sys.Audit)): grant the API token 'nscp@pve!monitoring' read access, e.g. the PVEAuditor role on / (`pveum acl modify / --users nscp@pve --roles PVEAuditor`; a token created with privilege separation needs the role itself: `--tokens 'nscp@pve!monitoring'`)
 ```
 
-**The cluster CA is not trusted (captured with `ca` empty; UNKNOWN):**
+**No CA is trusted (`ca` set empty; UNKNOWN):**
 
 ```
 check_proxmox
-Failed to connect to the Proxmox VE API at 'https://127.0.0.1:33323': https://127.0.0.1:33323: Failed to connect to 127.0.0.1:33323: certificate verify failed (SSL routines) - if the node certificate is signed by the cluster's own CA, point `ca` under [/settings/proxmox] at it (/etc/pve/pve-root-ca.pem on any node)
+Failed to connect to the Proxmox VE API at 'https://127.0.0.1:33323': https://127.0.0.1:33323: Failed to connect to 127.0.0.1:33323: certificate verify failed (SSL routines) - `ca` under [/settings/proxmox] is set empty, which trusts no certificate: point it at the cluster CA (/etc/pve/pve-root-ca.pem on any node) for the certificate Proxmox VE generates, or the system CA bundle (/etc/ssl/certs/ca-certificates.crt on Debian) for a publicly trusted (ACME) one, or remove the key to use the system CA bundle
 ```
 
 The HTTP 401 and 403 reasons above are the ones the fake server sends; a real

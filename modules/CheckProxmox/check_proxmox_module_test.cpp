@@ -314,8 +314,9 @@ void configure_token(nscapi::test_helpers::stub_core &core) {
   core.set_setting(kRoot, "token id", "nscp@pve!monitoring");
   core.set_setting(kRoot, "token secret", "5f0c3a8e-9d1b-4c7e-a2f6-1b8d0e4c9a77");
   core.set_setting(kRoot, "timeout", "2");
-  // The stub core does not expand the ${ca-path} default; empty is OpenSSL's
-  // own trust store, which loads anywhere.
+  // The stub core does not expand the ${ca-path} default. Empty loads no CA
+  // at all (nothing would verify), which is enough here: it loads anywhere,
+  // and port 1 refuses before any certificate is seen.
   core.set_setting(kRoot, "ca", "");
 }
 
