@@ -18,6 +18,7 @@
 #include "check_battery.h"
 #include "check_cpu_frequency.h"
 #include "check_hardware.h"
+#include "check_pending_reboot.h"
 #include "check_temperature.h"
 #include "system_facts.h"
 #include "procfs_linux.h"
@@ -64,6 +65,19 @@ std::string read_cpuinfo_flags() {
   return "";
 }
 
+// A binary sysfs file, at most `limit` bytes; empty when it cannot be read
+// (the DMI tables are root only) or is larger than any real one.
+std::string read_bounded(const char *path, const std::size_t limit) {
+  std::ifstream ifs(path, std::ios::in | std::ios::binary);
+  if (!ifs.is_open()) return "";
+  std::string out(limit + 1, '\0');
+  ifs.read(&out[0], static_cast<std::streamsize>(out.size()));
+  const std::streamsize got = ifs.gcount();
+  if (got <= 0 || static_cast<std::size_t>(got) > limit) return "";
+  out.resize(static_cast<std::size_t>(got));
+  return out;
+}
+
 }  // namespace
 
 host_facts::facts gather() {
@@ -87,8 +101,18 @@ host_facts::facts gather() {
   std::string os_release = read_file("/etc/os-release");
   if (os_release.empty()) os_release = read_file("/usr/lib/os-release");
 
-  return build(os_release, have_uname ? uts.sysname : "", have_uname ? uts.release : "", have_uname ? uts.machine : "", hostname,
-               read_file("/sys/class/dmi/id/sys_vendor"), read_file("/sys/class/dmi/id/product_name"), read_cpuinfo_flags(), cores, memory_bytes);
+  host_facts::facts f =
+      build(os_release, have_uname ? uts.sysname : "", have_uname ? uts.release : "", have_uname ? uts.machine : "", hostname,
+            read_file("/sys/class/dmi/id/sys_vendor"), read_file("/sys/class/dmi/id/product_name"), read_cpuinfo_flags(), cores, memory_bytes);
+
+  // The join key. The container question comes first, so a container never
+  // reads its host's tables at all; it is the detection check_pending_reboot
+  // uses.
+  if (!pending_reboot_check::detect_container("")) {
+    f.smbios_uuid = machine_uuid(false, read_bounded("/sys/firmware/dmi/tables/DMI", 1024 * 1024), read_file("/sys/class/dmi/id/product_uuid"),
+                                 read_bounded("/sys/firmware/dmi/tables/smbios_entry_point", 256));
+  }
+  return f;
 }
 
 }  // namespace system_facts

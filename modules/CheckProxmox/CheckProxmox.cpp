@@ -162,10 +162,12 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
         "PROXMOX VE VM FACTS",
         "Collect the `proxmox.vms` fact set: one record per QEMU virtual machine on the nodes in scope (the `node` setting), templates included "
         "- its name (the record id, the same value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name, and to a guest named exactly like such an id, until every id is unique), "
-        "VMID, node, vCPUs, memory and disk size, tags, pool, and whether it is a template or HA-managed. Not its state, uptime, load, lock "
+        "VMID, node, vCPUs, memory and disk size, tags, pool, whether it is a template or HA-managed, and its SMBIOS UUID (`smbios_uuid`, "
+        "the key that joins the record to the agent running inside the guest). Not its state, uptime, load, lock "
         "or HA state: that is monitoring, and it lives in check_proxmox_vms. One GET /cluster/resources?type=vm per facts round (shared with "
-        "`proxmox.containers`), plus GET /cluster/status unless `node` is *. The inventory is sent to the fleet server when one is "
-        "configured. Nothing is collected while this is off.")
+        "`proxmox.containers`), plus GET /cluster/status unless `node` is *, plus GET /nodes/{node}/qemu/{vmid}/config for the UUID: at most "
+        "32 per round, each VM read once a day (and on a manual refresh), never for a template or a guest on an offline node. The inventory "
+        "is sent to the fleet server when one is configured. Nothing is collected while this is off.")
       .add_bool(pve_facts::id_containers, sh::bool_key(&facts_containers, false),
         "PROXMOX VE CONTAINER FACTS",
         "Collect the `proxmox.containers` fact set: one record per LXC container on the nodes in scope, with the same fields and record id "
@@ -187,6 +189,9 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     facts_cluster_.store(facts_cluster);
     facts_vms_.store(facts_vms);
     facts_containers_.store(facts_containers);
+    // A reload may point the module at another cluster, where the same VMIDs
+    // are other VMs.
+    uuid_cache_.clear();
     std::atomic_store(&failover_, std::make_shared<pve_checks::failover_memory>());
 
     // Off (the default) or turned off by this reload: the old refresher, if
@@ -329,6 +334,9 @@ void CheckProxmox::fetchFacts(const nscapi::facts::request &request, nscapi::fac
     pve_checks::api_client client(target, make_api_fetcher(target), failover());
     pve_facts::snapshot snap;
     if (!pve_facts::gather(what, client, *defaults, snap, error)) return response.error(pve_facts::set_proxmox, error);
+    // The guest-to-VM join key: one config request per VM, bounded and
+    // cached (see pve_facts.hpp). It never fails the set.
+    if (what.vms) pve_facts::resolve_smbios_uuids(client, snap, uuid_cache_, std::time(nullptr), request.reason() == "manual");
     pve_facts::publish(what, snap, std::time(nullptr), response);
   } catch (const std::exception &e) {
     // make_api_fetcher loads the CA bundle up front and throws on a missing

@@ -133,3 +133,69 @@ TEST(system_facts_unix, unknown_counters_publish_nothing) {
   EXPECT_EQ(0, f.cpu_cores);
   EXPECT_EQ(0, f.memory_gb);
 }
+
+// --- the guest-to-VM join key ---------------------------------------------------
+
+namespace {
+// The UUID a hypervisor was configured with, the bytes QEMU stores for it, and
+// what the kernel prints for those bytes on either side of SMBIOS 2.6.
+const char *const vm_uuid = "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d";
+const char *const printed_26 = "3F2B8C10-5D4E-4B6A-9C1D-2E3F4A5B6C7D\n";
+const char *const printed_pre_26 = "108c2b3f-4e5d-6a4b-9c1d-2e3f4a5b6c7d\n";
+
+std::string type1_table() {
+  const unsigned char stored[16] = {0x10, 0x8c, 0x2b, 0x3f, 0x4e, 0x5d, 0x6a, 0x4b, 0x9c, 0x1d, 0x2e, 0x3f, 0x4a, 0x5b, 0x6c, 0x7d};
+  std::string sys(0x1B, '\0');
+  sys[0] = 0x01;
+  sys[1] = 0x1B;
+  for (int i = 0; i < 16; ++i) sys[0x08 + i] = static_cast<char>(stored[i]);
+  sys.append("\0\0", 2);
+  sys.append("\x7F\x04\x00\x00\x00\x00", 6);
+  return sys;
+}
+
+std::string entry_point(const unsigned char major, const unsigned char minor) {
+  std::string e(0x1F, '\0');
+  e.replace(0, 4, "_SM_");
+  e[0x05] = 0x1F;
+  e[0x06] = static_cast<char>(major);
+  e[0x07] = static_cast<char>(minor);
+  e.replace(0x10, 5, "_DMI_");
+  return e;
+}
+}  // namespace
+
+TEST(system_facts_unix, the_smbios_table_gives_the_configured_uuid_whatever_the_version) {
+  EXPECT_EQ(vm_uuid, system_facts::machine_uuid(false, type1_table(), "", ""));
+  // The table is read in one order regardless of what the entry point says,
+  // and wins over what the kernel printed.
+  EXPECT_EQ(vm_uuid, system_facts::machine_uuid(false, type1_table(), printed_pre_26, entry_point(2, 4)));
+}
+
+TEST(system_facts_unix, product_uuid_is_the_fallback_and_is_turned_round_before_smbios_2_6) {
+  EXPECT_EQ(vm_uuid, system_facts::machine_uuid(false, "", printed_26, entry_point(2, 8)));
+  EXPECT_EQ(vm_uuid, system_facts::machine_uuid(false, "", printed_26, entry_point(2, 6)));
+  // The swapped case: before 2.6 the kernel printed the first three fields
+  // big-endian.
+  EXPECT_EQ(vm_uuid, system_facts::machine_uuid(false, "", printed_pre_26, entry_point(2, 5)));
+  EXPECT_EQ(vm_uuid, system_facts::machine_uuid(false, "", printed_pre_26, entry_point(2, 3)));
+  // No readable entry point: taken as printed. A wrong order there misses a
+  // join; it cannot make one with another VM.
+  EXPECT_EQ(vm_uuid, system_facts::machine_uuid(false, "", printed_26, ""));
+}
+
+TEST(system_facts_unix, a_container_never_reports_its_hosts_uuid) {
+  // sysfs is not namespaced: a container reads the host's DMI, and every
+  // container on the host would claim to be the host.
+  EXPECT_EQ("", system_facts::machine_uuid(true, type1_table(), printed_26, entry_point(2, 8)));
+}
+
+TEST(system_facts_unix, an_unprivileged_or_dmi_less_host_has_no_uuid) {
+  // Every source is root only; a microVM has none of them.
+  EXPECT_EQ("", system_facts::machine_uuid(false, "", "", ""));
+  // A table that yields nothing is not second-guessed by product_uuid.
+  EXPECT_EQ("", system_facts::machine_uuid(false, std::string("\x7F\x04\x00\x00\x00\x00", 6), printed_26, ""));
+  // Placeholders are no identity.
+  EXPECT_EQ("", system_facts::machine_uuid(false, "", "03000200-0400-0500-0006-000700080009", ""));
+  EXPECT_EQ("", system_facts::machine_uuid(false, "", "00000000-0000-0000-0000-000000000000", ""));
+}

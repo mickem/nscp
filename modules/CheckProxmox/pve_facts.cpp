@@ -6,8 +6,11 @@
 #include <algorithm>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/json.hpp>
+#include <cctype>
+#include <facts/smbios_uuid.hpp>
 #include <map>
 #include <nscapi/nscapi_facts_helper.hpp>
+#include <str/utf8.hpp>
 
 #include "pve_query.hpp"
 
@@ -115,10 +118,193 @@ bool gather(const selection &what, pve_checks::api_client &client, const pve_che
   return true;
 }
 
+// --- smbios_uuid ------------------------------------------------------------------
+
+const std::size_t max_config_requests = 32;
+const std::time_t uuid_ttl = 24 * 60 * 60;
+const std::time_t uuid_retry = 60 * 60;
+
+std::string smbios1_uuid(const std::string &smbios1) {
+  // A property string: comma separated key=value pairs. The values qemu-server
+  // allows here are a UUID, base64 or a boolean, none of which holds a comma.
+  std::string::size_type start = 0;
+  while (start <= smbios1.size()) {
+    const std::string::size_type comma = smbios1.find(',', start);
+    std::string item = smbios1.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+    boost::algorithm::trim(item);
+    if (item.compare(0, 5, "uuid=") == 0) return smbios_uuid::normalize(item.substr(5));
+    if (comma == std::string::npos) break;
+    start = comma + 1;
+  }
+  return "";
+}
+
+std::string config_smbios_uuid(const boost::json::value &config) {
+  if (!config.is_object()) return "";
+  const boost::json::value *smbios1 = config.as_object().if_contains("smbios1");
+  if (smbios1 == nullptr || !smbios1->is_string()) return "";
+  return smbios1_uuid(std::string(smbios1->as_string().c_str()));
+}
+
+void uuid_cache::clear() {
+  std::lock_guard<std::mutex> guard(mutex_);
+  entries_.clear();
+}
+
+std::map<long long, uuid_cache::entry> uuid_cache::copy() const {
+  std::lock_guard<std::mutex> guard(mutex_);
+  return entries_;
+}
+
+void uuid_cache::store(const std::map<long long, entry> &entries) {
+  std::lock_guard<std::mutex> guard(mutex_);
+  entries_ = entries;
+}
+
 namespace {
 
+// A node name goes into a request path. Proxmox VE node names are host names;
+// anything else is not asked about rather than escaped.
+bool usable_node(const std::string &node) {
+  if (node.empty() || node.size() > 64) return false;
+  for (const char c : node) {
+    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '.' && c != '_') return false;
+  }
+  return true;
+}
+
+bool known_as(const std::map<long long, uuid_cache::entry> &cache, const guest &g, const uuid_cache::entry **out) {
+  const auto it = cache.find(g.vmid);
+  if (it == cache.end() || it->second.name != g.name) return false;
+  *out = &it->second;
+  return true;
+}
+
+}  // namespace
+
+std::vector<const guest *> config_candidates(const std::vector<guest> &vms, const std::map<long long, uuid_cache::entry> &cache, const std::time_t now,
+                                             const bool manual) {
+  struct candidate {
+    const guest *g;
+    int rank;  // 0: never read (or the VMID now names another guest), 1: due again
+    std::time_t tried_at;
+  };
+  std::vector<candidate> due;
+  for (const guest &g : vms) {
+    // A template never runs, so no agent reports its UUID, and a clone of it
+    // gets one of its own. A guest on an offline node cannot be asked: the
+    // API proxies the request to that node.
+    if (g.type != "qemu" || g.is_template || g.vmid <= 0 || g.state == "unknown" || !usable_node(g.node)) continue;
+    const uuid_cache::entry *e = nullptr;
+    if (!known_as(cache, g, &e)) {
+      due.push_back({&g, 0, 0});
+      continue;
+    }
+    if (!manual) {
+      if (e->read_at > 0 && now - e->read_at < uuid_ttl) continue;
+      if (e->tried_at > 0 && now - e->tried_at < uuid_retry) continue;
+    }
+    due.push_back({&g, e->read_at > 0 ? 1 : 0, e->tried_at});
+  }
+  std::stable_sort(due.begin(), due.end(), [](const candidate &a, const candidate &b) {
+    if (a.rank != b.rank) return a.rank < b.rank;
+    return a.tried_at < b.tried_at;
+  });
+  std::vector<const guest *> out;
+  for (std::size_t i = 0; i < due.size() && i < max_config_requests; ++i) out.push_back(due[i].g);
+  return out;
+}
+
+void resolve_smbios_uuids(pve_checks::api_client &client, snapshot &snap, uuid_cache &cache, const std::time_t now, const bool manual) {
+  const pve_checks::target &t = client.get_target();
+  std::map<long long, uuid_cache::entry> entries = cache.copy();
+
+  // Forget what is no longer listed: a VMID that comes back is a new VM.
+  std::map<long long, uuid_cache::entry> listed;
+  for (const guest &g : snap.vms) {
+    const auto it = entries.find(g.vmid);
+    if (it != entries.end()) listed.insert(*it);
+  }
+  entries.swap(listed);
+
+  std::size_t failed = 0;
+  std::string first_error;
+  for (const guest *g : config_candidates(snap.vms, entries, now, manual)) {
+    const std::string path = "/nodes/" + g->node + "/qemu/" + std::to_string(g->vmid) + "/config?current=1";
+    uuid_cache::entry &e = entries[g->vmid];
+    if (e.name != g->name) e = uuid_cache::entry();
+    e.name = g->name;
+    e.tried_at = now;
+    std::string error;
+    bool stop = false;
+    try {
+      const boost::json::value root = boost::json::parse(client.get(path));
+      const boost::json::value *data = root.is_object() ? root.as_object().if_contains("data") : nullptr;
+      if (data != nullptr && data->is_object()) {
+        e.uuid = config_smbios_uuid(*data);
+        e.read_at = now;
+        continue;
+      }
+      error = "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "' to GET " + path + ": no \"data\" object";
+    } catch (const pve_checks::pve_http_error &ex) {
+      error = pve_checks::describe_http_error(t, client.current(), path, ex);
+      // A token that is refused here is refused for every guest.
+      stop = ex.status() == 401 || ex.status() == 403;
+    } catch (const pve_checks::pve_unreachable &ex) {
+      error = pve_checks::describe_unreachable(t, ex);
+      stop = true;
+    } catch (const pve_checks::pve_response_too_large &) {
+      error = pve_checks::describe_too_large(t, client.current(), path);
+    } catch (const std::exception &ex) {
+      error = "Failed to read the configuration of VM " + std::to_string(g->vmid) + " from the Proxmox VE API: " + utf8::utf8_from_native(ex.what());
+    }
+    ++failed;
+    if (first_error.empty()) first_error = pve_checks::redact(t, error);
+    // A few failures in a row say the API is not going to answer this round.
+    if (stop || failed >= 3) break;
+  }
+  cache.store(entries);
+
+  for (const guest &g : snap.vms) {
+    if (g.is_template) continue;
+    const uuid_cache::entry *e = nullptr;
+    if (!known_as(entries, g, &e) || e->uuid.empty() || e->read_at == 0) continue;
+    // A value that could not be re-read for two lifetimes is no longer
+    // vouched for.
+    if (now - e->read_at >= 2 * uuid_ttl) continue;
+    snap.smbios_uuids[g.vmid] = e->uuid;
+  }
+  if (!first_error.empty()) {
+    snap.smbios_uuid_note = "The configuration of " + std::to_string(failed) + " virtual machine(s) could not be read, so smbios_uuid is missing where it " +
+                            "was not known already: " + first_error;
+  }
+}
+
+namespace {
+
+// The VMIDs of guests that share an SMBIOS UUID: a VM restored from a backup
+// as a new VMID without "unique", or a config copied by hand. Which of them
+// an agent reporting that UUID is cannot be told from here, so none of them
+// carries the key.
+std::map<long long, bool> shared_uuids(const std::map<long long, std::string> &uuids, std::vector<long long> &shared) {
+  std::map<std::string, std::vector<long long>> by_uuid;
+  for (const auto &u : uuids) by_uuid[u.second].push_back(u.first);
+  std::map<long long, bool> out;
+  for (const auto &group : by_uuid) {
+    if (group.second.size() < 2) continue;
+    for (const long long vmid : group.second) {
+      out[vmid] = true;
+      shared.push_back(vmid);
+    }
+  }
+  std::sort(shared.begin(), shared.end());
+  return out;
+}
+
 // One list, capped. Returns the truncation note, or "" when everything fit.
-std::string publish_guests(nscapi::facts::section &set, const char *key, const std::vector<guest> &guests, const char *what) {
+std::string publish_guests(nscapi::facts::section &set, const char *key, const std::vector<guest> &guests, const char *what,
+                           const std::map<long long, std::string> &uuids = std::map<long long, std::string>(),
+                           const std::map<long long, bool> &ambiguous = std::map<long long, bool>()) {
   // Written even when empty: a cluster with no containers has told us
   // something, and an absent list would read as "not collected".
   nscapi::facts::record_list list = set.list(key);
@@ -138,6 +324,8 @@ std::string publish_guests(nscapi::facts::section &set, const char *key, const s
     if (!tags.empty()) record.strings("tags", tags);
     record.value("pool", g.pool);
     record.value("ha_managed", !g.ha_state.empty());
+    const auto uuid = uuids.find(g.vmid);
+    if (uuid != uuids.end() && ambiguous.count(g.vmid) == 0) record.value("smbios_uuid", uuid->second);
   }
   if (guests.size() <= count) return "";
   return "The nodes in scope have " + std::to_string(guests.size()) + " " + what + "; only the first " + std::to_string(count) + " are reported";
@@ -158,12 +346,27 @@ void publish(const selection &what, const snapshot &snap, const std::time_t take
   // inventory, and the reason it is not all of it, beats the core rejecting
   // the whole set over the size budget. One error per set, so both share it.
   std::string truncated;
-  if (what.vms) truncated = publish_guests(set, key_vms, snap.vms, "virtual machines");
+  std::vector<long long> shared;
+  if (what.vms) {
+    const std::map<long long, bool> ambiguous = shared_uuids(snap.smbios_uuids, shared);
+    truncated = publish_guests(set, key_vms, snap.vms, "virtual machines", snap.smbios_uuids, ambiguous);
+  }
   if (what.containers) {
     const std::string more = publish_guests(set, key_containers, snap.containers, "containers");
     if (!more.empty()) truncated += (truncated.empty() ? "" : "; ") + more;
   }
-  if (!truncated.empty()) out.error(set_proxmox, truncated + ", to keep the facts document inside its size budget");
+  std::string notes;
+  if (!truncated.empty()) notes = truncated + ", to keep the facts document inside its size budget";
+  if (what.vms && !shared.empty()) {
+    std::string list;
+    for (std::size_t i = 0; i < shared.size() && i < 10; ++i) list += (list.empty() ? "" : ", ") + std::to_string(shared[i]);
+    if (shared.size() > 10) list += ", ...";
+    notes += (notes.empty() ? "" : "; ") + std::string("VMIDs ") + list +
+             " share an SMBIOS UUID (a restore or a copied configuration), so none of them carries smbios_uuid: give each its own `uuid` in "
+             "its SMBIOS settings (`smbios1`)";
+  }
+  if (what.vms && !snap.smbios_uuid_note.empty()) notes += (notes.empty() ? "" : "; ") + snap.smbios_uuid_note;
+  if (!notes.empty()) out.error(set_proxmox, notes);
   out.gathered(set_proxmox, taken_at);
 }
 

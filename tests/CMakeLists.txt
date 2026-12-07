@@ -409,6 +409,16 @@ NSCP_CREATE_TEST(
 )
 
 NSCP_CREATE_TEST(
+    smbios_uuid_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/facts/smbios_uuid_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
+NSCP_CREATE_TEST(
     network_facts_test
     SOURCES
         ${NSCP_INCLUDEDIR}/facts/network_facts_test.cpp

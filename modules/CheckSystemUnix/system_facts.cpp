@@ -4,8 +4,10 @@
 #include "system_facts.h"
 
 #include <cctype>
+#include <facts/smbios_uuid.hpp>
 #include <string>
 
+#include "check_hardware.h"
 #include "check_os_version.h"
 
 namespace system_facts {
@@ -66,6 +68,26 @@ host_facts::facts build(const std::string &os_release, const std::string &uname_
   in.cpu_cores = cpu_cores;
   in.memory_bytes = memory_bytes;
   return build(in);
+}
+
+std::string machine_uuid(const bool in_container, const std::string &table, const std::string &product_uuid, const std::string &entry_point) {
+  if (in_container) return "";
+  if (!table.empty()) {
+    // A table that is there is authoritative, even when it yields nothing (a
+    // placeholder, no type 1): product_uuid is the same bytes, printed.
+    return smbios_uuid::from_table(table);
+  }
+  const std::string printed = smbios_uuid::normalize(product_uuid);
+  if (printed.empty()) return "";
+  const boost::optional<hardware_check::smbios_entry_point> ep = hardware_check::parse_smbios_entry_point(entry_point);
+  if (ep && (ep.value().major < 2 || (ep.value().major == 2 && ep.value().minor < 6))) {
+    // dmi_save_uuid() printed the first three fields big-endian.
+    return smbios_uuid::swap_fields(printed);
+  }
+  // 2.6 or later, or a version nobody could read: as printed. Were it the
+  // wrong order, the value would match no VM's record rather than another
+  // VM's - a missed join, not a wrong one.
+  return printed;
 }
 
 host_facts::facts build(const inputs &in) {

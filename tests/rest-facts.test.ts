@@ -8,6 +8,7 @@
  * the module that produces it. CheckSystem is the producer here, with `os` and
  * `hardware` turned on.
  */
+import * as fs from "fs";
 import request from "supertest";
 import {
   NscpInstance,
@@ -172,6 +173,41 @@ describeWithModules("CheckSystem", "CheckDisk")("REST facts", () => {
     expect(typeof response.body.facts.hardware.cpu_cores).toBe("number");
     expect(response.body.facts.hardware.cpu_cores).toBeGreaterThan(0);
     expect(typeof response.body.facts.hardware.memory_gb).toBe("number");
+  });
+
+  it("reports the SMBIOS UUID join key only where it is the machine's own", async () => {
+    const response = await request(REST_URL)
+      .get("/api/v2/facts")
+      .set("Authorization", `Bearer ${key}`)
+      .trustLocalhost(true)
+      .expect(200);
+    const uuid: string | undefined = response.body.facts.hardware.smbios_uuid;
+    // One canonical spelling on every platform: lower case, 8-4-4-4-12.
+    if (uuid !== undefined) {
+      expect(uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      expect(uuid).not.toMatch(/^[0-]+$/);
+    }
+    if (onWindows) return;
+    if (onDarwin) {
+      // No Darwin reader yet.
+      expect(uuid).toBeUndefined();
+      return;
+    }
+    // A container sees its host's DMI and must not claim the host's UUID.
+    const inContainer = ["/run/systemd/container", "/run/.containerenv", "/.dockerenv"].some((p) =>
+      fs.existsSync(p),
+    );
+    if (inContainer) {
+      expect(uuid).toBeUndefined();
+      return;
+    }
+    if (uuid === undefined) return; // no DMI (a microVM), or not root: every source is root only
+    // The agent reads the raw table; the kernel prints the same bytes, in the
+    // same order from SMBIOS 2.6 on and with the first three fields turned
+    // round before that.
+    const printed = fs.readFileSync("/sys/class/dmi/id/product_uuid", "utf8").trim().toLowerCase();
+    const swapped = printed.replace(/^(..)(..)(..)(..)-(..)(..)-(..)(..)-/, "$4$3$2$1-$6$5-$8$7-");
+    expect([printed, swapped]).toContain(uuid);
   });
 
   it("lists the volumes by the name check_drivesize gives them", async () => {

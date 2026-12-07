@@ -166,6 +166,30 @@ const GUESTS = [
   { id: "qemu/300", name: "legacy", node: "pve3", status: "unknown", type: "qemu", vmid: 300 },
 ];
 
+// The `smbios1` of each VM's configuration (GET /nodes/{node}/qemu/{vmid}/config):
+// the guest-to-VM join key. 101's was typed in upper case with other SMBIOS
+// fields around it; the template and the guest on the offline node are never
+// asked for theirs. Made-up values.
+const SMBIOS1: Record<string, string> = {
+  "pve1/100": "uuid=3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d",
+  "pve1/101": "base64=1,manufacturer=UHJveG1veA==,uuid=8A1E0C55-77B2-4F3D-A6C1-0E9D8C7B6A51",
+  "pve1/102": "uuid=c0ffee00-1234-4abc-8def-0123456789ab",
+};
+
+function vmConfig(node: string, vmid: string) {
+  const guest = GUESTS.find((g) => String(g.vmid) === vmid && g.node === node);
+  return {
+    cores: guest?.maxcpu ?? 1,
+    digest: "5b0c6e1f0d3a9b8c7d6e5f4a3b2c1d0e9f8a7b6c",
+    memory: "2048",
+    name: guest?.name,
+    net0: "virtio=BC:24:11:00:00:01,bridge=vmbr0",
+    ostype: "l26",
+    smbios1: SMBIOS1[`${node}/${vmid}`],
+    vmgenid: "d9c1a2b3-4c5d-4e6f-8a7b-9c0d1e2f3a4b",
+  };
+}
+
 // pve1 is fine; pve2 is at 92% memory; pve3 follows `pve3Online`.
 function nodeResources(pve3Online: number) {
   const online = (name: string, cpu: number, mem: number, disk: number, uptime: number) => ({
@@ -280,8 +304,12 @@ function startFakePve(cert: { keyPem: string; certPem: string }): Promise<FakePv
           default:
             return refuse(res, 400, "Parameter verification failed.");
         }
-      default:
+      default: {
+        const config = url.pathname.match(/^\/api2\/json\/nodes\/([^/]+)\/qemu\/(\d+)\/config$/);
+        if (config && SMBIOS1[`${config[1]}/${config[2]}`] !== undefined)
+          return answer(res, vmConfig(config[1], config[2]));
         return refuse(res, 501, `Method 'GET ${url.pathname}' not implemented`);
+      }
     }
   };
   return new Promise((resolve) => {
@@ -591,6 +619,12 @@ describe("CheckProxmox commands", () => {
       "/api2/json/version",
       "/api2/json/cluster/status",
       "/api2/json/cluster/resources?type=vm",
+      // The join key: one config per VM that can run, read in the facts
+      // round only - not the template, not the guest on the offline node,
+      // never a container.
+      "/api2/json/nodes/pve1/qemu/100/config?current=1",
+      "/api2/json/nodes/pve1/qemu/101/config?current=1",
+      "/api2/json/nodes/pve1/qemu/102/config?current=1",
     ]);
 
     const proxmox = document.facts.proxmox;
@@ -621,6 +655,17 @@ describe("CheckProxmox commands", () => {
       pool: "production",
       ha_managed: true,
     });
+    // The SMBIOS UUID, canonical (lower case), as the guest itself reads it.
+    expect(vms.find((v) => v.id === "web01")?.smbios_uuid).toEqual(
+      "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d",
+    );
+    expect(vms.find((v) => v.id === "db01")?.smbios_uuid).toEqual(
+      "8a1e0c55-77b2-4f3d-a6c1-0e9d8c7b6a51",
+    );
+    expect(vms.find((v) => v.id === "debian-13-tmpl")?.smbios_uuid).toBeUndefined();
+    expect(vms.find((v) => v.id === "legacy")?.smbios_uuid).toBeUndefined();
+    for (const container of containers) expect(container.smbios_uuid).toBeUndefined();
+
     // Inventory, not monitoring.
     for (const guest of [...vms, ...containers]) {
       expect(Object.keys(guest).filter((k) => /state|status|uptime|cpu$|lock/.test(k))).toEqual([]);
