@@ -39,6 +39,9 @@ class NSCAPI_EXPORT core_helper {
  public:
   core_helper(const nscapi::core_wrapper *core, int plugin_id) : core_(core), plugin_id_(plugin_id) {}
   void register_command(std::string command, std::string description, std::list<std::string> aliases = std::list<std::string>());
+  // Declare a module command: a verb behind `nscp <module> <verb>`. The
+  // generated glue calls this for every entry under "cli" in module.json.
+  void register_exec_command(const std::string &verb, const std::string &description);
   void unregister_command(std::string command);
   void register_alias(std::string command, std::string description, std::list<std::string> aliases = std::list<std::string>());
   void unregister_alias(std::string alias);

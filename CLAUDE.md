@@ -175,6 +175,22 @@ the helper goes in its `ALLOWED` set with the reason.
   unknown value. After adding a module (or changing a category)
   run `python3 scripts/python/docs_nav.py --write` to update
   `docs/mkdocs.yml`; CI runs `--check`.
+- **Commands behind `nscp <module> <verb>` are declared under `"cli"` in
+  `module.json`**, verb to description (`"add-user": "Add a web user"`), not
+  with `"command line exec"`. The build generates the dispatch: each verb maps
+  to a method `cli_<verb>` on the module class (dashes become underscores, so
+  `add-user` is `cli_add_user`), taking the request and a response to fill in.
+  The glue registers the verbs with the core when the module loads (registry
+  type `EXEC`, `service/exec_registry.hpp`), and the core then does what every
+  module used to do for itself: it works out which verb a request names -
+  whether it arrived in `command` or as the first argument - answers `help`
+  and an unknown verb from the declarations, and calls the module with the
+  verb in `request.command()` and only the verb's own arguments. So a `cli_`
+  method parses its options and nothing else; do not look for the verb in
+  `arguments(0)`, strip a module prefix or handle `help`. `"command line
+  exec"` (`true`, `raw`, `legacy`, `pass-through`) still works for a module
+  not converted yet, and for one that forwards arbitrary commands rather than
+  owning a set of verbs; a module declares one or the other. See `WEBServer`.
 - **A new module or command is marked experimental in `module.json`.** Add
   `"experimental": true` inside the `"module"` object for a whole module, or on
   a single command entry (converting the `"name": "description"` shorthand to

@@ -90,6 +90,7 @@ if(WIN32)
         path_manager.hpp
         storage_manager.hpp
         commands.hpp
+        exec_registry.hpp
         channels.hpp
         routers.hpp
         ${NSCP_ERROR_CPP}
@@ -415,6 +416,7 @@ NSCP_CREATE_TEST(
         plugins/zip_bundle_test.cpp
         plugins/plugin_manager_dispatch_test.cpp
         plugins/plugin_manager_discovery_test.cpp
+        plugins/plugin_manager_exec_test.cpp
         plugins/zip_test_writer.hpp
         commands_test.cpp
         commands.hpp

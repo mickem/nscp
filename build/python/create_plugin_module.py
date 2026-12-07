@@ -130,6 +130,9 @@ using namespace Google::Protobuf;
 {% if module.discovery %}
 #include <nscapi/nscapi_discovery_helper.hpp>
 {% endif %}
+{% if module.cli == "verbs" %}
+#include <nscapi/nscapi_core_helper.hpp>
+{% endif %}
 {%if module.log_handler %}
 #include <nscapi/protobuf/log.hpp>
 {% endif %}
@@ -167,6 +170,9 @@ bool {{module.name}}Module::loadModuleEx(std::string alias, NSCAPI::moduleLoadMo
 			impl_->set_id(get_id());
 {%if options.hasRegisterCommand %}
 			registerCommands();
+{% endif %}
+{% if module.cli == "verbs" %}
+			registerCli();
 {% endif %}
 		}
 {% if module.loaders == "both" or module.loaders == "load" %}
@@ -556,6 +562,72 @@ NSCAPI::nagiosReturn {{module.name}}Module::commandRAWLineExec(int target_mode, 
 		request_message.ParseFromString(request);
 		if (!impl_->commandLineExec(target_mode, request_message, response_message))
 			return NSCAPI::cmd_return_codes::returnIgnored;
+		nscapi::protobuf::functions::make_valid_utf8(response_message);
+		response_message.SerializeToString(&response);
+		return NSCAPI::cmd_return_codes::isSuccess;
+	} catch (const std::exception &e) {
+		nscapi::protobuf::functions::create_simple_exec_response_unknown("", std::string("Failed to process command: ") + utf8::utf8_from_native(e.what()), response);
+		return NSCAPI::cmd_return_codes::isSuccess;
+	} catch (...) {
+		nscapi::protobuf::functions::create_simple_exec_response_unknown("", "Failed to process command", response);
+		return NSCAPI::cmd_return_codes::isSuccess;
+	}
+}
+{% elif module.cli == "verbs" %}
+// The module commands module.json declares under "cli". Registered with the
+// core, which then resolves the verb, answers `help` and an unknown verb from
+// these declarations, and calls in here with the verb in `command`.
+void {{module.name}}Module::registerCli() {
+	nscapi::core_helper helper(get_core(), get_id());
+{% for verb in module.cli_verbs %}
+	helper.register_exec_command("{{verb.name|cstring}}", "{{verb.description|cstring}}");
+{% endfor %}
+}
+NSCAPI::nagiosReturn {{module.name}}Module::commandRAWLineExec(int target_mode, const std::string &request, std::string &response) {
+	try {
+		PB::Commands::ExecuteRequestMessage request_message;
+		PB::Commands::ExecuteResponseMessage response_message;
+		request_message.ParseFromString(request);
+		nscapi::protobuf::functions::make_return_header(response_message.mutable_header(), request_message.header());
+		if (!impl_) return NSCAPI::cmd_return_codes::returnIgnored;
+
+		bool found = false;
+		for (int i=0;i<request_message.payload_size();i++) {
+			PB::Commands::ExecuteRequestMessage::Request request_payload = request_message.payload(i);
+			// A core that does not resolve the verb hands it over as the first
+			// argument of a request aimed at this module.
+			if (request_payload.command().empty() && target_mode == NSCAPI::target_module && request_payload.arguments_size() > 0) {
+				request_payload.set_command(request_payload.arguments(0));
+				request_payload.mutable_arguments()->erase(request_payload.mutable_arguments()->begin());
+			}
+			const std::string verb = request_payload.command();
+			// Only a declared verb reaches the module: anything else is "not
+			// for this module", never a call the module has to defend against.
+			static const char *const declared[] = {
+{% for verb in module.cli_verbs %}
+				"{{verb.name|cstring}}",
+{% endfor %}
+			};
+			bool is_declared = false;
+			for (const char *name : declared) {
+				if (verb == name) is_declared = true;
+			}
+			if (!is_declared) continue;
+			found = true;
+			PB::Commands::ExecuteResponseMessage::Response *response_payload = response_message.add_payload();
+			response_payload->set_id(request_payload.id());
+			response_payload->set_command(verb);
+			try {
+{% for verb in module.cli_verbs %}
+				if (verb == "{{verb.name|cstring}}") impl_->{{verb.method}}(request_payload, response_payload);
+{% endfor %}
+			} catch (const std::exception &e) {
+				nscapi::protobuf::functions::set_response_bad(*response_payload, "Failed to run " + verb + ": " + utf8::utf8_from_native(e.what()));
+			} catch (...) {
+				nscapi::protobuf::functions::set_response_bad(*response_payload, "Failed to run " + verb);
+			}
+		}
+		if (!found) return NSCAPI::cmd_return_codes::returnIgnored;
 		nscapi::protobuf::functions::make_valid_utf8(response_message);
 		response_message.SerializeToString(&response);
 		return NSCAPI::cmd_return_codes::isSuccess;
@@ -1071,6 +1143,12 @@ public:
 	Add the following to {{module.name}}
 {%if module.cli == "legacy" %}
 	NSCAPI::nagiosReturn commandLineExec(const std::string &command, const std::list<std::string> &arguments, std::string &result);
+{% elif module.cli == "verbs" %}
+	One method per verb under "cli" in module.json, called with the verb in
+	request.command() and only the verb's own arguments in request.arguments():
+{% for verb in module.cli_verbs %}
+	void {{verb.method}}(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response);
+{% endfor %}
 {% else %}
 	bool commandLineExec(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response, const PB::Commands::ExecuteRequestMessage &request_message);
 {% endif %}
@@ -1114,6 +1192,9 @@ public:
 {%if options.hasRegisterCommand %}
 	void registerCommands();
 {% endif %}
+{% if module.cli == "verbs" %}
+	void registerCli();
+{% endif %}
 {% if module.events %}
 	NSCAPI::nagiosReturn onRAWEvent(const std::string &request);
 	/*
@@ -1130,6 +1211,9 @@ command_fallback = False
 command_fallback_raw = False
 module = None
 cli = False
+# The module commands declared under "cli": {"add-user": "description", ...}.
+# The new form of "command line exec", which stays for modules not converted.
+cli_verbs = []
 log_handler = False
 channels = False
 on_start = False
@@ -1326,6 +1410,31 @@ def parse_discovery(data):
 	return probes
 
 
+class Verb:
+	def __init__(self, name, description):
+		self.name = name
+		self.description = description
+		# The method the verb is dispatched to. Prefixed, so a verb can be
+		# named after a C++ keyword (delete) or after one of the module's checks.
+		self.method = 'cli_' + name.replace('-', '_')
+
+
+def parse_cli(data):
+	verbs = []
+	for name, value in (data or {}).items():
+		if not re.match(r'^[a-z][a-z0-9]*(-[a-z0-9]+)*$', name):
+			raise Exception('Invalid command name "%s" under "cli" in module.json: use lower case words joined by dashes, e.g. add-user' % name)
+		if name == 'help':
+			raise Exception('"help" under "cli" in module.json is answered by the core from the descriptions: remove it')
+		description = ''
+		if type(value) is dict:
+			description = value.get('description', '')
+		elif value:
+			description = value
+		verbs.append(Verb(name, description))
+	return verbs
+
+
 def parse_module(data):
 	global module
 	if data:
@@ -1349,6 +1458,8 @@ for key, value in data.items():
 			cli = value
 		elif value:
 			cli = True
+	elif key == "cli":
+		cli_verbs = parse_cli(value)
 	elif key == "channels" and ( value == 'raw' or value == 'pass-through' ):
 		channels = value
 	elif key == "channels":
@@ -1402,8 +1513,13 @@ def escape_cstring(str):
 def escape_rcstring(str):
 	return str.replace('"', '')
 
+if cli_verbs:
+	if cli:
+		raise Exception('module.json declares both "cli" and "command line exec": a module answers one or the other')
+	cli = "verbs"
 module.commands = commands
 module.cli = cli
+module.cli_verbs = cli_verbs
 module.channels = channels
 module.metrics = metrics
 module.facts = facts

@@ -593,6 +593,7 @@ void nsclient::core::plugin_manager::purge_broken_plugin(const unsigned long plu
   if (parked) retired_plugins_.push_back(plugin);
   plugin_list_.remove(plugin_id);
   commands_.remove_plugin(plugin_id);
+  exec_registry_.remove_plugin(static_cast<unsigned int>(plugin_id));
   channels_.remove_plugin(plugin_id);
   event_subscribers_.remove_plugin(plugin_id);
   // Whatever this module contributed to the inventory goes with it: a frozen
@@ -708,6 +709,7 @@ void nsclient::core::plugin_manager::stop_plugins() {
     diagnostics_names_.clear();
   }
   commands_.remove_all();
+  exec_registry_.remove_all();
   channels_.remove_all();
   event_subscribers_.remove_all();
   const auto leave_in_use = [&](const plugin_type &p) {
@@ -1029,6 +1031,7 @@ bool nsclient::core::plugin_manager::remove_plugin(const std::string &name) {
   for (const walk_closing &w : walks) released.push_back(w.slot.finish(true));
   plugin_list_.remove(plugin_id);
   commands_.remove_plugin(plugin_id);
+  exec_registry_.remove_plugin(static_cast<unsigned int>(plugin_id));
   channels_.remove_plugin(plugin_id);
   event_subscribers_.remove_plugin(plugin_id);
   // Whatever this module contributed to the inventory goes with it: a frozen
@@ -1431,14 +1434,67 @@ int nsclient::core::plugin_manager::load_and_run(std::string module, run_functio
   return 1;
 }
 
-int exec_helper(nsclient::core::plugin_manager::plugin_type plugin, std::string command, std::vector<std::string> arguments, std::string request,
-                std::list<std::string> *responses) {
-  std::string response;
-  if (!plugin || !plugin->has_command_line_exec()) return -1;
-  const int ret = plugin->commandLineExec(true, request, response);
-  if (ret != NSCAPI::cmd_return_codes::returnIgnored && !response.empty()) responses->push_back(response);
-  return ret;
+NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_on_plugin(const plugin_type &plugin, const bool targeted, const std::string &request,
+                                                                    std::string &response) {
+  if (!plugin || !plugin->has_command_line_exec()) return NSCAPI::cmd_return_codes::returnIgnored;
+  const std::vector<exec_registry::verb> verbs = exec_registry_.list(static_cast<unsigned int>(plugin->get_id()));
+  // Nothing declared: the old contract, the module is handed the request as
+  // it arrived and works out for itself what it means.
+  std::string raw_request = request;
+  if (verbs.empty()) return plugin->commandLineExec(targeted, raw_request, response);
+
+  PB::Commands::ExecuteRequestMessage message;
+  if (!message.ParseFromString(request)) return plugin->commandLineExec(targeted, raw_request, response);
+
+  // One slot per payload, in the order they arrived: either the core's own
+  // answer (help, unknown verb) or a place the module's answer goes.
+  PB::Commands::ExecuteRequestMessage forward;
+  forward.mutable_header()->CopyFrom(message.header());
+  PB::Commands::ExecuteResponseMessage answer;
+  std::vector<int> forwarded_slots;
+  const std::string module = plugin->get_alias_or_name();
+  for (int i = 0; i < message.payload_size(); i++) {
+    PB::Commands::ExecuteRequestMessage::Request payload = message.payload(i);
+    const exec_registry::route route = exec_registry::resolve(verbs, targeted, payload);
+    if (route == exec_registry::route::ignored) continue;
+    PB::Commands::ExecuteResponseMessage::Response *slot = answer.add_payload();
+    slot->set_id(payload.id());
+    slot->set_command(payload.command());
+    if (route == exec_registry::route::dispatch) {
+      forwarded_slots.push_back(answer.payload_size() - 1);
+      forward.add_payload()->CopyFrom(payload);
+    } else if (route == exec_registry::route::help) {
+      slot->set_result(PB::Common::ResultCode::OK);
+      slot->set_message(exec_registry::render(module, verbs));
+    } else {
+      slot->set_result(PB::Common::ResultCode::UNKNOWN);
+      slot->set_message("Unknown command: " + payload.command() + "\n" + exec_registry::render(module, verbs));
+    }
+  }
+  if (answer.payload_size() == 0) return NSCAPI::cmd_return_codes::returnIgnored;
+
+  if (forward.payload_size() > 0) {
+    std::string module_response;
+    std::string forward_request = forward.SerializeAsString();
+    const NSCAPI::nagiosReturn r = plugin->commandLineExec(targeted, forward_request, module_response);
+    PB::Commands::ExecuteResponseMessage parsed;
+    const bool answered = r != NSCAPI::cmd_return_codes::returnIgnored && parsed.ParseFromString(module_response);
+    for (std::size_t n = 0; n < forwarded_slots.size(); n++) {
+      PB::Commands::ExecuteResponseMessage::Response *slot = answer.mutable_payload(forwarded_slots[n]);
+      if (answered && static_cast<int>(n) < parsed.payload_size()) {
+        slot->CopyFrom(parsed.payload(static_cast<int>(n)));
+      } else {
+        // A declared verb the module did not answer is a bug in the module,
+        // not "no such command": say so rather than report nothing.
+        slot->set_result(PB::Common::ResultCode::UNKNOWN);
+        slot->set_message(module + " declares the command " + slot->command() + " but did not answer it");
+      }
+    }
+  }
+  answer.SerializeToString(&response);
+  return NSCAPI::cmd_return_codes::isSuccess;
 }
+
 
 int nsclient::core::plugin_manager::simple_exec(std::string command, std::vector<std::string> arguments, std::list<std::string> &resp) {
   std::string request;
@@ -1452,7 +1508,15 @@ int nsclient::core::plugin_manager::simple_exec(std::string command, std::vector
   }
   nscapi::protobuf::functions::create_simple_exec_request(module, command, arguments, request);
   int ret = load_and_run(
-      module, [command, arguments, request, &responses](auto plugin) { return exec_helper(plugin, command, arguments, request, &responses); }, errors);
+      module,
+      [this, request, &responses](auto plugin) {
+        std::string response;
+        if (!plugin || !plugin->has_command_line_exec()) return -1;
+        const int r = exec_on_plugin(plugin, true, request, response);
+        if (r != NSCAPI::cmd_return_codes::returnIgnored && !response.empty()) responses.push_back(response);
+        return r;
+      },
+      errors);
 
   for (std::string &r : responses) {
     try {
@@ -1534,12 +1598,14 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_command(const char *ra
     match_all = true;
 
   // Exec is gated by a single global toggle (/settings/permissions/allow exec),
-  // not by the per-command rule table. Rationale: the internal exec chain
-  // (lua/python -> core_helper::exec_simple_command, see nscapi_core_helper.cpp)
-  // does not propagate caller identity, so a per-command policy decision on
-  // exec degenerates to subject "*" and is unreliable. Per-command policy is
-  // therefore queries-only; exec gets a coarse on/off switch. The default is
-  // "on" so enabling the policy system does not silently break exec callers.
+  // not by the per-command rule table. The internal exec chain now stamps the
+  // caller (core_helper::exec_simple_command, the Lua and Python bridges, the
+  // WEB scripts API), which is what a per-command decision needs, but only a
+  // module that declares its commands ("cli" in module.json) has commands the
+  // core can name; until the modules are converted the switch stays coarse.
+  // The default is "on" so enabling the policy system does not silently break
+  // exec callers. `nscp <module> ...` on the host does not pass through here:
+  // see simple_exec.
   if (!permissions_.is_exec_allowed()) {
     if (permissions_.should_log_denials()) {
       std::string subject = "*";
@@ -1565,6 +1631,20 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_command(const char *ra
     return NSCAPI::cmd_return_codes::isSuccess;
   }
 
+  // The caller is stamped on the request by core_helper, the script bridges
+  // and the WEB scripts API, so an exec can be attributed even though it is
+  // not yet decided per command. An unstamped request reads as "*".
+  if (permissions_.should_log_allows()) {
+    std::string subject = "*";
+    std::string command = "(unknown)";
+    PB::Commands::ExecuteRequestMessage exec_request;
+    if (exec_request.ParseFromString(request)) {
+      subject = plugin_manager::extract_subject_from_header(exec_request.header(), &plugin_cache_);
+      if (exec_request.payload_size() > 0) command = exec_request.payload(0).command();
+    }
+    LOG_INFO_CORE_STD("permissions: allowed " + subject + " -> exec " + target + "." + command);
+  }
+
   std::list<std::string> responses;
   bool found = false;
   for (plugin_type p : plugin_list_.get_plugins()) {
@@ -1574,7 +1654,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_command(const char *ra
         if (match_all || match_any || p->get_alias() == target || p->get_alias_or_name().find(target) != std::string::npos) {
           std::string respbuffer;
           LOG_DEBUG_CORE_STD("Executing command in: " + p->getName());
-          NSCAPI::nagiosReturn r = p->commandLineExec(!(match_all || match_any), request, respbuffer);
+          NSCAPI::nagiosReturn r = exec_on_plugin(p, !(match_all || match_any), request, respbuffer);
           if (r != NSCAPI::cmd_return_codes::returnIgnored && !respbuffer.empty()) {
             LOG_DEBUG_CORE_STD("Module handled execution request: " + p->getName());
             found = true;

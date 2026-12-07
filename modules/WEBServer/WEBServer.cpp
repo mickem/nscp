@@ -867,29 +867,6 @@ void WEBServer::handleNotification(const std::string &channel, const PB::Command
   nscapi::protobuf::functions::append_simple_submit_response_payload(response, request.command(), true, "Result has been cached");
 }
 
-bool WEBServer::commandLineExec(const int target_mode, const PB::Commands::ExecuteRequestMessage::Request &request,
-                                PB::Commands::ExecuteResponseMessage::Response *response, const PB::Commands::ExecuteRequestMessage &_request_message) {
-  std::string command = request.command();
-  if (command == "web" && request.arguments_size() > 0)
-    command = request.arguments(0);
-  else if (target_mode == NSCAPI::target_module && request.arguments_size() > 0)
-    command = request.arguments(0);
-  else if (command.empty() && target_mode == NSCAPI::target_module)
-    command = "help";
-  if (command == "install") return install_server(request, response);
-  if (command == "add-user") return cli_add_user(request, response);
-  if (command == "add-role") return cli_add_role(request, response);
-  if (command == "password") return password(request, response);
-  if (command == "install-ui") return cli_install_ui(request, response);
-  if (command == "uninstall-ui") return cli_uninstall_ui(request, response);
-  if (command == "ui-status") return cli_ui_status(request, response);
-  if (target_mode == NSCAPI::target_module) {
-    nscapi::protobuf::functions::set_response_bad(*response, "Usage: nscp web [install|password|add-user|add-role|install-ui|uninstall-ui|ui-status] --help");
-    return true;
-  }
-  return false;
-}
-
 bool WEBServer::cli_add_user(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
   namespace po = boost::program_options;
   namespace pf = nscapi::protobuf::functions;
@@ -1100,7 +1077,7 @@ bool WEBServer::cli_add_role(const PB::Commands::ExecuteRequestMessage::Request 
   }
 }
 
-bool WEBServer::install_server(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
+bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
   namespace po = boost::program_options;
   namespace pf = nscapi::protobuf::functions;
   po::options_description desc;
@@ -1424,7 +1401,7 @@ bool WEBServer::install_server(const PB::Commands::ExecuteRequestMessage::Reques
   }
 }
 
-bool WEBServer::password(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
+bool WEBServer::cli_password(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
   namespace po = boost::program_options;
   namespace pf = nscapi::protobuf::functions;
   po::variables_map vm;

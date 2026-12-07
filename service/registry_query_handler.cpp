@@ -217,6 +217,28 @@ void registry_query_handler::inventory_modules(const PB::Registry::RegistryReque
   }
 }
 
+// The module commands the loaded modules declared, one entry per module and
+// verb. `plugin` narrows it to one module (alias or name), `name` to one verb.
+void registry_query_handler::inventory_exec(const PB::Registry::RegistryRequestMessage::Request::Inventory &q,
+                                            PB::Registry::RegistryResponseMessage::Response *rp) {
+  for (const unsigned int plugin_id : plugins_->get_exec_registry()->plugins()) {
+    const std::string alias = plugins_->get_plugin_cache()->find_plugin_alias(plugin_id);
+    if (!q.plugin().empty()) {
+      const boost::optional<plugin_cache_item> plugin = plugins_->get_plugin_cache()->find_plugin_info(plugin_id);
+      if (q.plugin() != alias && (!plugin || q.plugin() != plugin.value().dll)) continue;
+    }
+    for (const exec_registry::verb &v : plugins_->get_exec_registry()->list(plugin_id)) {
+      if (!q.name().empty() && q.name() != v.name) continue;
+      PB::Registry::RegistryResponseMessage::Response::Inventory *rpp = rp->add_inventory();
+      rpp->set_name(v.name);
+      rpp->set_type(PB::Registry::ItemType::EXEC);
+      rpp->mutable_info()->add_plugin(alias);
+      rpp->mutable_info()->set_title(v.name);
+      rpp->mutable_info()->set_description(v.description);
+    }
+  }
+}
+
 void registry_query_handler::parse_inventory(const PB::Registry::RegistryRequestMessage::Request::Inventory &q,
                                              PB::Registry::RegistryResponseMessage &response) {
   PB::Registry::RegistryResponseMessage::Response *rp = response.add_payload();
@@ -245,6 +267,10 @@ void registry_query_handler::parse_inventory(const PB::Registry::RegistryRequest
     }
     if (type == PB::Registry::ItemType::EVENT || type == PB::Registry::ItemType::ALL) {
       inventory_events(q, rp);
+    }
+    // Asked for by name only: ALL predates module commands.
+    if (type == PB::Registry::ItemType::EXEC) {
+      inventory_exec(q, rp);
     }
   }
   rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
@@ -315,6 +341,12 @@ void registry_query_handler::parse_registration(const PB::Registry::RegistryRequ
       plugins_->get_event_subscribers()->unregister_listener(registration.plugin_id(), registration.name());
     } else {
       plugins_->get_event_subscribers()->register_listener(registration.plugin_id(), registration.name());
+    }
+  } else if (registration.type() == PB::Registry::ItemType::EXEC) {
+    if (registration.unregister()) {
+      plugins_->get_exec_registry()->unregister_verb(registration.plugin_id(), registration.name());
+    } else {
+      plugins_->get_exec_registry()->register_verb(registration.plugin_id(), registration.name(), registration.info().description());
     }
   } else if (registration.type() == PB::Registry::ItemType::MODULE) {
     PB::Registry::RegistryResponseMessage::Response::Registration *rpp = rp->mutable_registration();
