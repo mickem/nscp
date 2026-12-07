@@ -313,7 +313,7 @@ msbuild cryptdll.vcxproj /p:Configuration=Debug /p:Platform=x64 /p:PlatformTools
 Lua does not require building instead we need to download and configure where the build system can find it.
 
 ```commandline
-SET LUA_VERSION=5.4.7
+SET LUA_VERSION=5.4.8
 cd %BUILD_FOLDER%
 curl -L https://www.lua.org/ftp/lua-%LUA_VERSION%.tar.gz --output lua.tar.gz
 7z x lua.tar.gz
@@ -577,7 +577,7 @@ msbuild cryptdll.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:PlatformT
 Lua does not require building instead we need to download and configure where the build system can find it.
 
 ```commandline
-SET LUA_VERSION=5.4.7
+SET LUA_VERSION=5.4.8
 cd %BUILD_FOLDER%
 curl -L https://www.lua.org/ftp/lua-%LUA_VERSION%.tar.gz --output lua.tar.gz
 7z x lua.tar.gz

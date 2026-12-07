@@ -188,6 +188,15 @@ bare relative name such as `scripts/myscript.bat` still works and is taken relat
 against the service's working directory and that is not something you can predict from the
 configuration.
 
+!!! warning "An attachment can write anywhere the service can"
+    The target is not confined to `${shared-path}` or `${scripts}`: an absolute path is written
+    as given, with the privileges of the account the service runs as (LocalSystem or root by
+    default), and an existing file there is replaced. That is by design - it is how an
+    attachment drops a script or an include where you want it - but it means whoever can
+    change the remote settings, or answer for the settings server, can place a file anywhere on
+    the host. Treat the settings server, and the `[/attachments]` section, with the same care as
+    the scripts it can already push, and keep the fetch on verified `https://` (the default).
+
 #### Query parameters
 
 The url may carry a query string, which is passed on to the server unchanged.
