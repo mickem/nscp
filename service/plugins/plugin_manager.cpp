@@ -849,7 +849,18 @@ nsclient::core::plugin_manager::plugin_type nsclient::core::plugin_manager::open
   if (boost::algorithm::ends_with(real_file.value().string(), ".zip")) {
     return std::make_shared<zip_plugin>(id, real_file.value().lexically_normal(), alias, path_, shared_from_this(), log_instance_);
   }
-  return std::make_shared<dll_plugin>(id, real_file.value().lexically_normal(), alias);
+  std::shared_ptr<dll_plugin> plugin = std::make_shared<dll_plugin>(id, real_file.value().lexically_normal(), alias);
+  if (plugin->used_legacy_dll_search()) {
+    // Loaded, but one of its dependencies came from somewhere the installer
+    // does not own - possibly the current directory or a PATH entry another
+    // user can write to. Said once per load so the operator can move that
+    // library next to the module or into the application folder.
+    LOG_WARN_CORE_STD("Module " + real_file.value().filename().string() +
+                      " needed the legacy DLL search order to find one of its dependencies (current directory or PATH). Copy that "
+                      "library into the modules folder or next to nscp.exe; a library found that way can be replaced by anyone who "
+                      "can write to the folder it came from.");
+  }
+  return plugin;
 }
 
 /**

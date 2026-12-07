@@ -145,6 +145,11 @@ class dll_plugin : public boost::noncopyable, public plugin_interface {
   // in flight and the five second drain expired.
   bool reload_raced() const override { return reload_raced_; }
 
+  // True when the library loaded only through the legacy DLL search order,
+  // because a dependency was not found in the module's own folder, the
+  // application folder or System32 (Windows only; see dll::win32::impl).
+  bool used_legacy_dll_search() const { return module_.used_legacy_search(); }
+
   // True when this thread is one of the calls currently inside the module.
   bool is_dispatching_on_this_thread() const override;
 

@@ -64,6 +64,8 @@ class impl : public boost::noncopyable {
   }
 
   bool is_loaded() const { return handle_ != NULL; }
+  // The Windows loader's fallback to the legacy DLL search; dlopen has none.
+  bool used_legacy_search() const { return false; }
   boost::filesystem::path get_file() const { return module_; }
   std::string get_filename() const { return file_helpers::meta::get_filename(module_); }
   std::string get_module_name() {
