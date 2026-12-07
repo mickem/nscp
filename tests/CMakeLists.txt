@@ -254,6 +254,7 @@ if(OPENSSL_FOUND)
             ${NSCP_INCLUDEDIR}/net/socket/allowed_hosts.cpp
             ${NSCP_INCLUDEDIR}/net/socket/socket_helpers_test.cpp
             ${NSCP_INCLUDEDIR}/net/socket/connection_test.cpp
+            ${NSCP_INCLUDEDIR}/net/socket/connection_limit_test.cpp
             ${NSCP_INCLUDEDIR}/net/nrpe/packet_test.cpp
             ${NSCP_INCLUDEDIR}/net/nrpe/server/parser_test.cpp
             ${NSCP_INCLUDEDIR}/net/nrpe/server/protocol_test.cpp

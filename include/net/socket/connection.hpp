@@ -65,6 +65,10 @@ class connection : public std::enable_shared_from_this<connection<protocol_type,
   virtual boost::asio::ip::tcp::socket& get_socket() = 0;
   virtual bool is_open() = 0;
 
+  // The listener's place for this connection (see connection_limit): kept for
+  // as long as the connection object lives, and released with it.
+  void hold_admission(std::shared_ptr<void> ticket) { admission_ = std::move(ticket); }
+
   //////////////////////////////////////////////////////////////////////////
   // High level connection start/stop
   virtual void start() {
@@ -219,6 +223,7 @@ class connection : public std::enable_shared_from_this<connection<protocol_type,
   boost::asio::steady_timer timer_;
   std::list<typename protocol_type::outbound_buffer_type> buffers_;
   std::shared_ptr<protocol_type> protocol_;
+  std::shared_ptr<void> admission_;
 };
 
 template <class protocol_type, std::size_t N>

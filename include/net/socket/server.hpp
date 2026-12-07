@@ -7,7 +7,9 @@
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/asio.hpp>
 #include <boost/thread.hpp>
+#include <net/connection_log_throttle.hpp>
 #include <net/socket/connection.hpp>
+#include <net/socket/connection_limit.hpp>
 #include <net/socket/socket_helpers.hpp>
 #include <str/xtos.hpp>
 #include <string>
@@ -72,6 +74,10 @@ class server : boost::noncopyable {
   std::shared_ptr<connection_type> new_connection_v4_;
   std::shared_ptr<connection_type> new_connection_v6_;
   boost::thread_group thread_group_;
+  // `max connections`: how many connections this listener holds open.
+  connection_limit open_connections_;
+  // A peer hammering a full listener must not also fill the log.
+  net::connection_log_throttle refusal_log_;
 
  public:
   server(const connection_info &info, typename protocol_type::handler_type handler)
@@ -97,6 +103,7 @@ class server : boost::noncopyable {
 #endif
 #endif
   {
+    open_connections_.set_limit(info_.max_connections);
 #ifdef USE_SSL
     boost::system::error_code er;
     context_.set_options(info_.get_ctx_opts(), er);
@@ -309,7 +316,7 @@ class server : boost::noncopyable {
         logger_->log_debug(__FILE__, __LINE__, std::string("handle_accept: ") + (ipv6 ? "v6" : "v4") + ", " + utf8::utf8_from_native(e.message()));
       if (!e) {
         std::list<std::string> errors;
-        if (logger_->on_accept(slot->get_socket(), threads_--)) {
+        if (logger_->on_accept(slot->get_socket(), threads_--) && admit(*slot)) {
           slot->start();
         } else {
           slot->on_done(false);
@@ -340,6 +347,28 @@ class server : boost::noncopyable {
   void restart() {
     stop();
     start();
+  }
+
+  // Count an accepted connection against `max connections`. Checked after
+  // allowed hosts, so a refused host is never counted; and before start(), so
+  // a connection over the limit is closed before it reads anything or holds a
+  // buffer.
+  bool admit(connection_type &c) {
+    connection_limit::ticket ticket = open_connections_.try_acquire();
+    if (ticket) {
+      c.hold_admission(std::move(ticket));
+      return true;
+    }
+    boost::system::error_code ec;
+    const boost::asio::ip::tcp::endpoint peer = c.get_socket().remote_endpoint(ec);
+    const std::string remote = ec ? std::string("unknown") : peer.address().to_string();
+    std::size_t suppressed = 0;
+    if (refusal_log_.should_log(remote, suppressed)) {
+      logger_->log_error(__FILE__, __LINE__,
+                         "Refused connection from " + remote + ": " + str::xtos(open_connections_.limit()) + " connections are already open (max connections)" +
+                             (suppressed > 0 ? ", " + str::xtos(suppressed) + " more refused since the last time this was logged" : std::string()));
+    }
+    return false;
   }
 
   connection_type *create_connection() {

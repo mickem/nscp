@@ -104,6 +104,13 @@ struct settings_helper {
         .add_int("timeout", nscapi::settings_helper::uint_key(&info_.timeout, 30), "TIMEOUT",
                  "Timeout (in seconds) when reading packets on incoming sockets. If the data has not arrived within this time we will bail out.")
 
+        .add_int("max connections", nscapi::settings_helper::uint_key(&info_.max_connections, socket_helpers::connection_info::kDefaultMaxConnections),
+                 "MAX CONNECTIONS",
+                 "How many connections the server holds open at once. A connection over the limit is closed as soon as it is accepted, and the "
+                 "refusal is logged at most once a minute per address. Each open connection holds a read buffer until it finishes or reaches "
+                 "`timeout`, so this bounds what a host in `allowed hosts` can make the agent hold. 0 removes the limit.",
+                 true)
+
         ;
   }
 

@@ -395,12 +395,18 @@ struct connection_info {
   std::string port_;
   unsigned int thread_pool_size;
   unsigned int timeout;
+  // How many connections a listener holds open at once; 0 is no ceiling.
+  // Servers read it from `max connections`, whose default is
+  // kDefaultMaxConnections - not this, so a connection_info built by hand
+  // (a client, a test) keeps the old unbounded behaviour.
+  unsigned int max_connections;
+  static constexpr unsigned int kDefaultMaxConnections = 256;
   int retry;
   bool reuse;
   ssl_opts ssl;
   allowed_hosts_manager allowed_hosts;
 
-  connection_info() : back_log(backlog_default), port_("0"), thread_pool_size(0), timeout(30), retry(2), reuse(true) {}
+  connection_info() : back_log(backlog_default), port_("0"), thread_pool_size(0), timeout(30), max_connections(0), retry(2), reuse(true) {}
 
   connection_info(const connection_info& other)
       : address(other.address),
@@ -408,6 +414,7 @@ struct connection_info {
         port_(other.port_),
         thread_pool_size(other.thread_pool_size),
         timeout(other.timeout),
+        max_connections(other.max_connections),
         retry(other.retry),
         reuse(other.reuse),
         ssl(other.ssl),
@@ -418,6 +425,7 @@ struct connection_info {
     port_ = other.port_;
     thread_pool_size = other.thread_pool_size;
     timeout = other.timeout;
+    max_connections = other.max_connections;
     retry = other.retry;
     reuse = other.reuse;
     ssl = other.ssl;
