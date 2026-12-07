@@ -6,7 +6,8 @@
  *   GET /api/v1       — list endpoints in the legacy API
  *   GET /api/v2       — list endpoints in the current API
  * plus the only legacy_controller endpoint not covered elsewhere:
- *   GET /core/isalive — liveness probe, unauthenticated
+ *   GET /core/isalive — liveness probe, unauthenticated but held to
+ *                       allowed hosts
  */
 import request from "supertest";
 import { NscpInstance, REST_URL, setupRestNscp } from "@fixtures/index";
@@ -84,8 +85,8 @@ describe("REST api discovery", () => {
 
   describe("legacy core endpoints", () => {
     it("GET /core/isalive returns a status object without authentication", async () => {
-      // Liveness probe — intentionally open so monitoring stacks can call
-      // it before any credentials are minted.
+      // Liveness probe — no credentials needed, so monitoring stacks can call
+      // it before any are minted. allowed hosts still applies (below).
       await request(REST_URL)
         .get("/core/isalive")
         .trustLocalhost(true)
@@ -95,5 +96,32 @@ describe("REST api discovery", () => {
           expect(typeof response.body.status).toBe("string");
         });
     });
+  });
+});
+
+describe("REST api discovery from a host outside allowed hosts", () => {
+  let nscp: NscpInstance;
+
+  beforeAll(async () => {
+    nscp = new NscpInstance();
+    // TEST-NET-1: never the address supertest connects from.
+    await setupRestNscp(nscp, { "/settings/WEB/server": { "allowed hosts": "192.0.2.10" } });
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+  });
+
+  it("GET /core/isalive is refused like every other route", async () => {
+    // Unauthenticated is not the same as unfiltered: the status it reports
+    // fingerprints the agent and shows when it is reloading, so a host the
+    // operator did not allow gets the perimeter's 403.
+    await request(REST_URL)
+      .get("/core/isalive")
+      .trustLocalhost(true)
+      .expect(403)
+      .then((response) => {
+        expect(response.text).toEqual("403 You're not allowed");
+      });
   });
 });

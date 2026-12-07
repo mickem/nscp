@@ -213,4 +213,14 @@ void legacy_controller::reload(Mongoose::Request &request, Mongoose::StreamRespo
   set_status("reload");
   response.append("{\"status\" : \"reload\"}");
 }
-void legacy_controller::alive(Mongoose::Request &request, Mongoose::StreamResponse &response) { response.append("{\"status\" : \"" + get_status() + "\"}"); }
+void legacy_controller::alive(Mongoose::Request &request, Mongoose::StreamResponse &response) {
+  // Unauthenticated on purpose - a liveness probe has no credentials to
+  // offer - but not unfiltered: what it answers fingerprints the agent and
+  // tells a scanner when a reload is in progress, so hosts outside 'allowed
+  // hosts' get the same 403 as every other route.
+  if (!session->is_allowed(request.getRemoteIp())) {
+    response.setCodeForbidden("403 You're not allowed");
+    return;
+  }
+  response.append("{\"status\" : \"" + get_status() + "\"}");
+}
