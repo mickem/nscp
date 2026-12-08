@@ -4,6 +4,7 @@
 #pragma once
 
 #include <boost/optional.hpp>
+#include <map>
 #include <nscapi/protobuf/command.hpp>
 #include <string>
 #include <vector>
@@ -61,6 +62,18 @@ struct counters_info {
 // but has no lifetime fallback: no waits in the window is 0, and it has no
 // value at all, rather than -1, when a counter or a snapshot is missing.
 counters_info build_counters(const std::vector<counter_row> &rows);
+
+// One read of the same counters, for a caller that keeps the previous read
+// itself (the metrics sampler, mssql_metrics.hpp): counter name -> raw
+// cntr_value. No WAITFOR - the caller's own interval is the sampling window.
+typedef std::map<std::string, long long> counter_sample;
+counter_sample read_sample(mssql_odbc::session &session);
+
+// Pure: turn two reads `elapsed_ms` apart into the rows build_counters()
+// takes. `previous` is null for the first read, and a counter the previous
+// read did not hold has no previous value either: its rate is then
+// unavailable rather than computed against 0.
+std::vector<counter_row> join_samples(const counter_sample *previous, const counter_sample &current, long long elapsed_ms);
 
 void check(const mssql_odbc::connection_info &defaults, const PB::Commands::QueryRequestMessage::Request &request,
            PB::Commands::QueryResponseMessage::Response *response);

@@ -55,6 +55,12 @@ const std::string COUNTERS_SQL = mssql_sampling::batch(
     " WHERE " +
         COUNTER_PREDICATE);
 
+// The single read the metrics sampler takes every interval: the same counters,
+// from the same predicate, without the server-side wait.
+const std::string SAMPLE_SQL =
+    "SET NOCOUNT ON; SELECT RTRIM(pc.counter_name) AS counter_name, pc.cntr_value AS value FROM sys.dm_os_performance_counters pc WHERE " +
+    COUNTER_PREDICATE;
+
 typedef counters_info filter_obj;
 
 typedef parsers::where::filter_handler_impl<std::shared_ptr<filter_obj>> native_context;
@@ -164,6 +170,35 @@ counters_info build_counters(const std::vector<counter_row> &rows) {
     }
   }
   return info;
+}
+
+counter_sample read_sample(mssql_odbc::session &session) {
+  const mssql_odbc::result res = session.execute(SAMPLE_SQL);
+  counter_sample sample;
+  for (std::size_t i = 0; i < res.rows.size(); i++) {
+    sample[res.get_string(i, "counter_name")] = res.get_int(i, "value");
+  }
+  return sample;
+}
+
+std::vector<counter_row> join_samples(const counter_sample *previous, const counter_sample &current, const long long elapsed_ms) {
+  std::vector<counter_row> rows;
+  rows.reserve(current.size());
+  for (const counter_sample::value_type &entry : current) {
+    counter_row row;
+    row.name = entry.first;
+    row.value = entry.second;
+    row.elapsed_ms = elapsed_ms;
+    if (previous != nullptr) {
+      const counter_sample::const_iterator before = previous->find(entry.first);
+      if (before != previous->end()) {
+        row.has_prev = true;
+        row.prev_value = before->second;
+      }
+    }
+    rows.push_back(row);
+  }
+  return rows;
 }
 
 void check(const mssql_odbc::connection_info &defaults, const PB::Commands::QueryRequestMessage::Request &request,

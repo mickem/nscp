@@ -1,4 +1,4 @@
-// The MSSQL page: which server, how the agent logs in, and the fact sets.
+// The MSSQL page: which server, how the agent logs in, the fact sets and the metrics.
 import { Alert, AlertTitle, FormControlLabel, Radio, RadioGroup, Stack } from "@mui/material";
 import { useState } from "react";
 import { readStored } from "../kit/changes.ts";
@@ -45,7 +45,7 @@ export default function MssqlPage() {
   const shownLogin = login ?? loginOf(value("user"), value("password"));
   const csRisk = connectionStringRisk(value("connection string"));
   const tRisk = trustRisk(value("trust server certificate"), value("connection string"));
-  const advancedSet = ["timeout", "query timeout"].filter(
+  const advancedSet = ["timeout", "query timeout", "metrics interval"].filter(
     (k) => readStored(panel.stored, MSSQL_PATH, k) !== undefined,
   ).length;
 
@@ -194,11 +194,26 @@ export default function MssqlPage() {
         )}
       </PanelSection>
 
+      <PanelSection title="Metrics">
+        {f({
+          key: "metrics",
+          label: "Publish metrics",
+          kind: "bool",
+          help: "The engine counters of the server above (buffer cache hit ratio, page life expectancy, batch, compilation and lock rates), as the mssql metrics. While on, the agent logs in and reads them every metrics interval for as long as it runs; a server it cannot read is retried less often.",
+        })}
+      </PanelSection>
+
       <AdvancedSection count={advancedSet}>
         <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
           {f({ key: "timeout", label: "Login timeout (seconds)", kind: "number" })}
           {f({ key: "query timeout", label: "Query timeout (seconds)", kind: "number" })}
         </Stack>
+        {f({
+          key: "metrics interval",
+          label: "Metrics interval (seconds)",
+          kind: "number",
+          help: "How often the mssql metrics read the engine counters (at least 10), while Publish metrics is on.",
+        })}
       </AdvancedSection>
     </PanelShell>
   );

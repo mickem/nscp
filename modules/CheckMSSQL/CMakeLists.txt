@@ -17,6 +17,8 @@ set(SRCS
     check_mssql_jobs.cpp
     mssql_facts.cpp
     mssql_instances.cpp
+    mssql_metrics.cpp
+    mssql_metrics_refresher.cpp
     check_mssql_sessions.cpp
     check_mssql_blocking.cpp
     check_mssql_counters.cpp
@@ -44,6 +46,8 @@ if(WIN32)
         check_mssql_backup.hpp
         check_mssql_jobs.hpp
         mssql_facts.hpp
+        mssql_metrics.hpp
+        mssql_metrics_refresher.hpp
         check_mssql_sessions.hpp
         check_mssql_blocking.hpp
         check_mssql_counters.hpp
@@ -94,6 +98,9 @@ if(WIN32)
             mssql_facts.cpp
             mssql_instances.cpp
             mssql_instances_test.cpp
+            mssql_metrics.cpp
+            mssql_metrics_refresher.cpp
+            mssql_metrics_test.cpp
             check_mssql_sessions.cpp
             check_mssql_blocking.cpp
             check_mssql_counters.cpp
@@ -104,6 +111,7 @@ if(WIN32)
             check_mssql_transactions.cpp
             ${NSCP_FILTER_CPP}
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
+            ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
             ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
             ${NSCP_INCLUDEDIR}/error/error_w32.cpp

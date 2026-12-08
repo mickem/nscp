@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#pragma once
+
+#include <atomic>
+#include <boost/thread/condition_variable.hpp>
+#include <boost/thread/mutex.hpp>
+#include <boost/thread/thread.hpp>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <string>
+
+#include "mssql_metrics.hpp"
+
+// The thread that reads the engine counters for the metrics.
+//
+// fetchMetrics runs on the core's one metrics thread, shared by every module,
+// and a read is a login and a query against a server that may be down: up to
+// the login timeout plus the query timeout. So the read runs here, once per
+// `metrics interval`, and fetchMetrics only takes the last result, which
+// costs a lock and a shared_ptr copy. The same shape as CheckProxmox's
+// pve_metrics_refresher.
+//
+// Created by loadModuleEx while `metrics` is on - which, unlike CheckProxmox
+// and CheckHyperV, is the default - and started by the first fetchMetrics
+// after it. The core calls fetchMetrics on every metrics interval whether or
+// not anything reads the result, so an agent with the module loaded logs in
+// to the configured server every interval for as long as it runs. A server
+// that cannot be read is therefore retried ever less often (retry_wait):
+// every failed login is a line in SQL Server's error log.
+//
+// stop() is final: a settings reload replaces the refresher with a new one
+// (new interval, new connection) and stops the old, so nothing a reload
+// races with can restart a refresher that is on its way out.
+class mssql_metrics_refresher {
+ public:
+  typedef check_mssql_counters_command::counters_info snapshot;
+  // Read the counters into `out`; false with `error` set on failure. Always
+  // called from the refresher's one thread.
+  typedef std::function<bool(snapshot &out, std::string &error)> walk_fn;
+  // Logs a line: how a thread's death, a read failing (once, not every
+  // interval; `problem` true) and the server answering again are reported.
+  typedef std::function<void(const std::string &)> log_fn;
+  typedef std::function<void(bool problem, const std::string &)> walk_log_fn;
+
+  // What the reads have produced so far.
+  struct status {
+    // The last read that succeeded, and when; null before one has.
+    std::shared_ptr<const snapshot> good;
+    std::chrono::steady_clock::time_point good_at;
+    // Whether any read has finished, and whether the latest one succeeded.
+    bool attempted = false;
+    bool last_ok = false;
+    long long walks = 0;
+    // When the thread was (last) started. A first read that never finishes
+    // is measured from here.
+    std::chrono::steady_clock::time_point started_at;
+    bool started = false;
+    // Threads started after one died (see ensure_started).
+    long long restarts = 0;
+  };
+
+  // `thread_reporter` is handed a thread's death (NSC_THREAD_REPORTER in the
+  // module), `log` the reads' failures and recoveries.
+  mssql_metrics_refresher(std::chrono::seconds interval, walk_fn walk, log_fn thread_reporter, walk_log_fn log);
+  ~mssql_metrics_refresher() { stop(); }
+  mssql_metrics_refresher(const mssql_metrics_refresher &) = delete;
+  mssql_metrics_refresher &operator=(const mssql_metrics_refresher &) = delete;
+
+  // Start the thread unless it runs, or this refresher was stopped. Cheap
+  // enough to call on every metrics interval. A thread that ended without
+  // being stopped died (the guard has reported it): it is started again, at
+  // most once per interval, so a body that dies at once cannot spin.
+  void ensure_started();
+  // Stop and join; final. The wait between reads ends at once; a read in
+  // flight is not interrupted, so the worst case is one login timeout plus
+  // one query timeout (40s with the defaults).
+  void stop();
+  bool running();
+
+  status get();
+  std::chrono::seconds interval() const { return interval_; }
+
+  // How long to wait before the next read after `consecutive_failures`
+  // failed ones: the interval while reads succeed, then doubled per failure
+  // up to max_retry_wait (or the interval, when that is longer).
+  static std::chrono::seconds retry_wait(std::chrono::seconds interval, int consecutive_failures);
+  static const std::chrono::seconds max_retry_wait;
+
+  // What fetchMetrics publishes at `now` from `s`: the values of the last
+  // good read while it is at most `stale_after` old, and `up` and the age
+  // once a read has finished. `up` is 1 only while the latest read succeeded
+  // AND that is at most `stale_after` ago: a read that hangs or a thread
+  // that died stops producing reads without producing a failure, and `up`
+  // must not stand at 1 through that. For the same reason a first read that
+  // has not finished `stale_after` after the thread started publishes `up`
+  // 0. Otherwise, before any read has finished, `silent` is set and nothing
+  // is published.
+  // The result's `data` points into `s.good` and owns nothing: `s` must
+  // outlive every use of it, so never pass a temporary.
+  static mssql_metrics::publication publication_of(const status &s, std::chrono::steady_clock::time_point now, std::chrono::seconds stale_after);
+
+ private:
+  void thread_proc();
+  bool should_stop();
+
+  const std::chrono::seconds interval_;
+  const walk_fn walk_;
+  const log_fn thread_reporter_;
+  const walk_log_fn log_;
+  boost::mutex mutex_;  // guards everything below
+  boost::condition_variable stop_cv_;
+  std::shared_ptr<boost::thread> thread_;
+  bool stop_requested_ = false;
+  status status_;
+  // Set by the thread's body as it ends, whichever way: an end that was not
+  // asked for (stop_requested_ false) is a death.
+  std::shared_ptr<std::atomic<bool>> exited_;
+};

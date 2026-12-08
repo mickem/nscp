@@ -240,6 +240,15 @@ storage's fill level, once `metrics = true` is set under
 [CheckProxmox reference](../reference/check/CheckProxmox.md#metrics) lists
 every family.
 
+`CheckMSSQL` (experimental) adds `mssql_*` for the SQL Server configured under
+`[/settings/mssql]`: buffer cache hit ratio, page life expectancy, and the
+batch, compilation, lazy write, deadlock and lock wait rates, read every
+`metrics interval` (60s). It is on while the module is loaded (`metrics =
+false` turns it off). The rates are already per second, so graph them as they
+are, without `rate()`. `mssql_up` says whether the server was read; the
+[CheckMSSQL reference](../reference/windows/CheckMSSQL.md#metrics) lists every
+family.
+
 The instance is a label, so one family covers every core, NIC, drive or
 process on the host. That is what makes a Grafana variable and an aggregation
 work:
