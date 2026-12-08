@@ -14,6 +14,8 @@
 #include <config.h>
 
 #include <atomic>
+#include <memory>
+#include <mutex>
 #include <file_helpers.hpp>
 #include <net/socket/socket_helpers.hpp>
 #include <nscp/path_defaults.hpp>
@@ -23,7 +25,12 @@
 #include <str/xtos.hpp>
 #include <utility>
 
-static settings_manager::NSCSettingsImpl *settings_impl = nullptr;
+// The settings core. Owned here; every proxy handed out by get_proxy() holds
+// only a weak_ptr, so a proxy that outlives destroy_settings() (in a plugin or
+// a registry torn down later) fails its call rather than using freed memory.
+// The mutex covers swapping the pointer, not the core: callers copy it out.
+static std::mutex settings_impl_mutex;
+static std::shared_ptr<settings_manager::NSCSettingsImpl> settings_impl;
 
 namespace {
 // boot.ini entries are echoed to the log on every boot, and a settings url is
@@ -42,21 +49,31 @@ std::string to_log_safe_context(const std::string &key) {
 namespace settings_manager {
 // Alias to make handling "compatible" with old syntax
 
-inline NSCSettingsImpl *internal_get() {
-  if (settings_impl == nullptr) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
-  return settings_impl;
+inline std::shared_ptr<NSCSettingsImpl> internal_get() {
+  std::shared_ptr<NSCSettingsImpl> impl;
+  {
+    std::lock_guard<std::mutex> lock(settings_impl_mutex);
+    impl = settings_impl;
+  }
+  if (!impl) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
+  return impl;
+}
+static void install(std::shared_ptr<NSCSettingsImpl> impl) {
+  std::shared_ptr<NSCSettingsImpl> old;
+  {
+    std::lock_guard<std::mutex> lock(settings_impl_mutex);
+    old = std::move(settings_impl);
+    settings_impl = std::move(impl);
+  }
+  // `old` is released here, outside the lock.
 }
 std::shared_ptr<nscapi::settings_helper::settings_impl_interface> get_proxy() {
-  return std::shared_ptr<nscapi::settings_helper::settings_impl_interface>(new settings_client::settings_proxy(internal_get()));
+  return std::make_shared<settings_client::settings_proxy>(std::weak_ptr<settings::settings_handler_impl>(internal_get()));
 }
 settings::instance_ptr get_settings() { return internal_get()->get(); }
 settings::instance_ptr get_settings_no_wait() { return internal_get()->get_no_wait(); }
-settings::settings_core *get_core() { return internal_get(); }
-void destroy_settings() {
-  settings_manager::NSCSettingsImpl *old = settings_impl;
-  settings_impl = nullptr;
-  delete old;
-}
+settings::settings_core *get_core() { return internal_get().get(); }
+void destroy_settings() { install(nullptr); }
 
 std::string NSCSettingsImpl::find_file(std::string file, std::string fallback) {
   // @todo: replace this with a proper parser!
@@ -333,7 +350,7 @@ void NSCSettingsImpl::change_context(const std::string &context) {
 
 bool init_settings(provider_interface *provider, const std::string &context) {
   try {
-    settings_impl = new NSCSettingsImpl(provider);
+    install(std::make_shared<NSCSettingsImpl>(provider));
     get_core()->set_base(provider->expand_path("${base-path}"));
     get_core()->boot(context);
     get_core()->set_ready();
@@ -353,7 +370,7 @@ bool init_settings(provider_interface *provider, const std::string &context) {
 bool init_installer_settings(provider_interface *provider, const std::string &context, std::string tls_version, std::string tls_verify_mode,
                              std::string tls_ca) {
   try {
-    settings_impl = new NSCSettingsImpl(provider, std::move(tls_version), std::move(tls_verify_mode), std::move(tls_ca));
+    install(std::make_shared<NSCSettingsImpl>(provider, std::move(tls_version), std::move(tls_verify_mode), std::move(tls_ca)));
     get_core()->set_base(provider->expand_path("${base-path}"));
     get_core()->boot(context);
     get_core()->set_ready();

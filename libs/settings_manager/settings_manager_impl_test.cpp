@@ -537,11 +537,11 @@ TEST_F(SettingsManagerBootTest, SectionsCombineInSingleBoot) {
 class SettingsHandlerTest : public ::testing::Test {
  protected:
   std::unique_ptr<recording_provider> provider_;
-  std::unique_ptr<settings_manager::NSCSettingsImpl> impl_;
+  std::shared_ptr<settings_manager::NSCSettingsImpl> impl_;
 
   void SetUp() override {
     provider_ = std::make_unique<recording_provider>("");
-    impl_ = std::make_unique<settings_manager::NSCSettingsImpl>(provider_.get());
+    impl_ = std::make_shared<settings_manager::NSCSettingsImpl>(provider_.get());
   }
 
   void TearDown() override {
@@ -912,7 +912,7 @@ class SettingsDefaultsTest : public SettingsHandlerTest {
 
   void SetUp() override {
     store_provider_ = std::make_unique<passthrough_provider>();
-    impl_ = std::make_unique<settings_manager::NSCSettingsImpl>(store_provider_.get());
+    impl_ = std::make_shared<settings_manager::NSCSettingsImpl>(store_provider_.get());
     // INISettings resolves its context against an existing file (see the note
     // in settings_ini_test), so the file has to be there before we point at
     // it - empty is fine.
@@ -930,7 +930,7 @@ class SettingsContextTest : public SettingsHandlerTest {
 
   void SetUp() override {
     path_provider_ = std::make_unique<passthrough_provider>();
-    impl_ = std::make_unique<settings_manager::NSCSettingsImpl>(path_provider_.get());
+    impl_ = std::make_shared<settings_manager::NSCSettingsImpl>(path_provider_.get());
   }
 };
 
@@ -1245,6 +1245,18 @@ TEST_F(SettingsHandlerTest, CreateInstanceThrowsForAnUnknownProtocol) {
   EXPECT_THROW(impl_->create_instance("master", "gopher://localhost/settings"), settings::settings_exception);
 }
 
+TEST_F(SettingsManagerBootTest, AProxyFromGetProxyDoesNotKeepTheCoreAlive) {
+  // destroy_settings() really destroys the core: the global holds the only
+  // owning reference, so a proxy handed out earlier is left with an expired
+  // handle and refuses the call.
+  ASSERT_TRUE(settings_manager::init_settings(provider_.get(), "dummy"));
+  const auto proxy = settings_manager::get_proxy();
+  EXPECT_NO_THROW(proxy->get_string("/sec", "key", "fallback"));
+  settings_manager::destroy_settings();
+  EXPECT_THROW(proxy->get_string("/sec", "key", "fallback"), settings::settings_exception);
+  EXPECT_THROW(settings_manager::get_core(), settings::settings_exception);
+}
+
 // --- issue #458: a stored context keeps its placeholder ---------------------
 
 TEST_F(SettingsManagerBootTest, SwitchingContextKeepsAPlaceholderInBootIni) {
@@ -1350,7 +1362,7 @@ class SettingsIncludeReloadTest : public SettingsHandlerTest {
 
   void SetUp() override {
     include_provider_ = std::make_unique<passthrough_provider>();
-    impl_ = std::make_unique<settings_manager::NSCSettingsImpl>(include_provider_.get());
+    impl_ = std::make_shared<settings_manager::NSCSettingsImpl>(include_provider_.get());
     main_ini_ = dir_.file("nsclient.ini");
     included_ini_ = dir_.file("fleet.ini");
     write_included("CheckSystem = enabled\n");
@@ -1439,7 +1451,7 @@ class SettingsProxyTest : public SettingsDefaultsTest {
 
   void SetUp() override {
     SettingsDefaultsTest::SetUp();
-    proxy_ = std::make_unique<settings_client::settings_proxy>(impl_.get());
+    proxy_ = std::make_unique<settings_client::settings_proxy>(impl_);
   }
 };
 
@@ -1554,9 +1566,23 @@ TEST_F(SettingsProxyTest, LogForwardersReachTheCoreLogger) {
 }
 
 TEST_F(SettingsProxyTest, AccessorsHandBackTheHandler) {
-  EXPECT_EQ(proxy_->get_core(), impl_.get());
-  EXPECT_EQ(proxy_->get_handler(), impl_.get());
+  EXPECT_EQ(proxy_->get_core().get(), impl_.get());
+  EXPECT_EQ(proxy_->get_handler().get(), impl_.get());
   EXPECT_TRUE(static_cast<bool>(proxy_->get_impl()));
+}
+
+TEST_F(SettingsProxyTest, AProxyThatOutlivesItsCoreThrowsInsteadOfReadingFreedMemory) {
+  // A proxy is only an observer: plugins and registries can hold one past
+  // destroy_settings(), and a call through it then has to fail cleanly.
+  impl_.reset();
+  EXPECT_THROW(proxy_->get_string("/sec", "key", "fallback"), settings::settings_exception);
+  EXPECT_THROW(proxy_->set_string("/sec", "key", "value"), settings::settings_exception);
+  EXPECT_THROW(proxy_->register_path("/p", "t", "d", false, false), settings::settings_exception);
+  EXPECT_THROW(proxy_->expand_path("${base-path}"), settings::settings_exception);
+  EXPECT_THROW(proxy_->get_handler(), settings::settings_exception);
+  // Logging through a dead core drops the line rather than throwing.
+  EXPECT_NO_THROW(proxy_->err(__FILE__, __LINE__, "an error"));
+  EXPECT_NO_THROW(proxy_->debug(__FILE__, __LINE__, "some debug"));
 }
 
 }  // namespace
