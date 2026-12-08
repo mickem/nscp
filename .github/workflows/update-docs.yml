@@ -8,7 +8,7 @@ name: Update reference docs
 # (windows / unix / darwin), and the extractor is a Python script that runs
 # inside nscp and introspects the loaded modules - so only the platform that
 # built the modules can refresh its own slice. Each build uploads its copy of
-# docs/reference with that one slice fresh; scripts/python/docs_merge.py folds
+# docs/reference with that one slice fresh; build/python/docs_merge.py folds
 # the three copies into one tree, exactly as running the extractions one after
 # another on a single checkout would, and docs_generate.py renders it.
 #
@@ -131,17 +131,17 @@ jobs:
     - name: Validate the data-source sidecars
       run: |
         python build/python/test_docs_sources.py
-        python scripts/python/docs_sources.py --check
+        python build/python/docs_sources.py --check
 
     - name: Merge the platform slices into docs/reference
       run: |
-        python scripts/python/docs_merge.py --reference docs/reference \
+        python build/python/docs_merge.py --reference docs/reference \
           --slice "windows=$RUNNER_TEMP/docs-slices/docs-reference-windows" \
           --slice "unix=$RUNNER_TEMP/docs-slices/docs-reference-unix" \
           --slice "darwin=$RUNNER_TEMP/docs-slices/docs-reference-darwin"
 
     - name: Render the Markdown reference
-      run: python scripts/python/docs_generate.py --input docs --output docs
+      run: python build/python/docs_generate.py --input docs --output docs
 
     - name: Look at what changed
       id: changes
@@ -185,8 +185,8 @@ jobs:
         ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 
         Windows x64, Ubuntu 24.04 x64 and macOS arm64 each extracted their own
-        platform slice of docs/reference/*.yaml; scripts/python/docs_merge.py
-        merged them and scripts/python/docs_generate.py rendered the Markdown.
+        platform slice of docs/reference/*.yaml; build/python/docs_merge.py
+        merged them and build/python/docs_generate.py rendered the Markdown.
         Nothing in this commit was written by hand.
         EOF
         # -s adds the DCO sign-off from the identity above; the DCO check
@@ -214,7 +214,7 @@ jobs:
           echo "| macOS | arm64, \`build-macos.yml\` | \`darwin\` |"
           echo
           echo "Source: \`${GITHUB_SHA}\` on \`${base}\`, run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}."
-          echo "Merged by \`scripts/python/docs_merge.py\`, rendered by \`scripts/python/docs_generate.py\`; nothing here was written by hand."
+          echo "Merged by \`build/python/docs_merge.py\`, rendered by \`build/python/docs_generate.py\`; nothing here was written by hand."
           echo
           echo "### Changed files"
           echo

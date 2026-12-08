@@ -14,7 +14,7 @@ import { KeywordVocabulary, makeKeywordVocabulary } from "./syntax.ts";
 // nscapi::program_options::add_help for the options,
 // parsers/where/filter_handler_impl.hpp for the generic summary keywords).
 // The reference docs fold those out of every command's page and describe them
-// once (scripts/python/docs_extract.py); the panel below does the same, so the
+// once (build/python/docs_extract.py); the panel below does the same, so the
 // handful of options this check actually defines are not buried under the
 // thirty every check has. Keep these texts in step with the C++ and with
 // docs_extract.py.

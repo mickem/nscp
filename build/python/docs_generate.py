@@ -1256,7 +1256,7 @@ def main(argv):
     try:
         DocumentationGenerator(yaml_dir, sample_folder).generate(options.output)
     except docs_sources.SourcesError as e:
-        print('error: invalid data-source sidecar (see scripts/python/docs_sources.py):\n%s' % e, file=sys.stderr)
+        print('error: invalid data-source sidecar (see build/python/docs_sources.py):\n%s' % e, file=sys.stderr)
         return 1
     return 0
 

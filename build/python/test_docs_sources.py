@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the data-source sidecars (docs/samples/*_sources.yaml):
-the schema in scripts/python/docs_sources.py and their rendering by
-scripts/python/docs_generate.py. Run with: python build/python/test_docs_sources.py"""
+the schema in build/python/docs_sources.py and their rendering by
+build/python/docs_generate.py. Run with: python build/python/test_docs_sources.py"""
 
 import contextlib
 import io
@@ -14,7 +14,7 @@ import unittest
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, '..', '..', 'scripts', 'python'))
+sys.path.insert(0, HERE)
 import docs_generate  # noqa: E402
 import docs_sources  # noqa: E402
 

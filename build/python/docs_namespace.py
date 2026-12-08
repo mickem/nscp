@@ -9,7 +9,7 @@ import os
 
 # The folder follows the category the module declares in its module.json
 # ("category"), the same value that groups it in the web UI and in the
-# reference navigation (scripts/python/docs_nav.py). The folder is part of every
+# reference navigation (build/python/docs_nav.py). The folder is part of every
 # reference page's URL, so the modules whose page already lived elsewhere keep
 # it: NAMESPACE_OVERRIDES pins them, and a new module needs no entry here.
 # (docs.py used to pick windows vs unix at runtime from sys.platform; the
@@ -40,9 +40,8 @@ NAMESPACE_OVERRIDES = {
 }
 IGNORED_MODULES = ['CauseCrashes', 'SamplePluginSimple']
 # Where module.json files are looked for: the source tree's modules/. The
-# extractor runs from a copy in the build tree, so it puts the folder next to
-# its --output docs folder first (see docs_extract.py); this file's own place
-# in the source tree is the fallback, for the tests.
+# extractor puts the folder next to its --output docs folder first (see
+# docs_extract.py); this file's own place in the source tree is the fallback.
 MODULES_DIRS = [os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'modules'))]
 
 

@@ -12,7 +12,7 @@ import unittest
 import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-sys.path.insert(0, os.path.join(ROOT, 'scripts', 'python'))
+sys.path.insert(0, os.path.join(ROOT, 'build', 'python'))
 
 from docs_namespace import CATEGORY_NAMESPACES, IGNORED_MODULES, classify_namespace, module_category  # noqa: E402
 
