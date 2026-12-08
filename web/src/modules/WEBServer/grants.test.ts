@@ -10,6 +10,7 @@ import {
   otherGrants,
   parseGrants,
   powerfulHeld,
+  ROLE_PRESETS,
 } from "./grants";
 
 describe("grant matching, as the agent does it", () => {
@@ -78,5 +79,32 @@ describe("the grant catalogue", () => {
   it("gives every wildcard something in its own area to cover", () => {
     for (const area of GRANT_AREAS.filter((a) => a.wildcard))
       expect(area.grants.some((g) => grants(area.wildcard!, g.id))).toBe(true);
+  });
+});
+
+describe("the role presets", () => {
+  // A role created from a preset is expected to behave like the built-in role
+  // of that name. The agent seeds those in WEBServer.cpp, as
+  // ensure_role(roles, settings, role_path, "<name>", "<grants>", ...).
+  const source = readFileSync(join(process.cwd(), "..", "modules", "WEBServer", "WEBServer.cpp"), "utf8");
+  const seeded = new Map<string, string>();
+  for (const m of source.matchAll(/ensure_role\(roles, settings, role_path, "([^"]+)",\s*"([^"]+)"/g))
+    seeded.set(m[1], m[2]);
+
+  it("finds the built-in roles in the agent's source", () => {
+    expect(seeded.size).toBeGreaterThanOrEqual(ROLE_PRESETS.length);
+  });
+
+  it.each(ROLE_PRESETS.map((p) => [p.name, p.grants]))(
+    "%s carries the grants the agent seeds it with",
+    (name, grantString) => {
+      expect(grantString).toEqual(seeded.get(name));
+    },
+  );
+
+  it("lets the monitoring preset read facts, but not refresh them", () => {
+    const monitoring = parseGrants(ROLE_PRESETS.find((p) => p.name === "monitoring")!.grants);
+    expect(holds(monitoring, "facts.get")).toBe(true);
+    expect(holds(monitoring, "facts.refresh")).toBe(false);
   });
 });
