@@ -15,7 +15,7 @@
 # running the extractions one after another on a single checkout, which is
 # what a developer with all three machines would do by hand.
 #
-#   python3 scripts/python/docs_merge.py --reference docs/reference \
+#   python3 build/python/docs_merge.py --reference docs/reference \
 #       --slice windows=/path/to/windows-run/reference \
 #       --slice unix=/path/to/linux-run/reference \
 #       --slice darwin=/path/to/macos-run/reference

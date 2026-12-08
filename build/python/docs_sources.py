@@ -23,7 +23,7 @@ Schema (the top level names one or more platforms)::
 Administrator / LocalSystem on Windows and root on Linux and macOS. A missing
 ``privilege`` means "not determined" - never "none".
 
-Run ``python3 scripts/python/docs_sources.py --check`` to validate every sidecar
+Run ``python3 build/python/docs_sources.py --check`` to validate every sidecar
 and to flag one whose ``<Module>_<command>`` names no known command.
 """
 from __future__ import print_function
@@ -38,7 +38,7 @@ import sys
 import yaml
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(os.path.dirname(SCRIPT_DIR))  # <repo>/scripts/python -> <repo>
+REPO_DIR = os.path.dirname(os.path.dirname(SCRIPT_DIR))  # <repo>/build/python -> <repo>
 SAMPLES_DIR = os.path.join(REPO_DIR, 'docs', 'samples')
 REFERENCE_DIR = os.path.join(REPO_DIR, 'docs', 'reference')
 MODULES_DIR = os.path.join(REPO_DIR, 'modules')
