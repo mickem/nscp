@@ -112,7 +112,7 @@ another bundle's choices.
 | `mssql`              | CheckMSSQL  | `mssql`, `[/settings/mssql/facts]`               | low: one connection and one `SERVERPROPERTY` query, every round but startup |
 | `mssql.databases`    | CheckMSSQL  | `mssql.databases`, same section                  | low: one query of `sys.databases`, on the same connection |
 | `proxmox`            | CheckProxmox | `proxmox`, `[/settings/proxmox/facts]`          | low: `GET /version` and `GET /cluster/status` on the Proxmox VE API, every round but startup |
-| `proxmox.vms`        | CheckProxmox | `proxmox.vms`, same section                     | low: the `GET /cluster/resources?type=vm` listing `check_proxmox_vms` does (plus `GET /cluster/status` unless `node = *`), every round but startup |
+| `proxmox.vms`        | CheckProxmox | `proxmox.vms`, same section                     | low: the `GET /cluster/resources?type=vm` listing `check_proxmox_vms` does (plus `GET /cluster/status` unless `node = *`), every round but startup; plus one `GET /nodes/{node}/qemu/{vmid}/config` per VM for its [`smbios_uuid`](#joining-a-guest-to-its-virtual-machine), at most 32 a round and each VM once a day |
 | `proxmox.containers` | CheckProxmox | `proxmox.containers`, same section              | none beyond `proxmox.vms`: the same listing, fetched once for both |
 
 The full description of each switch is in the module's settings reference.
@@ -140,7 +140,7 @@ string or zero. A consumer reads an absent key as unknown.
 | Set        | Fields |
 |------------|--------|
 | `os`       | `family`, `name`, `version`, `arch`, `virtualization`, `domain`, `join`, `join_name` |
-| `hardware` | `manufacturer`, `model`, `cpu_cores`, `memory_gb` |
+| `hardware` | `manufacturer`, `model`, `cpu_cores`, `memory_gb`, `smbios_uuid` |
 
 `domain` is the host's **DNS** domain: the primary DNS suffix on Windows, the
 host name minus its first label elsewhere. It says nothing about membership: a
@@ -156,6 +156,12 @@ report, on Windows only:
 
 These are the values `check_hostname` reports as its `join` and `join_name`
 keywords. On other platforms both fields are omitted.
+
+`smbios_uuid` is the machine's SMBIOS system UUID, the key that joins an
+agent running inside a virtual machine to the hypervisor's record of that VM:
+see [Joining a guest to its virtual machine](#joining-a-guest-to-its-virtual-machine).
+It is reported on Windows and Linux, never inside a container, and on Linux
+only when the agent runs as root.
 
 Both are read once, when the module starts, because none of it can change
 without a reboot. A manual refresh reads them again.
@@ -326,6 +332,7 @@ One record per virtual machine on a Hyper-V host, from the same
 | `memory_maximum_bytes` | `8589934592`                           | the dynamic memory ceiling (dynamic memory only) |
 | `checkpoints`          | `2`                                    | how many checkpoints (snapshots) the VM has |
 | `replication_mode`     | `primary`                              | the Hyper-V Replica role: `none`, `primary`, `replica`, `test_replica`, `extended_replica` |
+| `smbios_uuid`          | `3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d` | the BIOS GUID Hyper-V gives the VM's firmware (`Msvm_VirtualSystemSettingData.BIOSGUID`): the [join key](#joining-a-guest-to-its-virtual-machine); absent on every VM that shares it with another VM on the host |
 
 There is no power state, heartbeat, uptime, load or assigned memory: those
 change from one round to the next and are what `check_hyperv_vms` monitors.
@@ -561,6 +568,7 @@ container.
 | `tags`         | `["prod", "web"]`    | the guest's tags, sorted |
 | `pool`         | `production`         | the resource pool; absent when none |
 | `ha_managed`   | `true`               | whether the HA manager manages the guest |
+| `smbios_uuid`  | `3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d` | QEMU guests only: the `uuid` of the VM's `smbios1` setting, the [join key](#joining-a-guest-to-its-virtual-machine). Absent for a template, a VM whose configuration could not be read yet, a VM without one, and every VM that shares it with another VM in the list |
 
 There is no state, uptime, CPU or memory in use, lock or HA state: they
 change every round and belong to `check_proxmox_vms`. A guest on an offline
@@ -578,8 +586,20 @@ the startup round: an API that is down would hold the service start for a
 it is collected on the first scheduled round, on a settings reload, or right
 away with a manual refresh.
 
+`smbios_uuid` is not in the listing the rest comes from. It is in each VM's
+configuration, `GET /nodes/{node}/qemu/{vmid}/config` (`VM.Audit`, which the
+PVEAuditor role has), so it costs one request per VM, and those are bounded:
+at most 32 a round, each VM read once a day and remembered in between (a VM
+whose name changes is read again, because its VMID may now be another VM's),
+and all of them again on a manual refresh. A template is never asked (it never
+runs, and a clone gets a UUID of its own), nor is a guest on an offline node.
+A request that fails leaves that VM's key out and says so under `errors`; a
+token that is refused, or an API that cannot be reached, ends the round's
+config requests at once. None of it fails the set. A large cluster therefore
+fills the key in over a few rounds.
+
 With a [fleet server](#facts-and-the-fleet-server) configured, the set - the
-guest inventory of the nodes in scope, names and tags included - is sent to it
+guest inventory of the nodes in scope, names, tags and SMBIOS UUIDs included - is sent to it
 like every other enabled set.
 
 ### Record ids match check instance names
@@ -603,6 +623,71 @@ without one), with the VMID appended when two guests in the list share a
 name - and, should a guest be named exactly like such an id, appended to
 that guest as well, until every id in the list is unique. The ids are stable across
 rounds, so a consumer can diff two documents record by record.
+
+---
+
+## Joining a guest to its virtual machine
+
+An agent inside a virtual machine and an agent watching the hypervisor report
+the same machine twice: once as a host (`web01`, with its `os` and `hardware`),
+once as a VM record (`proxmox.vms` VMID 104 on `pve1`, or a `hyperv.vms`
+record). Both carry **`smbios_uuid`**, and for one VM it is the same string on
+both sides, so a consumer of facts can join them:
+
+| Side       | Field                          | Where it comes from |
+|------------|--------------------------------|---------------------|
+| the guest  | `hardware.smbios_uuid`         | the SMBIOS type 1 (System Information) UUID in the machine's own firmware tables: `GetSystemFirmwareTable` on Windows (the value `Win32_ComputerSystemProduct.UUID` shows), `/sys/firmware/dmi/tables/DMI` on Linux (what `/sys/class/dmi/id/product_uuid` shows) |
+| Proxmox VE | `proxmox.vms[].smbios_uuid`    | the `uuid=` of the VM's `smbios1` setting, which Proxmox VE writes when the VM is created and replaces when it is cloned, and which QEMU puts into the guest's SMBIOS table |
+| Hyper-V    | `hyperv.vms[].smbios_uuid`     | the VM's BIOS GUID, `Msvm_VirtualSystemSettingData.BIOSGUID` |
+
+```
+# GET /api/v2/facts on the agent inside the guest
+"hardware": { "manufacturer": "QEMU", "model": "Standard PC (Q35 + ICH9, 2009)", ...,
+              "smbios_uuid": "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d" }
+
+# GET /api/v2/facts on the agent watching the cluster
+"proxmox": { "vms": [ { "id": "web01", "vmid": 104, "node": "pve1", ...,
+                        "smbios_uuid": "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d" } ] }
+```
+
+**The canonical form** is the one both sides are normalised to: lower case,
+`8-4-4-4-12` hex digits, no braces. The byte order is the one SMBIOS 2.6 made
+normative and Windows has always used: of the 16 bytes in the table, the first
+three fields are stored little-endian. Read that way, the bytes spell the UUID
+the hypervisor was told to use. Tools disagree here: Linux and `dmidecode`
+read the first three fields the other way round when the table says SMBIOS
+2.5 or older, so on such a machine `product_uuid` shows a byte-swapped string.
+The agent reads the table itself and does not have that problem; compare with
+`smbios_uuid`, not with what a tool prints.
+
+What the join can and cannot do:
+
+* **A container has no key.** An LXC container (or a docker or podman one)
+  has no SMBIOS of its own: it sees its host's, and reporting that would join
+  every container on a node to the node. The agent leaves `smbios_uuid` out
+  when it runs in a container (the detection `check_pending_reboot` uses: the
+  marker files container managers leave, `container=` in PID 1's environment,
+  an overlay root), and `proxmox.containers` records carry none. Nothing that
+  Proxmox VE reports about a container is also visible inside it and unique, so
+  a container is matched by its host name, if at all.
+* **On Linux the agent must run as root.** The SMBIOS table and
+  `product_uuid` are readable by root only (mode 0400). An agent running as
+  another user reports no `smbios_uuid`; the rest of `hardware` is unaffected.
+* **A placeholder is never a key.** An all-zero or all-`f` UUID, and the
+  `03000200-0400-0500-0006-000700080009` many boards ship with because the OEM
+  never set one, are left out rather than joining unrelated machines.
+* **A copy shares its UUID.** A VM restored from a backup as a new VMID
+  without *unique*, a configuration copied by hand, a Hyper-V Replica replica
+  and an imported copy that kept its ids all carry the UUID of the VM they
+  were copied from. Within one list the producers leave the key off every VM
+  that shares it (and `proxmox` says which VMIDs under `errors`); across
+  clusters or hosts a consumer may still find two records for one UUID, and
+  should treat that as ambiguous - the running one, or the Hyper-V primary
+  (`replication_mode`), is the guest.
+* **A Proxmox VE VM without `smbios1`** (one created by hand, outside the API)
+  has no `uuid` to report and is not joined: QEMU then gives the guest an
+  all-zero UUID, which the guest side leaves out too.
+* **macOS** reports no `smbios_uuid` yet.
 
 ---
 

@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <facts/smbios_uuid.hpp>
 #include <map>
 #include <string>
 #include <vector>
@@ -404,6 +405,7 @@ struct raw_settings {
   bool snapshot = false;
   std::string sub_type;          // VirtualSystemSubType (live configuration)
   std::string version;           // configuration version (live configuration)
+  std::string bios_guid;         // BIOSGUID as WMI spells it, "{…}" (live configuration)
   long long creation_epoch = 0;  // parsed CreationTime (snapshots)
 };
 
@@ -437,6 +439,10 @@ struct vm_record {
 
   long long generation = 0;
   std::string version;
+  // The BIOS GUID Hyper-V puts in the VM's firmware as its SMBIOS system UUID,
+  // in smbios_uuid::normalize() form: the guest-to-VM join key the guest's
+  // `hardware.smbios_uuid` fact carries. Empty when not read.
+  std::string smbios_uuid;
   // How many VMs on this host carry this display name, this one included
   // (count_names). Hyper-V keys VMs by GUID and lets two share a name, which
   // breaks every tool that addresses VMs by name.
@@ -564,6 +570,7 @@ inline std::vector<vm_record> build_records(const raw_rows &rows) {
     } else {
       record->generation = generation_of(s.sub_type);
       record->version = s.version;
+      record->smbios_uuid = smbios_uuid::normalize(s.bios_guid);
     }
   }
   count_names(out);

@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <boost/json.hpp>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <nscapi/nscapi_facts_helper.hpp>
@@ -342,4 +343,239 @@ TEST(PveFacts, OnlyTheContainersCutShortStillSaysSo) {
 TEST(PveFacts, TagsWithOnlySeparatorsAreNoTags) {
   EXPECT_TRUE(pve_facts::split_tags(";;; ;").empty());
   EXPECT_EQ(pve_facts::split_tags("one"), std::vector<std::string>{"one"});
+}
+
+// --- smbios_uuid: the guest-to-VM join key --------------------------------------
+
+namespace {
+
+const char *const UUID_100 = "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d";
+const char *const UUID_101 = "8a1e0c55-77b2-4f3d-a6c1-0e9d8c7b6a51";
+const char *const UUID_102 = "c0ffee00-1234-4abc-8def-0123456789ab";
+
+std::string config_path(const std::string &node, long long vmid) { return "/nodes/" + node + "/qemu/" + std::to_string(vmid) + "/config?current=1"; }
+
+// The VM configs of the default listing, the way GET .../config answers:
+// smbios1 among the other keys, upper-case UUIDs where the operator typed
+// them so.
+void add_configs(fake_cluster &api) {
+  api.routes[config_path("pve1", 100)] = pve_payloads::vm_config(std::string("uuid=") + UUID_100);
+  api.routes[config_path("pve1", 101)] = pve_payloads::vm_config(std::string("manufacturer=UHJveG1veA==,uuid=8A1E0C55-77B2-4F3D-A6C1-0E9D8C7B6A51,base64=1"));
+  api.routes[config_path("pve1", 102)] = pve_payloads::vm_config(std::string("uuid=") + UUID_102);
+}
+
+// One round with the join key resolved through `cache`, as fetchFacts runs it.
+facts_round run_with_uuids(fake_cluster &api, pve_facts::uuid_cache &cache, std::time_t now, bool manual = false,
+                           const pve_checks::settings &s = configured("*")) {
+  facts_round r;
+  pve_checks::target t;
+  EXPECT_TRUE(pve_checks::resolve_target(s, t, r.error)) << r.error;
+  pve_checks::api_client client(t, api.fetcher(), std::make_shared<pve_checks::failover_memory>());
+  pve_facts::selection what;
+  what.vms = what.containers = true;
+  pve_facts::snapshot snap;
+  r.ok = pve_facts::gather(what, client, s, snap, r.error);
+  if (r.ok) {
+    pve_facts::resolve_smbios_uuids(client, snap, cache, now, manual);
+    pve_facts::publish(what, snap, now, r.out);
+    const boost::json::value v = boost::json::parse(json_of(r.out, "proxmox"));
+    if (v.is_object()) r.set = v.as_object();
+  }
+  return r;
+}
+
+std::string uuid_of(const facts_round &r, const char *key, const std::string &id) {
+  const boost::json::object *rec = record(r.set, key, id);
+  if (rec == nullptr) return "(no record)";
+  const boost::json::value *u = rec->if_contains("smbios_uuid");
+  return u == nullptr ? "" : std::string(u->as_string().c_str());
+}
+
+std::vector<std::string> config_requests(const fake_cluster &api) {
+  std::vector<std::string> out;
+  for (const std::string &p : api.requests) {
+    if (p.find("/config") != std::string::npos) out.push_back(p);
+  }
+  return out;
+}
+
+const std::time_t T0 = 1767225600;
+
+}  // namespace
+
+TEST(PveFacts, Smbios1UuidIsReadFromThePropertyString) {
+  EXPECT_EQ(pve_facts::smbios1_uuid(std::string("uuid=") + UUID_100), UUID_100);
+  // Upper case, other keys around it, spaces: one canonical spelling.
+  EXPECT_EQ(pve_facts::smbios1_uuid("base64=1,manufacturer=UHJveG1veA==, uuid=3F2B8C10-5D4E-4B6A-9C1D-2E3F4A5B6C7D,serial=MTIz"), UUID_100);
+  // No uuid, or not a usable one.
+  EXPECT_EQ(pve_facts::smbios1_uuid("manufacturer=UHJveG1veA==,base64=1"), "");
+  EXPECT_EQ(pve_facts::smbios1_uuid(""), "");
+  EXPECT_EQ(pve_facts::smbios1_uuid("uuid=not-a-uuid"), "");
+  EXPECT_EQ(pve_facts::smbios1_uuid("uuid=00000000-0000-0000-0000-000000000000"), "");
+  // A key that merely ends in uuid is not the uuid.
+  EXPECT_EQ(pve_facts::smbios1_uuid(std::string("xuuid=") + UUID_100), "");
+}
+
+TEST(PveFacts, ConfigSmbiosUuidReadsTheConfigObject) {
+  EXPECT_EQ(pve_facts::config_smbios_uuid(boost::json::parse(R"({"name":"web01","smbios1":"uuid=3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d","vmgenid":"x"})")),
+            UUID_100);
+  EXPECT_EQ(pve_facts::config_smbios_uuid(boost::json::parse(R"({"name":"web01"})")), "") << "a VM created without one (by hand, or before PVE wrote it)";
+  EXPECT_EQ(pve_facts::config_smbios_uuid(boost::json::parse(R"({"smbios1":42})")), "");
+  EXPECT_EQ(pve_facts::config_smbios_uuid(boost::json::parse(R"([])")), "");
+}
+
+TEST(PveFacts, VmsCarryTheSmbiosUuidAndContainersDoNot) {
+  fake_cluster api;
+  add_configs(api);
+  pve_facts::uuid_cache cache;
+  const facts_round r = run_with_uuids(api, cache, T0);
+  ASSERT_TRUE(r.ok) << r.error;
+  // One config per running or stopped VM; not the template (it never runs),
+  // not the guest on the offline node (the API would proxy to it), never a
+  // container (no SMBIOS of its own).
+  EXPECT_EQ(config_requests(api), (std::vector<std::string>{config_path("pve1", 100), config_path("pve1", 101), config_path("pve1", 102)}));
+  EXPECT_EQ(uuid_of(r, "vms", "web01"), UUID_100);
+  EXPECT_EQ(uuid_of(r, "vms", "db01"), UUID_101);
+  EXPECT_EQ(uuid_of(r, "vms", "files"), UUID_102);
+  EXPECT_EQ(uuid_of(r, "vms", "debian-13-tmpl"), "");
+  EXPECT_EQ(uuid_of(r, "vms", "legacy"), "");
+  EXPECT_EQ(uuid_of(r, "containers", "dns"), "");
+  EXPECT_EQ(uuid_of(r, "containers", "mail"), "");
+  EXPECT_EQ(error_of(r.out, "proxmox"), "");
+}
+
+TEST(PveFacts, TheUuidIsCachedForADayAndReReadAfterOrOnAManualRefresh) {
+  fake_cluster api;
+  add_configs(api);
+  pve_facts::uuid_cache cache;
+  ASSERT_TRUE(run_with_uuids(api, cache, T0).ok);
+
+  // The next scheduled round asks for no config, and still publishes them.
+  api.requests.clear();
+  const facts_round hour = run_with_uuids(api, cache, T0 + 3600);
+  EXPECT_TRUE(config_requests(api).empty());
+  EXPECT_EQ(uuid_of(hour, "vms", "web01"), UUID_100);
+
+  // A manual refresh is a real one.
+  api.requests.clear();
+  run_with_uuids(api, cache, T0 + 7200, true);
+  EXPECT_EQ(config_requests(api).size(), 3u);
+
+  // A day later every config is read again.
+  api.requests.clear();
+  run_with_uuids(api, cache, T0 + 7200 + pve_facts::uuid_ttl);
+  EXPECT_EQ(config_requests(api).size(), 3u);
+}
+
+TEST(PveFacts, AVmidThatNowNamesAnotherGuestIsReadAgain) {
+  fake_cluster api;
+  add_configs(api);
+  pve_facts::uuid_cache cache;
+  ASSERT_TRUE(run_with_uuids(api, cache, T0).ok);
+  // VM 100 destroyed and its VMID reused for a new VM: a new name, a new UUID.
+  std::string listing = pve_payloads::cluster_resources_vm();
+  listing.replace(listing.find("\"web01\""), 7, "\"web02\"");
+  api.routes["/cluster/resources?type=vm"] = listing;
+  const std::string fresh = "11111111-2222-4333-8444-555555555555";
+  api.routes[config_path("pve1", 100)] = pve_payloads::vm_config("uuid=" + fresh);
+  api.requests.clear();
+  const facts_round r = run_with_uuids(api, cache, T0 + 60);
+  EXPECT_EQ(config_requests(api), std::vector<std::string>{config_path("pve1", 100)});
+  EXPECT_EQ(uuid_of(r, "vms", "web02"), fresh);
+}
+
+TEST(PveFacts, ARefusedConfigLeavesTheKeyOutAndStopsTheRoundsRequests) {
+  fake_cluster api;
+  add_configs(api);
+  api.errors[config_path("pve1", 100)] = std::make_pair(403, "Permission check failed (/vms/100, VM.Audit) " + std::string(SECRET));
+  pve_facts::uuid_cache cache;
+  const facts_round r = run_with_uuids(api, cache, T0);
+  // The set is published: the key is extra, never a reason to lose the list.
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(ids_of(r.set, "vms").size(), 5u);
+  EXPECT_EQ(config_requests(api), std::vector<std::string>{config_path("pve1", 100)}) << "a refused token is refused for every VM";
+  EXPECT_EQ(uuid_of(r, "vms", "web01"), "");
+  const std::string error = error_of(r.out, "proxmox");
+  EXPECT_EQ(error.find("The configuration of 1 virtual machine(s) could not be read"), 0u) << error;
+  EXPECT_NE(error.find("denied GET /nodes/pve1/qemu/100/config?current=1"), std::string::npos) << error;
+  EXPECT_EQ(error.find(SECRET), std::string::npos) << error;
+
+  // Not asked again within the hour; the others are.
+  api.requests.clear();
+  run_with_uuids(api, cache, T0 + 60);
+  EXPECT_EQ(config_requests(api), (std::vector<std::string>{config_path("pve1", 101), config_path("pve1", 102)}));
+}
+
+TEST(PveFacts, OneBrokenConfigDoesNotHideTheOthers) {
+  fake_cluster api;
+  add_configs(api);
+  api.errors[config_path("pve1", 101)] = std::make_pair(500, "unable to parse value of 'smbios1'");
+  pve_facts::uuid_cache cache;
+  const facts_round r = run_with_uuids(api, cache, T0);
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(config_requests(api).size(), 3u);
+  EXPECT_EQ(uuid_of(r, "vms", "web01"), UUID_100);
+  EXPECT_EQ(uuid_of(r, "vms", "db01"), "");
+  EXPECT_EQ(uuid_of(r, "vms", "files"), UUID_102);
+}
+
+TEST(PveFacts, AKnownUuidSurvivesAFailedReRead) {
+  fake_cluster api;
+  add_configs(api);
+  pve_facts::uuid_cache cache;
+  ASSERT_TRUE(run_with_uuids(api, cache, T0).ok);
+  api.errors[config_path("pve1", 100)] = std::make_pair(500, "timeout");
+  const facts_round r = run_with_uuids(api, cache, T0 + pve_facts::uuid_ttl + 1);
+  EXPECT_EQ(uuid_of(r, "vms", "web01"), UUID_100) << "the VM is the same VM; one failed read does not make its UUID unknown";
+  // Two lifetimes without a successful read and it is no longer vouched for.
+  const facts_round later = run_with_uuids(api, cache, T0 + 2 * pve_facts::uuid_ttl);
+  EXPECT_EQ(uuid_of(later, "vms", "web01"), "");
+}
+
+TEST(PveFacts, ConfigReadsAreBoundedPerRound) {
+  fake_cluster api;
+  std::string body = R"({"data":[)";
+  const long long total = static_cast<long long>(pve_facts::max_config_requests) + 8;
+  for (long long i = 0; i < total; ++i) {
+    if (i) body += ",";
+    const long long vmid = 1000 + i;
+    body += R"({"type":"qemu","node":"pve1","status":"running","vmid":)" + std::to_string(vmid) + R"(,"name":"vm)" + std::to_string(i) + R"("})";
+    char uuid[37];
+    std::snprintf(uuid, sizeof(uuid), "00000000-0000-4000-8000-%012lld", vmid);
+    api.routes[config_path("pve1", vmid)] = pve_payloads::vm_config(std::string("uuid=") + uuid);
+  }
+  body += "]}";
+  api.routes["/cluster/resources?type=vm"] = body;
+  pve_facts::uuid_cache cache;
+  const facts_round first = run_with_uuids(api, cache, T0);
+  EXPECT_EQ(config_requests(api).size(), pve_facts::max_config_requests);
+  // The rest on the next round, and nothing more.
+  api.requests.clear();
+  const facts_round second = run_with_uuids(api, cache, T0 + 3600);
+  EXPECT_EQ(config_requests(api).size(), 8u);
+  EXPECT_EQ(uuid_of(second, "vms", "vm0"), "00000000-0000-4000-8000-000000001000");
+  EXPECT_EQ(uuid_of(second, "vms", "vm39"), "00000000-0000-4000-8000-000000001039");
+}
+
+TEST(PveFacts, VmsSharingAUuidCarryNoneOfIt) {
+  fake_cluster api;
+  add_configs(api);
+  // 102 restored from a backup of 100 without "unique".
+  api.routes[config_path("pve1", 102)] = pve_payloads::vm_config(std::string("uuid=") + UUID_100);
+  pve_facts::uuid_cache cache;
+  const facts_round r = run_with_uuids(api, cache, T0);
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(uuid_of(r, "vms", "web01"), "");
+  EXPECT_EQ(uuid_of(r, "vms", "files"), "");
+  EXPECT_EQ(uuid_of(r, "vms", "db01"), UUID_101);
+  EXPECT_EQ(error_of(r.out, "proxmox").find("VMIDs 100, 102 share an SMBIOS UUID"), 0u) << error_of(r.out, "proxmox");
+}
+
+TEST(PveFacts, ANodeNameThatIsNotAHostNameIsNotPutInAPath) {
+  fake_cluster api;
+  api.routes["/cluster/resources?type=vm"] = R"({"data":[{"type":"qemu","node":"../access","status":"running","vmid":100,"name":"x"}]})";
+  pve_facts::uuid_cache cache;
+  const facts_round r = run_with_uuids(api, cache, T0);
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_TRUE(config_requests(api).empty());
 }

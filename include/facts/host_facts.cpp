@@ -175,6 +175,10 @@ void publish_facts(const snapshot &snap, const bool want_os, const bool want_har
     // as it is given - so the guard has to be here, unlike for the strings.
     if (f.cpu_cores > 0) hardware.value("cpu_cores", f.cpu_cores);
     if (f.memory_gb > 0) hardware.value("memory_gb", f.memory_gb);
+    // The guest-to-VM join key (facts/smbios_uuid.hpp): the hypervisor's VM
+    // records carry the same string. A stable hardware identifier, which is
+    // why it lives in this opt-in set and not in a tag.
+    hardware.value("smbios_uuid", f.smbios_uuid);
     out.gathered(set_hardware, snap.taken_at);
   }
 }

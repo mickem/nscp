@@ -57,7 +57,8 @@ bool CheckHyperV::loadModuleEx(const std::string &alias, NSCAPI::moduleLoadMode)
         "HYPER-V VMS FACTS",
         "Collect the `hyperv.vms` fact set: one record per virtual machine on this host - its name (the record id, the same value "
         "check_hyperv_vms calls `vm`), its GUID, generation and configuration version, the configured processors and memory, whether dynamic "
-        "memory is on, how many checkpoints it has and its Hyper-V Replica role. Not its state, heartbeat, load or assigned memory: that is "
+        "memory is on, how many checkpoints it has, its Hyper-V Replica role and its BIOS GUID as `smbios_uuid` (the key that joins the record "
+        "to the agent running inside the guest). Not its state, heartbeat, load or assigned memory: that is "
         "monitoring, and it lives in check_hyperv_vms. Re-read every facts round with the same WMI queries the check runs, because VMs are "
         "created, reconfigured and removed while the agent runs. Nothing is collected while this is off.")
     ;

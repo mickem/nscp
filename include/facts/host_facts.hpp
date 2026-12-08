@@ -30,7 +30,7 @@ namespace host_facts {
 //    actually uploads today.
 //  - **Fact sets** (publish_facts) carry the inventory: the same OS fields
 //    plus the host's domain and join state, and a `hardware` set with the
-//    vendor, model and size. These are opt-in per set, because an inventory is data an operator
+//    vendor, model, size and SMBIOS system UUID. These are opt-in per set, because an inventory is data an operator
 //    did not necessarily agree to ship, and they travel as a document the
 //    core stores rather than as a flat string a selector matches.
 //
@@ -56,6 +56,7 @@ struct facts {
   std::string domain;          // DNS domain the host is in; empty when it is in none
   std::string join;            // Windows join state: "domain", "workgroup" or "standalone"; empty unknown
   std::string join_name;       // the AD domain as the join API reports it (usually the DNS name) or the workgroup; empty when none
+  std::string smbios_uuid;     // SMBIOS system UUID in smbios_uuid::normalize() form; empty when unknown, a placeholder or a container
   long long cpu_cores;         // logical processors; 0 unknown
   long long memory_gb;         // installed physical memory in whole GB; 0 unknown
 
