@@ -783,8 +783,12 @@ if(MSVC)
     # C4100
 elseif(CMAKE_COMPILER_IS_GNUCC OR CMAKE_COMPILER_IS_GNUCXX)
     # Update if necessary
+    # -Wcast-function-type flags a function pointer cast to an incompatible
+    # signature - the shape of a dlsym/GetProcAddress typedef that has drifted
+    # from the real export. -Wextra already implies it on gcc 8+; naming it
+    # keeps it on if -Wextra is ever trimmed.
     set(CMAKE_CXX_FLAGS
-        "${CMAKE_CXX_FLAGS} -Wall -Wextra -Wno-long-long -pedantic -Wno-unused-parameter"
+        "${CMAKE_CXX_FLAGS} -Wall -Wextra -Wcast-function-type -Wno-long-long -pedantic -Wno-unused-parameter"
     )
 endif()
 
