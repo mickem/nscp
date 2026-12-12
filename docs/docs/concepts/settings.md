@@ -28,6 +28,8 @@ foo = foo.ini
 You can include any number of files registry or other stores. and they will be instantiated in a tree structure with a
 parent child relationship.
 Important to note here is that the first found key will be used. So parents will override children.
+Siblings are searched in the order they are listed: when two files included from the same section set
+the same key, the one written first wins.
 
 An included file may be named with a [host name placeholder](#host-name-placeholders), which is how
 one configuration rolled out to many machines pulls in a per-host file:
@@ -445,6 +447,28 @@ This is not [permissions](permissions.md). A permission decides *who* may run
 a command, and somebody may: a denied caller is told so. A disabled check
 does not exist on this agent for anybody, including a caller whose role grants
 `*`. The two combine - a rule granting a disabled check grants nothing.
+
+## Writing out the defaults
+
+A configuration file only needs the keys you change; everything else takes its
+default. To see those defaults in the file - as a starting point to edit, or to
+ship a fully spelled-out file to many hosts - let the agent write them:
+
+```bash
+nscp settings --update --add-missing
+```
+
+| Option | What it does |
+|--------|--------------|
+| `--update` | Rewrites the active settings store, adding a comment above each key. Adds no keys by itself. `--generate` is the older, deprecated name. |
+| `--add-missing` | Also writes every key the loaded modules read that the file does not set yet, with its default value. `--add-defaults` is the same option. |
+| `--load-all` | Loads every installed module first, so their keys are written too, not just those of the modules enabled in `[/modules]`. |
+| `--use-samples` | Also writes the sample objects some sections provide (schedules, targets, real-time filters) as something to edit. |
+| `--remove-defaults` | The reverse: removes every key that holds its default value, and the sections left empty. |
+
+Keys marked *advanced* in the reference (TLS ciphers, certificate paths,
+payload sizes and the like) are not written: they keep working at their
+default without appearing in the file. Set one explicitly when you need it.
 
 ## Checking the configuration
 
