@@ -350,6 +350,7 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
   std::string cert, key;
   const std::string path = "/settings/NRPE/server";
   bool force = false;
+  bool if_missing = false;
 
   pf::settings_query q(get_id());
   q.get(path, "certificate", "${certificate-path}/certificate.pem");
@@ -377,6 +378,8 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
 	    "Client certificate to use")
     ("force", po::bool_switch(&force),
 	    "Overwrite existing certificates.")
+    ("if-missing", po::value<bool>(&if_missing)->implicit_value(true)->default_value(false),
+	    "Succeed, keeping it, when the certificate already exists (for install scripts).")
     ;
   // clang-format on
 
@@ -398,22 +401,70 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
     // went through a path_key's per-key catch, so a mistyped token would throw
     // straight out of a CLI command. Answer the operator instead of aborting
     // with whatever the caller makes of the exception.
+    std::string owner_reference;
     try {
       cert = get_core()->expand_path(cert);
       key = get_core()->expand_path(key);
+      owner_reference = get_core()->expand_path("${data-path}");
     } catch (const std::exception &e) {
       nscapi::protobuf::functions::set_response_bad(*response, std::string("Failed to resolve the certificate path: ") + utf8::utf8_from_native(e.what()));
       return true;
     }
 
     if (!force && (boost::filesystem::exists(cert) || boost::filesystem::exists(key))) {
+      // A certificate an earlier `sudo nscp nrpe make-cert` generated is still
+      // root's and readable by root only, so the packaged service cannot load
+      // it - and it is what stops this command from generating a usable one.
+      // Hand that file over rather than leave the host broken. Only a file
+      // nobody but the caller can read: a certificate the operator installed
+      // readable (root:root 0644, key elsewhere) works as it is, and giving it
+      // to the service account would only let the service rewrite it.
+      if (socket_helpers::is_private_to_caller(cert)) {
+        std::string error;
+        switch (socket_helpers::adopt_file_owner(cert, owner_reference, error)) {
+          case socket_helpers::owner_handoff::handed_over:
+            nscapi::protobuf::functions::set_response_good(*response,
+                                                           cert + " already exists, kept and handed to the owner of " + owner_reference + ".");
+            return true;
+          case socket_helpers::owner_handoff::failed: {
+            const std::string hint = socket_helpers::chown_repair_hint(cert, owner_reference, false);
+            nscapi::protobuf::functions::set_response_bad(*response,
+                                                          cert + " already exists, but could not be handed over: " + error + ". Fix it with: " + hint);
+            return true;
+          }
+          case socket_helpers::owner_handoff::not_needed:
+            break;
+        }
+      }
+      if (if_missing) {
+        nscapi::protobuf::functions::set_response_good(*response, "Certificate already exists, kept.");
+        return true;
+      }
       nscapi::protobuf::functions::set_response_bad(*response, "Certificate already exists, wont overwrite");
       return true;
     }
 
 #ifdef USE_SSL
     socket_helpers::write_certs(cert, false);
-    nscapi::protobuf::functions::set_response_good(*response, cert + " generated.");
+    // The same handoff as `nscp nrpe install`: run as root (under sudo, or by
+    // the Linux packages' install scripts) the key is written readable by root
+    // only, while the packaged service runs as `nsclient` and could not load
+    // it. Hand it to the owner of the state directory, the service account.
+    // A no-op on Windows and when not running as root.
+    std::string error;
+    switch (socket_helpers::adopt_file_owner(cert, owner_reference, error)) {
+      case socket_helpers::owner_handoff::handed_over:
+        nscapi::protobuf::functions::set_response_good(*response, cert + " generated and handed to the owner of " + owner_reference + ".");
+        break;
+      case socket_helpers::owner_handoff::failed: {
+        const std::string hint = socket_helpers::chown_repair_hint(cert, owner_reference, false);
+        nscapi::protobuf::functions::set_response_bad(*response, cert + " generated, but not handed over: " + error + ". Fix it with: " + hint);
+        break;
+      }
+      case socket_helpers::owner_handoff::not_needed:
+        nscapi::protobuf::functions::set_response_good(*response, cert + " generated.");
+        break;
+    }
 #else
     nscapi::protobuf::functions::set_response_bad(*response, "Certificate generation requires OpenSSL (not compiled in)");
 #endif

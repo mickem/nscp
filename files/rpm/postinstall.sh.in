@@ -67,6 +67,30 @@ if [ -n "$svc_group" ]; then
     chown "nsclient:$svc_group" @NSCP_PKGSTATEDIR@
 fi
 
+# The TLS certificate NRPE (and the web server) serve: ${certificate-path}/
+# certificate.pem, which NSClient++ generates when it is missing - but the
+# service runs as nsclient and cannot write the package directory that path
+# names, so on a packaged install it was generated only by running
+# `nscp nrpe install` or `nscp web install` as root. A host configured any
+# other way (configuration management writing nsclient.ini) had NRPE refuse
+# every TLS handshake. Generate it here, as root, before the service starts.
+# make-cert hands it to the owner of the state directory (chowned above) and
+# refuses to overwrite a certificate that is already there, so an upgrade,
+# or a host with its own certificate, keeps what it has (--if-missing makes
+# that a success). One exception: a certificate an earlier
+# `sudo nscp nrpe make-cert` left readable by root only is handed to the
+# service account too, since the service could never load it. Never fatal:
+# the agent installs either way - but a failure is printed, because it comes
+# with the command that repairs it and the service cannot serve TLS until
+# then.
+if [ -n "$svc_group" ]; then
+    if cert_out="$(@NSCP_SBINDIR@/nscp nrpe make-cert --if-missing 2>&1)"; then
+        echo "NSClient++: $cert_out"
+    else
+        echo "NSClient++: the TLS certificate is not ready, NRPE and the web server cannot serve TLS: $cert_out" >&2
+    fi
+fi
+
 if [ "$1" -eq 1 ]; then
     # Initial installation
     if command -v systemctl >/dev/null 2>&1; then

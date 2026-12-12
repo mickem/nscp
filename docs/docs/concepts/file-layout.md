@@ -18,7 +18,7 @@ configuration, and the writable state.
 ├── web/                                    ${web-path}
 ├── scripts/                                ${scripts}
 └── security/                               ${certificate-path}
-    ├── certificate.pem                     server TLS certificate (WEB, NRPE, NSCA, NSClient)
+    ├── certificate.pem   nsclient  0600    server TLS certificate (WEB, NRPE, NSCA, NSClient), generated at install
     └── nrpe_dh_*.pem                       shipped DH parameters
 
 /etc/nsclient/                root:root     configuration
