@@ -18,6 +18,8 @@
 #include <settings/client/settings_proxy.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <boost/asio/ip/host_name.hpp>
 #include <boost/filesystem.hpp>
 #include <fstream>
@@ -27,6 +29,7 @@
 #include <settings/test_helpers.hpp>
 #include <str/utils.hpp>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -1447,11 +1450,13 @@ TEST_F(SettingsContextTest, CreateInstanceBuildsTheBackendTheContextNames) {
 
 class SettingsProxyTest : public SettingsDefaultsTest {
  protected:
+  std::shared_ptr<settings::core_lifetime> lifetime_;
   std::unique_ptr<settings_client::settings_proxy> proxy_;
 
   void SetUp() override {
     SettingsDefaultsTest::SetUp();
-    proxy_ = std::make_unique<settings_client::settings_proxy>(impl_);
+    lifetime_ = std::make_shared<settings::core_lifetime>(impl_);
+    proxy_ = std::make_unique<settings_client::settings_proxy>(lifetime_);
   }
 };
 
@@ -1566,23 +1571,114 @@ TEST_F(SettingsProxyTest, LogForwardersReachTheCoreLogger) {
 }
 
 TEST_F(SettingsProxyTest, AccessorsHandBackTheHandler) {
-  EXPECT_EQ(proxy_->get_core().get(), impl_.get());
-  EXPECT_EQ(proxy_->get_handler().get(), impl_.get());
+  EXPECT_EQ(proxy_->get_core().get(), static_cast<settings::settings_core *>(impl_.get()));
   EXPECT_TRUE(static_cast<bool>(proxy_->get_impl()));
 }
 
 TEST_F(SettingsProxyTest, AProxyThatOutlivesItsCoreThrowsInsteadOfReadingFreedMemory) {
-  // A proxy is only an observer: plugins and registries can hold one past
-  // destroy_settings(), and a call through it then has to fail cleanly.
-  impl_.reset();
+  // Plugins and registries can hold a proxy past destroy_settings(), and a
+  // call through it then has to fail cleanly.
+  ASSERT_TRUE(lifetime_->retire(std::chrono::seconds(1)));
   EXPECT_THROW(proxy_->get_string("/sec", "key", "fallback"), settings::settings_exception);
   EXPECT_THROW(proxy_->set_string("/sec", "key", "value"), settings::settings_exception);
   EXPECT_THROW(proxy_->register_path("/p", "t", "d", false, false), settings::settings_exception);
   EXPECT_THROW(proxy_->expand_path("${base-path}"), settings::settings_exception);
-  EXPECT_THROW(proxy_->get_handler(), settings::settings_exception);
+  EXPECT_THROW(proxy_->get_core(), settings::settings_exception);
   // Logging through a dead core drops the line rather than throwing.
   EXPECT_NO_THROW(proxy_->err(__FILE__, __LINE__, "an error"));
   EXPECT_NO_THROW(proxy_->debug(__FILE__, __LINE__, "some debug"));
+}
+
+// ===========================================================================
+// core_lifetime - when the settings core may be destroyed. destroy_settings()
+// has to leave the core dead when it returns (the provider and logger are
+// deleted right after), and a core nobody retires must never be destroyed by
+// a static destructor or a DLL unload.
+// ===========================================================================
+
+// An NSCSettingsImpl that reports its own destruction.
+struct observed_impl : settings_manager::NSCSettingsImpl {
+  std::atomic<bool> *destroyed;
+  observed_impl(settings_manager::provider_interface *provider, std::atomic<bool> *flag) : NSCSettingsImpl(provider), destroyed(flag) {}
+  ~observed_impl() override { destroyed->store(true); }
+};
+
+class CoreLifetimeTest : public ::testing::Test {
+ protected:
+  std::unique_ptr<recording_provider> provider_ = std::make_unique<recording_provider>("");
+  std::atomic<bool> destroyed_{false};
+  std::shared_ptr<settings::core_lifetime> make() {
+    return std::make_shared<settings::core_lifetime>(std::make_shared<observed_impl>(provider_.get(), &destroyed_));
+  }
+};
+
+TEST_F(CoreLifetimeTest, RetireWaitsForALeaseInFlightAndDestroysOnTheRetiringThread) {
+  const auto lifetime = make();
+  std::atomic<bool> leased{false}, release{false}, destroyed_while_leased{false};
+  std::thread caller([&] {
+    auto lease = settings::core_lifetime::acquire<settings::settings_core>(lifetime);
+    leased = true;
+    while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    destroyed_while_leased = destroyed_.load();
+  });
+  while (!leased) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  std::thread releaser([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    release = true;
+  });
+  EXPECT_TRUE(lifetime->retire(std::chrono::seconds(10)));
+  // When retire() returns the core is gone - not merely handed to whoever
+  // held the last reference.
+  EXPECT_TRUE(destroyed_.load());
+  caller.join();
+  releaser.join();
+  EXPECT_FALSE(destroyed_while_leased.load());
+}
+
+TEST_F(CoreLifetimeTest, NoNewLeaseOnceRetired) {
+  const auto lifetime = make();
+  ASSERT_TRUE(lifetime->retire(std::chrono::seconds(1)));
+  EXPECT_FALSE(settings::core_lifetime::try_acquire<settings::settings_core>(lifetime));
+  EXPECT_THROW(settings::core_lifetime::acquire<settings::settings_core>(lifetime), settings::settings_exception);
+}
+
+TEST_F(CoreLifetimeTest, RetireGivesUpAndLeaksWhenALeaseOutlivesTheTimeout) {
+  const auto lifetime = make();
+  auto held = settings::core_lifetime::acquire<settings::settings_core>(lifetime);
+  EXPECT_FALSE(lifetime->retire(std::chrono::milliseconds(20)));
+  // Leaked, not destroyed under the lease that is still using it.
+  EXPECT_FALSE(destroyed_.load());
+  EXPECT_NO_THROW(held->get_logger());
+  EXPECT_FALSE(settings::core_lifetime::try_acquire<settings::settings_core>(lifetime));
+}
+
+TEST_F(CoreLifetimeTest, NestedLeasesOnOneThreadDoNotDeadlock) {
+  const auto lifetime = make();
+  auto outer = settings::core_lifetime::acquire<settings::settings_core>(lifetime);
+  auto inner = settings::core_lifetime::acquire<settings::settings_core>(lifetime);
+  EXPECT_EQ(outer.get(), inner.get());
+}
+
+TEST_F(CoreLifetimeTest, ACoreThatIsNeverRetiredIsNeverDestroyed) {
+  // The global slot is destroyed during static destruction, and in the
+  // installer when its DLL unloads; neither may run the core's destructor.
+  make().reset();
+  EXPECT_FALSE(destroyed_.load());
+  const auto abandoned = make();
+  abandoned->abandon();
+  EXPECT_FALSE(destroyed_.load());
+  EXPECT_FALSE(settings::core_lifetime::try_acquire<settings::settings_core>(abandoned));
+}
+
+TEST_F(SettingsManagerBootTest, AnInitOverALiveCoreLeaksTheOldOneInsteadOfDestroyingIt) {
+  // The installer initialises twice, each time against a provider on its own
+  // stack: by the second init the first core's provider is gone, so the old
+  // core is closed and leaked, not destroyed.
+  ASSERT_TRUE(settings_manager::init_settings(provider_.get(), "dummy"));
+  const auto first = settings_manager::get_proxy();
+  ASSERT_TRUE(settings_manager::init_settings(provider_.get(), "dummy"));
+  EXPECT_THROW(first->get_string("/sec", "key", "fallback"), settings::settings_exception);
+  EXPECT_NO_THROW(settings_manager::get_proxy()->get_string("/sec", "key", "fallback"));
 }
 
 }  // namespace

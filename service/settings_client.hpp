@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
 #pragma once
+#include <settings/core_lifetime.hpp>
 #include <settings/settings_core.hpp>
 #include <string>
 #include <vector>
@@ -17,7 +18,7 @@ class settings_client {
   bool load_all_;
   bool use_samples_;
 
-  settings::settings_core* get_core() const;
+  settings::core_lifetime::lease<settings::settings_core> get_core() const;
 
  public:
   settings_client(std::shared_ptr<NSClient> core, bool update_defaults, bool remove_defaults, bool load_all, bool use_samples);

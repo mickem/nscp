@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <settings/client/settings_client_interface.hpp>
+#include <settings/core_lifetime.hpp>
 #include <settings/settings_core.hpp>
 #include <utility>
 
@@ -124,10 +125,34 @@ class NSCSettingsImpl : public settings::settings_handler_impl {
   std::string get_no_proxy() const override { return no_proxy_; }
 };
 
-// Alias to make handling "compatible" with old syntax
-settings::instance_ptr get_settings();
-settings::instance_ptr get_settings_no_wait();
-settings::settings_core *get_core();
+// Access to the settings core is leased (settings::core_lifetime): the core
+// cannot be destroyed while a lease is held, and destroy_settings() waits for
+// the leases in flight before it does. A lease is meant to live for one
+// expression (`get_core()->register_key(...)`) or one short scope; never keep
+// one in a member or across a blocking wait.
+typedef settings::core_lifetime::lease<settings::settings_core> core_lease;
+
+// The active settings instance, used under a lease on the core that owns it.
+class instance_lease {
+ public:
+  instance_lease(core_lease core, settings::instance_ptr instance) : core_(std::move(core)), instance_(std::move(instance)) {}
+  settings::settings_interface *operator->() const {
+    if (!instance_) throw settings::settings_exception(__FILE__, __LINE__, "Settings instance is not available");
+    return instance_.get();
+  }
+  explicit operator bool() const { return static_cast<bool>(instance_); }
+  // For a call that takes an instance_ptr. The pointer is only safe to use
+  // while this lease is alive.
+  const settings::instance_ptr &instance() const { return instance_; }
+
+ private:
+  core_lease core_;
+  settings::instance_ptr instance_;
+};
+
+instance_lease get_settings();
+instance_lease get_settings_no_wait();
+core_lease get_core();
 std::shared_ptr<nscapi::settings_helper::settings_impl_interface> get_proxy();
 void destroy_settings();
 bool init_settings(provider_interface *provider, const std::string &context = "");

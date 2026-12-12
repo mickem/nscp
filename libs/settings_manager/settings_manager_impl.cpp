@@ -14,8 +14,10 @@
 #include <config.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
+#include <settings/core_lifetime.hpp>
 #include <file_helpers.hpp>
 #include <net/socket/socket_helpers.hpp>
 #include <nscp/path_defaults.hpp>
@@ -25,12 +27,16 @@
 #include <str/xtos.hpp>
 #include <utility>
 
-// The settings core. Owned here; every proxy handed out by get_proxy() holds
-// only a weak_ptr, so a proxy that outlives destroy_settings() (in a plugin or
-// a registry torn down later) fails its call rather than using freed memory.
-// The mutex covers swapping the pointer, not the core: callers copy it out.
-static std::mutex settings_impl_mutex;
-static std::shared_ptr<settings_manager::NSCSettingsImpl> settings_impl;
+// The settings core, behind the lease that guards every access to it (see
+// settings::core_lifetime). destroy_settings() retires it: no new leases, the
+// ones in flight drain, then the core is destroyed on the calling thread. A
+// core that is replaced or never retired is leaked, never destroyed late. The
+// mutex only covers swapping the slot; leases are taken outside it.
+static std::mutex settings_slot_mutex;
+static std::shared_ptr<settings::core_lifetime> settings_slot;
+
+// How long shutdown waits for a settings call already in progress.
+static constexpr std::chrono::seconds settings_retire_timeout(10);
 
 namespace {
 // boot.ini entries are echoed to the log on every boot, and a settings url is
@@ -49,31 +55,59 @@ std::string to_log_safe_context(const std::string &key) {
 namespace settings_manager {
 // Alias to make handling "compatible" with old syntax
 
-inline std::shared_ptr<NSCSettingsImpl> internal_get() {
-  std::shared_ptr<NSCSettingsImpl> impl;
-  {
-    std::lock_guard<std::mutex> lock(settings_impl_mutex);
-    impl = settings_impl;
-  }
-  if (!impl) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
-  return impl;
+static std::shared_ptr<settings::core_lifetime> current_slot() {
+  std::lock_guard<std::mutex> lock(settings_slot_mutex);
+  return settings_slot;
 }
-static void install(std::shared_ptr<NSCSettingsImpl> impl) {
-  std::shared_ptr<NSCSettingsImpl> old;
-  {
-    std::lock_guard<std::mutex> lock(settings_impl_mutex);
-    old = std::move(settings_impl);
-    settings_impl = std::move(impl);
-  }
-  // `old` is released here, outside the lock.
+typedef settings::core_lifetime::lease<NSCSettingsImpl> impl_lease;
+inline impl_lease internal_get() {
+  const std::shared_ptr<settings::core_lifetime> slot = current_slot();
+  if (!slot) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
+  return settings::core_lifetime::acquire<NSCSettingsImpl>(slot);
+}
+// Take the slot out, leaving `next` (possibly empty) in its place.
+static std::shared_ptr<settings::core_lifetime> swap_slot(std::shared_ptr<settings::core_lifetime> next) {
+  std::lock_guard<std::mutex> lock(settings_slot_mutex);
+  std::swap(settings_slot, next);
+  return next;
+}
+static void install(const std::shared_ptr<NSCSettingsImpl> &impl) {
+  const std::shared_ptr<settings::core_lifetime> old = swap_slot(std::make_shared<settings::core_lifetime>(impl));
+  // A second init leaves the previous core behind. Its provider may already be
+  // gone (the installer initialises against a provider on its own stack), so
+  // close it and leak it, as before, rather than run its destructor now.
+  if (old) old->abandon();
 }
 std::shared_ptr<nscapi::settings_helper::settings_impl_interface> get_proxy() {
-  return std::make_shared<settings_client::settings_proxy>(std::weak_ptr<settings::settings_handler_impl>(internal_get()));
+  const std::shared_ptr<settings::core_lifetime> slot = current_slot();
+  if (!slot) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
+  return std::make_shared<settings_client::settings_proxy>(slot);
 }
-settings::instance_ptr get_settings() { return internal_get()->get(); }
-settings::instance_ptr get_settings_no_wait() { return internal_get()->get_no_wait(); }
-settings::settings_core *get_core() { return internal_get().get(); }
-void destroy_settings() { install(nullptr); }
+instance_lease get_settings() {
+  impl_lease impl = internal_get();
+  settings::instance_ptr instance = impl->get();
+  return instance_lease(core_lease(std::move(impl)), std::move(instance));
+}
+instance_lease get_settings_no_wait() {
+  impl_lease impl = internal_get();
+  settings::instance_ptr instance = impl->get_no_wait();
+  return instance_lease(core_lease(std::move(impl)), std::move(instance));
+}
+core_lease get_core() {
+  const std::shared_ptr<settings::core_lifetime> slot = current_slot();
+  if (!slot) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
+  return settings::core_lifetime::acquire<settings::settings_core>(slot);
+}
+void destroy_settings() {
+  const std::shared_ptr<settings::core_lifetime> old = swap_slot(nullptr);
+  if (!old) return;
+  if (!old->retire(settings_retire_timeout)) {
+    // Something is still inside a settings call. Leaking the core is the
+    // least bad option: destroying it under that call is a use-after-free.
+    const nsclient::logging::logger_instance logger = old->logger();
+    if (logger) logger->error("settings", __FILE__, __LINE__, "A settings call was still running at shutdown; leaving the settings core in memory");
+  }
+}
 
 std::string NSCSettingsImpl::find_file(std::string file, std::string fallback) {
   // @todo: replace this with a proper parser!
@@ -410,7 +444,7 @@ bool has_local_configuration() {
   // so the previous answer is a far better guess than a default.
   static std::atomic<bool> last_known(false);
   try {
-    const settings::instance_ptr settings = get_settings_no_wait();
+    const instance_lease settings = get_settings_no_wait();
     if (!settings) return last_known.load();
     // Root sections of THIS store only - get_sections would fold in the
     // fleet-managed include and answer "yes" for every enrolled host.
