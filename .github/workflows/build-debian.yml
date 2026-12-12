@@ -417,7 +417,9 @@ jobs:
           # package put the binary.
           NSCP_BIN: nscp
           NSCP_TEST_MSSQL: "1"
-        run: npx jest --runInBand --ci checkmssql
+        # As root, like the package integration job in its container: the
+        # packaged agent reads /etc/nsclient/boot.ini, which only root may.
+        run: sudo -E env "PATH=$PATH" npx jest --runInBand --ci checkmssql
 
       - name: Show nscp logs on failure
         if: failure()
@@ -426,6 +428,6 @@ jobs:
           for log in /tmp/nscp-it-*/nsclient.log /var/log/nsclient.log; do
             [ -f "$log" ] || continue
             echo "::group::$log"
-            cat "$log"
+            sudo cat "$log"
             echo "::endgroup::"
           done
