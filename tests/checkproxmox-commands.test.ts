@@ -736,8 +736,11 @@ describe("CheckProxmox commands", () => {
     expect(text).toMatch(/^proxmox_storage_used_bytes\{storage="ceph-vm"\} 4000000000000$/m);
     expect(text).toMatch(/^proxmox_storage_available\{storage="local",node="pve2"\} 1$/m);
     expect(text).not.toContain(SECRET);
-    // The walk is the five reads, with its own User-Agent.
-    expect(api.metricsRequests.slice(0, 5)).toEqual([
+    // The walk is the five reads, in this order, with its own User-Agent -
+    // and nothing else ever carries it. Compared by first appearance rather
+    // than as the first five requests: a walk that is cut short and started
+    // again repeats its opening reads, which is not what this asserts.
+    expect([...new Set(api.metricsRequests)]).toEqual([
       "/api2/json/version",
       "/api2/json/cluster/status",
       "/api2/json/cluster/resources?type=node",
