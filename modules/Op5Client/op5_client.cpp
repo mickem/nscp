@@ -65,8 +65,13 @@ static std::string encode_b64(const std::string &input) {
   return result;
 }
 
+// The address to register this host under. Never throws: a host name that
+// does not resolve (common in containers) used to throw out of the worker's
+// first step and leave the module submitting nothing. Loopback addresses are
+// skipped - Debian maps the host name to 127.0.1.1 in /etc/hosts, which is
+// useless to the monitor - and the host name itself, which Nagios accepts as
+// an address, is the fallback.
 std::string get_my_ip() {
-  namespace bai = boost::asio::ip;
   boost::asio::io_context io_service;
   tcp::resolver resolver(io_service);
 
@@ -74,9 +79,16 @@ std::string get_my_ip() {
   boost::optional<std::string> firstv4;
   boost::optional<std::string> firstv6;
 
-  auto endpoints = resolver.resolve(h, "");
+  boost::system::error_code ec;
+  auto endpoints = resolver.resolve(h, "", ec);
+  if (ec) {
+    return h;
+  }
 
   for (const auto &entry : endpoints) {
+    if (entry.endpoint().address().is_loopback()) {
+      continue;
+    }
     if (entry.endpoint().address().is_v6()) {
       if (!firstv6) {
         firstv6 = entry.endpoint().address().to_string();
@@ -377,7 +389,14 @@ void op5_client::thread_proc() {
     deregister = config_.deregister;
     interval = config_.interval;
   }
-  register_host(hostname, hostgroups, contactgroups);
+  // Outside the loop's try: a throw here used to end the worker before the
+  // first result was sent. Registering is best effort - the results below are
+  // still worth submitting to a monitor that already knows the host.
+  try {
+    register_host(hostname, hostgroups, contactgroups);
+  } catch (const std::exception &e) {
+    NSC_LOG_ERROR_EXR("Failed to register host " + hostname + ": ", e);
+  }
 
   while (true) {
     try {
