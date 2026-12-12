@@ -413,7 +413,9 @@ jobs:
       - name: Run the CheckMSSQL suite against SQL Server 2022
         working-directory: tests
         env:
-          NSCP_BIN: /usr/bin/nscp
+          # A bare name: the harness resolves it on PATH, wherever the
+          # package put the binary.
+          NSCP_BIN: nscp
           NSCP_TEST_MSSQL: "1"
         run: npx jest --runInBand --ci checkmssql
 
