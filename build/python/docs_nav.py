@@ -19,8 +19,8 @@ which also gives the folder its page lives in and the platforms it runs on;
 a Windows-only module is labelled so). Within a heading the cross-platform
 modules come first, then the Windows-only ones, each alphabetically.
 
-    python3 scripts/python/docs_nav.py --check   # fail if mkdocs.yml is stale
-    python3 scripts/python/docs_nav.py --write   # rewrite the three lists
+    python3 build/python/docs_nav.py --check   # fail if mkdocs.yml is stale
+    python3 build/python/docs_nav.py --write   # rewrite the three lists
 """
 from __future__ import print_function
 
@@ -121,7 +121,7 @@ def main(argv):
         return 0
     if wanted != current:
         print('error: the module navigation in docs/mkdocs.yml does not follow the modules\' categories; '
-              'run: python3 scripts/python/docs_nav.py --write')
+              'run: python3 build/python/docs_nav.py --write')
         return 1
     print('%d modules, navigation up to date' % len(modules))
     return 0

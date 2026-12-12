@@ -33,7 +33,7 @@ if(MKDOCS_FOUND)
             --
             execute
             --script
-            scripts/python/docs_extract.py
+            build/python/docs_extract.py
             --input
             docs
             --output
@@ -74,7 +74,7 @@ if(MKDOCS_FOUND)
             --
             execute
             --script
-            scripts/python/docs_extract.py
+            build/python/docs_extract.py
             --input
             docs
             --output
@@ -119,7 +119,7 @@ if(MKDOCS_FOUND)
         generate_doc_sources
         COMMAND
             ${Python3_EXECUTABLE}
-            scripts/python/docs_generate.py
+            build/python/docs_generate.py
             --input
             docs
             --output

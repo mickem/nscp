@@ -39,8 +39,8 @@ DEFAULT_PLATFORM_TAG = 'unix'
 # --- Module -> namespace (the reference folder a module's page lives in). -----
 # From the module's category, with the historical folders pinned: see
 # docs_namespace.py.
-# PythonScript puts only scripts/python/lib on sys.path; docs_namespace.py sits
-# next to this file.
+# PythonScript puts only ${scripts}/python/lib on sys.path (for NSCP and the
+# generated *_pb2.py); docs_namespace.py sits next to this file in build/python.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import docs_namespace  # noqa: E402
 from docs_namespace import IGNORED_MODULES, classify_namespace  # noqa: E402
@@ -665,8 +665,7 @@ class DocumentationExtractor(object):
         parser.add_option("-i", "--input", help="Reference folder (unused; kept for CLI parity)")
         (options, args) = parser.parse_args(args=args)
         # The modules' categories (module.json) decide the reference folders;
-        # they sit next to the docs folder the YAML is written to, in the
-        # source tree, while this script runs from a copy in the build tree.
+        # they sit next to the docs folder the YAML is written to.
         docs_namespace.MODULES_DIRS.insert(
             0, os.path.join(os.path.dirname(os.path.abspath(options.output)), 'modules'))
         self.extract(options.output)

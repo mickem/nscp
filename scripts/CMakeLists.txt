@@ -65,8 +65,7 @@ foreach(file ${scripts_PYT})
     endif()
 
     # MESSAGE(STATUS " + python - ${filename} - ${relpath} - ${alias}")
-    # docs_*.py build the documentation and are never run by the agent.
-    if(filename MATCHES "^(test_|docs_)")
+    if(filename MATCHES "^test_")
         copy_single_test_file(
             ALL_FILES
             ${relpath}/${filename}

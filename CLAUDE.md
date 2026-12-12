@@ -170,10 +170,10 @@ the helper goes in its `ALLOWED` set with the reason.
   `"module"` object): `check`, `database`, `container`, `server`, `client`,
   `script`, `scheduling` or `tool`. It groups the module in the web UI's
   module list, decides its heading in the reference navigation and the folder
-  its reference page lives in (`scripts/python/docs_namespace.py`, which pins
+  its reference page lives in (`build/python/docs_namespace.py`, which pins
   the folders of modules older than their category); the build refuses an
   unknown value. After adding a module (or changing a category)
-  run `python3 scripts/python/docs_nav.py --write` to update
+  run `python3 build/python/docs_nav.py --write` to update
   `docs/mkdocs.yml`; CI runs `--check`.
 - **A new module or command is marked experimental in `module.json`.** Add
   `"experimental": true` inside the `"module"` object for a whole module, or on
@@ -345,7 +345,7 @@ Every new check command needs, under `docs/samples/`:
   Derive every entry from the code, not from what the check ought to need, and
   **leave `privilege` out rather than guess** — a missing key renders as "not
   determined", which is honest; a wrong `none` is not. Validate with
-  `python3 scripts/python/docs_sources.py --check` (schema, plus a file name
+  `python3 build/python/docs_sources.py --check` (schema, plus a file name
   that names no known command); the schema lives in that file. List only the
   platforms the check has a data source on: one that is compiled there but
   always answers "not supported" gets no entry, or the overview shows it as a

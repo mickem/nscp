@@ -15,7 +15,7 @@ function pathsOf(page: (typeof MODULE_PAGES)[number]): string[] {
 }
 
 // Every settings path the reference docs know about. These files are written
-// from a real build by scripts/python/docs_extract.py, one per module and
+// from a real build by build/python/docs_extract.py, one per module and
 // platform, so a path a module page names that is missing here is a typo or a
 // path the C++ side has moved.
 function documentedPaths(): Set<string> {
