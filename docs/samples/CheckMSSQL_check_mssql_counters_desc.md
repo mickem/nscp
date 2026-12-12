@@ -49,3 +49,11 @@ check_mssql_counters "warning=latch_wait_ms > 10" "critical=latch_wait_ms > 100"
 ```
 
 Rights: `VIEW SERVER STATE`.
+
+#### The same counters as metrics
+
+The module also publishes these counters for the configured server as the
+`mssql` metrics (`mssql_counters_*` on `/api/v2/openmetrics`), sampled in the
+background every `metrics interval` rather than by a check run - see
+[Metrics](#metrics). Use the check to alert through a monitoring server, and
+the metrics to graph.

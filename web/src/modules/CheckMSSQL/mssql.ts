@@ -20,6 +20,8 @@ export const MSSQL_TABLE: KeyTable = {
     encrypt: { builtIn: fixed("") },
     timeout: { builtIn: fixed("10") },
     "query timeout": { builtIn: fixed("30") },
+    metrics: { builtIn: fixed("false") },
+    "metrics interval": { builtIn: fixed("60") },
   },
   [MSSQL_FACTS]: {
     mssql: { builtIn: fixed("false") },

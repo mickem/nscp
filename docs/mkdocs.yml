@@ -86,6 +86,7 @@ nav:
         - CheckHelpers: reference/check/CheckHelpers.md
         - CheckKubernetes: reference/check/CheckKubernetes.md
         - CheckLogFile: reference/check/CheckLogFile.md
+        - CheckMSSQL: reference/windows/CheckMSSQL.md
         - CheckMySQL: reference/check/CheckMySQL.md
         - CheckNet: reference/check/CheckNet.md
         - CheckNSCP: reference/check/CheckNSCP.md
@@ -96,7 +97,6 @@ nav:
         - CheckActiveDirectory (Windows): reference/windows/CheckActiveDirectory.md
         - CheckEventLog (Windows): reference/windows/CheckEventLog.md
         - CheckHyperV (Windows): reference/windows/CheckHyperV.md
-        - CheckMSSQL (Windows): reference/windows/CheckMSSQL.md
         - CheckWindowsApps (Windows): reference/windows/CheckWindowsApps.md
         - CheckWMI (Windows): reference/windows/CheckWMI.md
       - Clients & Servers:
