@@ -79,15 +79,15 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
-    bool metrics_enabled = true;
+    bool metrics_enabled = false;
     int metrics_interval = kDefaultMetricsInterval;
     // clang-format off
     settings.alias().add_key_to_settings()
-      .add_bool("metrics", sh::bool_key(&metrics_enabled, true),
+      .add_bool("metrics", sh::bool_key(&metrics_enabled, false),
         "PUBLISH METRICS",
         "Publish the `mssql` metrics - the engine counters check_mssql_counters reports (buffer cache hit ratio, page life expectancy, batch, "
         "compilation, lazy write, deadlock and lock wait rates, average latch wait) for the server configured here - to the agent's metrics "
-        "consumers: /api/v2/metrics, /api/v2/openmetrics, the web UI and any metrics submitter. On by default. The core collects every module's "
+        "consumers: /api/v2/metrics, /api/v2/openmetrics, the web UI and any metrics submitter. The core collects every module's "
         "metrics on every `metrics interval` under [/settings/core] whether or not anything reads them, so while this is on the module logs in "
         "with the connection configured here and reads sys.dm_os_performance_counters every `metrics interval` below, on a thread of its own, "
         "for as long as the agent runs; a server that cannot be read is retried less and less often, up to every 15 minutes. Needs VIEW SERVER "
@@ -141,7 +141,7 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     facts_server_.store(facts_server);
     facts_databases_.store(facts_databases);
 
-    // Turned off, or turned off by this reload: the old refresher, if any, is
+    // Off (the default) or turned off by this reload: the old refresher, if any, is
     // stopped and none replaces it, so fetchMetrics publishes nothing and no
     // thread connects.
     if (!metrics_enabled) {

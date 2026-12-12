@@ -330,12 +330,30 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
     expect(out).toMatch(STATUS_OR_CONNECT_FAILED);
   });
 
-  it("publishes mssql_up by default, with nothing configured", async () => {
-    // `metrics` is on by default: the module samples the configured server
-    // (localhost, as the agent's account) and says whether that worked. With
-    // a SQL Server here the answer is 1, without one 0 - never silence.
+  it("publishes nothing by default: the metrics are opt-in", async () => {
+    // With `metrics` left off no thread is started and nothing logs in to
+    // SQL Server on the module's own initiative.
     const web = new NscpInstance();
     await web.configure({ ...WEB_WITH_MSSQL, "/settings/mssql": { timeout: "5" } });
+    try {
+      const scrape = await openMetricsScraper(web);
+      // Long enough for a sampler to have connected, failed and said so.
+      await new Promise((r) => setTimeout(r, 10_000));
+      expect(await scrape()).not.toMatch(/^mssql_/m);
+    } finally {
+      await web.stop();
+    }
+  });
+
+  it("publishes mssql_up with metrics = true", async () => {
+    // The module samples the configured server (localhost, as the agent's
+    // account) and says whether that worked. With a SQL Server here the
+    // answer is 1, without one 0 - never silence.
+    const web = new NscpInstance();
+    await web.configure({
+      ...WEB_WITH_MSSQL,
+      "/settings/mssql": { timeout: "5", metrics: "true" },
+    });
     try {
       const scrape = await openMetricsScraper(web);
       const text = await scrapeUntil(scrape, /^mssql_up [01]$/m, 60_000);
@@ -345,22 +363,6 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
         // No read has succeeded: no counters, and never the check's -1.
         expect(text).not.toMatch(/^mssql_counters_/m);
       }
-    } finally {
-      await web.stop();
-    }
-  });
-
-  it("publishes nothing with metrics = false", async () => {
-    const web = new NscpInstance();
-    await web.configure({
-      ...WEB_WITH_MSSQL,
-      "/settings/mssql": { timeout: "5", metrics: "false" },
-    });
-    try {
-      const scrape = await openMetricsScraper(web);
-      // Long enough for a sampler to have connected, failed and said so.
-      await new Promise((r) => setTimeout(r, 10_000));
-      expect(await scrape()).not.toMatch(/^mssql_/m);
     } finally {
       await web.stop();
     }
@@ -1049,6 +1051,7 @@ dockerDescribe("CheckMSSQL live (SQL Server 2022 container)", () => {
         hostname: server,
         user: "sa",
         password: SA_PASSWORD,
+        metrics: "true",
         // The minimum: a rate needs two reads.
         "metrics interval": "10",
       },

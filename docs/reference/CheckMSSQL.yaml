@@ -51,17 +51,17 @@ windows:
           title: SQL SERVER
         metrics:
           advanced: false
-          default_value: 'true'
+          default_value: 'false'
           description: 'Publish the `mssql` metrics - the engine counters check_mssql_counters reports
             (buffer cache hit ratio, page life expectancy, batch, compilation, lazy write, deadlock and
             lock wait rates, average latch wait) for the server configured here - to the agent''s metrics
-            consumers: /api/v2/metrics, /api/v2/openmetrics, the web UI and any metrics submitter. On
-            by default. The core collects every module''s metrics on every `metrics interval` under [/settings/core]
-            whether or not anything reads them, so while this is on the module logs in with the connection
-            configured here and reads sys.dm_os_performance_counters every `metrics interval` below, on
-            a thread of its own, for as long as the agent runs; a server that cannot be read is retried
-            less and less often, up to every 15 minutes. Needs VIEW SERVER STATE, as the check does. Nothing
-            connects while this is off.'
+            consumers: /api/v2/metrics, /api/v2/openmetrics, the web UI and any metrics submitter. The
+            core collects every module''s metrics on every `metrics interval` under [/settings/core] whether
+            or not anything reads them, so while this is on the module logs in with the connection configured
+            here and reads sys.dm_os_performance_counters every `metrics interval` below, on a thread
+            of its own, for as long as the agent runs; a server that cannot be read is retried less and
+            less often, up to every 15 minutes. Needs VIEW SERVER STATE, as the check does. Nothing connects
+            while this is off.'
           sample: false
           title: PUBLISH METRICS
         metrics interval:

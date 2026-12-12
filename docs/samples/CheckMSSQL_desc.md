@@ -1,10 +1,14 @@
 ## Metrics
 
-CheckMSSQL publishes the engine counters of the configured server - the ones
+With `metrics = true` under `[/settings/mssql]` (off by default), CheckMSSQL
+publishes the engine counters of the configured server - the ones
 [`check_mssql_counters`](#check_mssql_counters) reports - under `mssql` on
 `/api/v2/metrics` and `/api/v2/openmetrics`, and to any metrics submitter.
-This is on by default; `metrics = false` under `[/settings/mssql]` turns it
-off.
+
+```ini
+[/settings/mssql]
+metrics = true
+```
 
 A thread of the module's own logs in with the connection configured under
 `[/settings/mssql]` (Windows authentication as the agent's account, or the
@@ -68,11 +72,6 @@ read, up to 15 minutes - because every refused login is a line in SQL
 Server's error log. It is asked every `metrics interval` again from the first
 read that succeeds.
 
-If the module is loaded on a host whose agent account has no login on the
-configured server, either grant it one (with `VIEW SERVER STATE`), configure
-a SQL login, or turn the metrics off:
-
-```ini
-[/settings/mssql]
-metrics = false
-```
+If `mssql_up` stays 0 because the agent's account has no login on the
+configured server, grant it one (with `VIEW SERVER STATE`) or configure a SQL
+login under `[/settings/mssql]`.

@@ -243,9 +243,8 @@ every family.
 `CheckMSSQL` (experimental) adds `mssql_*` for the SQL Server configured under
 `[/settings/mssql]`: buffer cache hit ratio, page life expectancy, and the
 batch, compilation, lazy write, deadlock and lock wait rates, read every
-`metrics interval` (60s). It is on while the module is loaded (`metrics =
-false` turns it off). The rates are already per second, so graph them as they
-are, without `rate()`. `mssql_up` says whether the server was read; the
+`metrics interval` (60s), once `metrics = true` is set there. The rates are
+already per second, so graph them as they are, without `rate()`. `mssql_up` says whether the server was read; the
 [CheckMSSQL reference](../reference/windows/CheckMSSQL.md#metrics) lists every
 family.
 

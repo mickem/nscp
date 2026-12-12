@@ -199,7 +199,7 @@ export default function MssqlPage() {
           key: "metrics",
           label: "Publish metrics",
           kind: "bool",
-          help: "The engine counters of the server above (buffer cache hit ratio, page life expectancy, batch, compilation and lock rates), as the mssql metrics. While on, the agent logs in and reads them every metrics interval for as long as it runs; a server it cannot read is retried less often.",
+          help: "The engine counters of the server above (buffer cache hit ratio, page life expectancy, batch, compilation and lock rates), as the mssql metrics. Off by default. While on, the agent logs in and reads them every metrics interval for as long as it runs; a server it cannot read is retried less often.",
         })}
       </PanelSection>
 

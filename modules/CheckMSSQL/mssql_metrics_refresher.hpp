@@ -23,13 +23,13 @@
 // costs a lock and a shared_ptr copy. The same shape as CheckProxmox's
 // pve_metrics_refresher.
 //
-// Created by loadModuleEx while `metrics` is on - which, unlike CheckProxmox
-// and CheckHyperV, is the default - and started by the first fetchMetrics
-// after it. The core calls fetchMetrics on every metrics interval whether or
-// not anything reads the result, so an agent with the module loaded logs in
-// to the configured server every interval for as long as it runs. A server
-// that cannot be read is therefore retried ever less often (retry_wait):
-// every failed login is a line in SQL Server's error log.
+// Created by loadModuleEx only while `metrics` is on (off by default, like
+// CheckProxmox's and CheckHyperV's walks), and started by the first
+// fetchMetrics after it - the core calls fetchMetrics on every metrics
+// interval whether or not anything reads the result, so the setting, not the
+// call, is what decides whether the server is logged in to. A server that
+// cannot be read is retried ever less often (retry_wait): every failed login
+// is a line in SQL Server's error log.
 //
 // stop() is final: a settings reload replaces the refresher with a new one
 // (new interval, new connection) and stops the old, so nothing a reload
