@@ -198,6 +198,14 @@ enum class owner_handoff { not_needed, handed_over, failed };
 // the check modules link nscp_net and not the fleet library.
 NSCP_NET_EXPORT owner_handoff adopt_file_owner(const std::string& path, const std::string& reference, std::string& error);
 
+// Whether `path` is a regular file owned by this process's user that nobody
+// else can read (no group or other permission bits): what a generated private
+// key looks like before adopt_file_owner() has handed it over. Lets a caller
+// tell a key an earlier root run left behind from a certificate the operator
+// installed readable, which is not this process's to give away. Never follows
+// a symlink. Always false on Windows.
+NSCP_NET_EXPORT bool is_private_to_caller(const std::string& path);
+
 // The command that repairs a failed handoff, for the message that reports it:
 // `chown [-R] --reference=<reference> <target>`. Shared with `nscp enroll`.
 NSCP_NET_EXPORT std::string chown_repair_hint(const std::string& target, const std::string& reference, bool recursive);

@@ -279,6 +279,17 @@ socket_helpers::owner_handoff socket_helpers::adopt_file_owner(const std::string
 #endif
 }
 
+bool socket_helpers::is_private_to_caller(const std::string &path) {
+#ifdef WIN32
+  static_cast<void>(path);
+  return false;
+#else
+  struct stat st = {};
+  if (::lstat(path.c_str(), &st) != 0) return false;
+  return S_ISREG(st.st_mode) && st.st_uid == ::geteuid() && (st.st_mode & (S_IRWXG | S_IRWXO)) == 0;
+#endif
+}
+
 std::string socket_helpers::chown_repair_hint(const std::string &target, const std::string &reference, const bool recursive) {
   return std::string("chown ") + (recursive ? "-R " : "") + "--reference=" + reference + " " + target;
 }

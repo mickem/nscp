@@ -1620,6 +1620,28 @@ TEST_F(WriteCertsFixture, AdoptFileOwnerLeavesAFileAloneWhenTheReferenceIsOurs) 
   EXPECT_EQ(owner_of(cert), before);
 }
 
+// is_private_to_caller - what make-cert uses to tell a key an earlier root run
+// left unreadable from a certificate the operator installed readable.
+TEST_F(WriteCertsFixture, IsPrivateToCallerRecognisesAGeneratedKeyOnly) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  EXPECT_TRUE(socket_helpers::is_private_to_caller(cert));
+
+  // Readable by others: installed that way on purpose, not ours to give away.
+  ASSERT_EQ(::chmod(cert.c_str(), 0644), 0);
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(cert));
+  ASSERT_EQ(::chmod(cert.c_str(), 0640), 0);
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(cert));
+
+  // Not a regular file, a link to one, or nothing at all.
+  ASSERT_EQ(::chmod(cert.c_str(), 0600), 0);
+  const std::string link = path_of("link.pem");
+  ASSERT_EQ(::symlink(cert.c_str(), link.c_str()), 0);
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(link));
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(dir_.string()));
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(path_of("no-such-file.pem")));
+}
+
 TEST_F(WriteCertsFixture, AdoptFileOwnerHandsAGeneratedFileToTheReferenceOwner) {
   const std::string cert = path_of("certificate.pem");
   ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));

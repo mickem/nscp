@@ -48,10 +48,19 @@ if [ "$1" = "configure" ]; then
     # every TLS handshake. Generate it here, as root, before the service starts.
     # make-cert hands it to the owner of the state directory (chowned above) and
     # refuses to overwrite a certificate that is already there, so an upgrade,
-    # or a host with its own certificate, keeps what it has. Never fatal: the
-    # agent installs either way, and the service reports a missing certificate.
-    if [ -n "$svc_group" ] && cert_out="$(@NSCP_SBINDIR@/nscp nrpe make-cert 2>&1)"; then
-        echo "NSClient++: $cert_out"
+    # or a host with its own certificate, keeps what it has (--if-missing makes
+    # that a success). One exception: a certificate an earlier
+    # `sudo nscp nrpe make-cert` left readable by root only is handed to the
+    # service account too, since the service could never load it. Never fatal:
+    # the agent installs either way - but a failure is printed, because it comes
+    # with the command that repairs it and the service cannot serve TLS until
+    # then.
+    if [ -n "$svc_group" ]; then
+        if cert_out="$(@NSCP_SBINDIR@/nscp nrpe make-cert --if-missing 2>&1)"; then
+            echo "NSClient++: $cert_out"
+        else
+            echo "NSClient++: the TLS certificate is not ready, NRPE and the web server cannot serve TLS: $cert_out" >&2
+        fi
     fi
 
     # nsclient.ini carries the web admin password, the NRPE/NSCA passwords and

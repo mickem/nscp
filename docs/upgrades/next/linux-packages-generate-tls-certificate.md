@@ -15,8 +15,15 @@ NRPE TLS handshake.
 The DEB and RPM install scripts now run `nscp nrpe make-cert` as root, which
 generates the certificate and hands it to the service account. They never
 overwrite one: an upgrade, or a host with its own certificate, keeps it, and a
-host without one gets one on upgrade. Nothing to do.
+host without one gets one on upgrade. Nothing to do. If the certificate could
+not be generated or handed over, the install script says so and prints the
+command that repairs it.
 
 `nscp nrpe make-cert` itself now hands the file it generates to the service
 account, as `nscp nrpe install` already did. Run under `sudo` it used to leave
-a key only root could read, which the service could not load.
+a key only root could read, which the service could not load. A key left that
+way by an earlier version is repaired by upgrading: `make-cert`, and so the
+install scripts, hand an existing certificate that only root can read to the
+service account instead of stopping at "already exists". A certificate that is
+readable by others is left exactly as it is. `nscp nrpe make-cert --if-missing`
+reports success, rather than an error, when the certificate is already there.
