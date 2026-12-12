@@ -398,9 +398,11 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
     // went through a path_key's per-key catch, so a mistyped token would throw
     // straight out of a CLI command. Answer the operator instead of aborting
     // with whatever the caller makes of the exception.
+    std::string owner_reference;
     try {
       cert = get_core()->expand_path(cert);
       key = get_core()->expand_path(key);
+      owner_reference = get_core()->expand_path("${data-path}");
     } catch (const std::exception &e) {
       nscapi::protobuf::functions::set_response_bad(*response, std::string("Failed to resolve the certificate path: ") + utf8::utf8_from_native(e.what()));
       return true;
@@ -413,7 +415,25 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
 
 #ifdef USE_SSL
     socket_helpers::write_certs(cert, false);
-    nscapi::protobuf::functions::set_response_good(*response, cert + " generated.");
+    // The same handoff as `nscp nrpe install`: run as root (under sudo, or by
+    // the Linux packages' install scripts) the key is written readable by root
+    // only, while the packaged service runs as `nsclient` and could not load
+    // it. Hand it to the owner of the state directory, the service account.
+    // A no-op on Windows and when not running as root.
+    std::string error;
+    switch (socket_helpers::adopt_file_owner(cert, owner_reference, error)) {
+      case socket_helpers::owner_handoff::handed_over:
+        nscapi::protobuf::functions::set_response_good(*response, cert + " generated and handed to the owner of " + owner_reference + ".");
+        break;
+      case socket_helpers::owner_handoff::failed: {
+        const std::string hint = socket_helpers::chown_repair_hint(cert, owner_reference, false);
+        nscapi::protobuf::functions::set_response_bad(*response, cert + " generated, but not handed over: " + error + ". Fix it with: " + hint);
+        break;
+      }
+      case socket_helpers::owner_handoff::not_needed:
+        nscapi::protobuf::functions::set_response_good(*response, cert + " generated.");
+        break;
+    }
 #else
     nscapi::protobuf::functions::set_response_bad(*response, "Certificate generation requires OpenSSL (not compiled in)");
 #endif

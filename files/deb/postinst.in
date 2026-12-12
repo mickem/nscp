@@ -39,6 +39,21 @@ if [ "$1" = "configure" ]; then
         chown "nsclient:$svc_group" @NSCP_PKGSTATEDIR@
     fi
 
+    # The TLS certificate NRPE (and the web server) serve: ${certificate-path}/
+    # certificate.pem, which NSClient++ generates when it is missing - but the
+    # service runs as nsclient and cannot write the package directory that path
+    # names, so on a packaged install it was generated only by running
+    # `nscp nrpe install` or `nscp web install` as root. A host configured any
+    # other way (configuration management writing nsclient.ini) had NRPE refuse
+    # every TLS handshake. Generate it here, as root, before the service starts.
+    # make-cert hands it to the owner of the state directory (chowned above) and
+    # refuses to overwrite a certificate that is already there, so an upgrade,
+    # or a host with its own certificate, keeps what it has. Never fatal: the
+    # agent installs either way, and the service reports a missing certificate.
+    if [ -n "$svc_group" ] && cert_out="$(@NSCP_SBINDIR@/nscp nrpe make-cert 2>&1)"; then
+        echo "NSClient++: $cert_out"
+    fi
+
     # nsclient.ini carries the web admin password, the NRPE/NSCA passwords and
     # the submit-client tokens in plaintext - that is what the file is for, so
     # the filesystem is the boundary around it. Keep it root-owned and writable
