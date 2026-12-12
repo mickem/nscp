@@ -562,9 +562,13 @@ TEST(PveMetricsRefresher, AFailedWalkKeepsTheLastGoodOneAndIsLoggedOncePerOutage
   EXPECT_FALSE(s.last_ok);
   ASSERT_TRUE(s.good);
   EXPECT_EQ(s.good->version.version, "9.0.3");
+  // The refresher publishes a walk's status before it logs about it, so the
+  // log line is waited for rather than read the moment the status shows.
+  EXPECT_TRUE(eventually([&]() { return r.problems.load() == 1; }));
   EXPECT_EQ(r.problems.load(), 1);
   fail = false;
   ASSERT_TRUE(eventually([&]() { return refresher->get().last_ok; }));
+  EXPECT_TRUE(eventually([&]() { return r.recoveries.load() == 1; }));
   EXPECT_EQ(r.recoveries.load(), 1);
   refresher->stop();
 }
