@@ -638,6 +638,27 @@ TEST(settings_ini, get_local_sections_excludes_sections_that_came_from_an_includ
       << "an included section is not local configuration";
 }
 
+// #565: [/includes] is consulted in the order the file lists it - the first
+// include that sets a key wins - not in the alphabetical order of the aliases,
+// which is how SimpleIni hands back a section's keys.
+TEST(settings_ini, includes_are_consulted_in_file_order_not_alias_order) {
+  temp_dir dir;
+  auto a = dir.file("a.ini");
+  write_file(a, "[/shared]\nkey=from-a\n");
+  auto b = dir.file("b.ini");
+  write_file(b, "[/shared]\nkey=from-b\n");
+  auto file = dir.file("main.ini");
+  // Alias "d" sorts after alias "a", but is written first.
+  write_file(file, "[/includes]\nd=" + ini_context(a) + "\na=" + ini_context(b) + "\n");
+
+  ini_child_core core;
+  settings::INISettings s(&core, "test", ini_context(file));
+
+  const auto value = s.get_string("/shared", "key");
+  ASSERT_TRUE(value.is_initialized()) << "sanity: the includes were loaded";
+  EXPECT_EQ(value.value(), "from-a");
+}
+
 TEST(settings_ini, get_local_sections_on_an_empty_store_lists_nothing_of_its_own) {
   // A fresh install: the file exists but carries no configuration. Only the
   // auto-registered /includes may show up, which is what the caller filters on.

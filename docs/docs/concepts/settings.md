@@ -28,6 +28,8 @@ foo = foo.ini
 You can include any number of files registry or other stores. and they will be instantiated in a tree structure with a
 parent child relationship.
 Important to note here is that the first found key will be used. So parents will override children.
+Siblings are searched in the order they are listed: when two files included from the same section set
+the same key, the one written first wins.
 
 An included file may be named with a [host name placeholder](#host-name-placeholders), which is how
 one configuration rolled out to many machines pulls in a per-host file:
