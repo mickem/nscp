@@ -1,8 +1,4 @@
-module: CheckMSSQL
-namespace: windows
-platforms:
-- windows
-windows:
+common:
   info:
     description: 'Check Microsoft SQL Server: connectivity, databases, backups, agent jobs and custom
       queries.'
@@ -2738,3 +2734,8 @@ windows:
         required: false
         short_description: 'Short form of critical: -c N is the same as critical="signal_wait_pct > N"
           and replaces the default critical.'
+module: CheckMSSQL
+namespace: windows
+platforms:
+- unix
+- windows

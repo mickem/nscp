@@ -1,10 +1,10 @@
-windows:
+all:
   - source: User-supplied T-SQL (`query`) executed over ODBC/TDS
     provides: one row per result row, every column as a keyword
     note: Runs in the login's default database unless `database` is set; bounded by `query-timeout` (default 30s).
     without: "A statement that returns no columns is UNKNOWN `Query returned no result set ...`; a SQL error is UNKNOWN `Query failed: ...`"
     requires:
-      - SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`)
+      - "SQL Server ODBC driver (auto-detected, newest first - ODBC Driver 18/17/13/11, Native Client 11.0, then the legacy `SQL Server` driver shipped with Windows; override with `driver`). On Linux: unixODBC and a driver registered with it, in practice Microsoft's `msodbcsql18`, which the package does not install"
       - Network reachability of the instance named by `server` (default `localhost`)
-      - "Credentials: a SQL login (`user`/`password`), or - with both empty - Windows integrated authentication as the agent service account, which then needs a login on the instance"
+      - "Credentials: a SQL login (`user`/`password`), or - with both empty - integrated authentication as the account the agent runs as, which then needs a login on the instance (Windows authentication on Windows; on Linux the driver does it through Kerberos, so the account needs a ticket)"
       - Whatever database permissions the query itself needs

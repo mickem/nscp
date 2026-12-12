@@ -30,6 +30,7 @@ NAMESPACE_OVERRIDES = {
     'CheckActiveDirectory': 'windows',
     'CheckEventLog': 'windows',
     'CheckHyperV': 'windows',
+    # No longer Windows-only (it builds on Linux), but its page keeps the URL.
     'CheckMSSQL': 'windows',
     'CheckWMI': 'windows',
     'CheckWindowsApps': 'windows',
