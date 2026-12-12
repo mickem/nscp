@@ -365,7 +365,10 @@ jobs:
     name: mssql-live (ubuntu, 24.04, x64)
     needs: [matrix, build-deb]
     if: ${{ !inputs.extract-docs }}
-    runs-on: ubuntu-latest
+    # The release the package was built for, not ubuntu-latest: the package
+    # depends on that release's library versions and does not install on a
+    # newer one.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

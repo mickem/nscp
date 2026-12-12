@@ -8,11 +8,11 @@ to do on an existing install: the module is not loaded unless it is enabled.
 It is the same module as on Windows - every `check_mssql*` command, the
 inventory facts and the opt-in metrics - talking to SQL Server through
 unixODBC instead of the Windows driver manager, so a Linux agent can monitor
-a remote instance or SQL Server on Linux. The package does not depend on
-either piece, the way it does not depend on MariaDB's client library for
-CheckMySQL: install `unixodbc` and Microsoft's `msodbcsql18` (from
-packages.microsoft.com) before enabling the module, or it fails to load with
-a missing `libodbc.so.2`. Three things differ from Windows. The driver is
+a remote instance or SQL Server on Linux. The package pulls in unixODBC's driver
+manager, as it does MariaDB's client library for CheckMySQL, but not a
+driver: install Microsoft's `msodbcsql18` (from packages.microsoft.com)
+before enabling the module, or every check fails to connect, naming a driver
+unixODBC cannot open. Three things differ from Windows. The driver is
 found the same way (newest `ODBC Driver NN for SQL Server` registered in
 `odbcinst.ini`), but there is no legacy driver to fall back to. An empty
 `user` and `password` still asks for integrated authentication, which on
