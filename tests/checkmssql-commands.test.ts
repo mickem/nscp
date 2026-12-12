@@ -7,14 +7,19 @@
  * collector, so no REST server is needed.
  *
  * Two blocks:
- *  - "contract" tests run everywhere on Windows: they assert the documented
+ *  - "contract" tests run everywhere on Windows (and on Linux under
+ *    NSCP_TEST_MSSQL=1, see below): they assert the documented
  *    no-server behaviour (UNKNOWN + "Failed to connect to SQL Server ...") and
  *    REST-style single-token argument parsing, so they pass with and without a
  *    reachable SQL Server.
  *  - the docker-gated live block starts a SQL Server 2022 container and runs
- *    all five commands for real over SQL authentication. If the installed ODBC
+ *    the commands for real over SQL authentication. If the installed ODBC
  *    driver cannot talk to SQL Server 2022 (ancient sqlsrv32-only hosts), the
- *    block relaxes to the connect-failure contract instead of failing.
+ *    block relaxes to the connect-failure contract instead of failing. It
+ *    also runs on Linux when NSCP_TEST_MSSQL=1 says unixODBC and Microsoft's
+ *    driver are installed, and there it does not relax: the Windows CI
+ *    runners cannot start a Linux container, so that run is the one that
+ *    reads a real server.
  */
 import request from "supertest";
 import {
@@ -25,7 +30,6 @@ import {
   Wait,
   type StartedTestContainer,
   onWindows,
-  describeOnWindows,
 } from "@fixtures/index";
 
 jest.setTimeout(600_000);
@@ -95,7 +99,12 @@ const WEB_WITH_MSSQL = {
   "/settings/core": { "metrics interval": "1s" },
 };
 
-describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
+// Everywhere the module can load: Windows, and Linux where NSCP_TEST_MSSQL=1
+// says unixODBC and a driver are installed (see the live block below).
+const contractDescribe =
+  onWindows || process.env.NSCP_TEST_MSSQL === "1" ? describe : describe.skip;
+
+contractDescribe("CheckMSSQL contract (no SQL Server required)", () => {
   let nscp: NscpInstance;
 
   async function query(command: string, args: string[] = []): Promise<string> {
@@ -130,7 +139,9 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
     ]);
     expect(out).toMatch(/UNKNOWN|Failed to connect/);
     expect(out).toMatch(/Failed to connect to SQL Server 'localhost'/);
-    expect(out).toMatch(/IM002/);
+    // The Windows driver manager answers IM002; unixODBC takes the name for
+    // a library path and says it cannot open it.
+    expect(out).toMatch(onWindows ? /IM002/ : /IM002|Can't open lib 'No Such Driver 99'/);
   });
 
   it("refuses a connection the request names without its own SQL login", async () => {
@@ -369,7 +380,12 @@ describeOnWindows("CheckMSSQL contract (no SQL Server required)", () => {
   });
 });
 
-const dockerDescribe = onWindows ? dockerOrSkip() : describe.skip;
+// Off Windows the module needs unixODBC and Microsoft's ODBC driver, which a
+// package install does not bring: the job that installs them says so with
+// NSCP_TEST_MSSQL=1. There the block must really reach the server - relaxing
+// to the connect contract would leave every query below unread again.
+const liveRequired = process.env.NSCP_TEST_MSSQL === "1";
+const dockerDescribe = onWindows || liveRequired ? dockerOrSkip() : describe.skip;
 
 dockerDescribe("CheckMSSQL live (SQL Server 2022 container)", () => {
   const SA_PASSWORD = "Nscp!Test2026";
@@ -407,8 +423,9 @@ dockerDescribe("CheckMSSQL live (SQL Server 2022 container)", () => {
     // The readiness log line precedes full recovery; retry until the health
     // check answers (or give up and fall back to the contract assertions).
     const deadline = Date.now() + 120_000;
+    let out = "";
     while (Date.now() < deadline) {
-      const out = await query("check_mssql", ["timeout=5"]);
+      out = await query("check_mssql", ["timeout=5"]);
       if (/^OK/m.test(out)) {
         live = true;
         break;
@@ -423,6 +440,8 @@ dockerDescribe("CheckMSSQL live (SQL Server 2022 container)", () => {
       if (/IM002/.test(out)) break;
       await new Promise((r) => setTimeout(r, 3_000));
     }
+    if (!live && liveRequired)
+      throw new Error(`NSCP_TEST_MSSQL=1 but the SQL Server container never answered: ${out}`);
     if (!live)
       console.warn(
         "[checkmssql] container not reachable over ODBC; live assertions relaxed to the connect contract",

@@ -13,12 +13,13 @@
 #include <str/utf8.hpp>
 #include <vector>
 
-#ifdef WIN32
-
 // clang-format off
 // windows.h must precede sql.h: sqltypes.h builds on the Win32 typedefs and
 // does not compile without them. Keep clang-format from alphabetising these.
+// Elsewhere the same two headers come from unixODBC.
+#ifdef WIN32
 #include <windows.h>
+#endif
 #include <sql.h>
 #include <sqlext.h>
 // clang-format on
@@ -27,7 +28,59 @@ namespace mssql_odbc {
 
 namespace {
 
+// The wide ODBC API is UTF-16 on every platform the module builds on: the
+// Windows driver manager by definition, and unixODBC with Microsoft's driver
+// by its default build (SQLWCHAR is a 16-bit unsigned short there, while
+// wchar_t is 32 bits). So text crosses the API as SQLWCHAR units, never as a
+// wchar_t string cast in place.
+#ifdef WIN32
 std::string to_utf8(const SQLWCHAR *str, std::size_t len) { return utf8::cvt<std::string>(std::wstring(reinterpret_cast<const wchar_t *>(str), len)); }
+
+// NUL-terminated, for the SQL_NTS arguments.
+std::vector<SQLWCHAR> to_sqlw(const std::string &text) {
+  const std::wstring wide = utf8::cvt<std::wstring>(text);
+  std::vector<SQLWCHAR> out(wide.begin(), wide.end());
+  out.push_back(0);
+  return out;
+}
+#else
+std::string to_utf8(const SQLWCHAR *str, std::size_t len) {
+  std::wstring wide;
+  wide.reserve(len);
+  for (std::size_t i = 0; i < len; ++i) {
+    const unsigned int unit = str[i];
+    if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < len && str[i + 1] >= 0xDC00 && str[i + 1] <= 0xDFFF) {
+      const unsigned int low = str[++i];
+      wide.push_back(static_cast<wchar_t>(0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)));
+    } else if (unit >= 0xD800 && unit <= 0xDFFF) {
+      wide.push_back(static_cast<wchar_t>(0xFFFD));  // a surrogate without its pair
+    } else {
+      wide.push_back(static_cast<wchar_t>(unit));
+    }
+  }
+  return utf8::cvt<std::string>(wide);
+}
+
+// NUL-terminated, for the SQL_NTS arguments.
+std::vector<SQLWCHAR> to_sqlw(const std::string &text) {
+  const std::wstring wide = utf8::cvt<std::wstring>(text);
+  std::vector<SQLWCHAR> out;
+  out.reserve(wide.size() + 1);
+  for (const wchar_t c : wide) {
+    const unsigned long code = static_cast<unsigned long>(c);
+    if (code >= 0x10000 && code <= 0x10FFFF) {
+      out.push_back(static_cast<SQLWCHAR>(0xD800 + ((code - 0x10000) >> 10)));
+      out.push_back(static_cast<SQLWCHAR>(0xDC00 + ((code - 0x10000) & 0x3FF)));
+    } else if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+      out.push_back(static_cast<SQLWCHAR>(0xFFFD));
+    } else {
+      out.push_back(static_cast<SQLWCHAR>(code));
+    }
+  }
+  out.push_back(0);
+  return out;
+}
+#endif
 
 // ODBC length-in-characters outputs (SQLGetDiagRecW, SQLDescribeColW,
 // SQLDriversW) report the length *available*, not the length written: when the
@@ -113,7 +166,9 @@ struct statement {
 
 cell fetch_cell(SQLHSTMT stmt, SQLUSMALLINT col) {
   cell c;
-  std::wstring value;
+  // Collected as UTF-16 units and converted once: a chunk boundary may fall
+  // between the two halves of a surrogate pair.
+  std::vector<SQLWCHAR> value;
   SQLWCHAR buffer[4096];
   SQLLEN indicator = 0;
   SQLRETURN ret;
@@ -131,10 +186,10 @@ cell fetch_cell(SQLHSTMT stmt, SQLUSMALLINT col) {
       chars = buffer_chars;
     else
       chars = static_cast<std::size_t>(indicator) / sizeof(SQLWCHAR);
-    value.append(reinterpret_cast<const wchar_t *>(buffer), chars);
+    value.insert(value.end(), buffer, buffer + chars);
     if (ret == SQL_SUCCESS) break;
   }
-  c.text = utf8::cvt<std::string>(value);
+  c.text = to_utf8(value.data(), value.size());
   return c;
 }
 
@@ -167,11 +222,10 @@ void session::connect() {
 
   std::string driver = info_.driver;
   if (driver.empty() && info_.raw_connection_string.empty()) driver = pick_driver(installed_drivers());
-  const std::wstring connection_string = utf8::cvt<std::wstring>(info_.to_connection_string(driver));
+  std::vector<SQLWCHAR> connection_string = to_sqlw(info_.to_connection_string(driver));
 
   SQLSMALLINT out_len = 0;
-  const SQLRETURN ret = SQLDriverConnectW(dbc, nullptr, const_cast<SQLWCHAR *>(reinterpret_cast<const SQLWCHAR *>(connection_string.c_str())), SQL_NTS, nullptr,
-                                          0, &out_len, SQL_DRIVER_NOPROMPT);
+  const SQLRETURN ret = SQLDriverConnectW(dbc, nullptr, connection_string.data(), SQL_NTS, nullptr, 0, &out_len, SQL_DRIVER_NOPROMPT);
   if (!SQL_SUCCEEDED(ret)) throw odbc_exception(format_diag(SQL_HANDLE_DBC, dbc));
   connected_ = true;
 }
@@ -181,8 +235,8 @@ result session::execute(const std::string &sql) {
   statement stmt(dbc);
   SQLSetStmtAttrW(stmt.handle, SQL_ATTR_QUERY_TIMEOUT, reinterpret_cast<SQLPOINTER>(static_cast<SQLULEN>(info_.query_timeout)), 0);
 
-  const std::wstring wsql = utf8::cvt<std::wstring>(sql);
-  SQLRETURN ret = SQLExecDirectW(stmt.handle, const_cast<SQLWCHAR *>(reinterpret_cast<const SQLWCHAR *>(wsql.c_str())), SQL_NTS);
+  std::vector<SQLWCHAR> wsql = to_sqlw(sql);
+  SQLRETURN ret = SQLExecDirectW(stmt.handle, wsql.data(), SQL_NTS);
   if (!SQL_SUCCEEDED(ret) && ret != SQL_NO_DATA) throw odbc_exception(format_diag(SQL_HANDLE_STMT, stmt.handle));
 
   result res;
@@ -240,8 +294,6 @@ std::vector<std::string> session::installed_drivers() {
 }
 
 }  // namespace mssql_odbc
-
-#endif  // WIN32
 
 namespace mssql_odbc {
 

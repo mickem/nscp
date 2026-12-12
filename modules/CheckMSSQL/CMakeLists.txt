@@ -64,6 +64,16 @@ endif(WIN32)
 
 add_definitions(${NSCP_GLOBAL_DEFINES})
 
+# The driver manager: part of Windows, unixODBC elsewhere (found by
+# module.cmake, which leaves the module out when it is missing).
+if(WIN32)
+    set(MSSQL_ODBC_LIBRARY odbc32)
+    set(MSSQL_TEST_ERROR_CPP ${NSCP_INCLUDEDIR}/error/error_w32.cpp)
+else()
+    set(MSSQL_ODBC_LIBRARY ODBC::ODBC)
+    set(MSSQL_TEST_ERROR_CPP)
+endif()
+
 add_library(${TARGET} MODULE ${SRCS})
 NSCP_DEBUG_SYMBOLS(${TARGET})
 
@@ -77,12 +87,12 @@ target_link_libraries(
     ${NSCP_DEF_PLUGIN_LIB}
     ${NSCP_FILTER_LIB}
     expression_parser
-    odbc32
+    ${MSSQL_ODBC_LIBRARY}
 )
 
 include(${BUILD_CMAKE_FOLDER}/module.cmake)
 
-if(WIN32)
+if(TRUE)
     NSCP_CREATE_TEST(
         check_mssql_test
         SOURCES
@@ -114,7 +124,7 @@ if(WIN32)
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
             ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
             ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
-            ${NSCP_INCLUDEDIR}/error/error_w32.cpp
+            ${MSSQL_TEST_ERROR_CPP}
             ${NSCP_INCLUDEDIR}/str/utf8.cpp
         LIBRARIES
             GTest::gtest_main
@@ -127,7 +137,7 @@ if(WIN32)
             ${Boost_DATE_TIME_LIBRARY}
             ${Boost_PROGRAM_OPTIONS_LIBRARY}
             ${Boost_REGEX_LIBRARY}
-            odbc32
+            ${MSSQL_ODBC_LIBRARY}
         INCLUDES
             ${NSCP_INCLUDEDIR}
             ${CMAKE_CURRENT_SOURCE_DIR}
