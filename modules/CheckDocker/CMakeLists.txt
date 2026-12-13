@@ -14,6 +14,7 @@ set(SRCS
     check_docker_restarts.cpp
     check_docker_df.cpp
     docker_facts.cpp
+    docker_diagnostics.cpp
     ${NSCP_DEF_PLUGIN_CPP}
     ${NSCP_FILTER_CPP}
     ${NSCP_INCLUDEDIR}/bytes/base64.c
@@ -46,6 +47,7 @@ if(WIN32)
         docker_client.hpp
         docker_endpoint.hpp
         docker_facts.hpp
+        docker_diagnostics.hpp
         ${NSCP_DEF_PLUGIN_HPP}
         ${NSCP_FILTER_HPP}
     )
@@ -72,19 +74,21 @@ NSCP_CREATE_TEST(
         GTest::gtest_main
 )
 
-# The check logic and the facts producer are tested through an injected
-# fetcher serving canned daemon payloads, so this target needs no HTTP/socket
-# sources.
+# The check logic, the facts producer and the diagnostics table are tested
+# through an injected fetcher serving canned daemon payloads, so this target
+# needs no HTTP/socket sources.
 NSCP_CREATE_TEST(
     check_docker_test
     SOURCES
         check_docker_test.cpp
         docker_facts_test.cpp
+        docker_diagnostics_test.cpp
         check_docker.cpp
         check_docker_stats.cpp
         check_docker_restarts.cpp
         check_docker_df.cpp
         docker_facts.cpp
+        docker_diagnostics.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
@@ -100,6 +104,7 @@ NSCP_CREATE_TEST(
         ${PLUGIN_API_TARGET}
         ${Boost_FILESYSTEM_LIBRARY}
         ${Boost_THREAD_LIBRARY}
+        ${Boost_CHRONO_LIBRARY}
         ${Boost_DATE_TIME_LIBRARY}
         ${Boost_PROGRAM_OPTIONS_LIBRARY}
         ${Boost_REGEX_LIBRARY}
@@ -125,6 +130,7 @@ NSCP_CREATE_TEST(
         check_docker_restarts.cpp
         check_docker_df.cpp
         docker_facts.cpp
+        docker_diagnostics.cpp
         ${NSCP_DEF_PLUGIN_CPP}
         ${NSCP_FILTER_CPP}
         ${NSCP_INCLUDEDIR}/bytes/base64.c
@@ -137,6 +143,7 @@ NSCP_CREATE_TEST(
         expression_parser
         ${Boost_FILESYSTEM_LIBRARY}
         ${Boost_THREAD_LIBRARY}
+        ${Boost_CHRONO_LIBRARY}
         ${Boost_DATE_TIME_LIBRARY}
         ${EXTRA_LIBS}
     INCLUDES
