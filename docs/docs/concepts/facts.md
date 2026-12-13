@@ -684,6 +684,11 @@ What the join can and cannot do:
   clusters or hosts a consumer may still find two records for one UUID, and
   should treat that as ambiguous - the running one, or the Hyper-V primary
   (`replication_mode`), is the guest.
+* **A rebuilt VM is stale for up to a day.** A Proxmox VE VM that is destroyed
+  and created again under the same VMID and name between two facts rounds
+  keeps the old VM's `smbios_uuid` in its record until the daily re-read (or a
+  manual refresh): the listing shows nothing that tells the two apart. The new
+  guest is not joined until then; it is never joined to another VM.
 * **A Proxmox VE VM without `smbios1`** (one created by hand, outside the API)
   has no `uuid` to report and is not joined: QEMU then gives the guest an
   all-zero UUID, which the guest side leaves out too.

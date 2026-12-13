@@ -186,7 +186,11 @@ std::vector<const guest *> config_candidates(const std::vector<guest> &vms, cons
                                              const bool manual) {
   struct candidate {
     const guest *g;
-    int rank;  // 0: never read (or the VMID now names another guest), 1: due again
+    // 0: never tried (or the VMID now names another guest), 1: due again and
+    // its last read worked, 2: its last read failed. The failing ones go last:
+    // they are the ones that end a round early, and ahead of the others they
+    // would keep every healthy guest from ever being read again.
+    int rank;
     std::time_t tried_at;
   };
   std::vector<candidate> due;
@@ -204,7 +208,7 @@ std::vector<const guest *> config_candidates(const std::vector<guest> &vms, cons
       if (e->read_at > 0 && now - e->read_at < uuid_ttl) continue;
       if (e->tried_at > 0 && now - e->tried_at < uuid_retry) continue;
     }
-    due.push_back({&g, e->read_at > 0 ? 1 : 0, e->tried_at});
+    due.push_back({&g, e->tried_at > e->read_at ? 2 : (e->read_at > 0 ? 1 : 0), e->tried_at});
   }
   std::stable_sort(due.begin(), due.end(), [](const candidate &a, const candidate &b) {
     if (a.rank != b.rank) return a.rank < b.rank;
@@ -228,6 +232,7 @@ void resolve_smbios_uuids(pve_checks::api_client &client, snapshot &snap, uuid_c
   entries.swap(listed);
 
   std::size_t failed = 0;
+  std::size_t failed_in_a_row = 0;
   std::string first_error;
   for (const guest *g : config_candidates(snap.vms, entries, now, manual)) {
     const std::string path = "/nodes/" + g->node + "/qemu/" + std::to_string(g->vmid) + "/config?current=1";
@@ -243,6 +248,7 @@ void resolve_smbios_uuids(pve_checks::api_client &client, snapshot &snap, uuid_c
       if (data != nullptr && data->is_object()) {
         e.uuid = config_smbios_uuid(*data);
         e.read_at = now;
+        failed_in_a_row = 0;
         continue;
       }
       error = "Unexpected answer from the Proxmox VE API at '" + client.current().address() + "' to GET " + path + ": no \"data\" object";
@@ -259,9 +265,11 @@ void resolve_smbios_uuids(pve_checks::api_client &client, snapshot &snap, uuid_c
       error = "Failed to read the configuration of VM " + std::to_string(g->vmid) + " from the Proxmox VE API: " + utf8::utf8_from_native(ex.what());
     }
     ++failed;
+    ++failed_in_a_row;
     if (first_error.empty()) first_error = pve_checks::redact(t, error);
     // A few failures in a row say the API is not going to answer this round.
-    if (stop || failed >= 3) break;
+    // In a row: a broken config here and there is that guest's problem.
+    if (stop || failed_in_a_row >= 3) break;
   }
   cache.store(entries);
 
@@ -269,9 +277,11 @@ void resolve_smbios_uuids(pve_checks::api_client &client, snapshot &snap, uuid_c
     if (g.is_template) continue;
     const uuid_cache::entry *e = nullptr;
     if (!known_as(entries, g, &e) || e->uuid.empty() || e->read_at == 0) continue;
-    // A value that could not be re-read for two lifetimes is no longer
-    // vouched for.
-    if (now - e->read_at >= 2 * uuid_ttl) continue;
+    // A value whose re-read failed and that is two lifetimes old is no longer
+    // vouched for. One that is merely waiting for its turn (more guests than
+    // a day of rounds can read, a long facts interval) is kept: nothing says
+    // it changed.
+    if (e->tried_at > e->read_at && now - e->read_at >= 2 * uuid_ttl) continue;
     snap.smbios_uuids[g.vmid] = e->uuid;
   }
   if (!first_error.empty()) {

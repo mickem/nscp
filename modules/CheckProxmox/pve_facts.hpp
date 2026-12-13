@@ -99,13 +99,17 @@ struct snapshot {
 //  - a UUID is cached per VMID for `uuid_ttl` and re-read after that, or when
 //    the guest's name changes (a VMID reused for a new VM), or on a manual
 //    refresh;
-//  - at most `max_config_requests` configs are read per round, the never-read
-//    first, so a large cluster fills in over a few rounds;
+//  - at most `max_config_requests` configs are read per round, the never-tried
+//    first, then the due re-reads, then the ones whose last read failed, so a
+//    large cluster fills in over a few rounds and a guest whose config cannot
+//    be read never holds up the others. A value that is past `uuid_ttl` only
+//    because its turn has not come is still published;
 //  - a guest on an offline node, and a template (it never runs, and a clone
 //    gets a UUID of its own), is not asked for;
-//  - a request that fails leaves that guest's key absent and is retried after
-//    `uuid_retry`; a refused token (401/403) or an unreachable API ends the
-//    round's requests at once. None of it fails the set.
+//  - a request that fails leaves that guest's key absent (a value read before
+//    is kept until it is two `uuid_ttl` old) and is retried after
+//    `uuid_retry`; a refused token (401/403), an unreachable API or three
+//    failures in a row end the round's requests. None of it fails the set.
 //
 // LXC containers have no SMBIOS of their own (they see the node's), so they
 // get no key at all.
@@ -143,7 +147,8 @@ class uuid_cache {
 };
 
 // Which guests to read this round, in order, at most max_config_requests: the
-// never-read (or renamed) first, then the oldest. Pure, exposed for tests.
+// never-tried (or renamed) first, then the due re-reads, then the ones whose
+// last read failed, oldest attempt first in each. Pure, exposed for tests.
 std::vector<const pve_checks::guest *> config_candidates(const std::vector<pve_checks::guest> &vms, const std::map<long long, uuid_cache::entry> &cache,
                                                          std::time_t now, bool manual);
 

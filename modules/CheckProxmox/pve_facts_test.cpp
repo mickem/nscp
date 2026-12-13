@@ -532,6 +532,85 @@ TEST(PveFacts, AKnownUuidSurvivesAFailedReRead) {
   EXPECT_EQ(uuid_of(later, "vms", "web01"), "");
 }
 
+namespace {
+
+// A listing of `total` running VMs on pve1, VMIDs from 1000, named vm0..,
+// each with a config carrying a UUID that ends in its VMID.
+void add_many_vms(fake_cluster &api, const long long total) {
+  std::string body = R"({"data":[)";
+  for (long long i = 0; i < total; ++i) {
+    if (i) body += ",";
+    const long long vmid = 1000 + i;
+    body += R"({"type":"qemu","node":"pve1","status":"running","vmid":)" + std::to_string(vmid) + R"(,"name":"vm)" + std::to_string(i) + R"("})";
+    char uuid[37];
+    std::snprintf(uuid, sizeof(uuid), "00000000-0000-4000-8000-%012lld", vmid);
+    api.routes[config_path("pve1", vmid)] = pve_payloads::vm_config(std::string("uuid=") + uuid);
+  }
+  body += "]}";
+  api.routes["/cluster/resources?type=vm"] = body;
+}
+
+}  // namespace
+
+TEST(PveFacts, BrokenConfigsDoNotKeepTheOthersFromBeingReRead) {
+  fake_cluster api;
+  add_many_vms(api, 6);
+  // The first three never answer. Three failures in a row end a round, and
+  // with the default facts interval they are due again on every round.
+  for (long long vmid = 1000; vmid < 1003; ++vmid) api.errors[config_path("pve1", vmid)] = std::make_pair(500, "unable to parse value of 'smbios1'");
+  pve_facts::uuid_cache cache;
+  run_with_uuids(api, cache, T0);
+  const facts_round filled = run_with_uuids(api, cache, T0 + 3600);
+  EXPECT_EQ(uuid_of(filled, "vms", "vm5"), "00000000-0000-4000-8000-000000001005");
+
+  // A day on, the healthy ones are due again and are read ahead of the broken
+  // ones, which would otherwise end the round before it got to them.
+  api.requests.clear();
+  const std::time_t next_day = T0 + 3600 + pve_facts::uuid_ttl;
+  const facts_round r = run_with_uuids(api, cache, next_day);
+  const std::vector<std::string> asked = config_requests(api);
+  ASSERT_EQ(asked.size(), 6u);
+  EXPECT_EQ(std::vector<std::string>(asked.begin(), asked.begin() + 3),
+            (std::vector<std::string>{config_path("pve1", 1003), config_path("pve1", 1004), config_path("pve1", 1005)}));
+  // And however long it goes on, their keys stay.
+  const facts_round much_later = run_with_uuids(api, cache, next_day + 3 * pve_facts::uuid_ttl);
+  EXPECT_EQ(uuid_of(much_later, "vms", "vm3"), "00000000-0000-4000-8000-000000001003");
+  EXPECT_EQ(uuid_of(much_later, "vms", "vm0"), "");
+}
+
+TEST(PveFacts, AFailureBetweenSuccessesDoesNotEndTheRound) {
+  fake_cluster api;
+  add_many_vms(api, 7);
+  // Three broken configs, none next to another: that is three guests' problem,
+  // not an API that has stopped answering.
+  for (const long long vmid : {1000, 1002, 1004}) api.errors[config_path("pve1", vmid)] = std::make_pair(500, "unable to parse value of 'smbios1'");
+  pve_facts::uuid_cache cache;
+  const facts_round r = run_with_uuids(api, cache, T0);
+  EXPECT_EQ(config_requests(api).size(), 7u);
+  EXPECT_EQ(uuid_of(r, "vms", "vm6"), "00000000-0000-4000-8000-000000001006");
+  EXPECT_EQ(error_of(r.out, "proxmox").find("The configuration of 3 virtual machine(s) could not be read"), 0u) << error_of(r.out, "proxmox");
+}
+
+TEST(PveFacts, AUuidWaitingForItsTurnIsStillPublished) {
+  fake_cluster api;
+  const long long total = static_cast<long long>(pve_facts::max_config_requests) + 8;
+  add_many_vms(api, total);
+  pve_facts::uuid_cache cache;
+  run_with_uuids(api, cache, T0);
+  run_with_uuids(api, cache, T0 + 3600);
+  // A facts interval so long that every value is two lifetimes old when the
+  // next round comes, and more guests than one round reads: the ones left for
+  // the following round were not re-read, but nothing says they changed.
+  api.requests.clear();
+  const facts_round r = run_with_uuids(api, cache, T0 + 3 * pve_facts::uuid_ttl);
+  EXPECT_EQ(config_requests(api).size(), pve_facts::max_config_requests);
+  for (long long i = 0; i < total; ++i) {
+    char uuid[37];
+    std::snprintf(uuid, sizeof(uuid), "00000000-0000-4000-8000-%012lld", 1000 + i);
+    EXPECT_EQ(uuid_of(r, "vms", "vm" + std::to_string(i)), uuid);
+  }
+}
+
 TEST(PveFacts, ConfigReadsAreBoundedPerRound) {
   fake_cluster api;
   std::string body = R"({"data":[)";
