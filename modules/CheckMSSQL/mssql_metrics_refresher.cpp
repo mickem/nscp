@@ -150,8 +150,8 @@ mssql_metrics::publication mssql_metrics_refresher::publication_of(const status 
 }
 
 void mssql_metrics_slot::reap(std::vector<std::shared_ptr<mssql_metrics_refresher>> &done) {
-  const auto ended = std::stable_partition(retired_.begin(), retired_.end(), [](const std::shared_ptr<mssql_metrics_refresher> &r) { return r->running(); });
-  done.insert(done.end(), std::make_move_iterator(ended), std::make_move_iterator(retired_.end()));
+  const auto ended = std::stable_partition(retired_.begin(), retired_.end(), [](const retiree &r) { return r.refresher->running(); });
+  for (auto it = ended; it != retired_.end(); ++it) done.push_back(std::move(it->refresher));
   retired_.erase(ended, retired_.end());
 }
 
@@ -168,18 +168,28 @@ void mssql_metrics_slot::replace(std::shared_ptr<mssql_metrics_refresher> next) 
     if (old) {
       old->request_stop();
       if (old->running())
-        retired_.push_back(old);
+        retired_.push_back(retiree{old, std::chrono::steady_clock::now()});
       else
         done.push_back(old);
     }
   }
 }
 
-std::shared_ptr<mssql_metrics_refresher> mssql_metrics_slot::current(bool &may_start) {
+std::shared_ptr<mssql_metrics_refresher> mssql_metrics_slot::current(bool &may_start, bool *gave_up) {
   std::vector<std::shared_ptr<mssql_metrics_refresher>> done;
   const boost::lock_guard<boost::mutex> lock(mutex_);
   reap(done);
-  may_start = retired_.empty();
+  may_start = true;
+  if (gave_up != nullptr) *gave_up = false;
+  const auto now = std::chrono::steady_clock::now();
+  for (retiree &r : retired_) {
+    if (now - r.since < max_hold_) {
+      may_start = false;
+    } else if (!r.given_up) {
+      r.given_up = true;
+      if (gave_up != nullptr) *gave_up = true;
+    }
+  }
   return current_;
 }
 
@@ -194,7 +204,8 @@ void mssql_metrics_slot::shutdown() {
   std::vector<std::shared_ptr<mssql_metrics_refresher>> all;
   {
     const boost::lock_guard<boost::mutex> lock(mutex_);
-    all.swap(retired_);
+    for (retiree &r : retired_) all.push_back(std::move(r.refresher));
+    retired_.clear();
     if (current_) all.push_back(std::move(current_));
     current_.reset();
   }

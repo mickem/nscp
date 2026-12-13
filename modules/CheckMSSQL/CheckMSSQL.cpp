@@ -37,10 +37,12 @@ const int kMinMetricsInterval = 10;
 const int kStaleAfterIntervals = 3;
 // A metrics read is bounded however the checks' timeouts are set: unload
 // joins the read in flight, so `timeout = 0` (ODBC: wait for ever) must not
-// reach it, and a counters query that takes longer than this is no sample.
-const int kMaxMetricsReadTimeout = 15;
+// reach it. The bounds are the settings' defaults, so a metrics read never
+// gives up sooner than a check does on an install that has not touched them.
+const int kMaxMetricsLoginTimeout = 10;
+const int kMaxMetricsQueryTimeout = 30;
 
-int bounded_timeout(const int configured) { return configured <= 0 || configured > kMaxMetricsReadTimeout ? kMaxMetricsReadTimeout : configured; }
+int bounded_timeout(const int configured, const int limit) { return configured <= 0 || configured > limit ? limit : configured; }
 }  // namespace
 
 CheckMSSQL::CheckMSSQL() {}
@@ -188,8 +190,9 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
 }
 
 // Joins: the module's code may be unloaded after this, so no thread may
-// still be running in it. Bounded by one metrics read (kMaxMetricsReadTimeout
-// for the login plus as much for the query), for all threads together.
+// still be running in it. Bounded by one metrics read (kMaxMetricsLoginTimeout
+// plus kMaxMetricsQueryTimeout), for all threads together - as far as the
+// ODBC driver honours the two timeouts.
 bool CheckMSSQL::unloadModule() {
   metrics_.shutdown();
   return true;
@@ -201,11 +204,23 @@ bool CheckMSSQL::unloadModule() {
 // word theirs.
 bool CheckMSSQL::sample_for_metrics(mssql_metrics::sampler &state, mssql_metrics_refresher::snapshot &out, std::string &error) {
   mssql_odbc::connection_info info = *defaults_.get();
-  info.login_timeout = bounded_timeout(info.login_timeout);
-  info.query_timeout = bounded_timeout(info.query_timeout);
+  const int login_timeout = bounded_timeout(info.login_timeout, kMaxMetricsLoginTimeout);
+  const int query_timeout = bounded_timeout(info.query_timeout, kMaxMetricsQueryTimeout);
+  // Said with the failure when a setting was overridden: the operator who
+  // raised `query timeout` would otherwise look for the limit in SQL Server.
+  const bool bounded = login_timeout != info.login_timeout || query_timeout != info.query_timeout;
+  info.login_timeout = login_timeout;
+  info.query_timeout = query_timeout;
   bool ok = false;
   mssql_options::run_with_session(
-      info, [&error](const std::string &message) { error = message; },
+      info,
+      [&error, bounded, login_timeout, query_timeout](const std::string &message) {
+        error = message;
+        if (bounded) {
+          error += " (a metrics read waits at most " + std::to_string(login_timeout) + "s for the login and " + std::to_string(query_timeout) +
+                   "s for the query, whatever `timeout` and `query timeout` are set to)";
+        }
+      },
       [&](mssql_odbc::session &session) {
         const check_mssql_counters_command::counter_sample sample = check_mssql_counters_command::read_sample(session);
         if (sample.empty()) {
@@ -227,10 +242,19 @@ bool CheckMSSQL::sample_for_metrics(mssql_metrics::sampler &state, mssql_metrics
 // still not done after the stale window, which is a failure.
 void CheckMSSQL::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
   bool may_start = false;
-  const std::shared_ptr<mssql_metrics_refresher> refresher = metrics_.current(may_start);
+  bool gave_up = false;
+  const std::shared_ptr<mssql_metrics_refresher> refresher = metrics_.current(may_start, &gave_up);
+  if (gave_up) {
+    NSC_LOG_ERROR("CheckMSSQL: a metrics read from before the last settings reload has not returned after " +
+                  std::to_string(std::chrono::duration_cast<std::chrono::seconds>(metrics_.max_hold()).count()) +
+                  "s (the ODBC driver is not honouring the timeouts); no longer waiting for it");
+  }
   if (!refresher) return;
   // Not while the refresher a reload retired is still in a read: one login
   // at a time. Until then the new one is not started and publishes nothing.
+  // The slot stops holding it back for a read that outlasts every timeout,
+  // or the metrics would be gone, without a word, for as long as that read
+  // hangs.
   if (may_start) refresher->ensure_started();
   // Two failed reads in a row are tolerated without a gap in the series; a
   // third means the numbers no longer describe the server, so they go and

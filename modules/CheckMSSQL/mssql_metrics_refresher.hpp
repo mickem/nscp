@@ -139,10 +139,15 @@ class mssql_metrics_refresher {
 // it waits for the slowest read, not for the sum of them.
 //
 // While a retired refresher's read is still running, current() says the new
-// one may not start yet, so two refreshers never log in at once.
+// one may not start yet, so two refreshers do not log in at once - for at
+// most `max_hold`. A read is bounded by its ODBC timeouts, but those are the
+// driver's to honour; one that outlasts `max_hold` is given up on (reported
+// once through current()) and the new refresher starts beside it, rather
+// than the metrics staying silent for as long as it hangs.
 class mssql_metrics_slot {
  public:
-  mssql_metrics_slot() = default;
+  // Longer than a read can take when the driver honours its timeouts.
+  explicit mssql_metrics_slot(const std::chrono::milliseconds max_hold = std::chrono::seconds(60)) : max_hold_(max_hold) {}
   ~mssql_metrics_slot() { shutdown(); }
   mssql_metrics_slot(const mssql_metrics_slot &) = delete;
   mssql_metrics_slot &operator=(const mssql_metrics_slot &) = delete;
@@ -150,8 +155,11 @@ class mssql_metrics_slot {
   // Install `next` (null: none) and retire the one it replaces. Never waits.
   void replace(std::shared_ptr<mssql_metrics_refresher> next);
   // The installed refresher (null when none). `may_start` is false while a
-  // retired refresher's thread is still running.
-  std::shared_ptr<mssql_metrics_refresher> current(bool &may_start);
+  // retired refresher's thread is still running and was retired less than
+  // max_hold() ago. `gave_up`, when given, is set the one time a retired
+  // refresher is found still running past that: something to log.
+  std::shared_ptr<mssql_metrics_refresher> current(bool &may_start, bool *gave_up = nullptr);
+  std::chrono::milliseconds max_hold() const { return max_hold_; }
   // Stop and join everything, the installed refresher included.
   void shutdown();
   // Retired refreshers whose thread has not been seen to end yet.
@@ -162,7 +170,14 @@ class mssql_metrics_slot {
   // destroyed outside the lock. Called with mutex_ held.
   void reap(std::vector<std::shared_ptr<mssql_metrics_refresher>> &done);
 
+  struct retiree {
+    std::shared_ptr<mssql_metrics_refresher> refresher;
+    std::chrono::steady_clock::time_point since;
+    bool given_up = false;
+  };
+
+  const std::chrono::milliseconds max_hold_;
   boost::mutex mutex_;  // guards everything below
   std::shared_ptr<mssql_metrics_refresher> current_;
-  std::vector<std::shared_ptr<mssql_metrics_refresher>> retired_;
+  std::vector<retiree> retired_;
 };
