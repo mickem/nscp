@@ -341,19 +341,7 @@ namespace {
 // belongs to one job at most, so a script put in ours could not start anything
 // that uses a job of its own (an installer, a browser, a build tool): its
 // AssignProcessToJobObject would fail with access denied.
-bool jobs_nest() {
-  static const bool nest = []() {
-    OSVERSIONINFOEXW v = {};
-    v.dwOSVersionInfoSize = sizeof(v);
-    v.dwMajorVersion = 6;
-    v.dwMinorVersion = 2;
-    DWORDLONG mask = 0;
-    mask = VerSetConditionMask(mask, VER_MAJORVERSION, VER_GREATER_EQUAL);
-    mask = VerSetConditionMask(mask, VER_MINORVERSION, VER_GREATER_EQUAL);
-    return VerifyVersionInfoW(&v, VER_MAJORVERSION | VER_MINORVERSION, mask) != FALSE;
-  }();
-  return nest;
-}
+bool jobs_nest() { return windows::system_info::get_version() >= WINDOWS_8; }
 }  // namespace
 void remove_proc(HANDLE process) {
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
