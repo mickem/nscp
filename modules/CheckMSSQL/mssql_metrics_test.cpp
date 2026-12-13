@@ -5,20 +5,17 @@
 // bundle that is published (keys, types, units, and what is left out), the
 // staleness rule, the retry backoff and the sampler thread's lifecycle.
 
-#include "mssql_metrics.hpp"
-
 #include <gtest/gtest.h>
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
 
 #include "check_mssql_counters.hpp"
+#include "mssql_metrics.hpp"
 #include "mssql_metrics_refresher.hpp"
 
 namespace {
@@ -352,194 +349,4 @@ TEST(MssqlMetricsRefresher, AnExceptionInAReadIsAFailedReadNotADeadThread) {
   EXPECT_TRUE(refresher->running());
   EXPECT_EQ(r.deaths.load(), 0);
   refresher.reset();  // the destructor stops and joins
-}
-
-// --- the slot: what a reload does to the refresher ---------------------------------
-
-namespace {
-
-// A read that blocks until released: a login to a server that does not answer.
-struct gate {
-  std::mutex mutex;
-  std::condition_variable cv;
-  bool open = false;
-  std::atomic<bool> entered{false};
-  void wait() {
-    entered = true;
-    std::unique_lock<std::mutex> lock(mutex);
-    cv.wait(lock, [this]() { return open; });
-  }
-  void release() {
-    {
-      const std::lock_guard<std::mutex> lock(mutex);
-      open = true;
-    }
-    cv.notify_all();
-  }
-};
-
-// Declared after the slot, so it opens the gate before the slot's destructor
-// joins: a failed ASSERT then fails the test rather than hanging it on a read
-// nobody releases.
-struct release_on_exit {
-  gate &g;
-  ~release_on_exit() { g.release(); }
-};
-
-}  // namespace
-
-TEST(MssqlMetricsSlot, AReloadDoesNotWaitForAReadInFlight) {
-  recorder r;
-  recorder r2;
-  gate g;
-  mssql_metrics_slot slot;
-  const release_on_exit release{g};
-  slot.replace(make_refresher(r, [&](counters_info &, std::string &) {
-    ++r.walks;
-    g.wait();
-    return true;
-  }));
-  bool may_start = false;
-  std::shared_ptr<mssql_metrics_refresher> first = slot.current(may_start);
-  ASSERT_TRUE(first);
-  EXPECT_TRUE(may_start);
-  first->ensure_started();
-  ASSERT_TRUE(eventually([&]() { return g.entered.load(); }));
-
-  // The reload: returns although the read never does on its own - the gate
-  // is still closed, and the old refresher is retired with its thread running.
-  slot.replace(make_refresher(r2, [&r2](counters_info &, std::string &) {
-    ++r2.walks;
-    return true;
-  }));
-  EXPECT_EQ(slot.retired(), 1u);
-  EXPECT_TRUE(first->running());
-
-  // The new refresher is installed but held back: one login at a time.
-  const std::shared_ptr<mssql_metrics_refresher> second = slot.current(may_start);
-  ASSERT_TRUE(second);
-  EXPECT_NE(second, first);
-  EXPECT_FALSE(may_start);
-
-  // Stopped is final for the retired one, whatever a racing fetchMetrics does.
-  first->ensure_started();
-  g.release();
-  ASSERT_TRUE(eventually([&]() { return !first->running(); }));
-  EXPECT_EQ(slot.retired(), 0u);
-  slot.current(may_start);
-  EXPECT_TRUE(may_start);
-  EXPECT_EQ(r.walks.load(), 1);
-  EXPECT_FALSE(first->get().attempted) << "a read that ends after the stop is not recorded";
-
-  second->ensure_started();
-  ASSERT_TRUE(eventually([&]() { return r2.walks.load() == 1; }));
-  slot.shutdown();
-  EXPECT_FALSE(second->running());
-  EXPECT_EQ(r.deaths.load() + r2.deaths.load(), 0);
-}
-
-TEST(MssqlMetricsSlot, TurningMetricsOffRetiresWithoutWaiting) {
-  recorder r;
-  gate g;
-  mssql_metrics_slot slot;
-  const release_on_exit release{g};
-  slot.replace(make_refresher(r, [&](counters_info &, std::string &) {
-    g.wait();
-    return true;
-  }));
-  bool may_start = false;
-  slot.current(may_start)->ensure_started();
-  ASSERT_TRUE(eventually([&]() { return g.entered.load(); }));
-  // Returns with the gate still closed: it did not wait for the read.
-  slot.replace(nullptr);
-  EXPECT_EQ(slot.retired(), 1u);
-  EXPECT_FALSE(slot.current(may_start));
-  EXPECT_FALSE(may_start);
-  g.release();
-  ASSERT_TRUE(eventually([&]() { return slot.retired() == 0; }));
-}
-
-TEST(MssqlMetricsSlot, AReadThatOutlastsTheHoldNoLongerKeepsTheNewRefresherBack) {
-  recorder r;
-  recorder r2;
-  gate g;
-  mssql_metrics_slot slot(std::chrono::milliseconds(50));
-  const release_on_exit release{g};
-  slot.replace(make_refresher(r, [&](counters_info &, std::string &) {
-    g.wait();
-    return true;
-  }));
-  bool may_start = false;
-  slot.current(may_start)->ensure_started();
-  ASSERT_TRUE(eventually([&]() { return g.entered.load(); }));
-  slot.replace(make_refresher(r2, [&r2](counters_info &, std::string &) {
-    ++r2.walks;
-    return true;
-  }));
-
-  // The read never returns: after the hold the new refresher may start
-  // beside it, and that is reported exactly once.
-  int reports = 0;
-  ASSERT_TRUE(eventually([&]() {
-    bool gave_up = false;
-    slot.current(may_start, &gave_up);
-    if (gave_up) ++reports;
-    return may_start;
-  }));
-  EXPECT_EQ(reports, 1);
-  bool gave_up = true;
-  const std::shared_ptr<mssql_metrics_refresher> second = slot.current(may_start, &gave_up);
-  EXPECT_TRUE(may_start);
-  EXPECT_FALSE(gave_up) << "reported once, not on every metrics interval";
-  EXPECT_EQ(slot.retired(), 1u) << "the stuck one is still joined at shutdown";
-  ASSERT_TRUE(second);
-  second->ensure_started();
-  ASSERT_TRUE(eventually([&]() { return r2.walks.load() == 1; }));
-
-  g.release();
-  ASSERT_TRUE(eventually([&]() { return slot.retired() == 0; }));
-  slot.shutdown();
-  EXPECT_EQ(r.deaths.load() + r2.deaths.load(), 0);
-}
-
-TEST(MssqlMetricsSlot, ARefresherThatNeverStartedIsDroppedAtOnce) {
-  recorder r;
-  mssql_metrics_slot slot;
-  slot.replace(make_refresher(r, [](counters_info &, std::string &) { return true; }));
-  slot.replace(make_refresher(r, [](counters_info &, std::string &) { return true; }));
-  EXPECT_EQ(slot.retired(), 0u);
-  bool may_start = false;
-  EXPECT_TRUE(slot.current(may_start));
-  EXPECT_TRUE(may_start);
-}
-
-TEST(MssqlMetricsSlot, ShutdownJoinsEveryThreadTheInstalledOneIncluded) {
-  recorder r;
-  gate g;
-  std::atomic<int> reads_done{0};
-  mssql_metrics_slot slot;
-  const release_on_exit release{g};
-  auto blocking = [&](counters_info &, std::string &) {
-    g.wait();
-    ++reads_done;
-    return true;
-  };
-  slot.replace(make_refresher(r, blocking));
-  bool may_start = false;
-  const auto first = slot.current(may_start);
-  first->ensure_started();
-  ASSERT_TRUE(eventually([&]() { return g.entered.load(); }));
-  slot.replace(make_refresher(r, [](counters_info &, std::string &) { return true; }));
-  const auto second = slot.current(may_start);
-  // The read in flight ends a little after shutdown has started waiting.
-  std::thread releaser([&g]() {
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    g.release();
-  });
-  slot.shutdown();
-  EXPECT_EQ(reads_done.load(), 1) << "shutdown returned before the read it had to wait for";
-  EXPECT_FALSE(first->running());
-  EXPECT_FALSE(second->running());
-  EXPECT_FALSE(slot.current(may_start));
-  releaser.join();
 }

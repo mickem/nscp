@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
@@ -20,7 +21,7 @@ class CheckMSSQL : public nscapi::impl::simple_plugin {
   CheckMSSQL();
   // The metrics sampler's read calls into this object: it is stopped before
   // any member goes.
-  virtual ~CheckMSSQL() { metrics_.shutdown(); }
+  virtual ~CheckMSSQL() { stop_metrics(); }
 
   // Module calls
   bool loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode);
@@ -63,9 +64,12 @@ class CheckMSSQL : public nscapi::impl::simple_plugin {
   std::atomic<bool> facts_server_{false};
   std::atomic<bool> facts_databases_{false};
 
-  // The thread that samples the engine counters for fetchMetrics; none while
-  // `metrics` is off. Replaced on every load (the old one retired, not
-  // waited for), so a reload's interval and connection take effect.
-  mssql_metrics_slot metrics_;
+  // The thread that samples the engine counters for fetchMetrics; null while
+  // `metrics` is off. Replaced (the old one stopped) on every load, so a
+  // reload's interval and connection take effect.
+  std::mutex metrics_mutex_;
+  std::shared_ptr<mssql_metrics_refresher> metrics_;
   bool sample_for_metrics(mssql_metrics::sampler &state, mssql_metrics_refresher::snapshot &out, std::string &error);
+  std::shared_ptr<mssql_metrics_refresher> metrics_refresher();
+  void stop_metrics();
 };

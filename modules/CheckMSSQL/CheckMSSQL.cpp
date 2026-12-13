@@ -35,10 +35,11 @@ const int kDefaultMetricsInterval = 60;
 const int kMinMetricsInterval = 10;
 // The last good sample stands for the server for this many intervals.
 const int kStaleAfterIntervals = 3;
-// A metrics read is bounded however the checks' timeouts are set: unload
-// joins the read in flight, so `timeout = 0` (ODBC: wait for ever) must not
-// reach it. The bounds are the settings' defaults, so a metrics read never
-// gives up sooner than a check does on an install that has not touched them.
+// A metrics read is bounded however the checks' timeouts are set: a reload
+// and unload both join the read in flight, so `timeout = 0` (ODBC: wait for
+// ever) must not reach it. The bounds are the settings' defaults, so a
+// metrics read never gives up sooner than a check does on an install that
+// has not touched them.
 const int kMaxMetricsLoginTimeout = 10;
 const int kMaxMetricsQueryTimeout = 30;
 
@@ -150,10 +151,10 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     facts_databases_.store(facts_databases);
 
     // Off (the default) or turned off by this reload: the old refresher, if any, is
-    // retired and none replaces it, so fetchMetrics publishes nothing and no
-    // thread connects once a read in flight has returned.
+    // stopped and none replaces it, so fetchMetrics publishes nothing and no
+    // thread connects.
     if (!metrics_enabled) {
-      metrics_.replace(nullptr);
+      stop_metrics();
       return true;
     }
     if (metrics_interval < kMinMetricsInterval) {
@@ -164,9 +165,8 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     // A reload replaces the refresher rather than re-tuning it: the new one
     // starts on the next fetchMetrics with the new interval and an empty
     // sampler, so no rate is computed across two different servers. The old
-    // one is retired, not joined: a read in flight may take a login timeout
-    // plus a query timeout, and the reload does not wait for it. The new one
-    // starts only once the old one's thread has ended.
+    // one is stopped outside the lock: fetchMetrics only ever holds it for a
+    // pointer copy.
     const std::shared_ptr<mssql_metrics::sampler> state = std::make_shared<mssql_metrics::sampler>();
     auto next = std::make_shared<mssql_metrics_refresher>(
         std::chrono::seconds(metrics_interval),
@@ -178,7 +178,13 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
             NSC_LOG_MESSAGE(message);
           }
         });
-    metrics_.replace(next);
+    std::shared_ptr<mssql_metrics_refresher> old;
+    {
+      std::lock_guard<std::mutex> guard(metrics_mutex_);
+      old.swap(metrics_);
+      metrics_ = next;
+    }
+    if (old) old->stop();
   } catch (const std::exception &e) {
     NSC_LOG_ERROR_EXR("loading: ", e);
     return false;
@@ -189,13 +195,23 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
   return true;
 }
 
-// Joins: the module's code may be unloaded after this, so no thread may
-// still be running in it. Bounded by one metrics read (kMaxMetricsLoginTimeout
-// plus kMaxMetricsQueryTimeout), for all threads together - as far as the
-// ODBC driver honours the two timeouts.
 bool CheckMSSQL::unloadModule() {
-  metrics_.shutdown();
+  stop_metrics();
   return true;
+}
+
+std::shared_ptr<mssql_metrics_refresher> CheckMSSQL::metrics_refresher() {
+  std::lock_guard<std::mutex> guard(metrics_mutex_);
+  return metrics_;
+}
+
+void CheckMSSQL::stop_metrics() {
+  std::shared_ptr<mssql_metrics_refresher> old;
+  {
+    std::lock_guard<std::mutex> guard(metrics_mutex_);
+    old.swap(metrics_);
+  }
+  if (old) old->stop();
 }
 
 // One read, on the refresher's thread, over the configured connection read
@@ -241,21 +257,9 @@ bool CheckMSSQL::sample_for_metrics(mssql_metrics::sampler &state, mssql_metrics
 // which would claim a failure that has not happened) - unless that read is
 // still not done after the stale window, which is a failure.
 void CheckMSSQL::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
-  bool may_start = false;
-  bool gave_up = false;
-  const std::shared_ptr<mssql_metrics_refresher> refresher = metrics_.current(may_start, &gave_up);
-  if (gave_up) {
-    NSC_LOG_ERROR("CheckMSSQL: a metrics read from before the last settings reload has not returned after " +
-                  std::to_string(std::chrono::duration_cast<std::chrono::seconds>(metrics_.max_hold()).count()) +
-                  "s (the ODBC driver is not honouring the timeouts); no longer waiting for it");
-  }
+  const std::shared_ptr<mssql_metrics_refresher> refresher = metrics_refresher();
   if (!refresher) return;
-  // Not while the refresher a reload retired is still in a read: one login
-  // at a time. Until then the new one is not started and publishes nothing.
-  // The slot stops holding it back for a read that outlasts every timeout,
-  // or the metrics would be gone, without a word, for as long as that read
-  // hangs.
-  if (may_start) refresher->ensure_started();
+  refresher->ensure_started();
   // Two failed reads in a row are tolerated without a gap in the series; a
   // third means the numbers no longer describe the server, so they go and
   // only `up` (0) and the age remain. The same window turns `up` to 0 when
@@ -318,7 +322,8 @@ void CheckMSSQL::fetchDiscovery(const nscapi::discovery::request &request, nscap
     mssql_options::run_with_session(
         *info, [&response](const std::string &message) { response.failed(message); },
         [&](mssql_odbc::session &session) {
-          mssql_facts::describe_databases(mssql_facts::gather(what, [&session](const std::string &sql) { return session.execute(sql); }).databases, response);
+          mssql_facts::describe_databases(mssql_facts::gather(what, [&session](const std::string &sql) { return session.execute(sql); }).databases,
+                                          response);
         });
   }
 }

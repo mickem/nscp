@@ -17,15 +17,13 @@ configured SQL login) and reads `sys.dm_os_performance_counters` every
 module's metrics on every `metrics interval` under `[/settings/core]` whether
 or not anything reads them, so while `metrics` is on the read runs for as long
 as the agent does; while it is off nothing connects. The core's metrics
-collection only ever takes the last read, and never waits on SQL Server, and
-neither does a settings reload: the read in flight is left to finish on its
-own and the new settings take over after it (after a minute at the latest,
-should the ODBC driver let that read outlast its timeouts, which is logged).
-A metrics read waits at most 10 seconds for the login and 30 for the query -
-the defaults of `timeout` and `query timeout`; lower settings are honoured,
-higher ones and 0 are not, though they still apply in full to the checks - so
-stopping the agent does not wait on SQL Server for longer than that. A read
-that fails under an overridden timeout says so in the log. The
+collection only ever takes the last read, and never waits on SQL Server. A
+metrics read waits at most 10 seconds for the login and 30 for the query - the
+defaults of `timeout` and `query timeout`; lower settings are honoured, higher
+ones and 0 are not, though they still apply in full to the checks. A settings
+reload and stopping the agent wait for a read in flight, so for no longer
+than that, and a read that fails under an overridden timeout says so in the
+log. The
 login needs `VIEW SERVER STATE`, as the check does. Only the configured server
 is sampled, not the ones under `[/settings/mssql/targets]`.
 
