@@ -489,6 +489,21 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
         if (!onDarwin) expect(cr.exit_status).toBe(1);
       });
 
+      it("keeps a partition check without -Include to fixed disks", async () => {
+        // The plugin only looks at fixed disks; without the filter the query
+        // would count a CD-ROM or a config drive, which is always full.
+        const cr = await session.execute("ifw-disks", "Invoke-IcingaCheckPartitionSpace", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckpartitionspace",
+          IcingaCheckPartitionSpace_Object_Critical: "0%:",
+        });
+        expect(String(cr.command)).toBe(
+          "check_drivesize filter=mounted = 1 and type = 'fixed' w=none c=0%:",
+        );
+        // No fixed disk has less than nothing free.
+        if (!onDarwin) expect(cr.exit_status).toBe(0);
+      });
+
       it("reads the parameters of an ifw-api command by their names", async () => {
         // The same plugin on a command that imports ifw-api: the parameters
         // arrive in ifw_api_arguments, on macros the user named.

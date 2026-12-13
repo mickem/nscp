@@ -134,7 +134,12 @@ TEST(IfwPlugins, PartitionSpace) {
   // The same plugin on the space in use, by its switch or by its other name.
   t = plugin("invoke-icingacheckpartitionspace", R"({"IcingaCheckPartitionSpace_Switchparameter_CheckUsedSpace":true,
       "IcingaCheckPartitionSpace_Object_Warning":"80%"})");
-  EXPECT_EQ(t.arguments, (args{"warning=used > 80%", "critical=none"}));
+  EXPECT_EQ(t.arguments, (args{"filter=mounted = 1 and type = 'fixed'", "warning=used > 80%", "critical=none"}));
+  // Only fixed disks, as the plugin: no CD-ROM, no network drive. An exclude
+  // or a required partition does not name what to check, so the filter stays.
+  t = plugin("invoke-icingacheckpartitionspace", R"({"IcingaCheckPartitionSpace_Array_Exclude":["E:"],
+      "IcingaCheckPartitionSpace_Array_RequiredPartition":["C:"],"IcingaCheckPartitionSpace_Object_Critical":"10%:"})");
+  EXPECT_EQ(t.arguments, (args{"filter=mounted = 1 and type = 'fixed'", "exclude=E:", "require=C:", "w=none", "c=10%:"}));
   t = plugin("Invoke-IcingaCheckUsedPartitionSpace", R"({"IcingaCheckUsedPartitionSpace_Object_Warning":"80%",
       "IcingaCheckUsedPartitionSpace_Object_Critical":"90%","IcingaCheckUsedPartitionSpace_Array_Include":["Data Volume"],
       "IcingaCheckUsedPartitionSpace_Switchparameter_IgnoreEmptyChecks":true})");
@@ -153,11 +158,13 @@ TEST(IfwPlugins, Service) {
   translated_command t = plugin("invoke-icingacheckservice", R"({"IcingaCheckService_Array_Service":["Spooler","W32Time"],
       "IcingaCheckService_Array_Exclude":["sppsvc"]})");
   EXPECT_EQ(t.query, "check_service");
-  EXPECT_EQ(t.arguments, (args{"exclude=sppsvc", "service=Spooler", "service=W32Time", "warning=none", "critical=state != 'running'"}));
+  EXPECT_EQ(t.arguments, (args{"exclude=sppsvc", "service=Spooler", "service=W32Time", "warning=none", "critical=state != 'running'",
+                               "top-syntax=${status}: ${problem_list}"}));
 
   t = plugin("invoke-icingacheckservice", R"({"IcingaCheckService_Array_Service":["Fax"],"IcingaCheckService_String_Status":"Stopped",
       "IcingaCheckService_String_OverrideNotOk":"Warning","IcingaCheckService_Array_FilterStartupType":["Automatic","Manual"]})");
-  EXPECT_EQ(t.arguments, (args{"service=Fax", "filter=start_type in ('auto', 'demand')", "warning=state != 'stopped'", "critical=none"}));
+  EXPECT_EQ(t.arguments, (args{"service=Fax", "filter=start_type in ('auto', 'demand')", "warning=state != 'stopped'", "critical=none",
+                               "top-syntax=${status}: ${problem_list}"}));
 
   // Without a service: every automatic service, the query's own default.
   t = plugin("invoke-icingacheckservice", R"({"IcingaCheckService_Switchparameter_MitigateUnknown":true})");

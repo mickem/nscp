@@ -261,6 +261,10 @@ Sizes are passed in bytes because the two disagree on the rest: the plugins' `GB
 1024³. A threshold on the space or memory in use becomes an expression on `used` (`warning=used > 80%`), since the
 `-w` / `-c` of those queries bound what is free. A side without a threshold is passed as `none`.
 
+A size without a unit is a number of bytes, as the current plugins read it: `-Warning 80` on the memory or partition
+plugins alerts above 80 bytes, not at 80%. Very old releases of Icinga for Windows took it as a percentage; write `80%`
+on a service that still relies on that.
+
 A parameter that has no counterpart is refused by name, and the service goes `UNKNOWN` instead of running as a
 check that quietly watches something else: `-SocketFilter` and `-OverallTotalAsSum` on the CPU plugin, the page file
 and pages-per-second thresholds of the memory plugin, `-Process` on the process count, `-OverrideNotFound` on the
@@ -274,6 +278,9 @@ Some things come out differently, because the query is not the plugin:
 - **`Invoke-IcingaCheckCPU`** reports every core and the system unless `-OverallOnly` is set, as the plugin does, but
   without `-ThresholdInterval` the query alerts when any of its averages (5 seconds, 1 minute, 5 minutes) is over,
   where the plugin compares the current sample.
+- **The partition plugins** look at fixed disks only, so without `-Include` the query is filtered to mounted fixed
+  drives. With `-Include` the named drives are checked whatever their type, where the plugin would not find a drive
+  that is not a fixed disk.
 - **`Invoke-IcingaCheckMemory`** is the physical memory only; the plugin's page file part is `check_pagefile`.
 - **`Invoke-IcingaCheckService`** without `-Service` checks the automatic services with the query's own defaults,
   which is what the plugin does there too, though the two do not exclude the same services.

@@ -185,7 +185,12 @@ translated_command partition_space(call &c, const bool used_by_default) {
   translated_command out;
   out.query = "check_drivesize";
   const bool used = c.flag("checkusedspace") || used_by_default;
-  for (const std::string &partition : c.values("include")) out.arguments.push_back("drive=" + drive_of(partition));
+  const std::vector<std::string> include = c.values("include");
+  for (const std::string &partition : include) out.arguments.push_back("drive=" + drive_of(partition));
+  // The plugin only ever looks at fixed disks (Win32_Volume with DriveType 3).
+  // Without -Include the query would walk every drive, a CD-ROM or a config
+  // drive that is always full among them.
+  if (include.empty()) out.arguments.push_back("filter=mounted = 1 and type = 'fixed'");
   for (const std::string &partition : c.values("exclude")) out.arguments.push_back("exclude=" + drive_of(partition));
   for (const std::string &partition : c.values("requiredpartition")) out.arguments.push_back("require=" + drive_of(partition));
   if (used) {
@@ -263,6 +268,10 @@ translated_command check_service(call &c) {
   } else {
     throw translation_error("-OverrideNotOk '" + not_ok + "' has no counterpart (Ok, Warning or Critical)");
   }
+  // The query's own summary lists the critical services and then the warning
+  // ones as "delayed", which reads wrong for a service that is merely not in
+  // the state asked for.
+  out.arguments.push_back("top-syntax=${status}: ${problem_list}");
   return out;
 }
 
