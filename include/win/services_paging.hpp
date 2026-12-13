@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <algorithm>
+#include <string>
+
 #include <bytes/buffer.hpp>
 #include <error/error.hpp>
 #include <nsclient/nsclient_exception.hpp>
@@ -37,6 +40,14 @@ struct enum_page_status {
 // Pulled out of enum_services so the paging logic that regressed in
 // #703 / #229 (treating bulk-call ERROR_MORE_DATA as fatal instead of
 // paging through it) is unit-testable without a live SCM.
+//
+// No bulk request is larger than max_enum_buffer: EnumServicesStatusEx
+// documents 256 KB as the largest buffer it accepts, and above it the call
+// can fail with RPC_X_BAD_STUB_DATA (0x6f7) instead of paging (#703). A
+// probe asking for more is served a capped page at a time through the
+// resume handle.
+constexpr DWORD max_enum_buffer = 256 * 1024;
+
 template <class Fetch, class Process>
 void enumerate_paged_services(Fetch fetch, Process process) {
   // The resume handle must persist across iterations: a bulk call that
@@ -52,10 +63,15 @@ void enumerate_paged_services(Fetch fetch, Process process) {
     }
     if (probe.bytes_needed == 0) return;
 
-    const hlp::buffer<BYTE> buf(probe.bytes_needed + 10);
-    const enum_page_status bulk = fetch(buf.get(), probe.bytes_needed, handle);
+    const DWORD buf_size = (std::min)(probe.bytes_needed, max_enum_buffer);
+    const hlp::buffer<BYTE> buf(buf_size + 10);
+    const enum_page_status bulk = fetch(buf.get(), buf_size, handle);
     if (!bulk.success && bulk.last_error != ERROR_MORE_DATA) {
       throw nsclient::nsclient_exception("Failed to enumerate service: " + error::format::from_system(bulk.last_error));
+    }
+    // A page that returned nothing and wants more would repeat forever.
+    if (!bulk.success && bulk.count == 0) {
+      throw nsclient::nsclient_exception("Failed to enumerate service: no entry fits in a " + std::to_string(buf_size) + " byte buffer");
     }
 
     process(buf.get(), bulk.count);

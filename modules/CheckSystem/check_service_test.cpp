@@ -7,7 +7,9 @@
 
 #include <boost/optional.hpp>
 #include <boost/regex.hpp>
+#include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <list>
 #include <memory>
 #include <nsclient/nsclient_exception.hpp>
@@ -684,6 +686,86 @@ TEST(EnumeratePagedServices, ManyPagesAllProcessedInOrder) {
   EXPECT_EQ(counts[0], static_cast<DWORD>(7));
   EXPECT_EQ(counts[1], static_cast<DWORD>(5));
   EXPECT_EQ(counts[2], static_cast<DWORD>(2));
+}
+
+namespace {
+
+// A fake SCM holding `total` services of `entry` bytes each, which - like
+// EnumServicesStatusEx - refuses a buffer over 256 KB with
+// RPC_X_BAD_STUB_DATA (0x6f7) and otherwise hands back as many entries as
+// fit, advancing the resume handle.
+struct capped_scm {
+  static constexpr DWORD kRpcBadStubData = 0x6f7;
+  DWORD total;
+  DWORD entry;
+  std::vector<DWORD> bulk_sizes;
+
+  win_list_services::detail::enum_page_status operator()(LPBYTE buf, DWORD buf_size, DWORD &handle) {
+    const DWORD remaining = total - handle;
+    win_list_services::detail::enum_page_status r{false, ERROR_MORE_DATA, remaining * entry, 0};
+    if (buf == nullptr) {
+      if (remaining == 0) r.success = true;
+      return r;
+    }
+    bulk_sizes.push_back(buf_size);
+    if (buf_size > 256 * 1024) {
+      r.last_error = kRpcBadStubData;
+      return r;
+    }
+    r.count = (std::min)(remaining, buf_size / entry);
+    handle += r.count;
+    r.bytes_needed = (total - handle) * entry;
+    if (handle == total) {
+      r.success = true;
+      handle = 0;
+    }
+    return r;
+  }
+};
+
+}  // namespace
+
+TEST(EnumeratePagedServices, LargeServiceListIsPagedUnderTheBufferLimit) {
+  // #703: the probe asked for ~1 MB and the bulk call was handed all of it,
+  // which EnumServicesStatusEx refuses with 0x6f7. Every request must stay
+  // within 256 KB and the pages must add up to every service.
+  capped_scm scm{2000, 512, {}};
+  std::vector<DWORD> counts;
+
+  win_list_services::detail::enumerate_paged_services(std::ref(scm), make_recorder(counts));
+
+  ASSERT_FALSE(scm.bulk_sizes.empty());
+  for (const DWORD size : scm.bulk_sizes) EXPECT_LE(size, win_list_services::detail::max_enum_buffer);
+  EXPECT_GT(counts.size(), static_cast<std::size_t>(1));
+  DWORD seen = 0;
+  for (const DWORD c : counts) seen += c;
+  EXPECT_EQ(seen, static_cast<DWORD>(2000));
+}
+
+TEST(EnumeratePagedServices, SmallServiceListAsksForWhatItNeeds) {
+  // The cap is an upper bound only: a small list is still fetched in one
+  // request sized by the probe.
+  capped_scm scm{10, 512, {}};
+  std::vector<DWORD> counts;
+
+  win_list_services::detail::enumerate_paged_services(std::ref(scm), make_recorder(counts));
+
+  ASSERT_EQ(scm.bulk_sizes.size(), static_cast<std::size_t>(1));
+  EXPECT_EQ(scm.bulk_sizes[0], static_cast<DWORD>(10 * 512));
+  ASSERT_EQ(counts.size(), static_cast<std::size_t>(1));
+  EXPECT_EQ(counts[0], static_cast<DWORD>(10));
+}
+
+TEST(EnumeratePagedServices, EmptyPageWithMoreDataThrowsInsteadOfLooping) {
+  fetch_state fetch;
+  fetch.steps = {
+      {false, ERROR_MORE_DATA, 128, 0, 0},
+      {false, ERROR_MORE_DATA, 128, 0, 0},
+  };
+  std::vector<DWORD> counts;
+
+  EXPECT_THROW(win_list_services::detail::enumerate_paged_services(make_fetcher(fetch), make_recorder(counts)), nsclient::nsclient_exception);
+  EXPECT_TRUE(counts.empty());
 }
 
 // ============================================================================
