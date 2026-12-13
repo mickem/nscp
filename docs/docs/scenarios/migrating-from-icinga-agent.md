@@ -6,7 +6,7 @@ take the agent's place on the Icinga cluster protocol.
 
 This page is the migration path. The [Native Icinga 2 Agent](icinga-agent.md) scenario describes the same module for
 a host that never had an Icinga agent, and explains each setting in more depth. For what each agent can and cannot
-do, see [NSClient++ compared with the Icinga agents](../comparison-icinga.md).
+do, see [NSClient++ compared with the Icinga agents](../comparisons/icinga.md).
 
 <!-- @formatter:off -->
 !!! warning "Experimental"
