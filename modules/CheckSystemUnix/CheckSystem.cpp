@@ -148,8 +148,10 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     .add_bool("hardware", sh::bool_key(&facts_hardware, false),
         "HARDWARE FACTS",
         "Collect the `hardware` fact set: the system manufacturer and model as the firmware reports them (/sys/class/dmi/id; Apple and hw.model on macOS), the number of online "
-        "processors and the installed memory in whole GB. A host whose kernel exposes no DMI - a container, a board without SMBIOS - reports the "
-        "sizes and omits the vendor and model.")
+        "processors and the installed memory in whole GB, and on Linux the SMBIOS system UUID (`smbios_uuid`), the key that joins this host to its "
+        "virtual machine record on a hypervisor. The UUID is read from the SMBIOS table, which only root may read, and never inside a container, "
+        "which would see its host's. A host whose kernel exposes no DMI - a container, a board without SMBIOS - reports the "
+        "sizes and omits the vendor, model and UUID.")
 
     .add_bool(network_facts::id_interfaces, sh::bool_key(&facts_network_interfaces, false),
         "NETWORK INTERFACES FACTS",

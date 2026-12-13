@@ -38,6 +38,13 @@ void publish(const std::vector<vm_record> &vms, const std::time_t taken_at, nsca
   // told us something, and an absent list would read as "not collected".
   nscapi::facts::record_list list = out.set(set_hyperv).list(key_vms);
   const std::vector<std::string> ids = record_ids(vms);
+  // Two VMs on one host with the same BIOS GUID (an import that copied the
+  // VM without new ids): an agent reporting it could be either, so neither
+  // carries the join key.
+  std::map<std::string, int> uuid_count;
+  for (const vm_record &vm : vms) {
+    if (!vm.smbios_uuid.empty()) uuid_count[vm.smbios_uuid] += 1;
+  }
   for (std::size_t i = 0; i < vms.size(); ++i) {
     const vm_record &vm = vms[i];
     nscapi::facts::section record = list.record(ids[i]);
@@ -55,6 +62,7 @@ void publish(const std::vector<vm_record> &vms, const std::time_t taken_at, nsca
     }
     record.value("checkpoints", vm.snapshots);
     record.value("replication_mode", vm.replication_mode_s());
+    if (!vm.smbios_uuid.empty() && uuid_count[vm.smbios_uuid] == 1) record.value("smbios_uuid", vm.smbios_uuid);
   }
   out.gathered(set_hyperv, taken_at);
 }

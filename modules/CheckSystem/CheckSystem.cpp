@@ -258,8 +258,9 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   .add_bool("hardware", sh::bool_key(&facts_hardware, false),
         "HARDWARE FACTS",
         "Collect the `hardware` fact set: the system manufacturer and model as the firmware reports them, the number of logical processors and the "
-        "installed memory in whole GB. Cheap - the vendor and model come from the SMBIOS strings the kernel publishes under "
-        "HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS, not from WMI.")
+        "installed memory in whole GB, and the SMBIOS system UUID (`smbios_uuid`), the key that joins this host to its virtual machine record on "
+        "a hypervisor. Cheap - the vendor and model come from the SMBIOS strings the kernel publishes under "
+        "HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS and the UUID from the raw SMBIOS table (GetSystemFirmwareTable), not from WMI.")
 
   .add_bool(network_facts::id_interfaces, sh::bool_key(&facts_network_interfaces, false),
         "NETWORK INTERFACES FACTS",

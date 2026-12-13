@@ -44,6 +44,25 @@ struct inputs {
 };
 host_facts::facts build(const inputs &in);
 
+// The `hardware` set's smbios_uuid (the guest-to-VM join key, see
+// facts/smbios_uuid.hpp) from what Linux exposes, every one of them readable
+// by root only:
+//
+//  - `table`: /sys/firmware/dmi/tables/DMI, the raw SMBIOS structure table.
+//    Preferred, because it is read in the canonical byte order whatever the
+//    SMBIOS version - the same order Windows and the hypervisors use.
+//  - `product_uuid`: /sys/class/dmi/id/product_uuid, the kernel's rendering.
+//    The kernel prints the first three fields in the canonical order only
+//    when the table says SMBIOS 2.6 or later, so it is used only when the
+//    table cannot be read (a kernel older than 4.2 has no tables directory),
+//    and turned round when `entry_point`
+//    (/sys/firmware/dmi/tables/smbios_entry_point) says the version is older.
+//
+// `in_container` wins over both: a container sees its host's DMI (sysfs is
+// not namespaced), and reporting the host's UUID from every container on it
+// would join all of them to the host. Empty when there is no usable value.
+std::string machine_uuid(bool in_container, const std::string &table, const std::string &product_uuid, const std::string &entry_point);
+
 // Gather this host's facts. Every source is a local file, uname(2), sysctl or
 // sysconf(3) - nothing forks, and nothing calls the resolver, because this
 // runs on the module load path where a host with an unreachable nameserver

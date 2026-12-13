@@ -401,6 +401,7 @@ the five VMs left out):
       "name": "web01",
       "node": "pve1",
       "pool": "production",
+      "smbios_uuid": "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d",
       "tags": [
         "prod",
         "web"
@@ -412,9 +413,40 @@ the five VMs left out):
 ```
 
 With a fleet server configured the sets are sent to it like every other
-enabled set, guest names and tags included. See
+enabled set, guest names, tags and SMBIOS UUIDs included. See
 [Host Facts](../concepts/facts.md) for when facts are collected and how to
 read them.
+
+### Which agent is which VM: `smbios_uuid`
+
+When NSClient++ also runs inside the guests, `smbios_uuid` is what joins the
+two: the VM record carries the `uuid` of the VM's `smbios1` setting, and the
+agent in the guest reports the same string as `hardware.smbios_uuid` (turn on
+`hardware` under `[/settings/system/unix/facts]` or
+`[/settings/system/windows/facts]` there; on Linux the agent must run as root
+to read it). Both are lower case; join on the string.
+
+The UUID is only in each VM's configuration, so it costs one
+`GET /nodes/{node}/qemu/{vmid}/config` per VM - the PVEAuditor role already
+allows it (`VM.Audit`). The module reads at most 32 of them a facts round and
+each VM once a day, so the first rounds on a large cluster fill the key in
+gradually; a manual refresh reads them again. **Containers have no key**: an
+LXC container sees the node's SMBIOS, not one of its own, so neither
+`proxmox.containers` nor the agent inside a container reports one. Two VMs
+that share a UUID (a backup restored as a new VMID without *unique*) get none,
+and the set says which under `errors`. The details are in
+[Joining a guest to its virtual machine](../concepts/facts.md#joining-a-guest-to-its-virtual-machine).
+
+To compare the two sides by hand for one VM:
+
+```
+# on the node
+qm config 104 | grep smbios1
+# in a Linux guest (as root)
+cat /sys/class/dmi/id/product_uuid
+# in a Windows guest
+(Get-CimInstance Win32_ComputerSystemProduct).UUID
+```
 
 ---
 
