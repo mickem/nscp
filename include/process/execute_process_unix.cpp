@@ -150,6 +150,10 @@ struct running_child {
 };
 std::shared_mutex fork_gate;
 std::mutex children_mutex;
+// Set by shut_down(). Guarded by fork_gate: written with it held exclusively,
+// read with it held shared just before fork(), so a script is either forked
+// and registered before the kill or refused after it.
+bool refusing = false;
 std::list<running_child> children;
 
 // Deliver `sig` to a child - to its whole process group when it leads one.
@@ -259,6 +263,23 @@ void terminate_child(pid_t pid, bool group) {
   wait_exited(pid, true);
 }
 }  // namespace
+
+// kill_all() for shutdown, which also refuses every later launch.
+// prepareShutdown runs while other modules' servers and schedules still take
+// work; a script started just after a plain kill_all() would be a call in
+// flight that nothing ends, and the unload would be refused all the same.
+void process::shut_down() {
+  {
+    const std::unique_lock<std::shared_mutex> gate(fork_gate);
+    refusing = true;
+  }
+  kill_all();
+}
+
+void process::allow_launches() {
+  const std::unique_lock<std::shared_mutex> gate(fork_gate);
+  refusing = false;
+}
 
 void process::kill_all() {
   // Called on module unload, with worker threads possibly still blocked in
@@ -491,11 +512,13 @@ int execute_argv(const process::exec_arguments& args, std::string& output) {
 
   pid_t pid;
   int fork_errno = 0;
+  bool refused = false;
   {
     // Held (shared) across fork() so kill_all() cannot run between the fork
     // and the registration. The child inherits it held and never touches it.
     const std::shared_lock<std::shared_mutex> gate(fork_gate);
-    pid = fork();
+    refused = refusing;
+    pid = refused ? -1 : fork();
     fork_errno = errno;
     if (pid == 0) {
       // Child. Everything from here to execvp must be async-signal-safe: no
@@ -543,6 +566,10 @@ int execute_argv(const process::exec_arguments& args, std::string& output) {
   if (pid < 0) {
     close(pipefd[0]);
     close(pipefd[1]);
+    if (refused) {
+      output = "Command " + args.alias + " was not started: the agent is shutting down";
+      return NSCAPI::query_return_codes::returnUNKNOWN;
+    }
     output = "Failed to fork: ";
     output += errno_text(fork_errno);
     return NSCAPI::query_return_codes::returnUNKNOWN;

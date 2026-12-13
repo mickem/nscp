@@ -11,6 +11,7 @@
 #include <NSCAPI.h>
 #include <win/tool-helper.h>
 
+#include <atomic>
 #include <boost/filesystem/path.hpp>
 #include <boost/thread.hpp>
 #include <boost/thread/locks.hpp>
@@ -127,8 +128,21 @@ static std::string readFromFile(buffer_type &buffer, const HANDLE file_handle, c
   return std::string(static_cast<const char *>(buffer), dwRead);
 }
 
+// A running (non-fork) script: its process, and the Job object holding it and
+// every process it starts, or NULL when the script runs outside one (`kill
+// tree` is off, Windows is older than 8, or the assignment failed).
+struct running_script {
+  HANDLE process;
+  HANDLE job;
+};
 boost::timed_mutex mutex_;
-std::list<HANDLE> pids_;
+std::list<running_script> pids_;
+// Set by shut_down(). Atomic, so that setting it never depends on getting
+// mutex_: register_proc() reads it with mutex_ held and shut_down() sets it
+// before taking mutex_ for the kill, so a script is either registered
+// before the kill or refused after it, never started in between unseen.
+std::atomic<bool> refusing_(false);
+const char kShuttingDown[] = ": the agent is shutting down";
 
 namespace {
 // Absolute path of `app` when it is a bare file name that the system's
@@ -278,25 +292,69 @@ struct inherit_reset {
 };
 }  // namespace
 
+// Ends every script still running: with whatever it started when it runs in
+// a job (`kill tree`), else only the script (Ticket #205: a script still
+// running used to hold up the service stop and outlive the agent).
+static void kill_registered() {
+  for (const running_script &r : pids_) {
+    if (r.job != NULL) {
+      TerminateJobObject(r.job, 5);
+    } else {
+      TerminateProcess(r.process, 5);
+    }
+  }
+}
 void process::kill_all() {
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!lock.owns_lock()) return;
-  for (const HANDLE &h : pids_) {
-    TerminateProcess(h, 5);
-  }
+  kill_registered();
+}
+// Shutdown's kill: prepareShutdown runs while the servers and the scheduler
+// of other modules still take work, so a script started just after a plain
+// kill_all() would be a call in flight that nothing ends, and the unload
+// would be refused all the same. The flag is set first and without the lock,
+// so a stop refuses later launches whatever happens to the kill. The lock is
+// then waited for, not tried: a timed attempt that gave up skipped the kill
+// and left the scripts running past the agent, and every holder of mutex_
+// only edits the list or ends processes, so the wait is short.
+void process::shut_down() {
+  refusing_ = true;
+  const boost::unique_lock<boost::timed_mutex> lock(mutex_);
+  kill_registered();
+}
+void process::allow_launches() { refusing_ = false; }
+static bool is_refusing() { return refusing_; }
+
+// False when shut_down() has run: the script is not registered and the caller
+// ends it. Waits for the lock for the same reason shut_down() does: a script
+// that gave up and ran unregistered is one no kill would ever reach. Reading
+// the flag under the lock is what closes the race - if it reads false here,
+// shut_down() has not had the lock yet and its kill will see this script.
+bool register_proc(HANDLE process, HANDLE job) {
+  const boost::unique_lock<boost::timed_mutex> lock(mutex_);
+  if (refusing_) return false;
+  pids_.push_back({process, job});
+  return true;
 }
 
-void register_proc(HANDLE hProcess) {
-  const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
-  if (!lock.owns_lock()) return;
-  pids_.push_back(hProcess);
-}
+namespace {
+// Windows 8 / Server 2012 or later, where jobs nest. Before that a process
+// belongs to one job at most, so a script put in ours could not start anything
+// that uses a job of its own (an installer, a browser, a build tool): its
+// AssignProcessToJobObject would fail with access denied.
+bool jobs_nest() { return windows::system_info::get_version() >= WINDOWS_8; }
+}  // namespace
 void remove_proc(HANDLE process) {
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
   if (!lock.owns_lock()) return;
-  pids_.remove_if([process](HANDLE other) { return other == process; });
+  pids_.remove_if([process](const running_script &other) { return other.process == process; });
 }
 int process::execute_process(const exec_arguments &args, std::string &output) {
+  // The cheap refusal; the one that cannot be raced is register_proc() below.
+  if (is_refusing()) {
+    output = "Command " + args.alias + " was not started" + kShuttingDown;
+    return NSCAPI::query_return_codes::returnUNKNOWN;
+  }
   generic_handle hChildOutR, hChildOutW, hChildInR, hChildInW;
   generic_handle pHandle;
 
@@ -417,8 +475,18 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
   PROCESS_INFORMATION pi;
   env_handle environment;
   DWORD creation_flags = 0;
+  // `kill tree` puts the script in a job object (below), where the system
+  // has them. Only then: a job changes what the script may do - a child asking
+  // for CREATE_BREAKAWAY_FROM_JOB is refused in one - so a script that did not
+  // ask for its tree to be ended is started exactly as it always was.
+  const bool use_job = !args.fork && args.kill_tree && jobs_nest();
   if (!args.fork) {
     creation_flags |= CREATE_NEW_PROCESS_GROUP;
+  }
+  if (use_job) {
+    // Suspended, so the script is in its job before it can start a child of
+    // its own: a child started first would be outside the job.
+    creation_flags |= CREATE_SUSPENDED;
   }
   if (restrict_inheritance) {
     creation_flags |= kExtendedStartupInfoPresent;
@@ -525,7 +593,38 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
       output = "Command started successfully";
       return NSCAPI::query_return_codes::returnOK;
     }
-    register_proc(pi.hProcess);
+    // With `kill tree`, every process the script starts joins its job, so a
+    // timeout or an unload ends the whole tree in one call (Ticket #133),
+    // where the snapshot walk of kill_process_tree() misses a child whose
+    // parent has already exited. No KILL_ON_JOB_CLOSE: closing the handle when
+    // the script exits normally leaves alone what it started in the background
+    // on purpose. Before Windows 8 there is no job: jobs do not nest there, so
+    // ours would break every script that starts something using one of its own
+    // (see jobs_nest()). The script then runs outside one, and a timeout falls
+    // back to the snapshot walk.
+    generic_handle job;
+    if (use_job) job.set(CreateJobObjectW(nullptr, nullptr));
+    if (job && !AssignProcessToJobObject(job.get(), pi.hProcess)) {
+      NSC_DEBUG_MSG("External script '" + args.alias + "' could not be put in a job object, its child processes may outlive a timeout: " +
+                    error::lookup::last_error());
+      job.close();
+    }
+    if (use_job && ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+      output = "Failed to start " + args.alias + ": " + error::lookup::last_error();
+      TerminateProcess(pi.hProcess, 5);
+      return NSCAPI::query_return_codes::returnUNKNOWN;
+    }
+    if (!register_proc(pi.hProcess, job.get())) {
+      // shut_down() ran while this script was being started: nothing would
+      // end it any more, so it is ended here, before it has done anything.
+      if (job) {
+        TerminateJobObject(job.get(), 5);
+      } else {
+        TerminateProcess(pi.hProcess, 5);
+      }
+      output = "Command " + args.alias + " was not started" + kShuttingDown;
+      return NSCAPI::query_return_codes::returnUNKNOWN;
+    }
     DWORD dwAvail = 0;
     std::string str;
     buffer_type buffer(BUFF_SIZE);
@@ -628,10 +727,18 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
         if (WaitForSingleObject(pi.hProcess, 2000) == WAIT_OBJECT_0) {
           state = WAIT_OBJECT_0;
           NSC_TRACE_ENABLED() { NSC_TRACE_MSG("External script '" + args.alias + "' (pid=" + str::xtos(pi.dwProcessId) + ") exited after CTRL+BREAK"); }
+          // The script is gone, but what it started is not: a timed-out
+          // script does not leave its children behind.
+          if (job) TerminateJobObject(job.get(), 5);
         }
       }
       if (state == WAIT_TIMEOUT) {
-        if (args.kill_tree) {
+        if (job) {
+          // `kill tree`, with a job: it holds every process the script
+          // started, so this ends the whole tree.
+          NSC_LOG_ERROR("External script '" + args.alias + "' (pid=" + str::xtos(pi.dwProcessId) + ") did not exit; ending its process tree");
+          TerminateJobObject(job.get(), 5);
+        } else if (args.kill_tree) {
           NSC_LOG_ERROR("External script '" + args.alias + "' (pid=" + str::xtos(pi.dwProcessId) + ") did not exit; killing process tree");
           kill_process_tree(pi.dwProcessId);
         } else {

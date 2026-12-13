@@ -368,6 +368,26 @@ TEST_F(ExternalScriptsModule, IgnorePerfdataKeepsThePipeInTheMessage) {
   EXPECT_EQ(r.lines(0).perf_size(), 0);
 }
 
+TEST_F(ExternalScriptsModule, AReloadAfterPrepareShutdownDoesNotRunScriptsAgain) {
+  // Other modules' servers take work until they are unloaded, so a reload can
+  // still reach this module once the stop has begun. It must not undo the
+  // refusal; only a fresh load does.
+  scripts({{"check_late", "/bin/sh -c \"echo ran\""}});
+  ASSERT_TRUE(load());
+  module_.prepareShutdown();
+  ASSERT_TRUE(load(NSCAPI::reloadStart));
+
+  PB::Commands::QueryResponseMessage::Response r = query("check_late");
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(message_of(r), "Command check_late was not started: the agent is shutting down");
+
+  // Also what lets the tests after this one run their scripts.
+  ASSERT_TRUE(load());
+  r = query("check_late");
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << message_of(r);
+  EXPECT_EQ(message_of(r), "ran");
+}
+
 TEST_F(ExternalScriptsModule, AScriptWithNoOutputSaysSo) {
   // Not /bin/true: macOS only has /usr/bin/true, and a missing binary exits 127.
   scripts({{"check_silent", "/bin/sh -c \"exit 0\""}});

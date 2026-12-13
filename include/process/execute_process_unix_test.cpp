@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -413,6 +414,34 @@ TEST(ExecuteProcessUnix, KillAllWithKillTreeEndsBackgroundedHelper) {
   ASSERT_GT(helper, 0);
   EXPECT_TRUE(wait_terminated(helper)) << "helper " << helper << " outlived the unload";
   kill(helper, SIGKILL);
+}
+
+TEST(ExecuteProcessUnix, ShutDownRefusesLaterLaunches) {
+  // Shutdown's kill runs while other modules still hand in work: a script
+  // asked for afterwards must not start, or nothing would end it.
+  const std::string started = temp_pidfile();
+  process::exec_arguments args = make_args("late", 60);
+  args.argv = {"/bin/sh", "-c", "echo up > " + started + "; exec /bin/sleep 60"};
+  std::string output;
+  process::shut_down();
+  const time_t begin = time(nullptr);
+  const int ret = process::execute_process(args, output);
+  const time_t elapsed = time(nullptr) - begin;
+  process::allow_launches();
+
+  EXPECT_EQ(ret, NSCAPI::query_return_codes::returnUNKNOWN);
+  EXPECT_EQ(output, "Command test_command was not started: the agent is shutting down");
+  EXPECT_LT(elapsed, 5);
+  // temp_pidfile() creates the file; the script would have written to it.
+  struct stat st = {};
+  ASSERT_EQ(stat(started.c_str(), &st), 0);
+  EXPECT_EQ(st.st_size, 0) << "the script ran";
+  unlink(started.c_str());
+
+  // And allow_launches() lets the module run scripts again after a reload.
+  args.argv = {"/bin/sh", "-c", "echo again"};
+  EXPECT_EQ(process::execute_process(args, output), NSCAPI::query_return_codes::returnOK);
+  EXPECT_EQ(output, "again\n");
 }
 
 TEST(ExecuteProcessUnix, KillTreeEndsHelperThatTrapsSigtermOnTimeout) {

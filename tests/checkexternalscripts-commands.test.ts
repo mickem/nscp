@@ -19,11 +19,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
+
+import execa from "execa";
+import request from "supertest";
 
 import {
   CRITICAL,
   NscpInstance,
   OK,
+  REST_URL,
   UNKNOWN,
   WARNING,
   bundledLuaScript,
@@ -31,6 +36,7 @@ import {
   describeOnWindows,
   executeQuery,
   messageOf,
+  nscpBin,
   onWindows,
   setupQueryNscp,
 } from "@fixtures/index";
@@ -393,10 +399,10 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
     fs.rmSync(scriptsDir, { recursive: true, force: true });
   });
 
-  async function configure(scripts: Record<string, string>, timeout = "30") {
+  async function configure(scripts: Record<string, string>, timeout = "30", killTree = false) {
     await nscp.configure({
       "/modules": { CheckExternalScripts: "enabled" },
-      "/settings/external scripts": { timeout },
+      "/settings/external scripts": { timeout, "kill tree": killTree ? "true" : "false" },
       "/settings/external scripts/scripts": scripts,
     });
   }
@@ -475,6 +481,152 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
     expect(elapsed).toBeLessThan(25);
     expect(out).toMatch(/did.?n.?t terminate|timeout/i);
   });
+
+  it("ends the processes a timed-out script started, not only the script (Ticket #133)", async () => {
+    // The script starts a ping that outlives it and records its PID. With
+    // `kill tree` the script runs in a job object, which ends the ping with
+    // it.
+    const pidFile = script("timeout-grandchild.pid");
+    fs.writeFileSync(script("spawner-timeout.ps1"), spawnerScript(pidFile));
+    await configure({ check_spawner: powershell(script("spawner-timeout.ps1")) }, "10", true);
+
+    const { out } = await query("check_spawner");
+
+    expect(out).toMatch(/did.?n.?t terminate|timeout/i);
+    const pid = readPid(pidFile);
+    try {
+      expect(await waitUntilGone(pid)).toBe(true);
+    } finally {
+      endIfAlive(pid);
+    }
+  });
+});
+
+/** A PowerShell script that starts a 2-minute ping, writes the ping's PID to
+ *  `pidFile` and then sleeps for a minute. */
+function spawnerScript(pidFile: string): string {
+  return [
+    "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','120','127.0.0.1' -PassThru -WindowStyle Hidden",
+    `Set-Content -Path '${pidFile}' -Value $p.Id`,
+    "Start-Sleep -Seconds 60",
+    "",
+  ].join("\r\n");
+}
+
+function powershell(file: string): string {
+  return `powershell.exe -NoProfile -ExecutionPolicy Bypass -NonInteractive -File ${file}`;
+}
+
+function readPid(pidFile: string): number {
+  expect(fs.existsSync(pidFile)).toBe(true);
+  const pid = Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10);
+  expect(pid).toBeGreaterThan(0);
+  return pid;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True once `pid` is gone; ending a job is not instantaneous. */
+async function waitUntilGone(pid: number, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = performance.now() + timeoutMs;
+  while (isAlive(pid)) {
+    if (performance.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return true;
+}
+
+function endIfAlive(pid: number): void {
+  if (isAlive(pid)) process.kill(pid);
+}
+
+describeOnWindows("CheckExternalScripts — stopping the agent ends a running script's process tree (Ticket #205)", () => {
+  // A script still running at shutdown is a call in flight inside the module,
+  // so its unload was refused after a 5s wait and the script - and the
+  // PowerShell children it started - outlived the agent. The fixture's stop()
+  // is a hard kill on Windows, which never reaches shutdown, so this starts
+  // its own `nscp test` and ends it with `exit` on stdin, the way the console
+  // does, while a REST query has the script running.
+  let nscp: NscpInstance;
+  let scriptsDir: string;
+  let pidFile: string;
+  let agent: execa.ExecaChildProcess | undefined;
+
+  beforeAll(async () => {
+    scriptsDir = fs.mkdtempSync(path.join(os.tmpdir(), "nscp-extscr-stop-"));
+    pidFile = path.join(scriptsDir, "stop-grandchild.pid");
+    const spawner = path.join(scriptsDir, "spawner-stop.ps1");
+    fs.writeFileSync(spawner, spawnerScript(pidFile));
+    nscp = new NscpInstance();
+    await nscp.configure({
+      "/modules": { CheckExternalScripts: "enabled", WEBServer: "enabled" },
+      "/settings/default": { password: "default-password", "allowed hosts": "127.0.0.1,::1" },
+      "/settings/WEB/server/roles": { full: "*" },
+      "/settings/WEB/server/users/admin": { role: "full", password: "default-password" },
+      // Far past the test's own budget: only the shutdown may end the script.
+      // `kill tree` puts the script in the job that ends its children too.
+      "/settings/external scripts": { timeout: "600", "kill tree": "true" },
+      "/settings/external scripts/scripts": { check_spawner: powershell(spawner) },
+    });
+  });
+
+  afterAll(async () => {
+    if (agent && agent.exitCode === null) agent.kill("SIGKILL");
+    fs.rmSync(scriptsDir, { recursive: true, force: true });
+  });
+
+  it("ends the script and what it started, and the agent exits", async () => {
+    await nscp.waitForPortFree(8443, { timeoutMs: 30_000 });
+    const overrides = Object.entries(nscp.pathOverrides).flatMap(([k, v]) => ["--path-override", `${k}=${v}`]);
+    agent = execa(nscpBin(), ["test", "--settings", nscp.settingsFile, ...overrides], {
+      cwd: nscp.workDir,
+      reject: false,
+      stdin: "pipe",
+      all: true,
+    });
+    let console_ = "";
+    agent.all?.on("data", (b: Buffer) => {
+      console_ += b.toString();
+    });
+    await nscp.waitForPort(8443, { timeoutMs: 30_000 });
+    const login = await request(REST_URL)
+      .get("/api/v1/login")
+      .auth("admin", "default-password")
+      .trustLocalhost(true)
+      .expect(200);
+    const key = login.body.key as string;
+
+    // The agent goes away under this request, so it may fail; only the
+    // script's fate is asserted.
+    const pending = executeQuery(key, "check_spawner").catch((e: unknown) => e);
+    const deadline = performance.now() + 30_000;
+    while (!fs.existsSync(pidFile) && performance.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const pid = readPid(pidFile);
+    try {
+      agent.stdin?.write("exit\n");
+      agent.stdin?.end();
+      // Generous: a fleet-enrolled build directory spends ~60s stopping fleet
+      // sync before shutdown reaches the modules.
+      await Promise.race([agent, new Promise((r) => setTimeout(r, 120_000))]);
+
+      // The console tail says where shutdown stopped, should it not finish.
+      // Before `pending`: that query cannot return while the agent lives.
+      if (agent.exitCode === null) throw new Error(`nscp test did not exit after 'exit':\n${console_.slice(-3000)}`);
+      await pending;
+      expect(await waitUntilGone(pid)).toBe(true);
+    } finally {
+      endIfAlive(pid);
+    }
+  }, 240_000);
 });
 
 describe("CheckExternalScripts — argument substitution, lockdown and command names", () => {
