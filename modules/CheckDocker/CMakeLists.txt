@@ -17,6 +17,8 @@ set(SRCS
     docker_diagnostics.cpp
     ${NSCP_DEF_PLUGIN_CPP}
     ${NSCP_FILTER_CPP}
+    # The diagnostics reader's stop signal renders Win32 errors.
+    ${NSCP_ERROR_CPP}
     ${NSCP_INCLUDEDIR}/bytes/base64.c
 )
 
@@ -89,6 +91,7 @@ NSCP_CREATE_TEST(
         check_docker_df.cpp
         docker_facts.cpp
         docker_diagnostics.cpp
+        ${NSCP_ERROR_CPP}
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
@@ -133,6 +136,7 @@ NSCP_CREATE_TEST(
         docker_diagnostics.cpp
         ${NSCP_DEF_PLUGIN_CPP}
         ${NSCP_FILTER_CPP}
+        ${NSCP_ERROR_CPP}
         ${NSCP_INCLUDEDIR}/bytes/base64.c
     LIBRARIES
         GTest::gtest_main
