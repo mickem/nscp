@@ -245,7 +245,7 @@ allowed ciphers=
 
 #### Allowed hosts <a id="/settings/NCPA/server/allowed hosts"></a>
 
-A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to create ranges.
+A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24) or * (10.0.0.*) to create ranges.
 
 
 | Key            | Description                                     |
@@ -615,7 +615,7 @@ timezone=local
 
 #### Allowed hosts <a id="/settings/default/allowed hosts"></a>
 
-A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to create ranges.
+A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24) or * (10.0.0.*) to create ranges.
 
 
 | Key            | Description                             |

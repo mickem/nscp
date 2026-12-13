@@ -1647,8 +1647,9 @@ This command also supports the [common filter keywords](../common-options.md#com
       `slots` count.
 
     There are no default thresholds (a bare call is an inventory line); `memory`
-    and `modules` are always emitted as perf data (`hardware_memory`,
-    `hardware_modules`). Per-item keywords such as `module_list` belong in
+    and `modules` are emitted as perf data (`hardware_memory`,
+    `hardware_modules`) — on Linux only when the memory inventory is complete, see
+    below. Per-item keywords such as `module_list` belong in
     `detail-syntax` (the default `top-syntax` embeds them via `${list}`).
 
     **Caveats:** VMs and OEM boards frequently report blank or placeholder values —
@@ -1690,6 +1691,7 @@ This command also supports the [common filter keywords](../common-options.md#com
       empty. An `unknown` value compares false against every number, so
       `warn=modules < 8` never fires on an agent that simply may not read the
       table; test for the case with `modules = 'unknown'`;
+    - `hardware_memory` and `hardware_modules` are not emitted as perf data;
     - `memory` falls back to the memory the kernel manages, counted in hotplug
       memory blocks (`/sys/devices/system/memory`). It is close to, but not exactly,
       the installed total; `memory_source` says which one you got (`smbios`,
@@ -1727,7 +1729,20 @@ This command also supports the [common filter keywords](../common-options.md#com
     total, rather than a partial count that a threshold such as `modules < 8`
     would act on. Likewise `memory` is the sum of the modules only when every
     module reports its size; otherwise it is the kernel's total (`memory_source`
-    `sysfs`). The identity fields read before the damage are kept.
+    `sysfs`), and the module that did not report one shows as `unknown` in
+    `module_list`. The identity fields read before the damage are kept.
+
+    **Perf data follows the same rule (Linux).** `hardware_memory` and
+    `hardware_modules` are emitted only when the memory inventory is the complete
+    SMBIOS read (`memory_source` `smbios`). An unprivileged agent and every
+    fallback above leave both out, so a graph never steps between the installed
+    total and the kernel's approximation of it. This goes by keyword, so it holds
+    whatever `perf-syntax` names the series and whatever `perf-config` says about
+    them, `perf-config=none` included. Every other keyword a threshold names (`slots`, `memory_speed`,
+    `chassis_type`, ...) keeps its perf data; an UNKNOWN result emits none.
+
+    `help` and argument errors are answered before any of this, so they work on a
+    host with no inventory (and on macOS) too.
 
     ##### macOS
 
@@ -1760,8 +1775,9 @@ This command also supports the [common filter keywords](../common-options.md#com
       `slots` count.
 
     There are no default thresholds (a bare call is an inventory line); `memory`
-    and `modules` are always emitted as perf data (`hardware_memory`,
-    `hardware_modules`). Per-item keywords such as `module_list` belong in
+    and `modules` are emitted as perf data (`hardware_memory`,
+    `hardware_modules`) — on Linux only when the memory inventory is complete, see
+    below. Per-item keywords such as `module_list` belong in
     `detail-syntax` (the default `top-syntax` embeds them via `${list}`).
 
     **Caveats:** VMs and OEM boards frequently report blank or placeholder values —
@@ -1803,6 +1819,7 @@ This command also supports the [common filter keywords](../common-options.md#com
       empty. An `unknown` value compares false against every number, so
       `warn=modules < 8` never fires on an agent that simply may not read the
       table; test for the case with `modules = 'unknown'`;
+    - `hardware_memory` and `hardware_modules` are not emitted as perf data;
     - `memory` falls back to the memory the kernel manages, counted in hotplug
       memory blocks (`/sys/devices/system/memory`). It is close to, but not exactly,
       the installed total; `memory_source` says which one you got (`smbios`,
@@ -1840,7 +1857,20 @@ This command also supports the [common filter keywords](../common-options.md#com
     total, rather than a partial count that a threshold such as `modules < 8`
     would act on. Likewise `memory` is the sum of the modules only when every
     module reports its size; otherwise it is the kernel's total (`memory_source`
-    `sysfs`). The identity fields read before the damage are kept.
+    `sysfs`), and the module that did not report one shows as `unknown` in
+    `module_list`. The identity fields read before the damage are kept.
+
+    **Perf data follows the same rule (Linux).** `hardware_memory` and
+    `hardware_modules` are emitted only when the memory inventory is the complete
+    SMBIOS read (`memory_source` `smbios`). An unprivileged agent and every
+    fallback above leave both out, so a graph never steps between the installed
+    total and the kernel's approximation of it. This goes by keyword, so it holds
+    whatever `perf-syntax` names the series and whatever `perf-config` says about
+    them, `perf-config=none` included. Every other keyword a threshold names (`slots`, `memory_speed`,
+    `chassis_type`, ...) keeps its perf data; an UNKNOWN result emits none.
+
+    `help` and argument errors are answered before any of this, so they work on a
+    host with no inventory (and on macOS) too.
 
     ##### macOS
 
@@ -1918,11 +1948,12 @@ OK: Dell Inc. PowerEdge R760 uuid=4C4C4544-0042-3510-8051-B4C04F4B4E32 asset=ASS
 **Linux, unprivileged agent (serials, UUID and the module inventory need root):**
 
 The module count is `unknown`, so `warn=modules < 8` stays quiet instead of
-firing, and `memory` is the kernel's memory-block total.
+firing, and `memory` is the kernel's memory-block total. `hardware_memory`
+is not emitted: the fallback total is not the same series as the SMBIOS one.
 
 ```
 check_hardware "warn=modules < 8"
-OK: Dell Inc. PowerEdge R760 (Rack Mount Chassis), serial=, unknown memory module(s), 16GB|'hardware_memory'=17179869184
+OK: Dell Inc. PowerEdge R760 (Rack Mount Chassis), serial=, unknown memory module(s), 16GB
 
 check_hardware "detail-syntax=${vendor} ${model} serial=${serial} uuid=${uuid} modules=${modules} memory=${memory} (${memory_source})"
 OK: Dell Inc. PowerEdge R760 serial= uuid= modules=unknown memory=16GB (sysfs)
@@ -1951,8 +1982,8 @@ No hardware inventory available: this host exposes no DMI/SMBIOS data (no /sys/c
 1. Read when the check runs. Each class is read best-effort. *Without it:* A class that fails leaves its keywords empty and is named, with the error, in the `gather_errors` keyword; only when no class answers is the check UNKNOWN "Failed to read hardware inventory from WMI: ..."
 2. The kernel's world-readable copies of the SMBIOS system and chassis records. Read when the check runs. *Without it:* With neither `/sys/class/dmi/id` nor the SMBIOS table the check is UNKNOWN "No hardware inventory available: this host exposes no DMI/SMBIOS data ..."; with only the table, it fills these keywords
 3. The kernel makes these attributes readable by root only (mode 0400). *Without it:* uuid, serial and chassis_serial are empty strings; the check still runs and does not fail on them. The `gather_errors` keyword names the denied attributes (`DMI: product_uuid, product_serial, chassis_serial: permission denied (root only)`), and the agent logs the same text at debug level
-4. The raw SMBIOS table (types 1, 3, 16 and 17), root-only (mode 0400), parsed in-process; `dmidecode` is not run. *Without it:* modules, slots and memory_speed are `unknown` and module_list is empty; memory falls back to the kernel memory blocks. The `gather_errors` keyword says why (`SMBIOS table: permission denied (root only)`, `not present`, `empty`, `malformed or truncated after N structure(s)`, `memory inventory incomplete (...)` or `no populated system memory module reported`)
-5. Only read when the SMBIOS table gave no memory devices (unreadable, missing, or a hypervisor that publishes none). *Without it:* memory is `unknown` and memory_source is `none`
+4. The raw SMBIOS table (types 1, 3, 16 and 17), root-only (mode 0400), parsed in-process; `dmidecode` is not run. *Without it:* modules, slots and memory_speed are `unknown`, module_list is empty and memory and modules emit no perf data; memory falls back to the kernel memory blocks. The `gather_errors` keyword says why (`SMBIOS table: permission denied (root only)`, `not present`, `empty`, `malformed or truncated after N structure(s)`, `memory inventory incomplete (...)` or `no populated system memory module reported`)
+5. Only read when the SMBIOS table gave no complete module total (unreadable, missing, malformed or truncated, no populated memory device, or a module that does not report its size). This total is not emitted as perf data. *Without it:* memory is `unknown` and memory_source is `none`
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -1999,24 +2030,48 @@ This command also accepts the standard [help options](../common-options.md#stand
 <a id="check_hardware_filter_keys"></a>
 #### Filter keywords
 
-| Option         | Description                                                                                                                                                                                           |
-|----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| asset_tag      | SMBIOS asset tag                                                                                                                                                                                      |
-| chassis        | Chassis type name (Desktop, Laptop, Rack Mount Chassis, ...)                                                                                                                                          |
-| chassis_serial | Enclosure serial number                                                                                                                                                                               |
-| chassis_type   | Raw SMBIOS chassis type number (0 when unknown)                                                                                                                                                       |
-| gather_errors  | Why a source could not be read, '; '-separated (on Windows: the WMI classes that failed and the error); empty when everything was readable. Explains keywords left empty by a partially available WMI |
-| memory         | Total installed memory (supports size units, e.g. 'memory < 64G'); renders human-readable                                                                                                             |
-| memory_speed   | Slowest populated module's configured clock in MHz (0 when unknown)                                                                                                                                   |
-| model          | System model / product name                                                                                                                                                                           |
-| module_list    | Semicolon-separated per-DIMM inventory (slot: size@speed, e.g. 'DIMM_A1: 32GB@4800MHz')                                                                                                               |
-| modules        | Number of populated memory modules                                                                                                                                                                    |
-| serial         | System serial number (often blank or placeholder on VMs and OEM boards)                                                                                                                               |
-| slots          | Total memory sockets on the board (0 when not reported)                                                                                                                                               |
-| uuid           | SMBIOS system UUID                                                                                                                                                                                    |
-| vendor         | System vendor/manufacturer                                                                                                                                                                            |
+=== "Windows"
 
-This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+    | Option         | Description                                                                                                                                                                                           |
+    |----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | asset_tag      | SMBIOS asset tag                                                                                                                                                                                      |
+    | chassis        | Chassis type name (Desktop, Laptop, Rack Mount Chassis, ...)                                                                                                                                          |
+    | chassis_serial | Enclosure serial number                                                                                                                                                                               |
+    | chassis_type   | Raw SMBIOS chassis type number (0 when unknown)                                                                                                                                                       |
+    | gather_errors  | Why a source could not be read, '; '-separated (on Windows: the WMI classes that failed and the error); empty when everything was readable. Explains keywords left empty by a partially available WMI |
+    | memory         | Total installed memory (supports size units, e.g. 'memory < 64G'); renders human-readable                                                                                                             |
+    | memory_speed   | Slowest populated module's configured clock in MHz (0 when unknown)                                                                                                                                   |
+    | model          | System model / product name                                                                                                                                                                           |
+    | module_list    | Semicolon-separated per-DIMM inventory (slot: size@speed, e.g. 'DIMM_A1: 32GB@4800MHz')                                                                                                               |
+    | modules        | Number of populated memory modules                                                                                                                                                                    |
+    | serial         | System serial number (often blank or placeholder on VMs and OEM boards)                                                                                                                               |
+    | slots          | Total memory sockets on the board (0 when not reported)                                                                                                                                               |
+    | uuid           | SMBIOS system UUID                                                                                                                                                                                    |
+    | vendor         | System vendor/manufacturer                                                                                                                                                                            |
+
+    This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+=== "Linux"
+
+    | Option         | Description                                                                                                                                                                                                                                                                                                                                |
+    |----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | asset_tag      | SMBIOS asset tag (chassis_asset_tag)                                                                                                                                                                                                                                                                                                       |
+    | chassis        | Chassis type name (Desktop, Laptop, Rack Mount Chassis, ...); empty when unknown                                                                                                                                                                                                                                                           |
+    | chassis_serial | Enclosure serial number (chassis_serial; empty unless the agent runs as root)                                                                                                                                                                                                                                                              |
+    | chassis_type   | Raw SMBIOS chassis type number (0 when unknown)                                                                                                                                                                                                                                                                                            |
+    | gather_errors  | Why a source could not be read, '; '-separated (e.g. 'DMI: product_uuid, product_serial, chassis_serial: permission denied (root only)' or 'SMBIOS table: permission denied (root only)'); empty when everything was readable. Explains empty uuid/serial/chassis_serial and 'unknown' modules/slots/memory_speed on an unprivileged agent |
+    | memory         | Total installed memory (supports size units, e.g. 'memory < 64G'); renders human-readable. See memory_source for where it came from                                                                                                                                                                                                        |
+    | memory_source  | Where memory came from: 'smbios' (sum of the memory modules), 'sysfs' (memory the kernel manages, in memory-block granularity: the SMBIOS table needs root) or 'none'                                                                                                                                                                      |
+    | memory_speed   | Slowest populated module's configured clock in MHz; 'unknown' unless the SMBIOS table could be read and reports a speed                                                                                                                                                                                                                    |
+    | model          | System model / product name (product_name)                                                                                                                                                                                                                                                                                                 |
+    | module_list    | Semicolon-separated per-DIMM inventory (slot: size@speed, e.g. 'DIMM_A1: 32GB@4800MHz'); empty unless the SMBIOS table could be read                                                                                                                                                                                                       |
+    | modules        | Number of populated memory modules; 'unknown' unless the SMBIOS table could be read (root), so a threshold such as modules < 8 never fires on an unprivileged agent                                                                                                                                                                        |
+    | serial         | System serial number (product_serial; empty unless the agent runs as root, and often blank or placeholder on VMs and OEM boards)                                                                                                                                                                                                           |
+    | slots          | Total memory sockets on the board; 'unknown' unless the SMBIOS table could be read (root)                                                                                                                                                                                                                                                  |
+    | uuid           | SMBIOS system UUID, upper case (product_uuid; empty unless the agent runs as root)                                                                                                                                                                                                                                                         |
+    | vendor         | System vendor/manufacturer (sys_vendor)                                                                                                                                                                                                                                                                                                    |
+
+    This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
 ### check_hostname
 
@@ -4304,6 +4359,60 @@ page = 8.05G, physical = 7.85G
     list (the `NET_RT_IFLIST2` sysctl, the source `netstat` uses) with 64-bit
     counters, and `status` from the interface's media state. The loopback is `lo0`.
 
+    #### Adding the interfaces up (`total`)
+
+    `total` adds one more record, named `total`, that is the sum of the interfaces
+    the check reports. It answers "how much traffic is this host moving" without
+    naming interfaces: one that carries nothing adds nothing, so a host with a
+    dozen unused adapters needs no filter to leave them out.
+
+    | `total=`          | Reports                                             |
+    |-------------------|-----------------------------------------------------|
+    | `false` (default) | The interfaces, as before                           |
+    | `true`            | The interfaces, and the total after them            |
+    | `only`            | The total alone                                     |
+
+    The filter still says which interfaces the check is about, so it also says
+    which ones are added up. It is not applied to the total itself:
+    `total=only "filter=name != 'lo'"` reports a total of every interface but the
+    loopback.
+
+    A total needs at least one interface to add up. When the filter keeps none, or
+    the collector has no interfaces to offer, there is no `total` record and the
+    check answers with its empty state (`empty-state`, critical by default), as it
+    does without `total`: a monitored interface that goes away must not turn into a
+    healthy zero. A filter that cannot be evaluated on an interface makes the check
+    UNKNOWN, with `total=only` as well.
+
+    On the total, the byte and packet rates and the error counters are sums.
+    A sum has no adapter behind it, so `MAC` is empty and there is no link speed:
+    `usage_in`, `usage_out` and `usage_total` read 0, as for any interface whose
+    speed is unknown. On Linux and macOS its `link_status` is `up` when at least
+    one of the interfaces is, `down` when all of them are and `unknown` otherwise.
+    The `is_total` keyword is 1 on the total and 0 on an interface, for a threshold
+    that should treat the two differently. On Linux and macOS:
+
+    ```
+    check_network total=true "critical=(is_total = 1 and throughput > 100000000) or rx_errors > 0"
+    ```
+
+    On Windows, where the error keywords are `errors_in` and `errors_out`:
+
+    ```
+    check_network total=true "critical=(is_total = 1 and throughput > 100000000) or errors_in > 0"
+    ```
+
+    A total hides which interface the traffic is on, and a single failed or
+    saturated link behind the others. Keep per-interface thresholds for that.
+
+    On Windows:
+
+    * with `mode=both`, where an interface is listed under both sources, the total
+      counts it once, from whichever of its two records the filter keeps;
+    * with `mode=adapter` or `mode=both`, a NIC team and its members are separate
+      records and are all counted. Leave one of them out with the filter, for
+      instance `filter=team = ''` to count the team and not its members.
+
 === "Linux"
 
     Check network interface status and throughput.
@@ -4461,6 +4570,60 @@ page = 8.05G, physical = 7.85G
     list (the `NET_RT_IFLIST2` sysctl, the source `netstat` uses) with 64-bit
     counters, and `status` from the interface's media state. The loopback is `lo0`.
 
+    #### Adding the interfaces up (`total`)
+
+    `total` adds one more record, named `total`, that is the sum of the interfaces
+    the check reports. It answers "how much traffic is this host moving" without
+    naming interfaces: one that carries nothing adds nothing, so a host with a
+    dozen unused adapters needs no filter to leave them out.
+
+    | `total=`          | Reports                                             |
+    |-------------------|-----------------------------------------------------|
+    | `false` (default) | The interfaces, as before                           |
+    | `true`            | The interfaces, and the total after them            |
+    | `only`            | The total alone                                     |
+
+    The filter still says which interfaces the check is about, so it also says
+    which ones are added up. It is not applied to the total itself:
+    `total=only "filter=name != 'lo'"` reports a total of every interface but the
+    loopback.
+
+    A total needs at least one interface to add up. When the filter keeps none, or
+    the collector has no interfaces to offer, there is no `total` record and the
+    check answers with its empty state (`empty-state`, critical by default), as it
+    does without `total`: a monitored interface that goes away must not turn into a
+    healthy zero. A filter that cannot be evaluated on an interface makes the check
+    UNKNOWN, with `total=only` as well.
+
+    On the total, the byte and packet rates and the error counters are sums.
+    A sum has no adapter behind it, so `MAC` is empty and there is no link speed:
+    `usage_in`, `usage_out` and `usage_total` read 0, as for any interface whose
+    speed is unknown. On Linux and macOS its `link_status` is `up` when at least
+    one of the interfaces is, `down` when all of them are and `unknown` otherwise.
+    The `is_total` keyword is 1 on the total and 0 on an interface, for a threshold
+    that should treat the two differently. On Linux and macOS:
+
+    ```
+    check_network total=true "critical=(is_total = 1 and throughput > 100000000) or rx_errors > 0"
+    ```
+
+    On Windows, where the error keywords are `errors_in` and `errors_out`:
+
+    ```
+    check_network total=true "critical=(is_total = 1 and throughput > 100000000) or errors_in > 0"
+    ```
+
+    A total hides which interface the traffic is on, and a single failed or
+    saturated link behind the others. Keep per-interface thresholds for that.
+
+    On Windows:
+
+    * with `mode=both`, where an interface is listed under both sources, the total
+      counts it once, from whichever of its two records the filter keeps;
+    * with `mode=adapter` or `mode=both`, a NIC team and its members are separate
+      records and are all counted. Leave one of them out with the filter, for
+      instance `filter=team = ''` to count the team and not its members.
+
 **Jump to section:**
 
 * [Sample Commands](#check_network_samples)
@@ -4561,6 +4724,27 @@ check_nrpe --host 192.168.56.103 --command check_network --arguments "crit=rx_er
 OK: eth0 >659B/s <659B/s, lo >0B/s <0B/s
 ```
 
+**The interfaces and their total:**
+
+```
+check_network total=true
+OK: eth0 >0B/s <0B/s, ifb0 >0B/s <0B/s, ifb1 >0B/s <0B/s, lo >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'ifb0'=0Bps;10000;100000 'ifb1'=0Bps;10000;100000 'lo'=0Bps;10000;100000 'total'=0Bps;10000;100000
+```
+
+**Only the total**, so that interfaces that carry nothing need no filter. Thresholds are in bytes per second:
+
+```
+check_network total=only "warning=throughput > 50000000" "critical=throughput > 100000000"
+OK: total >0B/s <0B/s|'total'=0Bps;50000000;100000000
+```
+
+**The total of some interfaces:** the filter says which ones are added up.
+
+```
+check_network total=true "filter=name like 'eth'"
+OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10000;100000
+```
+
 
 
 <a id="check_network_sources"></a>
@@ -4594,11 +4778,13 @@ OK: eth0 >659B/s <659B/s, lo >0B/s <0B/s
 
 
 
-    | Option                      | Default Value | Description                                                                                                                                                                                                                                                         |
-    |-----------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-    | [mode](#check_network_mode) | interface     | Which WMI source to report from: 'interface' (default; Win32_PerfRawData_Tcpip_NetworkInterface, physical adapters only), 'adapter' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team aggregates), or 'both' (every interface reported under both sources) |
-    | [w](#check_network_w)       | 10000         | Short form of warning: -w N is the same as warning="throughput > N" and replaces the default warning.                                                                                                                                                               |
-    | [c](#check_network_c)       | 100000        | Short form of critical: -c N is the same as critical="throughput > N" and replaces the default critical.                                                                                                                                                            |
+
+    | Option                        | Default Value | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+    |-------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | [mode](#check_network_mode)   | interface     | Which WMI source to report from: 'interface' (default; Win32_PerfRawData_Tcpip_NetworkInterface, physical adapters only), 'adapter' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team aggregates), or 'both' (every interface reported under both sources)                                                                                                                                                                                                                                                                                      |
+    | [total](#check_network_total) | false         | Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and error counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''. |
+    | [w](#check_network_w)         | 10000         | Short form of warning: -w N is the same as warning="throughput > N" and replaces the default warning.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | [c](#check_network_c)         | 100000        | Short form of critical: -c N is the same as critical="throughput > N" and replaces the default critical.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 
 
@@ -4607,6 +4793,12 @@ OK: eth0 >659B/s <659B/s, lo >0B/s <0B/s
     Which WMI source to report from: 'interface' (default; Win32_PerfRawData_Tcpip_NetworkInterface, physical adapters only), 'adapter' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team aggregates), or 'both' (every interface reported under both sources)
 
     *Default Value:* `interface`
+
+    <h5 id="check_network_total">total:</h5>
+
+    Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and error counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''.
+
+    *Default Value:* `false`
 
     <h5 id="check_network_w">w:</h5>
 
@@ -4661,11 +4853,13 @@ OK: eth0 >659B/s <659B/s, lo >0B/s <0B/s
 
 
 
-    | Option                                      | Default Value | Description                                                                                                                                                             |
-    |---------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-    | [warmup-state](#check_network_warmup-state) | unknown       | Return status to use while the background collector has not produced its first sample yet (shortly after the agent or module starts): ok, warning, critical or unknown. |
-    | [w](#check_network_w)                       | 10000         | Short form of warning: -w N is the same as warning="throughput > N" and replaces the default warning.                                                                   |
-    | [c](#check_network_c)                       | 100000        | Short form of critical: -c N is the same as critical="throughput > N" and replaces the default critical.                                                                |
+
+    | Option                                      | Default Value | Description                                                                                                                                                                                                                                                                                                 |
+    |---------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | [warmup-state](#check_network_warmup-state) | unknown       | Return status to use while the background collector has not produced its first sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.                                                                                                                                     |
+    | [total](#check_network_total)               | false         | Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and error counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state. |
+    | [w](#check_network_w)                       | 10000         | Short form of warning: -w N is the same as warning="throughput > N" and replaces the default warning.                                                                                                                                                                                                       |
+    | [c](#check_network_c)                       | 100000        | Short form of critical: -c N is the same as critical="throughput > N" and replaces the default critical.                                                                                                                                                                                                    |
 
 
 
@@ -4675,6 +4869,12 @@ OK: eth0 >659B/s <659B/s, lo >0B/s <0B/s
     The message still says that the collector is initializing, so a warm-up result is never mistaken for a reading. A collector that has tried to sample and failed is not warming up: that is always UNKNOWN.
 
     *Default Value:* `unknown`
+
+    <h5 id="check_network_total">total:</h5>
+
+    Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. Rates and error counters are sums; the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported: the check then answers with its empty state.
+
+    *Default Value:* `false`
 
     <h5 id="check_network_w">w:</h5>
 
@@ -4741,6 +4941,7 @@ OK: eth0 >659B/s <659B/s, lo >0B/s <0B/s
     | errors_out        | Outbound packet errors per second                                                                                                                                                                                   |
     | format_bytes()    | Format a number as a human-readable byte string.                                                                                                                                                                    |
     | format_number()   | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                                                                                                                |
+    | is_total          | 1 on the record total=true adds (the sum of the interfaces), 0 on an interface                                                                                                                                      |
     | link_status       | Network connection status                                                                                                                                                                                           |
     | name              | Network interface name                                                                                                                                                                                              |
     | net_connection_id | Network connection id                                                                                                                                                                                               |
@@ -4773,6 +4974,7 @@ OK: eth0 >659B/s <659B/s, lo >0B/s <0B/s
     | enabled          | True if the interface link is up                                                                                   |
     | format_bytes()   | Format a number as a human-readable byte string.                                                                   |
     | format_number()  | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.               |
+    | is_total         | 1 on the record total=true adds (the sum of the interfaces), 0 on an interface                                     |
     | link_status      | Link operational state (up/down/unknown)                                                                           |
     | name             | Network interface name                                                                                             |
     | received         | Bytes received per second                                                                                          |
@@ -7530,6 +7732,53 @@ To see every process's counters, the agent has to run as root; see [Installing
 on macOS](../../setup/installing.md#what-is-not-in-the-macos-build-yet) for the
 trade-off.
 
+#### Protected and other users' processes (Windows)
+
+The agent opens every process with full query rights where it can. Protected
+processes — `csrss.exe`, `smss.exe`, `wininit.exe`, `services.exe`,
+`MsMpEng.exe` and other anti-malware services — refuse that even to
+`SYSTEM`, and so do other users' processes when the agent runs under an
+unprivileged account. Those are opened with Windows' *limited* query right
+instead: they are listed and their `state` is `started` as usual, and the
+`limited` keyword is `true` for them. What can be read through that right:
+
+| Keywords | For a `limited` process |
+|----------|-------------------------|
+| `exe`, `filename`, `pid`, `state`, `started`, `thread_count` | always read |
+| `kernel`, `user`, `time` (also with `delta=true`), `creation` | read |
+| `handles` | read |
+| `gdi_handles`, `user_handles` | tried: Microsoft does not document whether the limited right is enough, so they read `unknown` where Windows refuses |
+| `username`, `uid` (with `resolve-owner=true`) | read when Windows hands out the process token; empty for some protected processes |
+| `virtual`, `peak_virtual`, `working_set`, `rss`, `peak_working_set`, `working_set_pct`, `page_fault`, `pagefile`, `peak_pagefile`, `pagefile_pct` | tried: read where the Windows version allows the memory query through the limited right, `unknown` where it does not |
+| `command_line` | always empty: it is read out of the process's memory, which the limited right does not allow |
+
+A counter that could not be read renders `unknown`, never satisfies a
+threshold in either direction and emits no performance data, rather than
+reporting a `0` that reads like a measurement: `crit=working_set > 2G` cannot
+fire on an `unknown` working set, and neither can `warn=working_set < 1M`.
+Test for it explicitly where it matters, with `= 'unknown'`:
+
+```
+check_process process=MsMpEng.exe delta=true "warn=time > 50" "crit=working_set > 2G or working_set = 'unknown'"
+```
+
+The same applies to a process that cannot be opened at all (only visible
+with `filter=none`, since the default filter drops `unreadable` processes) and
+to every process when `scan-info=false`, where no counter is read. A
+`total=true` row is `unknown` for a counter as soon as one of the processes it
+sums is, rather than an undercount.
+
+`fetch-only`, the check_mk `<<<ps>>>` feed, is the exception, as on macOS: its
+format has no way to say unknown and leaving the process out would undercount
+what check_mk matches, so it lists an unread `vsz`, `rss` or `cputime` as `0`.
+Put thresholds on those values in `check_process` itself.
+
+To keep such processes out of a check altogether, filter on `limited`:
+
+```
+check_process process=* "filter=limited = 0" "crit=working_set > 2G"
+```
+
 #### Process state: `state` vs `proc_state` (Linux)
 
 Two different questions, two keywords: `state` is the cross-platform
@@ -7788,25 +8037,25 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 <a id="check_process_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                                                            | Provides                                                                                                                                                                              | Privilege        | Requires                                              | Notes   |
-|----------|-------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------|-------------------------------------------------------|---------|
-| Windows  | `EnumProcesses` + `OpenProcess` per process                                                                       | exe, filename, pid, state; with scan-info (the default) the memory, handle, I/O and CPU-time keywords from `GetProcessTimes`, `GetProcessHandleCount` and `NtQueryInformationProcess` | conditional      |                                                       | note 1  |
-| Windows  | The process environment block, read with `ReadProcessMemory`                                                      | command_line                                                                                                                                                                          | conditional      |                                                       | note 2  |
-| Windows  | `EnumWindows` + `IsHungAppWindow`                                                                                 | hung state                                                                                                                                                                            | *not determined* |                                                       | note 3  |
-| Windows  | `OpenProcessToken` + `LookupAccountSidW`                                                                          | username, uid                                                                                                                                                                         | *not determined* |                                                       | note 4  |
-| Windows  | `NtQuerySystemInformation(SystemProcessInformation)` and `GetSystemTimes`, sampled once a second by the collector | kernel, user and time as a percentage with delta=true                                                                                                                                 | *not determined* | `process cpu = true` under `/settings/system/windows` | note 5  |
-| Linux    | `/proc/<pid>/stat`, `/proc/<pid>/status`, `/proc/<pid>/statm`, `/proc/<pid>/cmdline`                              | state, proc_state, ppid, uid, memory, fault and CPU-time keywords, elapsed, command_line                                                                                              | none             |                                                       |         |
-| Linux    | `readlink /proc/<pid>/exe`                                                                                        | filename, exe                                                                                                                                                                         | conditional      |                                                       | note 6  |
-| Linux    | `getpwuid_r` (NSS)                                                                                                | username                                                                                                                                                                              | *not determined* |                                                       | note 7  |
-| Linux    | `/proc/stat` CPU total                                                                                            | CPU percentages with delta=true                                                                                                                                                       | *not determined* |                                                       | note 8  |
-| macOS    | `sysctl KERN_PROC` (the kernel process table) and `proc_pidpath`                                                  | pid, ppid, uid, username, creation, elapsed, filename, exe, state                                                                                                                     | none             |                                                       |         |
-| macOS    | `proc_pidinfo(PROC_PIDTASKINFO)`                                                                                  | virtual, working_set, rss, page_faults, user, kernel, time, proc_state (running vs sleeping)                                                                                          | conditional      |                                                       | note 9  |
-| macOS    | `sysctl KERN_PROCARGS2`                                                                                           | command_line                                                                                                                                                                          | conditional      |                                                       | note 10 |
+| Platform | Source                                                                                                            | Provides                                                                                                                                                                                                          | Privilege        | Requires                                              | Notes   |
+|----------|-------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------|-------------------------------------------------------|---------|
+| Windows  | `EnumProcesses` + `OpenProcess` per process                                                                       | exe, filename, pid, state, limited; with scan-info (the default) the memory, handle, I/O and CPU-time keywords from `GetProcessTimes`, `GetProcessHandleCount`, `GetGuiResources` and `NtQueryInformationProcess` | conditional      |                                                       | note 1  |
+| Windows  | The process environment block, read with `ReadProcessMemory`                                                      | command_line                                                                                                                                                                                                      | conditional      |                                                       | note 2  |
+| Windows  | `EnumWindows` + `IsHungAppWindow`                                                                                 | hung state                                                                                                                                                                                                        | *not determined* |                                                       | note 3  |
+| Windows  | `OpenProcessToken` + `LookupAccountSidW`                                                                          | username, uid                                                                                                                                                                                                     | *not determined* |                                                       | note 4  |
+| Windows  | `NtQuerySystemInformation(SystemProcessInformation)` and `GetSystemTimes`, sampled once a second by the collector | kernel, user and time as a percentage with delta=true                                                                                                                                                             | *not determined* | `process cpu = true` under `/settings/system/windows` | note 5  |
+| Linux    | `/proc/<pid>/stat`, `/proc/<pid>/status`, `/proc/<pid>/statm`, `/proc/<pid>/cmdline`                              | state, proc_state, ppid, uid, memory, fault and CPU-time keywords, elapsed, command_line                                                                                                                          | none             |                                                       |         |
+| Linux    | `readlink /proc/<pid>/exe`                                                                                        | filename, exe                                                                                                                                                                                                     | conditional      |                                                       | note 6  |
+| Linux    | `getpwuid_r` (NSS)                                                                                                | username                                                                                                                                                                                                          | *not determined* |                                                       | note 7  |
+| Linux    | `/proc/stat` CPU total                                                                                            | CPU percentages with delta=true                                                                                                                                                                                   | *not determined* |                                                       | note 8  |
+| macOS    | `sysctl KERN_PROC` (the kernel process table) and `proc_pidpath`                                                  | pid, ppid, uid, username, creation, elapsed, filename, exe, state                                                                                                                                                 | none             |                                                       |         |
+| macOS    | `proc_pidinfo(PROC_PIDTASKINFO)`                                                                                  | virtual, working_set, rss, page_faults, user, kernel, time, proc_state (running vs sleeping)                                                                                                                      | conditional      |                                                       | note 9  |
+| macOS    | `sysctl KERN_PROCARGS2`                                                                                           | command_line                                                                                                                                                                                                      | conditional      |                                                       | note 10 |
 
-1. The scan enables `SeDebugPrivilege`, which the agent holds when it runs as LocalSystem or an administrator. Without it, processes of other users and protected processes are opened with `PROCESS_QUERY_LIMITED_INFORMATION` only: the name is still read (`QueryFullProcessImageName`), but not the counters or the command line. *Without it:* A process that cannot be opened at all is `unreadable` (dropped by the default filter `state != 'unreadable'`); one opened with limited rights has only its name
-2. Needs `PROCESS_VM_READ` on the target, so the same condition as above applies. *Without it:* command_line is empty
+1. The scan enables `SeDebugPrivilege`, which the agent holds when it runs as LocalSystem or an administrator. Protected processes (`csrss.exe`, `MsMpEng.exe` and the like) refuse full query rights even then, and other users' processes do without the privilege; both are opened with `PROCESS_QUERY_LIMITED_INFORMATION` only and `limited` is true. Through that right the name (`QueryFullProcessImageName`), creation, kernel, user and time (`GetProcessTimes`) and handles (`GetProcessHandleCount`) are read; gdi_handles and user_handles (`GetGuiResources`) and the memory keywords (`NtQueryInformationProcess(ProcessVmCounters)`) are tried, and whether Windows answers them for a limited handle depends on the Windows version. *Without it:* A process that cannot be opened at all is `unreadable` (dropped by the default filter `state != 'unreadable'`) and all its counters are unknown; for a limited process a counter Windows refuses renders unknown, never satisfies a threshold and emits no perfdata
+2. Needs `PROCESS_VM_READ` on the target, which a limited process never grants, so it is unavailable for protected processes even with `SeDebugPrivilege`, and for other users' processes without it. *Without it:* command_line is empty
 3. Only the top-level windows of the agent's own desktop are seen.
-4. Only with resolve-owner=true; the account lookup can block on domain accounts.
+4. Only with resolve-owner=true; the account lookup can block on domain accounts. The token is also asked for on a limited process, but a protected process may refuse it, and username and uid then stay empty.
 5. *Without it:* delta=true returns UNKNOWN naming the setting to enable
 6. Reading another user's `/proc/<pid>/exe` link needs root (ptrace-level access); the agent's own processes need nothing. *Without it:* exe falls back to `/proc/<pid>/comm` (truncated to 15 characters) or the command line, and filename stays empty
 7. Only with resolve-owner=true; cached per uid.
@@ -8006,39 +8255,40 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 
 === "Windows"
 
-    | Option           | Description                                                                                      |
-    |------------------|--------------------------------------------------------------------------------------------------|
-    | command_line     | Command line of process (not always available)                                                   |
-    | creation         | Creation time                                                                                    |
-    | error            | Any error messages associated with fetching info                                                 |
-    | exe              | The name of the executable                                                                       |
-    | filename         | Name of process (with path)                                                                      |
-    | gdi_handles      | Number of handles                                                                                |
-    | handles          | Number of handles                                                                                |
-    | hung             | Process is hung                                                                                  |
-    | kernel           | Kernel CPU time: cumulative seconds, or % of total CPU with delta=true                           |
-    | legacy_state     | Get process status (for legacy use via check_nt only)                                            |
-    | new              | Process is new (can inly be used for real-time filters)                                          |
-    | page_fault       | Page fault count                                                                                 |
-    | pagefile         | Page file usage in bytes (g,m,k,b)                                                               |
-    | pagefile_pct     | Page file usage as a percentage of the system commit limit                                       |
-    | peak_pagefile    | Peak page file use in bytes (g,m,k,b)                                                            |
-    | peak_virtual     | Peak virtual size in bytes (g,m,k,b)                                                             |
-    | peak_working_set | Peak working set in bytes (g,m,k,b)                                                              |
-    | pid              | Process id                                                                                       |
-    | rss              | Resident set size; alias for working_set (g,m,k,b)                                               |
-    | started          | Process is started                                                                               |
-    | state            | The current state (started, stopped, hung); 'running' is accepted as a synonym for started       |
-    | stopped          | Process is stopped                                                                               |
-    | thread_count     | Number of threads                                                                                |
-    | time             | User+kernel CPU time: cumulative seconds, or % of total CPU with delta=true                      |
-    | uid              | Process owner SID, the Windows analogue of a Unix uid (empty unless resolve-owner=true)          |
-    | user             | User CPU time: cumulative seconds, or % of total CPU with delta=true                             |
-    | user_handles     | Number of handles                                                                                |
-    | username         | Process owner as DOMAIN\name (empty unless resolve-owner=true, or when the token cannot be read) |
-    | virtual          | Virtual size in bytes (g,m,k,b)                                                                  |
-    | working_set      | Working set in bytes (g,m,k,b)                                                                   |
-    | working_set_pct  | Working set as a percentage of total physical RAM                                                |
+    | Option           | Description                                                                                                                                                                                                                                       |
+    |------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+    | command_line     | Command line of process (not always available)                                                                                                                                                                                                    |
+    | creation         | Creation time                                                                                                                                                                                                                                     |
+    | error            | Any error messages associated with fetching info                                                                                                                                                                                                  |
+    | exe              | The name of the executable                                                                                                                                                                                                                        |
+    | filename         | Name of process (with path)                                                                                                                                                                                                                       |
+    | gdi_handles      | Number of GDI handles                                                                                                                                                                                                                             |
+    | handles          | Number of handles                                                                                                                                                                                                                                 |
+    | hung             | Process is hung                                                                                                                                                                                                                                   |
+    | kernel           | Kernel CPU time: cumulative seconds, or % of total CPU with delta=true                                                                                                                                                                            |
+    | legacy_state     | Get process status (for legacy use via check_nt only)                                                                                                                                                                                             |
+    | limited          | The process could only be opened with limited query rights (protected processes such as csrss.exe or MsMpEng.exe, and other users' processes when the agent is unprivileged): command_line is empty and any counter Windows refused reads unknown |
+    | new              | Process is new (can inly be used for real-time filters)                                                                                                                                                                                           |
+    | page_fault       | Page fault count                                                                                                                                                                                                                                  |
+    | pagefile         | Page file usage in bytes (g,m,k,b)                                                                                                                                                                                                                |
+    | pagefile_pct     | Page file usage as a percentage of the system commit limit                                                                                                                                                                                        |
+    | peak_pagefile    | Peak page file use in bytes (g,m,k,b)                                                                                                                                                                                                             |
+    | peak_virtual     | Peak virtual size in bytes (g,m,k,b)                                                                                                                                                                                                              |
+    | peak_working_set | Peak working set in bytes (g,m,k,b)                                                                                                                                                                                                               |
+    | pid              | Process id                                                                                                                                                                                                                                        |
+    | rss              | Resident set size; alias for working_set (g,m,k,b)                                                                                                                                                                                                |
+    | started          | Process is started                                                                                                                                                                                                                                |
+    | state            | The current state (started, stopped, hung); 'running' is accepted as a synonym for started                                                                                                                                                        |
+    | stopped          | Process is stopped                                                                                                                                                                                                                                |
+    | thread_count     | Number of threads                                                                                                                                                                                                                                 |
+    | time             | User+kernel CPU time: cumulative seconds, or % of total CPU with delta=true                                                                                                                                                                       |
+    | uid              | Process owner SID, the Windows analogue of a Unix uid (empty unless resolve-owner=true)                                                                                                                                                           |
+    | user             | User CPU time: cumulative seconds, or % of total CPU with delta=true                                                                                                                                                                              |
+    | user_handles     | Number of USER handles                                                                                                                                                                                                                            |
+    | username         | Process owner as DOMAIN\name (empty unless resolve-owner=true, or when the token cannot be read)                                                                                                                                                  |
+    | virtual          | Virtual size in bytes (g,m,k,b)                                                                                                                                                                                                                   |
+    | working_set      | Working set in bytes (g,m,k,b)                                                                                                                                                                                                                    |
+    | working_set_pct  | Working set as a percentage of total physical RAM                                                                                                                                                                                                 |
 
     This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -10786,7 +11036,7 @@ timezone=local
 
 #### Allowed hosts <a id="/settings/default/allowed hosts"></a>
 
-A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to create ranges.
+A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24) or * (10.0.0.*) to create ranges.
 
 
 | Key            | Description                             |
@@ -11225,7 +11475,7 @@ software.installed=false
 
 #### HARDWARE FACTS <a id="/settings/system/unix/facts/hardware"></a>
 
-Collect the \`hardware\` fact set: the system manufacturer and model as the firmware reports them (/sys/class/dmi/id; Apple and hw.model on macOS), the number of online processors and the installed memory in whole GB. A host whose kernel exposes no DMI - a container, a board without SMBIOS - reports the sizes and omits the vendor and model.
+Collect the \`hardware\` fact set: the system manufacturer and model as the firmware reports them (/sys/class/dmi/id; Apple and hw.model on macOS), the number of online processors and the installed memory in whole GB, and on Linux the SMBIOS system UUID (\`smbios_uuid\`), the key that joins this host to its virtual machine record on a hypervisor. The UUID is read from the SMBIOS table, which only root may read, and never inside a container, which would see its host's. A host whose kernel exposes no DMI - a container, a board without SMBIOS - reports the sizes and omits the vendor, model and UUID.
 
 
 | Key            | Description                                                 |
@@ -12031,7 +12281,7 @@ software.installed=false
 
 #### HARDWARE FACTS <a id="/settings/system/windows/facts/hardware"></a>
 
-Collect the \`hardware\` fact set: the system manufacturer and model as the firmware reports them, the number of logical processors and the installed memory in whole GB. Cheap - the vendor and model come from the SMBIOS strings the kernel publishes under HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS, not from WMI.
+Collect the \`hardware\` fact set: the system manufacturer and model as the firmware reports them, the number of logical processors and the installed memory in whole GB, and the SMBIOS system UUID (\`smbios_uuid\`), the key that joins this host to its virtual machine record on a hypervisor. Cheap - the vendor and model come from the SMBIOS strings the kernel publishes under HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS and the UUID from the raw SMBIOS table (GetSystemFirmwareTable), not from WMI.
 
 
 | Key            | Description                                                       |
