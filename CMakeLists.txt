@@ -464,8 +464,11 @@ if(NOT CHECK_NSCLIENT_MISSING)
         ${CHECK_NSCLIENT_LOCATION}/${CHECK_NSCLIENT_FILENAME}
         ${PROJECT_BINARY_DIR}
     )
+    # PROGRAMS, not FILES: install(FILES) writes 0644 whatever the mode of the
+    # source, which left /usr/bin/check_nsclient non-executable in the Linux
+    # packages.
     install(
-        FILES
+        PROGRAMS
             "${CHECK_NSCLIENT_LOCATION}/${CHECK_NSCLIENT_FILENAME}"
         DESTINATION ${BIN_TARGET_FOLDER}
     )
