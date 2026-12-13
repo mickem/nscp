@@ -462,9 +462,25 @@ TEST(NrdpSubmit, ATransportFailureIsRetried) {
       boost::asio::streambuf buffer;
       boost::system::error_code ec;
       boost::asio::read_until(second, buffer, "\r\n\r\n", ec);
+      // Drain the POST body before answering, as the 403 test above does:
+      // closing a socket with unread data makes Windows reset the connection
+      // instead of delivering the response, and the client then counts this
+      // second attempt as a transport failure too - with the retries spent,
+      // the submission fails and the test with it.
+      const std::string received((std::istreambuf_iterator<char>(&buffer)), std::istreambuf_iterator<char>());
+      const std::string::size_type split = received.find("\r\n\r\n");
+      std::size_t got = split == std::string::npos ? 0 : received.size() - split - 4;
+      std::size_t expected = 0;
+      const std::string::size_type cl = received.find("Content-Length:");
+      if (cl != std::string::npos) expected = std::strtoul(received.c_str() + cl + 15, nullptr, 10);
+      while (got < expected && !ec) {
+        char chunk[4096];
+        got += second.read_some(boost::asio::buffer(chunk), ec);
+      }
       const std::string body = "<result><status>0</status><message>OK</message></result>";
       const std::string response_text = "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
       boost::asio::write(second, boost::asio::buffer(response_text), ec);
+      second.shutdown(tcp::socket::shutdown_send, ec);
     } catch (...) {
     }
   });
