@@ -507,6 +507,20 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(q.result).toBe(OK);
   });
 
+  it("legacy checkDriveSize prints one colon after the drive letter (Windows, #687)", async () => {
+    if (!onWindows) return; // the legacy shim is Windows-only.
+    // Drive=c becomes the letter "c:"; the detail syntax used to append a
+    // second ':' and print "c:: Total". MaxCritUsed=0 always trips, so the
+    // detail line is in the message.
+    const q = await executeQuery(key, "checkDriveSize", {
+      Drive: "c",
+      MaxCritUsed: "0",
+    });
+    expect(q.result).toBe(CRITICAL);
+    expect(messageOf(q)).toMatch(/c: Total: /i);
+    expect(messageOf(q)).not.toContain("::");
+  });
+
   // --- check_storagepool (§3.2, Windows) ------------------------------------
 
   it("check_storagepool runs and does not fail without Storage Spaces (Windows)", async () => {
