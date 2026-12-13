@@ -243,10 +243,15 @@ translated_command check_service(call &c) {
   for (const std::string &service : c.values("exclude")) out.arguments.push_back("exclude=" + unquoted(service));
   // -MitigateUnknown only changes what an empty result is called.
   c.ignore({"mitigateunknown"});
+  // The query's own summary lists the critical services and then the warning
+  // ones as "delayed", which reads as "WARNING: , delayed (...)" when nothing
+  // is critical - with a named service and with every automatic one alike.
+  const std::string summary = "top-syntax=${status}: ${problem_list}";
   if (services.empty()) {
     if (status || not_ok != "critical" || !startup.empty()) {
       throw translation_error("-Status, -OverrideNotOk and -FilterStartupType need -Service: without one the query checks every automatic service its own way");
     }
+    out.arguments.push_back(summary);
     return out;
   }
   for (const std::string &service : services) out.arguments.push_back("service=" + unquoted(service));
@@ -268,10 +273,7 @@ translated_command check_service(call &c) {
   } else {
     throw translation_error("-OverrideNotOk '" + not_ok + "' has no counterpart (Ok, Warning or Critical)");
   }
-  // The query's own summary lists the critical services and then the warning
-  // ones as "delayed", which reads wrong for a service that is merely not in
-  // the state asked for.
-  out.arguments.push_back("top-syntax=${status}: ${problem_list}");
+  out.arguments.push_back(summary);
   return out;
 }
 

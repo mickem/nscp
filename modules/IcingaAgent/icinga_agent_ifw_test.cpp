@@ -168,7 +168,10 @@ TEST(IfwPlugins, Service) {
 
   // Without a service: every automatic service, the query's own default.
   t = plugin("invoke-icingacheckservice", R"({"IcingaCheckService_Switchparameter_MitigateUnknown":true})");
-  EXPECT_TRUE(t.arguments.empty());
+  EXPECT_EQ(t.arguments, (args{"top-syntax=${status}: ${problem_list}"}));
+  // ...with the plugin's excludes, and the same summary as with a service.
+  t = plugin("invoke-icingacheckservice", R"({"IcingaCheckService_Array_Exclude":["cloudbase-init","sppsvc"]})");
+  EXPECT_EQ(t.arguments, (args{"exclude=cloudbase-init", "exclude=sppsvc", "top-syntax=${status}: ${problem_list}"}));
 
   EXPECT_NE(refusal("invoke-icingacheckservice", R"({"IcingaCheckService_String_Status":"Stopped"})").find("need -Service"), std::string::npos);
   EXPECT_NE(refusal("invoke-icingacheckservice", R"({"IcingaCheckService_Array_Service":["x"],"IcingaCheckService_String_Status":"Asleep"})").find("-Status"),
