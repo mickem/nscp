@@ -496,7 +496,7 @@ allow nasty characters=false
 
 #### Kill process tree <a id="/settings/external scripts/kill tree"></a>
 
-Kill all child processes (notice this might accidentally kill other processes if PIDs are reused when killing the process). On Linux the script then runs in a session of its own, and the whole process group is signalled when it times out or the module unloads, so helpers it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it already leads its session. On Windows every script runs in a job object, so a timeout or a module unload ends it and every process it started whatever this key says; the key only applies to a script that cannot be put in a job (an agent that itself runs in a job forbidding nesting, before Windows 8).
+Kill all child processes (notice this might accidentally kill other processes if PIDs are reused when killing the process). On Linux the script then runs in a session of its own, and the whole process group is signalled when it times out or the module unloads, so helpers it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it already leads its session. On Windows every script runs in a job object, so a timeout or a module unload ends it and every process it started whatever this key says. Before Windows 8 (Server 2012) there is no job, and this key decides whether a timeout ends the script's children as well.
 
 
 | Key            | Description                                               |

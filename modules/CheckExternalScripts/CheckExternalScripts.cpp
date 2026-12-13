@@ -70,6 +70,8 @@ void CheckExternalScripts::addAllScriptsFrom(std::string str_path) {
 }
 
 bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
+  // A module loaded again after a shutdown pass runs scripts again.
+  process::allow_launches();
   try {
     sh::settings_registry settings(nscapi::settings_proxy::create(get_id(), get_core()));
     settings.set_alias(alias, "external scripts");
@@ -165,8 +167,8 @@ bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMod
                   "Kill all child processes (notice this might accidentally kill other processes if PIDs are reused when killing the process). On Linux the "
                   "script then runs in a session of its own, and the whole process group is signalled when it times out or the module unloads, so helpers "
                   "it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it already leads its session. On Windows every script runs "
-                  "in a job object, so a timeout or a module unload ends it and every process it started whatever this key says; the key only applies to a "
-                  "script that cannot be put in a job (an agent that itself runs in a job forbidding nesting, before Windows 8).")
+                  "in a job object, so a timeout or a module unload ends it and every process it started whatever this key says. Before Windows 8 (Server "
+                  "2012) there is no job, and this key decides whether a timeout ends the script's children as well.")
 
         .add_bool("allow arguments", sh::bool_key(&allowArgs_, false), "Allow arguments when executing external scripts",
                   "This option determines whether or not we will allow clients to specify arguments to commands that are executed. NOTICE this governs "
@@ -317,8 +319,10 @@ void CheckExternalScripts::fetchDiscovery(const nscapi::discovery::request &requ
 // waits for those, refuses after 5s and leaves the module loaded - so the
 // kill_all() in unloadModule never ran, and the script and everything it
 // started outlived the agent (Ticket #205). Ending them here lets the call
-// return before that wait starts.
-void CheckExternalScripts::prepareShutdown() { process::kill_all(); }
+// return before that wait starts. Other modules' servers and schedules are
+// still taking work at this point, so scripts are also refused from here on:
+// one started after the kill would hold up the unload exactly as before.
+void CheckExternalScripts::prepareShutdown() { process::shut_down(); }
 
 bool CheckExternalScripts::unloadModule() {
   process::kill_all();
