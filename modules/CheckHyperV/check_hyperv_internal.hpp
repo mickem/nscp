@@ -405,7 +405,7 @@ struct raw_settings {
   bool snapshot = false;
   std::string sub_type;          // VirtualSystemSubType (live configuration)
   std::string version;           // configuration version (live configuration)
-  std::string bios_guid;         // BIOSGUID as WMI spells it, "{…}" (live configuration)
+  std::string bios_guid;         // BIOSGUID as WMI returns it: upper case, with or without "{…}" (live configuration)
   long long creation_epoch = 0;  // parsed CreationTime (snapshots)
 };
 

@@ -169,7 +169,7 @@ raw_rows two_vms() {
   live.vm_id = kVmA;
   live.sub_type = "Microsoft:Hyper-V:SubType:2";
   live.version = "9.0";
-  live.bios_guid = "{3F2B8C10-5D4E-4B6A-9C1D-2E3F4A5B6C7D}";  // as WMI spells it
+  live.bios_guid = "3F2B8C10-5D4E-4B6A-9C1D-2E3F4A5B6C7D";  // as a Windows 11 host returns it: no braces
   rows.settings.push_back(live);
   for (const long long created : {1600000000, 1500000000, 1650000000}) {
     raw_settings snap;
@@ -219,6 +219,18 @@ TEST(CheckHyperV, RecordsJoinEveryClassOntoTheVm) {
   EXPECT_EQ(a.replication_mode_s(), "primary");
   EXPECT_EQ(a.replication_state_s(), "replicating");
   EXPECT_EQ(a.replication_health_s(), "ok");
+}
+
+// WMI has been seen to return BIOSGUID both bare and in braces; either is the
+// same key.
+TEST(CheckHyperV, ABracedBiosGuidIsTheSameJoinKey) {
+  raw_rows rows = two_vms();
+  for (raw_settings &s : rows.settings) {
+    if (!s.snapshot && s.vm_id == kVmA) s.bios_guid = "{3F2B8C10-5D4E-4B6A-9C1D-2E3F4A5B6C7D}";
+  }
+  const std::vector<vm_record> records = build_records(rows);
+  ASSERT_EQ(records.size(), 2u);
+  EXPECT_EQ(records[0].smbios_uuid, "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d");
 }
 
 TEST(CheckHyperV, AStaticMemoryVmHasNoMinimumOrMaximum) {
