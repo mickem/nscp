@@ -74,6 +74,7 @@ nav:
       - Checkmk Agent Integration: scenarios/check-mk.md
       - Prometheus Scraping: scenarios/prometheus.md
       - Explaining Alerts with a Local LLM (Fleet): scenarios/fleet-llm-enrichment.md
+      - Failure Context and LLM Explanations (check_nsclient): scenarios/explained-checks.md
       - External Scripts: scenarios/external-scripts.md
       - Configuration Management (Fleet): scenarios/fleet-config-management.md
   - Reference:

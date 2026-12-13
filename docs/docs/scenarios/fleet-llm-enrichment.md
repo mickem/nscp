@@ -503,4 +503,5 @@ To see whether the context window is large enough, look at `input_tokens` in the
 - [Failed checks](../api/rest/failures.md) — the log the evidence comes from, pruning and size budgets
 - [Diagnostics](../api/rest/diagnostics.md) — every table, its columns and the switch that turns it on
 - [Explaining errors](https://github.com/mickem/nsclient-fleet-server/blob/main/docs/explaining-errors.md) — the fleet server's reference: providers, privacy and prompt-injection posture, the `/api/explain` API
+- [Failure Context and LLM Explanations with check_nsclient](explained-checks.md) — the same explanation without a fleet server, for checks the monitoring server runs through `check_nsclient`
 - [Polled Passive Checks (Nagios Core)](nagios-result-cache.md) and [Passive Monitoring (Icinga 2)](passive-monitoring-icinga.md) — setups where service names are the agent's aliases, so `--check` matches without mapping
