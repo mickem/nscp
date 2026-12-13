@@ -193,15 +193,17 @@ jobs:
         # See .github/dependency-checksums.txt.
         .github/scripts/verify-checksum.sh "check_nsclient-linux-${{ matrix.arch }}" "${ver}" check_nsclient
         chmod +x check_nsclient
-        # The release binary is linked against the glibc of the runner it was
-        # built on (2.39 for 1.2.x), which is newer than Rocky 9's 2.34. It
+        # The release binary needs the glibc it was linked against or newer:
+        # 2.28 since 1.2.2, but 1.2.0 and 1.2.1 were built on an Ubuntu 24.04
+        # runner and asked for 2.39, newer than Rocky 9's 2.34. Such a binary
         # cannot start there, and since it is installed as a program rpmbuild
         # reads its symbol versions into the package's Requires, so the rpm
         # itself becomes uninstallable ("nothing provides
-        # libc.so.6(GLIBC_2.39)(64bit)"). Leave it out of a package whose
-        # distribution cannot run it, rather than ship a file that only
-        # answers "version `GLIBC_2.39' not found". Compared by symbol
-        # version, not by running it, so this does not depend on its CLI.
+        # libc.so.6(GLIBC_2.39)(64bit)"). Should a release raise the
+        # requirement again, leave it out of a package whose distribution
+        # cannot run it, rather than ship a file that only answers "version
+        # `GLIBC_2.39' not found". Compared by symbol version, not by running
+        # it, so this does not depend on its CLI.
         needs=$(objdump -T check_nsclient | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -Vu | tail -n 1)
         has=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
         if [ -z "$needs" ] || [ -z "$has" ]; then

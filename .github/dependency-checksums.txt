@@ -79,14 +79,14 @@ mariadb         3.4.9     64e9fe09fea6a017bab92e19a08d2301e3da5b56
 # keyed by the version in .check_nsclient_version. Each release publishes a
 # SHA256SUMS over its binaries and their CycloneDX SBOMs, and attests every
 # binary, the SBOM of each, and the SHA256SUMS itself from its release
-# workflow. The digests below are the ones in that SHA256SUMS, and for 1.2.1
+# workflow. The digests below are the ones in that SHA256SUMS, and for 1.2.2
 # the five binaries and the x64 Windows SBOM were checked against it; the tag
-# is commit 00773fb. The attestations of 1.2.1 were NOT verified when these
+# is commit 69d2035. The attestations of 1.2.2 were NOT verified when these
 # lines were recorded - the machine that recorded them could not reach
 # Sigstore - so run this once for a binary and for SHA256SUMS; each should
 # name .github/workflows/release.yml of mickem/check_nsclient at that commit:
 #
-#   gh attestation verify check_nsclient-1.2.1-windows-x64.exe \
+#   gh attestation verify check_nsclient-1.2.2-windows-x64.exe \
 #     --repo mickem/check_nsclient \
 #     --signer-workflow mickem/check_nsclient/.github/workflows/release.yml
 #
@@ -95,17 +95,17 @@ mariadb         3.4.9     64e9fe09fea6a017bab92e19a08d2301e3da5b56
 # silently skip verification.
 
 # The Windows binaries, shipped inside the signed MSI and the zip.
-check_nsclient-x64      1.2.1   488ad6af9ad5ee9ff0080e14f9af1a6c1f982a95e6148659648368a59403faa9
-check_nsclient-x86      1.2.1   bee61e2afcbbb5f6375fc9a851e150887b6098d33d6a61f6700fd776f39d7142
-check_nsclient-arm64    1.2.1   833568aae0b7cf215d0c6567cde88ae7595b50f3a8fe6cc35882528b7305627f
+check_nsclient-x64      1.2.2   7db10e82bfe2865240b1606618a9b0297fca5fa0cdd51add686052bd262302aa
+check_nsclient-x86      1.2.2   9d05939cc334b520b315289fafff09518512ba0d3e82afd0390b3ca1c0a11917
+check_nsclient-arm64    1.2.2   1185dc23345cc8282e902128c4cdd4cd54bf02acb22bdb26e65fd0179417699d
 
 # The Linux binaries, shipped inside the .deb and .rpm packages and fetched by
 # build-debian.yml and build-redhat.yml. Keyed by the `arch` of those
 # workflows' matrices.
-check_nsclient-linux-x64    1.2.1   e47efcd93155bd4a6f4766bcc469cc69f976b1c7a7d19e77adde1373e5330b9c
-check_nsclient-linux-arm64  1.2.1   c70ab0061f09b1486293df824991fc9fe0d99ee1d5a12ac8ff772f504d5aebac
+check_nsclient-linux-x64    1.2.2   25cc9f4c3856fc6eca545d48281146915a76d7a89b790c084c53c4b7c7eff7b8
+check_nsclient-linux-arm64  1.2.2   c5d7ef659cc34d629a975c859747be666560d45121f319ed5b7c5839c989a9e0
 
 # The release's SHA256SUMS itself. The Windows build fetches the release's
 # SBOM for the binary it bundles, checks it against this list, and nests it
 # into the NSClient++ SBOM, so the check_nsclient Rust crates are listed too.
-check_nsclient-sha256sums   1.2.1   c38eb79bdd30f06125e8528b25aea0a4f93b6292ef70a54a2f8f3bebfd394349
+check_nsclient-sha256sums   1.2.2   26e4708659692a2240e6662bc20fa42e456e283844db87351d78ee86f71c2a97
