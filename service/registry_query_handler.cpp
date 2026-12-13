@@ -345,6 +345,16 @@ void registry_query_handler::parse_registration(const PB::Registry::RegistryRequ
   } else if (registration.type() == PB::Registry::ItemType::EXEC) {
     if (registration.unregister()) {
       plugins_->get_exec_registry()->unregister_verb(registration.plugin_id(), registration.name());
+    } else if (!plugins_->get_plugin_list()->find_by_id(registration.plugin_id())) {
+      // Declaring a command changes how the core treats every exec aimed at
+      // that module, so it is refused for an id that is not a loaded module.
+      // The registry does not say who is asking, so this cannot tell a
+      // module declaring its own commands from one declaring another's.
+      LOG_ERROR_CORE("Registration query: no module with id " + std::to_string(registration.plugin_id()) + " to declare the command " + registration.name() +
+                     " for");
+      rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+      rp->mutable_result()->set_message("No module with id " + std::to_string(registration.plugin_id()));
+      return;
     } else {
       plugins_->get_exec_registry()->register_verb(registration.plugin_id(), registration.name(), registration.info().description());
     }

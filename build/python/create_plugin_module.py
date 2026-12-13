@@ -583,7 +583,7 @@ void {{module.name}}Module::registerCli() {
 	helper.register_exec_command("{{verb.name|cstring}}", "{{verb.description|cstring}}");
 {% endfor %}
 }
-NSCAPI::nagiosReturn {{module.name}}Module::commandRAWLineExec(int target_mode, const std::string &request, std::string &response) {
+NSCAPI::nagiosReturn {{module.name}}Module::commandRAWLineExec(int /*target_mode*/, const std::string &request, std::string &response) {
 	try {
 		PB::Commands::ExecuteRequestMessage request_message;
 		PB::Commands::ExecuteResponseMessage response_message;
@@ -594,12 +594,6 @@ NSCAPI::nagiosReturn {{module.name}}Module::commandRAWLineExec(int target_mode, 
 		bool found = false;
 		for (int i=0;i<request_message.payload_size();i++) {
 			PB::Commands::ExecuteRequestMessage::Request request_payload = request_message.payload(i);
-			// A core that does not resolve the verb hands it over as the first
-			// argument of a request aimed at this module.
-			if (request_payload.command().empty() && target_mode == NSCAPI::target_module && request_payload.arguments_size() > 0) {
-				request_payload.set_command(request_payload.arguments(0));
-				request_payload.mutable_arguments()->erase(request_payload.mutable_arguments()->begin());
-			}
 			const std::string verb = request_payload.command();
 			// Only a declared verb reaches the module: anything else is "not
 			// for this module", never a call the module has to defend against.

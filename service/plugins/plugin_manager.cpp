@@ -304,7 +304,8 @@ void nsclient::core::plugin_manager::load_permissions() {
     core->register_key(0xffff, section, "log denials", "bool", "Log denials", "Log every denial at warning level.", "true", true, false);
     core->register_key(0xffff, section, "log allows", "bool", "Log allows", "Log every allowed call at info level (noisy).", "false", true, false);
     core->register_key(0xffff, section, "allow exec", "bool", "Allow exec",
-                       "Global toggle for the exec command surface (WEB scripts UI, lua/python core:simple_exec, internal CLI exec). "
+                       "Global toggle for the exec command surface (WEB scripts UI, lua/python core:simple_exec, one module calling another). "
+                       "`nscp <module> <command>` typed on the host is not covered. "
                        "Per-command rules in /settings/permissions/policies apply to QUERIES ONLY; exec is gated by this single "
                        "switch. Default true: enabling the policy system does not break existing exec callers. Set to false for a "
                        "hard exec lockdown.",
@@ -1463,8 +1464,14 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_on_plugin(const plugin
   std::string raw_request = request;
   if (verbs.empty()) return plugin->commandLineExec(targeted, raw_request, response);
 
+  // A module that declared its commands is never handed bytes the core could
+  // not read: there is no old contract to fall back on for it.
   PB::Commands::ExecuteRequestMessage message;
-  if (!message.ParseFromString(request)) return plugin->commandLineExec(targeted, raw_request, response);
+  if (!message.ParseFromString(request)) {
+    if (!targeted) return NSCAPI::cmd_return_codes::returnIgnored;
+    nscapi::protobuf::functions::create_simple_exec_response_unknown("", "Failed to parse the exec request for " + plugin->get_alias_or_name(), response);
+    return NSCAPI::cmd_return_codes::isSuccess;
+  }
 
   // One slot per payload, in the order they arrived: either the core's own
   // answer (help, unknown verb) or a place the module's answer goes.
@@ -1484,7 +1491,12 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_on_plugin(const plugin
     slot->set_command(payload.command());
     if (route == exec_registry::route::dispatch) {
       forwarded_slots.push_back(answer.payload_size() - 1);
-      forward.add_payload()->CopyFrom(payload);
+      // Numbered for the trip, so the answer is matched to its request by
+      // id rather than by where it sits in the reply; the caller's own id
+      // stays on the slot.
+      PB::Commands::ExecuteRequestMessage::Request *forwarded = forward.add_payload();
+      forwarded->CopyFrom(payload);
+      forwarded->set_id(static_cast<int>(forwarded_slots.size()));
     } else if (route == exec_registry::route::help) {
       slot->set_result(PB::Common::ResultCode::OK);
       slot->set_message(exec_registry::render(module, verbs));
@@ -1502,10 +1514,32 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_on_plugin(const plugin
     PB::Commands::ExecuteResponseMessage parsed;
     const bool answered = r != NSCAPI::cmd_return_codes::returnIgnored && parsed.ParseFromString(module_response);
     if (answered && parsed.has_header()) answer.mutable_header()->CopyFrom(parsed.header());
+    // The generated glue echoes the id of the payload it answers. A module
+    // that echoes none of them (every id 0) is matched by position instead,
+    // which is only right when it answered every payload in order.
+    bool echoes_ids = false;
+    if (answered) {
+      for (const auto &p : parsed.payload()) {
+        if (p.id() != 0) echoes_ids = true;
+      }
+    }
     for (std::size_t n = 0; n < forwarded_slots.size(); n++) {
       PB::Commands::ExecuteResponseMessage::Response *slot = answer.mutable_payload(forwarded_slots[n]);
-      if (answered && static_cast<int>(n) < parsed.payload_size()) {
-        slot->CopyFrom(parsed.payload(static_cast<int>(n)));
+      const int caller_id = slot->id();
+      const PB::Commands::ExecuteResponseMessage::Response *match = nullptr;
+      if (answered && echoes_ids) {
+        for (const auto &p : parsed.payload()) {
+          if (p.id() == static_cast<int>(n) + 1) {
+            match = &p;
+            break;
+          }
+        }
+      } else if (answered && static_cast<int>(n) < parsed.payload_size()) {
+        match = &parsed.payload(static_cast<int>(n));
+      }
+      if (match != nullptr) {
+        slot->CopyFrom(*match);
+        slot->set_id(caller_id);
       } else {
         // A declared verb the module did not answer is a bug in the module,
         // not "no such command": say so rather than report nothing.

@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <boost/filesystem.hpp>
 #include <memory>
 #include <nscapi/protobuf/functions_exec.hpp>
@@ -70,6 +71,10 @@ class exec_plugin : public nsclient::core::plugin_interface {
   std::vector<call> calls;
   // Answer nothing, as a module does for a request it does not recognise.
   bool ignore = false;
+  // Echo the id of each payload in its answer, as the generated glue does.
+  bool echo_ids = false;
+  // Leave this command unanswered, and answer the rest last to first.
+  std::string unanswered;
 
   bool has_command_line_exec() override { return true; }
   int commandLineExec(bool targeted, std::string &request, std::string &reply) override {
@@ -78,11 +83,14 @@ class exec_plugin : public nsclient::core::plugin_interface {
     PB::Commands::ExecuteResponseMessage answer;
     for (const exec_payload &p : message.payload()) {
       calls.push_back(call{targeted, p.command(), std::vector<std::string>(p.arguments().begin(), p.arguments().end())});
+      if (!unanswered.empty() && p.command() == unanswered) continue;
       PB::Commands::ExecuteResponseMessage::Response *r = answer.add_payload();
+      if (echo_ids) r->set_id(p.id());
       r->set_command(p.command());
       r->set_result(PB::Common::ResultCode::OK);
       r->set_message(module_ + " ran " + p.command());
     }
+    if (!unanswered.empty()) std::reverse(answer.mutable_payload()->begin(), answer.mutable_payload()->end());
     if (ignore) return NSCAPI::cmd_return_codes::returnIgnored;
     answer.SerializeToString(&reply);
     return NSCAPI::cmd_return_codes::isSuccess;
@@ -359,6 +367,55 @@ TEST_F(ExecTest, the_answer_carries_the_request_header_turned_around) {
   ASSERT_TRUE(answer.has_header());
   EXPECT_EQ(answer.header().source_id(), "agent");
   EXPECT_EQ(answer.header().recipient_id(), "agent");
+}
+
+// A module's answers are matched to the payloads by the id it echoes, not by
+// where they sit in its reply: one left out or out of order must not be
+// reported under another command.
+TEST_F(ExecTest, answers_are_matched_to_their_payload_by_id) {
+  web_->echo_ids = true;
+  web_->unanswered = "install";
+  PB::Commands::ExecuteRequestMessage message;
+  *message.add_payload() = payload("install", {});
+  *message.add_payload() = payload("add-user", {"--user", "bob"});
+  *message.add_payload() = payload("add-user", {"--user", "eve"});
+  message.mutable_payload(1)->set_id(41);
+  std::string response;
+  EXPECT_EQ(plugins_->exec_command("WEBServer", message.SerializeAsString(), response), NSCAPI::cmd_return_codes::isSuccess);
+  PB::Commands::ExecuteResponseMessage answer;
+  ASSERT_TRUE(answer.ParseFromString(response));
+  ASSERT_EQ(answer.payload_size(), 3);
+  EXPECT_EQ(answer.payload(0).result(), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_NE(answer.payload(0).message().find("install but did not answer"), std::string::npos);
+  EXPECT_EQ(answer.payload(1).message(), "WEBServer ran add-user");
+  EXPECT_EQ(answer.payload(2).message(), "WEBServer ran add-user");
+  // The id the caller sent comes back, not the one used for the trip.
+  EXPECT_EQ(answer.payload(1).id(), 41);
+  EXPECT_EQ(answer.payload(2).id(), 0);
+}
+
+TEST_F(ExecTest, a_request_that_does_not_parse_is_answered_by_the_core) {
+  std::string response;
+  EXPECT_EQ(plugins_->exec_command("WEBServer", "\xff\xff\xff not a message", response), NSCAPI::cmd_return_codes::isSuccess);
+  PB::Commands::ExecuteResponseMessage answer;
+  ASSERT_TRUE(answer.ParseFromString(response));
+  ASSERT_EQ(answer.payload_size(), 1);
+  EXPECT_EQ(answer.payload(0).result(), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_NE(answer.payload(0).message().find("Failed to parse"), std::string::npos);
+  EXPECT_TRUE(web_->calls.empty());
+}
+
+TEST_F(ExecTest, a_command_cannot_be_declared_for_a_module_that_is_not_loaded) {
+  PB::Registry::RegistryRequestMessage request;
+  PB::Registry::RegistryRequestMessage::Request::Registration *registration = request.add_payload()->mutable_registration();
+  registration->set_plugin_id(77);
+  registration->set_type(PB::Registry::ItemType::EXEC);
+  registration->set_name("pdh");
+  PB::Registry::RegistryResponseMessage response;
+  nsclient::core::registry_query_handler(paths_, plugins_, logger_, request).parse(response);
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_EQ(response.payload(0).result().code(), PB::Common::Result_StatusCodeType_STATUS_ERROR);
+  EXPECT_TRUE(plugins_->get_exec_registry()->list(77).empty());
 }
 
 TEST_F(ExecTest, a_removed_plugin_takes_its_commands_with_it) {
