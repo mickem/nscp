@@ -32,8 +32,20 @@
 // ones in flight drain, then the core is destroyed on the calling thread. A
 // core that is replaced or never retired is leaked, never destroyed late. The
 // mutex only covers swapping the slot; leases are taken outside it.
-static std::mutex settings_slot_mutex;
-static std::shared_ptr<settings::core_lifetime> settings_slot;
+//
+// Both are heap-allocated and never freed, on purpose. destroy_settings() runs
+// from ~NSClientT, which for the service's global instance is itself a static
+// destructor in another translation unit, with no ordering against this one: a
+// plain static shared_ptr here could already be destroyed by then, and
+// retire() would run on freed memory.
+static std::mutex &settings_slot_mutex() {
+  static std::mutex *mutex = new std::mutex();
+  return *mutex;
+}
+static std::shared_ptr<settings::core_lifetime> &settings_slot() {
+  static std::shared_ptr<settings::core_lifetime> *slot = new std::shared_ptr<settings::core_lifetime>();
+  return *slot;
+}
 
 // How long shutdown waits for a settings call already in progress.
 static constexpr std::chrono::seconds settings_retire_timeout(10);
@@ -56,8 +68,8 @@ namespace settings_manager {
 // Alias to make handling "compatible" with old syntax
 
 static std::shared_ptr<settings::core_lifetime> current_slot() {
-  std::lock_guard<std::mutex> lock(settings_slot_mutex);
-  return settings_slot;
+  std::lock_guard<std::mutex> lock(settings_slot_mutex());
+  return settings_slot();
 }
 typedef settings::core_lifetime::lease<NSCSettingsImpl> impl_lease;
 inline impl_lease internal_get() {
@@ -67,8 +79,8 @@ inline impl_lease internal_get() {
 }
 // Take the slot out, leaving `next` (possibly empty) in its place.
 static std::shared_ptr<settings::core_lifetime> swap_slot(std::shared_ptr<settings::core_lifetime> next) {
-  std::lock_guard<std::mutex> lock(settings_slot_mutex);
-  std::swap(settings_slot, next);
+  std::lock_guard<std::mutex> lock(settings_slot_mutex());
+  std::swap(settings_slot(), next);
   return next;
 }
 static void install(const std::shared_ptr<NSCSettingsImpl> &impl) {
