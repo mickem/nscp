@@ -193,7 +193,7 @@ enum class owner_handoff { not_needed, handed_over, failed };
 // This is the single-path counterpart of onboarding::adopt_owner, which hands
 // over a tree by descending from the reference and therefore refuses a target
 // outside it - by design, and exactly where a certificate lives on Linux
-// (${certificate-path} is the package directory, not ${data-path}). It also
+// (${certificate-path} is beside the configuration, not in ${data-path}). It also
 // lives here rather than in libs/onboarding because the install commands of
 // the check modules link nscp_net and not the fleet library.
 NSCP_NET_EXPORT owner_handoff adopt_file_owner(const std::string& path, const std::string& reference, std::string& error);

@@ -13,17 +13,19 @@ A packaged install (DEB/RPM) splits into three trees: the package itself, the
 configuration, and the writable state.
 
 ```
-/usr/lib/nsclient/            root:root     ${shared-path} - the package, never written at runtime
+/usr/lib/nsclient/            root:root     ${shared-path} - the package, never written after installation
 ├── modules/                                ${module-path}
 ├── web/                                    ${web-path}
 ├── scripts/                                ${scripts}
-└── security/                               ${certificate-path}
-    ├── certificate.pem   nsclient  0600    server TLS certificate (WEB, NRPE, NSCA, NSClient), generated at install
-    └── nrpe_dh_*.pem                       shipped DH parameters
+└── security/
+    └── nrpe_dh_*.pem                       shipped DH parameters, ${nrpe-dh}
 
-/etc/nsclient/                root:root     configuration
+/etc/nsclient/                root:nsclient 0750  configuration
 ├── nsclient.ini                            your configuration, plus the fleet include
-└── boot.ini                                optional; [paths] overrides live here
+├── boot.ini                                optional; [paths] overrides live here
+└── security/             root:nsclient 0750  ${certificate-path} - written by root, read by the service
+    ├── certificate.pem   nsclient  0600    server TLS certificate (WEB, NRPE, NSCA, NSClient), generated at install
+    └── ca.pem                              CA that client certificates are verified against, when you use mutual TLS
 
 /var/lib/nsclient/            nsclient      ${data-path} - writable state
 ├── security/
@@ -43,6 +45,28 @@ The service runs as `nsclient` (see `User=` in the systemd unit), while
 `nscp enroll` is normally run with `sudo`. Enrollment therefore hands the files
 it writes to the account that owns `${data-path}`, so the service can read its
 own identity.
+
+### Certificates
+
+`${certificate-path}` is `/etc/nsclient/security`. Certificates and keys are
+yours, like the ssh host keys: root puts them there — the package's install
+script, `nscp nrpe install`, `nscp web install`, or you with your own — and the
+service only reads them. That is why the folder is with the configuration and
+not under `/var/lib/nsclient`, which the service account can write.
+
+Earlier versions kept it in `/usr/lib/nsclient/security`, inside the package. An
+upgrade moves what is there to `/etc/nsclient/security`; see
+[Upgrading](../setup/upgrading.md). The shipped DH parameters are package
+content and stay where they are, which is what [`${nrpe-dh}`](#nrpe-dh) is
+for.
+
+Two different CAs appear in the configuration, and only one of them is in this
+folder:
+
+| | Default | Used for |
+|---|---|---|
+| `ca` of a listener (NRPE, NSCA, NSClient, check_mk) | `${certificate-path}/ca.pem` | Verifying the certificate an **incoming** client presents: mutual TLS, `verify mode = peer-cert`. Yours to provide; nothing reads it while `verify mode` has no `peer`. |
+| `${ca-path}` | the distribution's CA bundle, e.g. `/etc/ssl/certs/ca-certificates.crt` | Verifying the server an **outgoing** connection reaches (`check_http`, the NSCP and check_mk clients, a remote configuration). Belongs to the operating system and is not moved or written by NSClient++. |
 
 <!-- @formatter:off -->
 !!! note "Why writable state is not in the install directory"

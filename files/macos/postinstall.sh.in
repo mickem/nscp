@@ -16,6 +16,8 @@ PLIST="/Library/LaunchDaemons/${LABEL}.plist"
 SVC_USER="@NSCP_SERVICE_USER@"
 SVC_GROUP="@NSCP_SERVICE_USER@"
 
+@NSCP_MIGRATE_CERTIFICATES@
+
 # ---------------------------------------------------------------------------
 # Service account
 #
@@ -109,6 +111,15 @@ if [ -f "@NSCP_PKGSYSCONFDIR@/nsclient.ini" ]; then
     chown "root:${SVC_GROUP}" "@NSCP_PKGSYSCONFDIR@/nsclient.ini"
     chmod 0640 "@NSCP_PKGSYSCONFDIR@/nsclient.ini"
 fi
+
+# ---------------------------------------------------------------------------
+# Certificates
+#
+# ${certificate-path} is @NSCP_PKGSYSCONFDIR@/security. An install from before
+# it moved there still has its certificates in the package directory; bring
+# them over before the service starts and looks for them.
+# ---------------------------------------------------------------------------
+nscp_migrate_certificates "${SVC_GROUP}"
 
 # ---------------------------------------------------------------------------
 # Start

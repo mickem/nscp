@@ -549,8 +549,8 @@ and a relocated installation — without any of them spelling out where they are
 ### How a path is resolved
 
 1. **Tokens are substituted**, and the result is substituted again, because a token's value may
-   itself contain tokens. `${certificate-path}` is `${shared-path}/security`, which on the modern
-   Windows layout is `${common-appdata}/NSClient++/security`. This is why moving one folder moves
+   itself contain tokens. On Windows `${certificate-path}` is `${shared-path}/security`, which on the
+   modern layout is `${common-appdata}/NSClient++/security`. This is why moving one folder moves
    everything defined relative to it.
 2. **Each token is looked up in this order**, first match wins:
 
@@ -590,7 +590,7 @@ actually on disk.
 | base-path        | runtime | Folder holding `nscp.exe`  | Folder holding `nscp`      | Synonym for `exe-path`.                                                |
 | shared-path      | mixed   | `${exe-path}` (legacy), `${common-appdata}/NSClient++` (modern) | /usr/lib/nsclient | Moves with `[layout] mode` on Windows. The package directory on Linux: root-owned, not written at runtime. |
 | data-path        | runtime | The user's profile folder  | /var/lib/nsclient          | Writable per-machine state on Linux; the same as `${appdata}` on Windows. |
-| certificate-path | static  | ${shared-path}/security    | ${shared-path}/security    | Shipped and admin-supplied certificates. Read-only at runtime on Linux. |
+| certificate-path | static  | ${shared-path}/security    | ${etc}/nsclient/security   | Certificates and keys, and the CA client certificates are verified against. On Linux written by root and only read by the service — see [File layout](file-layout.md#certificates). |
 | module-path      | static  | ${exe-path}/modules        | ${shared-path}/modules     |                                                                        |
 | web-path         | static  | ${shared-path}/web         | ${shared-path}/web         | Stays with the program, never in the writable state — see [File layout](file-layout.md#the-web-root-stays-with-the-program). |
 | scripts          | static  | ${exe-path}/scripts        | ${shared-path}/scripts     |                                                                        |
@@ -606,7 +606,7 @@ actually on disk.
 | boot-conf        | special | ${exe-path}/boot.ini       | ${etc}/nsclient/boot.ini   | See [Special tokens](#special-tokens).                                 |
 | nrpe-dh          | probe   | whichever candidate holds the files | same               | See [Special tokens](#special-tokens).                                 |
 | modern-nrpe-dh   | static  | ${certificate-path}        | ${certificate-path}        | Candidate behind `${nrpe-dh}`.                                         |
-| legacy-nrpe-dh   | static  | ${exe-path}/security       | ${certificate-path}        | Candidate behind `${nrpe-dh}`; the two candidates coincide on Linux.   |
+| legacy-nrpe-dh   | static  | ${exe-path}/security       | ${shared-path}/security    | Candidate behind `${nrpe-dh}`: where the package installs the parameters. |
 
 The Linux values above are for a default `--prefix=/usr` package build; a build
 with another prefix moves them together (see the packaging variables in

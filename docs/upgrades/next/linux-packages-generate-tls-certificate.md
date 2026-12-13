@@ -4,7 +4,7 @@ modules: [packaging, NRPEServer, WEBServer]
 action: none
 ---
 **The Linux packages generate the TLS certificate.** NRPE and the web server
-serve `${certificate-path}/certificate.pem` (`/usr/lib/nsclient/security/` on a
+serve `${certificate-path}/certificate.pem` (`/etc/nsclient/security/` on a
 packaged install), which NSClient++ generates when it is missing. The service
 runs as `nsclient` and cannot write that directory, so on Linux the certificate
 was generated only by running `nscp nrpe install` or `nscp web install` as root.

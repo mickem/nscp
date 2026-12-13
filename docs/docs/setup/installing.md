@@ -167,8 +167,9 @@ The official `.deb`/`.rpm` packages install under the standard FHS prefix
 | Check modules         | `/usr/lib/nsclient/modules`    |
 | Private libraries     | `/usr/lib/nsclient`            |
 | Scripts / web         | `/usr/lib/nsclient/{scripts,web}` |
-| Shipped certificates  | `/usr/lib/nsclient/security` (NRPE DH parameters, server TLS certificate) |
+| Shipped DH parameters | `/usr/lib/nsclient/security`   |
 | Configuration         | `/etc/nsclient`                |
+| Certificates          | `/etc/nsclient/security` (server TLS certificate, your own certificates and CA) |
 | Fleet identity        | `/var/lib/nsclient/security/agent-state.json` |
 | Fleet-managed config  | `/var/lib/nsclient/fleet`      |
 | State / cache         | `/var/lib/nsclient`            |
@@ -340,8 +341,9 @@ reserves `/usr` for the OS. The layout underneath mirrors the Linux packages:
 | Check modules        | `/usr/local/lib/nsclient/modules`                       |
 | Private libraries    | `/usr/local/lib/nsclient`                               |
 | Scripts / web        | `/usr/local/lib/nsclient/{scripts,web}`                 |
-| Shipped certificates | `/usr/local/lib/nsclient/security`                      |
+| Shipped DH parameters | `/usr/local/lib/nsclient/security`                     |
 | Configuration        | `/usr/local/etc/nsclient`                               |
+| Certificates         | `/usr/local/etc/nsclient/security`                      |
 | State / cache        | `/usr/local/var/lib/nsclient`                           |
 | Logs                 | `/usr/local/var/log/nsclient`                           |
 | launchd job          | `/Library/LaunchDaemons/com.nsclient.nscp.plist`        |

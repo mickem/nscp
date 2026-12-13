@@ -123,7 +123,9 @@ inline std::string default_for(const std::string &key, const layout current) {
       // ${nrpe-dh} is normally a filesystem lookup over the two candidates
       // above, which only the service can do. This is the answer for callers
       // that expand tokens without a path_manager (the standalone clients):
-      // the modern location, i.e. the same thing ${certificate-path} says.
+      // the modern location, i.e. the same thing ${certificate-path} says. On
+      // unix that is no longer where the package ships them; nothing a
+      // standalone client does reads the DH parameters, which are a listener's.
       {"nrpe-dh", MODERN_NRPE_DH_FOLDER},
       {"module-path", MODULE_FOLDER},
       {"web-path", WEB_FOLDER},
