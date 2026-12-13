@@ -59,9 +59,17 @@ class call {
   bool flag(const char *name) {
     const auto it = parameters_.find(name);
     if (it == parameters_.end()) return false;
-    // A switch that arrived as a value ("true") counts as set.
+    // A switch may arrive as a value instead ({"value": "$x$"} in
+    // ifw_api_arguments): it is then set by what the value says, so that a
+    // false one does not turn the switch on by being there.
+    const ifw_parameter parameter = it->second;
     parameters_.erase(it);
-    return true;
+    if (parameter.is_switch) return true;
+    for (const std::string &value : parameter.values) {
+      const std::string text = lower(unquoted(value));
+      if (text.empty() || text == "false" || text == "$false" || text == "0" || text == "no") return false;
+    }
+    return !parameter.values.empty();
   }
 
   // Parameters that change how the plugin prints, not what it checks.
@@ -221,9 +229,16 @@ std::string service_state(const std::string &status) {
   return it->second;
 }
 
-std::string start_type(const std::string &type) {
-  static const std::map<std::string, std::string> types = {
-      {"automatic", "auto"}, {"manual", "demand"}, {"disabled", "disabled"}, {"boot", "boot"}, {"system", "system"},
+// The start types of the query that a startup type of Get-Service covers.
+// "Automatic" is four of them: the query tells a delayed and a
+// trigger-started automatic service apart, the plugin does not.
+std::vector<std::string> start_types(const std::string &type) {
+  static const std::map<std::string, std::vector<std::string>> types = {
+      {"automatic", {"auto", "delayed", "auto_trigger", "delayed_trigger"}},
+      {"manual", {"demand"}},
+      {"disabled", {"disabled"}},
+      {"boot", {"boot"}},
+      {"system", {"system"}},
   };
   const auto it = types.find(lower(unquoted(type)));
   if (it == types.end()) throw translation_error("-FilterStartupType '" + type + "' has no counterpart");
@@ -248,7 +263,11 @@ translated_command check_service(call &c) {
   // is critical - with a named service and with every automatic one alike.
   const std::string summary = "top-syntax=${status}: ${problem_list}";
   if (services.empty()) {
-    if (status || not_ok != "critical" || !startup.empty()) {
+    // Spelling out what the plugin does anyway changes nothing: running,
+    // automatic services.
+    const bool running = !status || lower(unquoted(status.value())) == "running";
+    const bool automatic = startup.empty() || (startup.size() == 1 && lower(unquoted(startup.front())) == "automatic");
+    if (!running || not_ok != "critical" || !automatic) {
       throw translation_error("-Status, -OverrideNotOk and -FilterStartupType need -Service: without one the query checks every automatic service its own way");
     }
     out.arguments.push_back(summary);
@@ -257,7 +276,9 @@ translated_command check_service(call &c) {
   for (const std::string &service : services) out.arguments.push_back("service=" + unquoted(service));
   if (!startup.empty()) {
     std::string types;
-    for (const std::string &type : startup) types += (types.empty() ? "" : ", ") + quoted(start_type(type), "FilterStartupType");
+    for (const std::string &type : startup) {
+      for (const std::string &name : start_types(type)) types += (types.empty() ? "" : ", ") + quoted(name, "FilterStartupType");
+    }
     out.arguments.push_back("filter=start_type in (" + types + ")");
   }
   const std::string wrong = "state != " + quoted(service_state(status.get_value_or("Running")), "Status");

@@ -146,6 +146,17 @@ TEST(IfwPlugins, PartitionSpace) {
   EXPECT_EQ(t.arguments, (args{"drive=Data Volume", "warning=used > 80%", "critical=used > 90%", "empty-state=ok"}));
 }
 
+// A switch given as a value in ifw_api_arguments is set by what the value
+// says, not by being there.
+TEST(IfwPlugins, SwitchGivenAsAValue) {
+  const char *const off = R"({"ifw_api_arguments":{"CheckUsedSpace":{"value":"$x$"},"Warning":{"value":"$w$"}},"x":false,"w":"20%:"})";
+  translated_command t = plugin("invoke-icingacheckpartitionspace", off);
+  EXPECT_EQ(t.arguments, (args{"filter=mounted = 1 and type = 'fixed'", "w=20%:", "c=none"}));
+  const char *const on = R"({"ifw_api_arguments":{"CheckUsedSpace":{"value":"$x$"},"Warning":{"value":"$w$"}},"x":true,"w":"80%"})";
+  t = plugin("invoke-icingacheckpartitionspace", on);
+  EXPECT_EQ(t.arguments, (args{"filter=mounted = 1 and type = 'fixed'", "warning=used > 80%", "critical=none"}));
+}
+
 TEST(IfwPlugins, Uptime) {
   translated_command t = plugin("invoke-icingacheckuptime", R"({"IcingaCheckUptime_String_Warning":"30d","IcingaCheckUptime_String_Critical":"15m:"})");
   EXPECT_EQ(t.query, "check_uptime");
@@ -163,7 +174,7 @@ TEST(IfwPlugins, Service) {
 
   t = plugin("invoke-icingacheckservice", R"({"IcingaCheckService_Array_Service":["Fax"],"IcingaCheckService_String_Status":"Stopped",
       "IcingaCheckService_String_OverrideNotOk":"Warning","IcingaCheckService_Array_FilterStartupType":["Automatic","Manual"]})");
-  EXPECT_EQ(t.arguments, (args{"service=Fax", "filter=start_type in ('auto', 'demand')", "warning=state != 'stopped'", "critical=none",
+  EXPECT_EQ(t.arguments, (args{"service=Fax", "filter=start_type in ('auto', 'delayed', 'auto_trigger', 'delayed_trigger', 'demand')", "warning=state != 'stopped'", "critical=none",
                                "top-syntax=${status}: ${problem_list}"}));
 
   // Without a service: every automatic service, the query's own default.
@@ -173,6 +184,11 @@ TEST(IfwPlugins, Service) {
   t = plugin("invoke-icingacheckservice", R"({"IcingaCheckService_Array_Exclude":["cloudbase-init","sppsvc"]})");
   EXPECT_EQ(t.arguments, (args{"exclude=cloudbase-init", "exclude=sppsvc", "top-syntax=${status}: ${problem_list}"}));
 
+  // The plugin's own defaults, spelled out, are still the defaults.
+  t = plugin("invoke-icingacheckservice", R"({"IcingaCheckService_String_Status":"Running","IcingaCheckService_Array_FilterStartupType":["Automatic"],
+      "IcingaCheckService_String_OverrideNotOk":"Critical"})");
+  EXPECT_EQ(t.arguments, (args{"top-syntax=${status}: ${problem_list}"}));
+  EXPECT_NE(refusal("invoke-icingacheckservice", R"({"IcingaCheckService_Array_FilterStartupType":["Manual"]})").find("need -Service"), std::string::npos);
   EXPECT_NE(refusal("invoke-icingacheckservice", R"({"IcingaCheckService_String_Status":"Stopped"})").find("need -Service"), std::string::npos);
   EXPECT_NE(refusal("invoke-icingacheckservice", R"({"IcingaCheckService_Array_Service":["x"],"IcingaCheckService_String_Status":"Asleep"})").find("-Status"),
             std::string::npos);
