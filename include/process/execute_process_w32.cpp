@@ -127,8 +127,14 @@ static std::string readFromFile(buffer_type &buffer, const HANDLE file_handle, c
   return std::string(static_cast<const char *>(buffer), dwRead);
 }
 
+// A running (non-fork) script: its process, and the Job object holding it and
+// every process it starts, or NULL when the script could not be put in a job.
+struct running_script {
+  HANDLE process;
+  HANDLE job;
+};
 boost::timed_mutex mutex_;
-std::list<HANDLE> pids_;
+std::list<running_script> pids_;
 
 namespace {
 // Absolute path of `app` when it is a bare file name that the system's
@@ -278,23 +284,30 @@ struct inherit_reset {
 };
 }  // namespace
 
+// Ends every script still running, with whatever it started: the job when
+// there is one, else only the script (Ticket #205: a PowerShell grandchild
+// used to outlive its script and hold up the service stop).
 void process::kill_all() {
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!lock.owns_lock()) return;
-  for (const HANDLE &h : pids_) {
-    TerminateProcess(h, 5);
+  for (const running_script &r : pids_) {
+    if (r.job != NULL) {
+      TerminateJobObject(r.job, 5);
+    } else {
+      TerminateProcess(r.process, 5);
+    }
   }
 }
 
-void register_proc(HANDLE hProcess) {
+void register_proc(HANDLE process, HANDLE job) {
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
   if (!lock.owns_lock()) return;
-  pids_.push_back(hProcess);
+  pids_.push_back({process, job});
 }
 void remove_proc(HANDLE process) {
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
   if (!lock.owns_lock()) return;
-  pids_.remove_if([process](HANDLE other) { return other == process; });
+  pids_.remove_if([process](const running_script &other) { return other.process == process; });
 }
 int process::execute_process(const exec_arguments &args, std::string &output) {
   generic_handle hChildOutR, hChildOutW, hChildInR, hChildInW;
@@ -418,7 +431,9 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
   env_handle environment;
   DWORD creation_flags = 0;
   if (!args.fork) {
-    creation_flags |= CREATE_NEW_PROCESS_GROUP;
+    // Suspended, so the script is in its job (below) before it can start a
+    // child of its own: a child started first would be outside the job.
+    creation_flags |= CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED;
   }
   if (restrict_inheritance) {
     creation_flags |= kExtendedStartupInfoPresent;
@@ -525,7 +540,24 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
       output = "Command started successfully";
       return NSCAPI::query_return_codes::returnOK;
     }
-    register_proc(pi.hProcess);
+    // Every process the script starts joins its job, so a timeout or an unload
+    // ends the whole tree in one call (Ticket #133). No KILL_ON_JOB_CLOSE:
+    // closing the handle when the script exits normally leaves alone what it
+    // started in the background on purpose. Assignment fails where the agent
+    // itself runs in a job that forbids nesting (before Windows 8); the script
+    // then runs outside one and a timeout falls back to `kill tree`.
+    generic_handle job(CreateJobObjectW(nullptr, nullptr));
+    if (job && !AssignProcessToJobObject(job.get(), pi.hProcess)) {
+      NSC_DEBUG_MSG("External script '" + args.alias + "' could not be put in a job object, its child processes may outlive a timeout: " +
+                    error::lookup::last_error());
+      job.close();
+    }
+    if (ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+      output = "Failed to start " + args.alias + ": " + error::lookup::last_error();
+      TerminateProcess(pi.hProcess, 5);
+      return NSCAPI::query_return_codes::returnUNKNOWN;
+    }
+    register_proc(pi.hProcess, job.get());
     DWORD dwAvail = 0;
     std::string str;
     buffer_type buffer(BUFF_SIZE);
@@ -628,10 +660,18 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
         if (WaitForSingleObject(pi.hProcess, 2000) == WAIT_OBJECT_0) {
           state = WAIT_OBJECT_0;
           NSC_TRACE_ENABLED() { NSC_TRACE_MSG("External script '" + args.alias + "' (pid=" + str::xtos(pi.dwProcessId) + ") exited after CTRL+BREAK"); }
+          // The script is gone, but what it started is not: a timed-out
+          // script does not leave its children behind.
+          if (job) TerminateJobObject(job.get(), 5);
         }
       }
       if (state == WAIT_TIMEOUT) {
-        if (args.kill_tree) {
+        if (job) {
+          // The job holds every process the script started, so this ends the
+          // whole tree whatever `kill tree` says.
+          NSC_LOG_ERROR("External script '" + args.alias + "' (pid=" + str::xtos(pi.dwProcessId) + ") did not exit; ending its process tree");
+          TerminateJobObject(job.get(), 5);
+        } else if (args.kill_tree) {
           NSC_LOG_ERROR("External script '" + args.alias + "' (pid=" + str::xtos(pi.dwProcessId) + ") did not exit; killing process tree");
           kill_process_tree(pi.dwProcessId);
         } else {

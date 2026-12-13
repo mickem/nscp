@@ -19,6 +19,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
+
 
 import {
   CRITICAL,
@@ -475,7 +477,71 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
     expect(elapsed).toBeLessThan(25);
     expect(out).toMatch(/did.?n.?t terminate|timeout/i);
   });
+
+  it("ends the processes a timed-out script started, not only the script (Ticket #133)", async () => {
+    // The script starts a ping that outlives it and records its PID. Before
+    // the job object only the script was terminated (`kill tree` is off by
+    // default) and the ping ran on, orphaned.
+    const pidFile = script("timeout-grandchild.pid");
+    fs.writeFileSync(script("spawner-timeout.ps1"), spawnerScript(pidFile));
+    await configure({ check_spawner: powershell(script("spawner-timeout.ps1")) }, "10");
+
+    const { out } = await query("check_spawner");
+
+    expect(out).toMatch(/did.?n.?t terminate|timeout/i);
+    const pid = readPid(pidFile);
+    try {
+      expect(await waitUntilGone(pid)).toBe(true);
+    } finally {
+      endIfAlive(pid);
+    }
+  });
 });
+
+/** A PowerShell script that starts a 2-minute ping, writes the ping's PID to
+ *  `pidFile` and then sleeps for a minute. */
+function spawnerScript(pidFile: string): string {
+  return [
+    "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','120','127.0.0.1' -PassThru -WindowStyle Hidden",
+    `Set-Content -Path '${pidFile}' -Value $p.Id`,
+    "Start-Sleep -Seconds 60",
+    "",
+  ].join("\r\n");
+}
+
+function powershell(file: string): string {
+  return `powershell.exe -NoProfile -ExecutionPolicy Bypass -NonInteractive -File ${file}`;
+}
+
+function readPid(pidFile: string): number {
+  expect(fs.existsSync(pidFile)).toBe(true);
+  const pid = Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10);
+  expect(pid).toBeGreaterThan(0);
+  return pid;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True once `pid` is gone; ending a job is not instantaneous. */
+async function waitUntilGone(pid: number, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = performance.now() + timeoutMs;
+  while (isAlive(pid)) {
+    if (performance.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return true;
+}
+
+function endIfAlive(pid: number): void {
+  if (isAlive(pid)) process.kill(pid);
+}
 
 describe("CheckExternalScripts — argument substitution, lockdown and command names", () => {
   // Port of scripts/python/test_external_script.py. A `check_test` script echoes
