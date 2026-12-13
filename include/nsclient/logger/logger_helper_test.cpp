@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
+#include <algorithm>
 #include <gtest/gtest.h>
 
 #include <boost/filesystem.hpp>
@@ -143,6 +144,78 @@ TEST(logger_helper, render_console_message_all_levels_oneline) {
     EXPECT_FALSE(result.first);
     EXPECT_NE(result.second.find(test_case.second), std::string::npos) << "Expected level '" << test_case.second << "' in output: " << result.second;
   }
+}
+
+// ============================================================================
+// Tests for render_journal_message
+// ============================================================================
+
+TEST(logger_helper, render_journal_level_follows_sd_daemon) {
+  using nsclient::logging::logger_helper;
+  EXPECT_EQ(logger_helper::render_journal_level(PB::Log::LogEntry_Entry_Level_LOG_CRITICAL), "<2>");
+  EXPECT_EQ(logger_helper::render_journal_level(PB::Log::LogEntry_Entry_Level_LOG_ERROR), "<3>");
+  EXPECT_EQ(logger_helper::render_journal_level(PB::Log::LogEntry_Entry_Level_LOG_WARNING), "<4>");
+  EXPECT_EQ(logger_helper::render_journal_level(PB::Log::LogEntry_Entry_Level_LOG_INFO), "<6>");
+  EXPECT_EQ(logger_helper::render_journal_level(PB::Log::LogEntry_Entry_Level_LOG_DEBUG), "<7>");
+  EXPECT_EQ(logger_helper::render_journal_level(PB::Log::LogEntry_Entry_Level_LOG_TRACE), "<7>");
+}
+
+TEST(logger_helper, render_journal_message_starts_with_the_level) {
+  std::string data = nsclient::logging::log_message_factory::create_info("test_module", "test.cpp", 42, "Test message");
+  EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message(data), "<6>L est_module Test message\n");
+
+  data = nsclient::logging::log_message_factory::create_warning("core", "test.cpp", 42, "Careful");
+  EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message(data), "<4>W       core Careful\n");
+
+  data = nsclient::logging::log_message_factory::create_debug("core", "test.cpp", 42, "Details");
+  EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message(data), "<7>D       core Details\n");
+}
+
+// The console puts an error's file:line on a line of its own; journald would
+// make a second entry of it, at info.
+TEST(logger_helper, render_journal_message_keeps_an_error_on_one_line) {
+  std::string data = nsclient::logging::log_message_factory::create_error("core", "test.cpp", 42, "Error message");
+  EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message(data), "<3>E       core Error message (test.cpp:42)\n");
+
+  data = nsclient::logging::log_message_factory::create_critical("core", "test.cpp", 42, "Dying");
+  EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message(data), "<2>C       core Dying (test.cpp:42)\n");
+}
+
+TEST(logger_helper, render_journal_message_folds_line_breaks) {
+  const std::string data = nsclient::logging::log_message_factory::create_info("module", "file.cpp", 100, "line1\nline2\r\nline3\n");
+  const std::string result = nsclient::logging::logger_helper::render_journal_message(data);
+
+  EXPECT_EQ(result, "<6>L     module line1 | line2 | line3\n");
+  EXPECT_EQ(std::count(result.begin(), result.end(), '\n'), 1);
+}
+
+TEST(logger_helper, render_journal_message_invalid_data_is_an_error_entry) {
+  EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message("this is not a valid protobuf message"), "<3>ERROR\n");
+  EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message(""), "<3>ERROR\n");
+}
+
+// ============================================================================
+// Tests for is_journal_stream
+// ============================================================================
+
+TEST(logger_helper, is_journal_stream_matches_device_and_inode) {
+  using nsclient::logging::logger_helper;
+  EXPECT_TRUE(logger_helper::is_journal_stream("9:12345", 9, 12345));
+  EXPECT_FALSE(logger_helper::is_journal_stream("9:12345", 9, 12346));
+  EXPECT_FALSE(logger_helper::is_journal_stream("9:12345", 8, 12345));
+}
+
+TEST(logger_helper, is_journal_stream_rejects_what_is_not_device_colon_inode) {
+  using nsclient::logging::logger_helper;
+  EXPECT_FALSE(logger_helper::is_journal_stream("", 0, 0));
+  EXPECT_FALSE(logger_helper::is_journal_stream(":", 0, 0));
+  EXPECT_FALSE(logger_helper::is_journal_stream("9:", 9, 0));
+  EXPECT_FALSE(logger_helper::is_journal_stream(":12345", 0, 12345));
+  EXPECT_FALSE(logger_helper::is_journal_stream("9", 9, 0));
+  EXPECT_FALSE(logger_helper::is_journal_stream("9:12345:1", 9, 12345));
+  EXPECT_FALSE(logger_helper::is_journal_stream("-9:12345", 9, 12345));
+  EXPECT_FALSE(logger_helper::is_journal_stream("9: 12345", 9, 12345));
+  EXPECT_FALSE(logger_helper::is_journal_stream("99999999999999999999999999:1", 9, 1));
 }
 
 // ============================================================================

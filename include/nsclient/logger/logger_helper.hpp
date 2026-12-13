@@ -47,6 +47,26 @@ struct logger_helper {
   // is dropped rather than written somewhere another account controls.
   static std::string fatal_fallback_file(const std::string &file);
   static std::pair<bool, std::string> render_console_message(bool oneline, const std::string &data);
+  // The console line as the systemd journal wants it: every entry starts with
+  // its sd-daemon(3) level ("<3>" for an error, "<4>" for a warning, ...), so
+  // journald files it at that priority instead of at info, and stays on one
+  // line - journald makes an entry of each line it reads, so the file:line of
+  // an error is appended and the line breaks inside a message are folded.
+  static std::string render_journal_message(const std::string &data);
+  // The sd-daemon(3) prefix for a level: critical is 2, error 3, warning 4,
+  // info 6, debug and trace 7.
+  static std::string render_journal_level(PB::Log::LogEntry::Entry::Level l);
+  // True when stdout is a stream systemd connected to the journal, which is
+  // how a unit's output is stored unless it says otherwise. systemd names
+  // that stream in $JOURNAL_STREAM as "device:inode"; comparing it against
+  // what stdout really is keeps a command started from inside the service
+  // with its output redirected - or run from a terminal that inherited the
+  // variable - from being taken for one. Always false on Windows.
+  static bool stdout_is_journal();
+  // The comparison stdout_is_journal() makes, on its own so it can be tested:
+  // `journal_stream` is the variable's value, `device` and `inode` what
+  // fstat() says about the stream.
+  static bool is_journal_stream(const std::string &journal_stream, unsigned long long device, unsigned long long inode);
   static std::string render_log_level_short(PB::Log::LogEntry::Entry::Level l);
   static std::string render_log_level_long(PB::Log::LogEntry::Entry::Level l);
 };

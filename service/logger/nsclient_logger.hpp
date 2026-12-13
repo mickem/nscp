@@ -71,6 +71,10 @@ class nsclient_logger : public logger_impl {
   bool console_ = false;
   bool oneline_ = false;
   bool no_std_err_ = false;
+  // stdout is the systemd journal: the console line carries its level and
+  // stays on one line (logger_helper::render_journal_message). Decided once,
+  // at construction - what stdout is does not change under a running agent.
+  const bool journal_;
   std::unique_ptr<simple_file_logger> file_;
 
   std::shared_ptr<delivery> delivery_;
