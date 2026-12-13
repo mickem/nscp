@@ -30,6 +30,7 @@ extra:
 nav:
   - Home: index.md
   - Quick Start: quick-start.md
+  - Compared with the Icinga agents: comparison-icinga.md
   - Concepts:
       - How NSClient++ Works: concepts/index.md
       - Checks In Depth: concepts/checks.md
