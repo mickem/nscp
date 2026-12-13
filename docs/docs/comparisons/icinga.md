@@ -49,7 +49,7 @@ place of both, see [Migrating from the Icinga 2 Windows Agent](../scenarios/migr
 1. NSClient++: Windows 7 / Server 2008 R2 and later. Icinga for Windows: Windows 8 / Server 2012 and later, with
    PowerShell 4.0 (5.1 recommended).
 2. A legacy build that is installed by hand.
-3. Experimental, Apple silicon only.
+3. Apple silicon only.
 4. Installed by PowerShell from its own repositories; the framework, the plugins and each add-on are separate
    components.
 5. The Windows package includes plugins; on Linux they come from the distribution's `monitoring-plugins`.
@@ -63,44 +63,43 @@ See [Supported platforms](../setup/supported-platforms.md) and [Installing](../s
 
 |                                              | NSClient++ | Icinga 2 agent | Icinga for Windows |
 |----------------------------------------------|------------|----------------|--------------------|
-| Icinga cluster protocol (port `5665`)        | ✅ ¹        | ✅              | via agent ²        |
-| Master runs checks on the host               | ✅          | ✅              | via agent ²        |
-| Agent connects out to its parent             | ✅          | ✅              | via agent ²        |
-| Parent connects in to the agent              | ❌          | ✅              | via agent ²        |
-| Two parents (HA zone)                        | ❌          | ✅              | via agent ²        |
-| Certificate signed by the Icinga CA          | ✅          | ✅              | via agent ²        |
-| Certificate renewed by the master            | ✅          | ✅              | via agent ²        |
-| Imports an existing agent's identity         | ✅ ³        | n/a            | n/a                |
-| Config sync from the master (`zones.d`)      | ❌ ⁴        | ✅              | via agent ²        |
-| Checks on its own while the master is away   | 🟡 ⁵       | ✅              | via agent ²        |
-| Event commands and notifications             | ❌          | ✅              | via agent ²        |
-| Answers the ITL's `*-windows` commands       | ✅          | ✅              | via agent ²        |
-| Answers the ITL's `nscp-local` commands      | ✅          | 🟡 ⁶           | via agent ²        |
-| Answers the ITL's `ifw-api` command          | ✅          | ❌              | ✅ ⁷                |
+| Icinga cluster protocol (port `5665`)        | ✅          | ✅              | via agent ¹        |
+| Master runs checks on the host               | ✅          | ✅              | via agent ¹        |
+| Agent connects out to its parent             | ✅          | ✅              | via agent ¹        |
+| Parent connects in to the agent              | ❌          | ✅              | via agent ¹        |
+| Two parents (HA zone)                        | ❌          | ✅              | via agent ¹        |
+| Certificate signed by the Icinga CA          | ✅          | ✅              | via agent ¹        |
+| Certificate renewed by the master            | ✅          | ✅              | via agent ¹        |
+| Imports an existing agent's identity         | ✅ ²        | n/a            | n/a                |
+| Config sync from the master (`zones.d`)      | ❌ ³        | ✅              | via agent ¹        |
+| Checks on its own while the master is away   | 🟡 ⁴       | ✅              | via agent ¹        |
+| Event commands and notifications             | ❌          | ✅              | via agent ¹        |
+| Answers the ITL's `*-windows` commands       | ✅          | ✅              | via agent ¹        |
+| Answers the ITL's `nscp-local` commands      | ✅          | 🟡 ⁵           | via agent ¹        |
+| Answers the ITL's `ifw-api` command          | ✅          | ❌              | ✅ ⁶                |
 | Passive results to the Icinga 2 API          | ✅          | ❌              | ❌                  |
 | NRPE                                         | ✅          | ❌              | ❌                  |
 | NSCA, NSCA-NG, NRDP                          | ✅          | ❌              | ❌                  |
 | check_mk                                     | ✅          | ❌              | ❌                  |
-| Mod-Gearman worker                           | ✅ ¹        | ❌              | ❌                  |
-| Nagios NCPA API                              | ✅ ¹        | ❌              | ❌                  |
+| Mod-Gearman worker                           | ✅          | ❌              | ❌                  |
+| Nagios NCPA API                              | ✅          | ❌              | ❌                  |
 | Legacy `check_nt`                            | ✅          | ❌              | ❌                  |
 | REST API for running checks                  | ✅          | ✅              | ✅                  |
 | Prometheus / OpenMetrics endpoint            | ✅          | ❌              | ❌                  |
-| Metrics to Graphite, collectd, Elasticsearch | ✅          | 🟡 ⁸           | ❌                  |
+| Metrics to Graphite, collectd, Elasticsearch | ✅          | 🟡 ⁷           | ❌                  |
 | Results to syslog or SMTP                    | ✅          | ❌              | ❌                  |
-| Monitoring servers other than Icinga         | ✅ ⁹        | ❌              | ❌                  |
+| Monitoring servers other than Icinga         | ✅ ⁸        | ❌              | ❌                  |
 
-1. The module is marked experimental.
-2. Icinga for Windows has no connection of its own in this setup: the Icinga 2 agent next to it provides this, so
+1. Icinga for Windows has no connection of its own in this setup: the Icinga 2 agent next to it provides this, so
    the Icinga 2 agent column applies. Its PowerShell-only mode, which connects by itself, is not covered here.
-3. `nscp icinga-agent import` copies the Icinga agent's key, certificate and endpoint name.
-4. None is needed: there is no Icinga configuration on the host.
-5. The `Scheduler` runs checks and submits them over a passive channel, but not on the cluster protocol, and
+2. `nscp icinga-agent import` copies the Icinga agent's key, certificate and endpoint name.
+3. None is needed: there is no Icinga configuration on the host.
+4. The `Scheduler` runs checks and submits them over a passive channel, but not on the cluster protocol, and
    nothing is replayed.
-6. Needs NSClient++ installed next to the agent.
-7. Its REST API on port `5668`; NSClient++ answers the same command over the cluster connection.
-8. The daemon has metric writers, normally enabled on the master and not on agents.
-9. Nagios, Naemon, Op5, Checkmk, Prometheus.
+5. Needs NSClient++ installed next to the agent.
+6. Its REST API on port `5668`; NSClient++ answers the same command over the cluster connection.
+7. The daemon has metric writers, normally enabled on the master and not on agents.
+8. Nagios, Naemon, Op5, Checkmk, Prometheus.
 
 On the cluster protocol the Icinga 2 agent is the complete implementation and NSClient++ implements the part an
 agent needs to run checks.
@@ -170,10 +169,11 @@ PowerShell plugins and due for removal in Icinga 2.18.
 | WMI queries                  | ✅ `check_wmi`             | ❌                    | ❌                       |
 | Registry keys and values     | ✅ `check_registry_key`    | ❌                    | ❌                       |
 | Event log                    | ✅ `check_eventlog`        | ❌                    | ✅ `Eventlog`            |
-| Text log files and CSV       | ✅ `check_logfile`         | ❌                    | ❌                       |
+| Text log files               | ✅ `check_logfile`         | ❌                    | ❌                       |
+| CSV files                    | ✅ `check_csv`             | ❌                    | ❌                       |
 | Scheduled tasks              | ✅ `check_tasksched`       | ❌                    | ✅ `ScheduledTask`       |
 | Windows updates              | ✅ `check_os_updates`      | ✅ `update-windows`   | ✅ `Updates`             |
-| Pending reboot               | ✅ `check_pending_reboot`  | 🟡 `update-windows`  | ❌                       |
+| Pending reboot               | ✅ `check_pending_reboot`  | 🟡 ¹                 | ❌                       |
 | OS version                   | ✅ `check_os_version`      | ❌                    | ❌                       |
 | Installed software           | ✅ `check_installed_software` | ❌                 | ❌                       |
 | Hardware and BIOS serial     | ✅ `check_hardware`        | ❌                    | ✅ `BiosSerial`          |
@@ -181,6 +181,8 @@ PowerShell plugins and due for removal in Icinga 2.18.
 | Temperature, battery, GPU    | ✅                         | ❌                    | ❌                       |
 | Print queues and jobs        | ✅ `check_printqueue`      | ❌                    | ❌                       |
 | The agent's own health       | ✅ `check_nscp`            | ✅ `icinga`           | ❌                       |
+
+1. `update-windows` counts a reboot that pending updates need; there is no check for a pending reboot as such.
 
 ## Checks: network
 
@@ -201,8 +203,6 @@ PowerShell plugins and due for removal in Icinga 2.18.
 
 ## Checks: security
 
-The NSClient++ queries are in `CheckSecurity`, which is marked experimental.
-
 |                              | NSClient++                | Icinga 2 agent       | Icinga for Windows      |
 |------------------------------|---------------------------|----------------------|-------------------------|
 | Certificate expiry and trust | ✅ `check_certificate`     | ❌                    | ✅ `Certificate`         |
@@ -222,7 +222,7 @@ The NSClient++ queries are in `CheckSecurity`, which is marked experimental.
 ## Checks: applications and server roles
 
 A number is how many queries or plugins cover the row. The Icinga for Windows plugins here are add-on packs,
-installed separately from the base plugins; most of the NSClient++ modules are marked experimental.
+installed separately from the base plugins.
 
 |                              | NSClient++ | Icinga 2 agent | Icinga for Windows |
 |------------------------------|------------|----------------|--------------------|
@@ -340,4 +340,4 @@ See [Web interface](../setup/web-interface.md).
   ends. NSClient++ serves all of them from one agent.
 - **Linux hosts.** Icinga for Windows does not apply. The choice is between the Icinga 2 agent with
   `monitoring-plugins` and NSClient++ with its own checks.
-- **macOS hosts.** Of the three only NSClient++ has a package, and it is experimental.
+- **macOS hosts.** Of the three only NSClient++ has a package.
