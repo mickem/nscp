@@ -808,10 +808,14 @@ void socket_helpers::connection_info::ssl_opts::configure_ssl_context(boost::asi
 
   // A missing CA is only an error where it is used: without verify_peer
   // nothing is checked against it (see validate_ssl). One that is there is
-  // still loaded, and still reported when it does not load.
+  // still loaded, and still reported when it does not load. "Not there" is
+  // the only answer that skips it: a probe that could not look (a folder this
+  // process cannot traverse) is a CA that does not load, so the load is
+  // attempted and says why.
   const bool verifies = (get_verify_mode() & boost::asio::ssl::context_base::verify_peer) != 0;
   boost::system::error_code probe;
-  if (!ca_path.empty() && (verifies || boost::filesystem::exists(ca_path, probe))) {
+  const bool absent = !boost::filesystem::exists(ca_path, probe) && is_not_found(probe);
+  if (!ca_path.empty() && (verifies || !absent)) {
     context.load_verify_file(ca_path, er);
     if (er) fail("Failed to load CA " + ca_path + ": " + utf8::utf8_from_native(er.message()), "Failed to load the configured CA bundle");
   }

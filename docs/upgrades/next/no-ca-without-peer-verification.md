@@ -1,6 +1,6 @@
 ---
 icon: "🔧"
-modules: [NRPEServer, NSCAServer, NSClientServer, CheckMKServer, NRPEClient]
+modules: [NRPEServer, NSCAServer, NSClientServer, CheckMKServer, NRPEClient, NSCAClient, NSCANgClient, NSCPClient, CheckMKClient, GraphiteClient]
 action: none
 ---
 **No CA is generated where nothing verifies against it.** A TLS listener or

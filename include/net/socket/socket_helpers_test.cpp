@@ -1832,6 +1832,27 @@ TEST_F(WriteCertsFixture, ABrokenCaIsReportedEvenWithoutPeerVerification) {
   EXPECT_TRUE(mentions(errors, "Failed to load CA " + ca));
 }
 
+#ifndef WIN32
+// "Not there" skips the CA; "could not look" does not. A CA in a folder this
+// process cannot traverse is one that does not load, and that is reported.
+TEST_F(WriteCertsFixture, AnUnreachableCaIsReportedEvenWithoutPeerVerification) {
+  if (::geteuid() == 0) GTEST_SKIP() << "root traverses any folder";
+  const std::string cert = path_of("certificate.pem");
+  socket_helpers::write_certs(cert, false);
+  const boost::filesystem::path locked = dir_ / "locked";
+  boost::filesystem::create_directories(locked);
+  const std::string ca = (locked / "ca.pem").string();
+  std::ofstream(ca.c_str()) << "unreachable\n";
+  ASSERT_EQ(::chmod(locked.string().c_str(), 0), 0);
+  const auto info = tls_listener(cert, ca, "none");
+  boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+  std::list<std::string> errors;
+  info.ssl.configure_ssl_context(context, errors);
+  ::chmod(locked.string().c_str(), 0700);
+  EXPECT_TRUE(mentions(errors, "Failed to load CA " + ca)) << boost::algorithm::join(errors, "; ");
+}
+#endif
+
 // A verify mode that does not parse gets the CA checked as before; the
 // listener refuses the mode itself when it configures the context.
 TEST_F(WriteCertsFixture, AnUnparsableVerifyModeStillChecksTheCa) {
