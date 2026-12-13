@@ -72,11 +72,18 @@ po::options_description describe_options(import_arguments &args) {
     ("endpoint-name", po::value<std::string>(&args.options.endpoint_name),
       "This agent's endpoint name. Default: NodeName in constants.conf, else the name of the only key among the certificates.")
     ("parent-endpoint", po::value<std::string>(&args.options.parent_endpoint),
-      "The parent's endpoint name. Default: the one other Endpoint in zones.conf.")
+      "The parent's endpoint name. Default: the first other Endpoint in zones.conf.")
     ("parent-host", po::value<std::string>(&args.options.parent_host),
       "The parent's address. Default: `host` of that Endpoint in zones.conf.")
     ("parent-port", po::value<std::string>(&args.options.parent_port),
       "The parent's port. Default: `port` of that Endpoint, else 5665.")
+    ("second-parent-endpoint", po::value<std::string>(&args.options.second_parent_endpoint),
+      "The second parent's endpoint name, in a parent zone with two endpoints (two masters or two satellites). Default: the other "
+      "of exactly two parent Endpoints in zones.conf.")
+    ("second-parent-host", po::value<std::string>(&args.options.second_parent_host),
+      "The second parent's address. Default: `host` of that Endpoint in zones.conf.")
+    ("second-parent-port", po::value<std::string>(&args.options.second_parent_port),
+      "The second parent's port. Default: `port` of that Endpoint, else 5665.")
     ("force", po::value<bool>(&args.force)->implicit_value(true)->default_value(false),
       "Replace a different key that is already in the certificate directory.")
     ("stop-icinga", po::value<bool>(&args.stop_icinga)->implicit_value(true)->default_value(false),
@@ -89,9 +96,11 @@ po::options_description describe_options(import_arguments &args) {
 }
 
 const char *const usage =
-    "Usage: nscp icinga-agent import [--from <icinga2 data directory>] [--parent-host <address>] [--stop-icinga] [--dry-run]\n"
+    "Usage: nscp icinga-agent import [--from <icinga2 data directory>] [--parent-host <address>] [--second-parent-host <address>]\n"
+    "                                [--stop-icinga] [--dry-run]\n"
     "Copies the Icinga 2 agent's key, certificate and CA into this agent's certificate directory and points\n"
-    "/settings/Icinga/agent at the same parent, so NSClient++ connects as the endpoint the master already knows.\n"
+    "/settings/Icinga/agent at the same parent - or both parents of an HA zone - so NSClient++ connects as the endpoint\n"
+    "the master already knows.\n"
     "Stop the Icinga 2 agent before NSClient++ is restarted (--stop-icinga does it): both cannot be connected as\n"
     "the same endpoint.\n";
 
@@ -129,8 +138,11 @@ import_plan plan_from(const import_arguments &args, const fs::path &certificate_
   read_file(config_source / "zones.conf", zones);
   const std::string endpoint_name = resolve_endpoint_name(args.options, constants, key_names(certificate_source));
   const import_plan plan = plan_import(args.options, endpoint_name, zones);
-  if (!socket_helpers::is_valid_peer_principal(plan.parent_endpoint)) {
-    throw import_error("'" + socket_helpers::escape_for_log(plan.parent_endpoint) + "' cannot be used as `parent endpoint`");
+  if (!socket_helpers::is_valid_peer_principal(plan.parent.endpoint)) {
+    throw import_error("'" + socket_helpers::escape_for_log(plan.parent.endpoint) + "' cannot be used as `parent endpoint`");
+  }
+  if (plan.has_second() && !socket_helpers::is_valid_peer_principal(plan.second.endpoint)) {
+    throw import_error("'" + socket_helpers::escape_for_log(plan.second.endpoint) + "' cannot be used as `second parent endpoint`");
   }
   return plan;
 }
@@ -158,7 +170,11 @@ std::string describe(const import_plan &plan, const pki_paths &paths, const fs::
   out << "  key:         " << paths.key << std::endl;
   out << "  certificate: " << paths.certificate << std::endl;
   out << "  CA:          " << paths.ca << std::endl;
-  out << "Parent: " << plan.parent_endpoint << " at " << plan.parent_host << ":" << (plan.parent_port.empty() ? "5665" : plan.parent_port) << std::endl;
+  out << "Parent: " << plan.parent.endpoint << " at " << plan.parent.host << ":" << (plan.parent.port.empty() ? "5665" : plan.parent.port) << std::endl;
+  if (plan.has_second()) {
+    out << "Second parent: " << plan.second.endpoint << " at " << plan.second.host << ":" << (plan.second.port.empty() ? "5665" : plan.second.port)
+        << std::endl;
+  }
   return out.str();
 }
 
@@ -167,14 +183,25 @@ std::string write_settings(nscapi::core_wrapper *core, const unsigned int plugin
   pf::settings_query s(plugin_id);
   s.set(MAIN_MODULES_SECTION, "IcingaAgent", "enabled");
   s.set(agent_settings_path, "endpoint name", plan.endpoint_name);
-  s.set(agent_settings_path, "parent endpoint", plan.parent_endpoint);
-  s.set(agent_settings_path, "parent host", plan.parent_host);
+  s.set(agent_settings_path, "parent endpoint", plan.parent.endpoint);
+  s.set(agent_settings_path, "parent host", plan.parent.host);
   // Always written: a port left over from an earlier setup is not this
   // parent's, and the summary has just said which one is used.
-  s.set(agent_settings_path, "parent port", plan.parent_port.empty() ? "5665" : plan.parent_port);
+  s.set(agent_settings_path, "parent port", plan.parent.port.empty() ? "5665" : plan.parent.port);
+  if (plan.has_second()) {
+    s.set(agent_settings_path, "second parent endpoint", plan.second.endpoint);
+    s.set(agent_settings_path, "second parent host", plan.second.host);
+    s.set(agent_settings_path, "second parent port", plan.second.port.empty() ? "5665" : plan.second.port);
+  } else {
+    // A second parent left from an earlier setup is not one of this agent's.
+    s.erase(agent_settings_path, "second parent endpoint");
+    s.erase(agent_settings_path, "second parent host");
+    s.erase(agent_settings_path, "second parent port");
+  }
   // A pin belongs to the parent it was taken from. The CA now verifies this
   // one, so a pin kept from before could only ever be wrong.
   s.erase(agent_settings_path, "parent fingerprint");
+  s.erase(agent_settings_path, "second parent fingerprint");
   // The CA is in place, so there is never a reason to connect unverified.
   s.set(agent_settings_path, "trust on first use", "false");
   s.save();

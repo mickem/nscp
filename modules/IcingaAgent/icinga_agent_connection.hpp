@@ -60,7 +60,8 @@ class connection : public std::enable_shared_from_this<connection> {
     std::function<void()> closed;
   };
 
-  connection(boost::asio::io_context &io, boost::asio::ssl::context &ctx, connection_config config, callbacks cb);
+  // The connection keeps `ctx` alive for as long as its stream uses it.
+  connection(boost::asio::io_context &io, std::shared_ptr<boost::asio::ssl::context> ctx, connection_config config, callbacks cb);
 
   void start();
   void close(const std::string &reason);
@@ -88,6 +89,7 @@ class connection : public std::enable_shared_from_this<connection> {
 
   boost::asio::io_context &io_;
   boost::asio::ip::tcp::resolver resolver_;
+  std::shared_ptr<boost::asio::ssl::context> ctx_;  // before stream_: outlives it
   boost::asio::ssl::stream<boost::asio::ip::tcp::socket> stream_;
   boost::asio::steady_timer heartbeat_timer_;
   boost::asio::steady_timer certificate_timer_;

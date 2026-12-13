@@ -46,7 +46,7 @@ before you plan a host's migration:
 | The Icinga agent on this host...                                               | With NSClient++                                                                                   |
 |--------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------|
 | Is connected **to** by the master (`host` set on its `Endpoint` on the master) | Not supported: the agent connects out. The host needs outbound TCP `5665` to its parent.          |
-| Has **two parents** (a zone with two masters or two satellites)                | Not supported yet: the agent keeps one connection, to `parent host`. Leave these hosts for later. |
+| Has **two parents** (a zone with two masters or two satellites)                | Supported: the import takes both, and the agent keeps a connection to each. Both need a `host` it can reach. |
 | Runs event commands or notifications, or the master's `execute-command`        | Refused: the module only runs check queries.                                                      |
 | Keeps checking on its own schedule while the master is unreachable             | No: checks run while the parent is connected, and nothing is replayed afterwards.                 |
 | Receives configuration from the master (`accept_config`)                       | Not needed: there is no Icinga configuration on the host. Check definitions live on the master.   |
@@ -213,13 +213,26 @@ parent port = 5665
 trust on first use = false                 ; the CA is in place, so never connect unverified
 ```
 
+Below an HA zone - two masters or two satellites, both listed as `Endpoint`s in `zones.conf` - the import takes both
+parents. The dry run says `Second parent: icinga-master-2.example.com at icinga-master-2.example.com:5665`, and three
+more keys are written:
+
+```ini
+second parent endpoint = icinga-master-2.example.com
+second parent host = icinga-master-2.example.com
+second parent port = 5665
+```
+
+NSClient++ connects to both, because each master runs its own share of the host's checks. Checks run as the master
+that sent them, so a permission policy needs a line for each (`IcingaAgent:<endpoint>`).
+
 The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout.
 
 | The import says                                        | What to do                                                                                   |
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------|
 | `Cannot tell this agent's name`                        | The Icinga agent is not in `C:\ProgramData\icinga2`: point at it with `--from`, or give `--endpoint-name`. |
-| `The Icinga agent has 2 parents`                       | NSClient++ connects to one: choose it with `--parent-endpoint`. See [does the host fit](#before-you-start-does-the-host-fit). |
-| `has no host in zones.conf`                            | The master connected to the Icinga agent. Give `--parent-host`, and open outbound `5665`.    |
+| `The Icinga agent has 3 parents`                       | An Icinga zone has at most two endpoints: choose them with `--parent-endpoint` and `--second-parent-endpoint`. |
+| `has no host in zones.conf`                            | The master connected to the Icinga agent. Give `--parent-host` (or `--second-parent-host`, for the second parent), and open outbound `5665`. |
 | `The certificate is self-signed`                       | The Icinga agent was never signed. There is nothing to take over: use a ticket (see the tip below). |
 | `There is already a different key`                     | NSClient++ already has an identity under that name. `--force` replaces it.                   |
 | `The import is complete, but the Icinga 2 agent was not stopped` | The service could not be stopped or disabled (the reason follows). Stop it yourself, then restart NSClient++. |

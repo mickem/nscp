@@ -38,8 +38,16 @@ double unix_now() { return std::chrono::duration<double>(std::chrono::system_clo
 
 }  // namespace
 
-connection::connection(asio::io_context &io, asio::ssl::context &ctx, connection_config config, callbacks cb)
-    : io_(io), resolver_(io), stream_(io, ctx), heartbeat_timer_(io), certificate_timer_(io), idle_timer_(io), config_(std::move(config)), cb_(std::move(cb)) {}
+connection::connection(asio::io_context &io, std::shared_ptr<asio::ssl::context> ctx, connection_config config, callbacks cb)
+    : io_(io),
+      resolver_(io),
+      ctx_(std::move(ctx)),
+      stream_(io, *ctx_),
+      heartbeat_timer_(io),
+      certificate_timer_(io),
+      idle_timer_(io),
+      config_(std::move(config)),
+      cb_(std::move(cb)) {}
 
 void connection::start() {
   auto self = shared_from_this();

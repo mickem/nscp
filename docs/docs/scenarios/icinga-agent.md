@@ -219,13 +219,29 @@ ticket = 9f6c1d...                         ; from `icinga2 pki ticket`
 Restart NSClient++. The log shows the bootstrap:
 
 ```
-Icinga agent: no CA at .../icinga/ca.crt yet, the parent's certificate is NOT verified on this connection; no checks run until it is
+Icinga agent: no CA at .../icinga/ca.crt yet, the parent's certificate is NOT verified on this connection; no checks run until it is (parent 'icinga-master')
 Icinga agent: the `ticket` is sent over this unverified connection, to whoever answers at icinga-master.example.com:5665. ...
 Icinga agent: Connected to Icinga endpoint 'icinga-master' at icinga-master.example.com:5665
 Icinga agent: stored the certificate signed by the Icinga CA in .../icinga/win-host-01.crt
 Icinga agent: Disconnected from icinga-master.example.com: Received a signed certificate, reconnecting with it
 Icinga agent: Connected to Icinga endpoint 'icinga-master' at icinga-master.example.com:5665
 ```
+
+!!! tip "Two masters (an HA zone)"
+    When the master zone has two endpoints, give the agent both:
+
+    ```ini
+    [/settings/Icinga/agent]
+    parent host = icinga-master-1.example.com
+    parent endpoint = icinga-master-1
+    second parent host = icinga-master-2.example.com
+    second parent endpoint = icinga-master-2
+    ```
+
+    The agent keeps a connection to each. Each master runs its own share of the zone's checks and fails the rest as
+    "not connected" when it has no connection to the agent, so both are needed, not one as a fallback. The same goes
+    for two satellites. The ticket works on either master, the agent stores the certificate whichever one signs it,
+    and the permission policy in step 5 needs a rule for each master.
 
 On Windows, install with `LAYOUT=modern` so that this directory is under `C:\ProgramData\NSClient++`, readable by
 `SYSTEM` and `Administrators` only, rather than in the install folder: see [file layout](../concepts/file-layout.md).
@@ -323,6 +339,9 @@ enabled = true
 [/settings/permissions/policies]
 IcingaAgent:icinga-master = CheckSystem.*, CheckDisk.check_drivesize
 ```
+
+With two masters, add the same line for the second one (`IcingaAgent:icinga-master-2`): a check runs as the master
+that sent it.
 
 A check outside the grant comes back to Icinga as `UNKNOWN: Permission denied: IcingaAgent:icinga-master is not
 allowed to run ...`. To refuse arguments altogether - only argument-less queries and aliases defined on the agent -

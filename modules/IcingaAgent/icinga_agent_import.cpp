@@ -82,40 +82,79 @@ std::string resolve_endpoint_name(const import_options &options, const std::stri
   const std::string node_name = parse_node_name(constants_conf);
   if (!node_name.empty()) return node_name;
   if (key_names.size() == 1 && !key_names.front().empty()) return key_names.front();
-  throw import_error("Cannot tell this agent's name: no NodeName in constants.conf and not exactly one .key among the certificates. "
-                     "Give --endpoint-name (and --from, if the Icinga 2 agent is installed elsewhere).");
+  throw import_error(
+      "Cannot tell this agent's name: no NodeName in constants.conf and not exactly one .key among the certificates. "
+      "Give --endpoint-name (and --from, if the Icinga 2 agent is installed elsewhere).");
 }
+
+namespace {
+
+std::string names_of(const std::vector<icinga_endpoint> &endpoints) {
+  std::string names;
+  for (const icinga_endpoint &endpoint : endpoints) names += (names.empty() ? "" : ", ") + endpoint.name;
+  return names;
+}
+
+// `name` as zones.conf describes it, or just the name when it is not there.
+icinga_endpoint find_endpoint(const std::vector<icinga_endpoint> &parents, const std::string &name) {
+  for (const icinga_endpoint &candidate : parents) {
+    if (candidate.name == name) return candidate;
+  }
+  icinga_endpoint endpoint;
+  endpoint.name = name;
+  return endpoint;
+}
+
+parent_plan to_plan(icinga_endpoint endpoint, const std::string &host, const std::string &port, const std::string &host_option) {
+  if (!host.empty()) endpoint.host = host;
+  if (!port.empty()) endpoint.port = port;
+  if (endpoint.host.empty()) {
+    throw import_error("The Endpoint '" + endpoint.name +
+                       "' has no host in zones.conf: the parent connected to the Icinga agent. NSClient++ connects out, so give " + host_option +
+                       ", and make sure this host can reach it on port 5665.");
+  }
+  parent_plan plan;
+  plan.endpoint = endpoint.name;
+  plan.host = endpoint.host;
+  plan.port = endpoint.port;
+  return plan;
+}
+
+}  // namespace
 
 import_plan plan_import(const import_options &options, const std::string &endpoint_name, const std::string &zones_conf) {
   const std::vector<icinga_endpoint> parents = parent_endpoints(parse_endpoints(zones_conf), endpoint_name);
-  icinga_endpoint parent;
+  icinga_endpoint first, second;
   if (!options.parent_endpoint.empty()) {
-    parent.name = options.parent_endpoint;
-    for (const icinga_endpoint &candidate : parents) {
-      if (candidate.name == options.parent_endpoint) parent = candidate;
+    first = find_endpoint(parents, options.parent_endpoint);
+    if (!options.second_parent_endpoint.empty()) {
+      second = find_endpoint(parents, options.second_parent_endpoint);
+    } else if (parents.size() == 2 && (parents[0].name == first.name || parents[1].name == first.name)) {
+      // The other endpoint of the zone.
+      second = parents[0].name == first.name ? parents[1] : parents[0];
     }
-  } else if (parents.size() == 1) {
-    parent = parents.front();
+  } else if (!options.second_parent_endpoint.empty()) {
+    throw import_error("--second-parent-endpoint needs --parent-endpoint: name both parents.");
   } else if (parents.empty()) {
     throw import_error("No parent Endpoint in zones.conf. Give --parent-endpoint and --parent-host.");
+  } else if (parents.size() <= 2) {
+    first = parents[0];
+    if (parents.size() == 2) second = parents[1];
   } else {
-    std::string names;
-    for (const icinga_endpoint &candidate : parents) names += (names.empty() ? "" : ", ") + candidate.name;
-    throw import_error("The Icinga agent has " + std::to_string(parents.size()) + " parents (" + names +
-                       "). NSClient++ connects to one: choose it with --parent-endpoint.");
+    throw import_error("The Icinga agent has " + std::to_string(parents.size()) + " parents (" + names_of(parents) +
+                       "). An Icinga zone has at most two endpoints, and NSClient++ connects to one or two: choose them with --parent-endpoint "
+                       "and --second-parent-endpoint.");
   }
-  if (!options.parent_host.empty()) parent.host = options.parent_host;
-  if (!options.parent_port.empty()) parent.port = options.parent_port;
-  if (parent.host.empty()) {
-    throw import_error("The Endpoint '" + parent.name +
-                       "' has no host in zones.conf: the parent connected to the Icinga agent. NSClient++ connects out, so give "
-                       "--parent-host, and make sure this host can reach it on port 5665.");
+  if (!second.name.empty() && (second.name == first.name || second.name == endpoint_name)) {
+    throw import_error("--second-parent-endpoint '" + second.name + "' is not a second parent: give the other endpoint of the parent zone.");
+  }
+  if (second.name.empty() && (!options.second_parent_host.empty() || !options.second_parent_port.empty())) {
+    throw import_error("--second-parent-host and --second-parent-port need a second parent: give --second-parent-endpoint.");
   }
   import_plan plan;
   plan.endpoint_name = endpoint_name;
-  plan.parent_endpoint = parent.name;
-  plan.parent_host = parent.host;
-  plan.parent_port = parent.port;
+  plan.parent = to_plan(first, options.parent_host, options.parent_port, "--parent-host");
+  if (!second.name.empty()) plan.second = to_plan(second, options.second_parent_host, options.second_parent_port, "--second-parent-host");
   return plan;
 }
 

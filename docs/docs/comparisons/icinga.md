@@ -67,7 +67,7 @@ See [Supported platforms](../setup/supported-platforms.md) and [Installing](../s
 | Master runs checks on the host               | ✅          | ✅              | via agent ¹        |
 | Agent connects out to its parent             | ✅          | ✅              | via agent ¹        |
 | Parent connects in to the agent              | ❌          | ✅              | via agent ¹        |
-| Two parents (HA zone)                        | ❌          | ✅              | via agent ¹        |
+| Two parents (HA zone)                        | ✅          | ✅              | via agent ¹        |
 | Certificate signed by the Icinga CA          | ✅          | ✅              | via agent ¹        |
 | Certificate renewed by the master            | ✅          | ✅              | via agent ¹        |
 | Imports an existing agent's identity         | ✅ ²        | n/a            | n/a                |
@@ -334,8 +334,8 @@ See [Web interface](../setup/web-interface.md).
   services: see [Migrating from the Icinga 2 Windows Agent](../scenarios/migrating-from-icinga-agent.md).
 - **A host that needs both agents today** - the Icinga 2 agent for the connection and NSClient++ behind
   `nscp-local` for the checks. NSClient++ alone now does both.
-- **A host with two parents, a parent that connects in, or checks that must run while the master is away.** Keep
-  the Icinga 2 agent: NSClient++ does not implement those parts of the cluster protocol.
+- **A host whose parent connects in, or with checks that must run while the master is away.** Keep the Icinga 2
+  agent: NSClient++ does not implement those parts of the cluster protocol.
 - **A host monitored by more than one system** - Icinga and Prometheus, or Icinga now and Nagios until a migration
   ends. NSClient++ serves all of them from one agent.
 - **Linux hosts.** Icinga for Windows does not apply. The choice is between the Icinga 2 agent with

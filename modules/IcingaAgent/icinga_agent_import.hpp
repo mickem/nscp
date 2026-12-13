@@ -49,14 +49,24 @@ struct import_options {
   std::string parent_endpoint;
   std::string parent_host;
   std::string parent_port;
+  std::string second_parent_endpoint;
+  std::string second_parent_host;
+  std::string second_parent_port;
 };
 
-// Who the agent is and who it reports to.
+struct parent_plan {
+  std::string endpoint;
+  std::string host;
+  std::string port;  // empty: leave the setting at its default, 5665
+};
+
+// Who the agent is and who it reports to: one parent, or the two endpoints
+// of an HA parent zone (`second` has an empty endpoint when there is one).
 struct import_plan {
   std::string endpoint_name;
-  std::string parent_endpoint;
-  std::string parent_host;
-  std::string parent_port;  // empty: leave the setting at its default, 5665
+  parent_plan parent;
+  parent_plan second;
+  bool has_second() const { return !second.endpoint.empty(); }
 };
 
 // This agent's name: the option, else NodeName in constants.conf, else the
@@ -64,11 +74,14 @@ struct import_plan {
 // Throws import_error when none of them says.
 std::string resolve_endpoint_name(const import_options &options, const std::string &constants_conf, const std::vector<std::string> &key_names);
 
-// The parent to connect to. Without --parent-endpoint it is the one other
-// Endpoint in zones.conf; with it, that endpoint's host and port are still
-// taken from zones.conf when it is there. Options win over the file. Throws
-// import_error when there is no parent, more than one to choose from, or no
-// address to connect to (the parent connected to the Icinga agent).
+// The parents to connect to. Without --parent-endpoint they are the other
+// Endpoints in zones.conf, in the order written: one, or the two of an HA
+// zone. --parent-endpoint names the first; the second is then
+// --second-parent-endpoint, else the other of exactly two in zones.conf. A
+// named endpoint's host and port are still taken from zones.conf when it is
+// there. Options win over the file. Throws import_error when there is no
+// parent, more than two to choose from, or a parent without an address to
+// connect to (it connected to the Icinga agent).
 import_plan plan_import(const import_options &options, const std::string &endpoint_name, const std::string &zones_conf);
 
 }  // namespace icinga_agent

@@ -18,7 +18,9 @@
  * event commands, heartbeats, `allow arguments = false`, the parent-name
  * pin, TLS settings, and every way into the first connection: a pinned
  * `parent fingerprint`, a ca.crt installed up front, and `trust on first
- * use = false`.
+ * use = false`. And two parents at once, as below an HA zone: a connection
+ * to each, checks answered to the parent that sent them and run as it, and a
+ * certificate signed by one parent taken to the other.
  */
 import * as crypto from "crypto";
 import * as fs from "fs";
@@ -989,3 +991,225 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
     });
   },
 );
+
+// An HA parent zone: two masters with certificates from the same CA. The
+// agent keeps a connection to each, as the Icinga agent does, because each
+// master only runs the checks it is responsible for and fails the rest as
+// "not connected" when it has no connection of its own to the agent.
+describeWithModules("IcingaAgent", "CheckHelpers")("IcingaAgent with two parents", () => {
+  const PARENT_1 = "icinga-master-1";
+  const PARENT_2 = "icinga-master-2";
+  let pki: CertBundle;
+  let master1: FakeIcingaMaster;
+  let master2: FakeIcingaMaster;
+  let port1: number;
+  let port2: number;
+  let nscp: NscpInstance | undefined;
+
+  beforeAll(async () => {
+    pki = generateCertChain({
+      outDir: fs.mkdtempSync(path.join(os.tmpdir(), "icinga-ha-pki-")),
+      caCommonName: "Icinga CA",
+      signed: {
+        master1: { commonName: PARENT_1, isServer: true },
+        master2: { commonName: PARENT_2, isServer: true },
+        agent: { commonName: AGENT },
+      },
+    });
+    master1 = new FakeIcingaMaster(pki);
+    master2 = new FakeIcingaMaster(pki);
+    port1 = await master1.listen("master1");
+    port2 = await master2.listen("master2");
+  });
+
+  afterEach(async () => {
+    await nscp?.stop();
+    nscp = undefined;
+  });
+
+  afterAll(async () => {
+    await master1?.close();
+    await master2?.close();
+  });
+
+  /** A fresh agent configured with both parents, these settings on top. */
+  async function haAgent(
+    settings: Record<string, string>,
+    preinstallCa = false,
+    extra: Record<string, Record<string, string>> = {},
+  ): Promise<NscpInstance> {
+    const agent = new NscpInstance();
+    const certDir = path.join(agent.workDir, "icinga-certs");
+    if (preinstallCa) {
+      fs.mkdirSync(certDir, { recursive: true });
+      fs.writeFileSync(path.join(certDir, "ca.crt"), pki.ca.certPem);
+    }
+    await agent.configure({
+      "/modules": { IcingaAgent: "enabled", CheckHelpers: "enabled" },
+      "/settings/log": { level: "debug" },
+      "/settings/Icinga/agent": {
+        "parent host": "127.0.0.1",
+        "parent port": String(port1),
+        "parent endpoint": PARENT_1,
+        "second parent host": "127.0.0.1",
+        "second parent port": String(port2),
+        "second parent endpoint": PARENT_2,
+        "endpoint name": AGENT,
+        "certificate directory": certDir,
+        ...settings,
+      },
+      ...extra,
+    });
+    nscp = agent;
+    agent.start();
+    return agent;
+  }
+
+  const after = (master: FakeIcingaMaster, before: number) => (s: Session) =>
+    master.sessions.indexOf(s) >= before;
+
+  it("connects to both parents and runs the checks each of them sends", async () => {
+    const before1 = master1.sessions.length;
+    const before2 = master2.sessions.length;
+    await haAgent({}, true, {
+      "/settings/permissions": { enabled: "true" },
+      // Checks run as the parent that sent them: only the first may run
+      // check_warning.
+      "/settings/permissions/policies": {
+        [`IcingaAgent:${PARENT_1}`]: "CheckHelpers.check_ok, CheckHelpers.check_warning",
+        [`IcingaAgent:${PARENT_2}`]: "CheckHelpers.check_ok",
+      },
+    });
+    const one = await master1.waitForSession(after(master1, before1));
+    const two = await master2.waitForSession(after(master2, before2));
+    await one.waitFor("icinga::Hello");
+    await two.waitFor("icinga::Hello");
+    // Both at the same time: neither connection replaced the other.
+    expect(one.closed).toBe(false);
+    expect(two.closed).toBe(false);
+
+    const fromOne = await one.execute("ha-1", "check_ok", { ifw_api_command: "check_ok" });
+    const fromTwo = await two.execute("ha-2", "check_ok", { ifw_api_command: "check_ok" });
+    expect(fromOne.exit_status).toBe(0);
+    expect(fromTwo.exit_status).toBe(0);
+    // Each result went back to the parent that asked for it.
+    expect(one.messages.some((m) => m.params?.service === "ha-2")).toBe(false);
+    expect(two.messages.some((m) => m.params?.service === "ha-1")).toBe(false);
+
+    const warnOne = await one.execute("ha-w1", "check_warning", {
+      ifw_api_command: "check_warning",
+    });
+    const warnTwo = await two.execute("ha-w2", "check_warning", {
+      ifw_api_command: "check_warning",
+    });
+    expect(warnOne.exit_status).toBe(1);
+    expect(warnTwo.exit_status).toBe(3);
+    expect(String(warnTwo.output)).toContain(`IcingaAgent:${PARENT_2}`);
+  });
+
+  it("keeps checking through one parent while the other is down", async () => {
+    // The second parent's port has nothing listening.
+    const closed = tls.createServer();
+    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const deadPort = (closed.address() as { port: number }).port;
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+
+    const before = master1.sessions.length;
+    const agent = await haAgent({ "second parent port": String(deadPort) }, true);
+    const one = await master1.waitForSession(after(master1, before));
+    await one.waitFor("icinga::Hello");
+    const cr = await one.execute("ha-alone", "check_ok", { ifw_api_command: "check_ok" });
+    expect(cr.exit_status).toBe(0);
+    await waitForLog(agent, `Failed to connect to 127.0.0.1:${deadPort}`);
+  });
+
+  it("reconnects to both parents with the certificate one of them signed", async () => {
+    const before1 = master1.sessions.length;
+    const before2 = master2.sessions.length;
+    await haAgent({ ticket: TICKET });
+    const bootstrap1 = await master1.waitForSession(after(master1, before1));
+    const bootstrap2 = await master2.waitForSession(after(master2, before2));
+    expect(bootstrap1.authorized).toBe(false);
+    expect(bootstrap2.authorized).toBe(false);
+    // Each unverified connection asks; only the first master answers.
+    await bootstrap1.waitFor("pki::RequestCertificate");
+    await bootstrap2.waitFor("pki::RequestCertificate");
+    bootstrap1.send("pki::UpdateCertificate", {
+      cert: master1.signPeer(bootstrap1),
+      ca: pki.ca.certPem,
+    });
+
+    const verified1 = await master1.waitForSession(
+      (s) => after(master1, before1)(s) && s.authorized,
+      60_000,
+    );
+    const verified2 = await master2.waitForSession(
+      (s) => after(master2, before2)(s) && s.authorized,
+      60_000,
+    );
+    await verified1.waitFor("icinga::Hello");
+    await verified2.waitFor("icinga::Hello");
+    // The connection to the second master was dropped for the new
+    // certificate rather than left presenting the self-signed one.
+    expect(bootstrap2.closed).toBe(true);
+    const cr = await verified2.execute("ha-signed", "check_ok", { ifw_api_command: "check_ok" });
+    expect(cr.exit_status).toBe(0);
+  });
+
+  it("refuses a second parent that is the first one again", async () => {
+    const before = master1.sessions.length;
+    const agent = await haAgent({ "second parent endpoint": PARENT_1 });
+    await waitForLog(agent, "`second parent endpoint` is the same as `parent endpoint`");
+    await sleep(1_000);
+    expect(master1.sessions.length).toBe(before);
+  });
+
+  it("refuses a second parent without its endpoint", async () => {
+    const before = master1.sessions.length;
+    const agent = await haAgent({ "second parent endpoint": "" });
+    await waitForLog(agent, "`second parent endpoint` is not set");
+    await sleep(1_000);
+    expect(master1.sessions.length).toBe(before);
+  });
+
+  it("connects to both parents of the Icinga 2 agent it imported", async () => {
+    const agent = new NscpInstance();
+    const root = agent.scratch("icinga2");
+    const certs = path.join(root, "var", "lib", "icinga2", "certs");
+    const etc = path.join(root, "etc", "icinga2");
+    fs.mkdirSync(certs, { recursive: true });
+    fs.mkdirSync(etc, { recursive: true });
+    fs.writeFileSync(path.join(certs, `${AGENT}.crt`), pki.signed.agent.certPem);
+    fs.writeFileSync(path.join(certs, `${AGENT}.key`), pki.signed.agent.keyPem);
+    fs.writeFileSync(path.join(certs, "ca.crt"), pki.ca.certPem);
+    fs.writeFileSync(path.join(etc, "constants.conf"), `const NodeName = "${AGENT}"\n`);
+    // zones.conf as the node wizard writes it below an HA master zone.
+    fs.writeFileSync(
+      path.join(etc, "zones.conf"),
+      `object Endpoint "${PARENT_1}" {\n  host = "127.0.0.1"\n  port = "${port1}"\n}\n` +
+        `object Endpoint "${PARENT_2}" {\n  host = "127.0.0.1"\n  port = "${port2}"\n}\n` +
+        `object Zone "master" {\n  endpoints = [ "${PARENT_1}", "${PARENT_2}" ]\n}\n` +
+        `object Endpoint NodeName {\n}\n` +
+        `object Zone ZoneName {\n  endpoints = [ NodeName ]\n  parent = "master"\n}\n`,
+    );
+    await agent.configure({
+      "/modules": { CheckHelpers: "enabled" },
+      "/settings/log": { level: "debug" },
+    });
+    const imported = await agent.run(["icinga-agent", "import", "--from", root]);
+    expect(imported.all).toContain(`Second parent: ${PARENT_2} at 127.0.0.1:${port2}`);
+
+    const before1 = master1.sessions.length;
+    const before2 = master2.sessions.length;
+    nscp = agent;
+    agent.start();
+    const one = await master1.waitForSession(after(master1, before1));
+    const two = await master2.waitForSession(after(master2, before2));
+    expect(one.authorized).toBe(true);
+    expect(two.authorized).toBe(true);
+    const cr1 = await one.execute("imported-1", "check_ok", { ifw_api_command: "check_ok" });
+    const cr2 = await two.execute("imported-2", "check_ok", { ifw_api_command: "check_ok" });
+    expect(cr1.exit_status).toBe(0);
+    expect(cr2.exit_status).toBe(0);
+  });
+});
