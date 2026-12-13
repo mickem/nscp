@@ -5,7 +5,9 @@
 
 #include <win/sysinfo/sysinfo.h>
 
+#include <atomic>
 #include <ctime>
+#include <set>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <parsers/filter/realtime_helper.hpp>
@@ -20,6 +22,7 @@
 #include "check_memory.hpp"
 #include "check_process.hpp"
 #include "check_service.h"
+#include "cpu_reader.hpp"
 #include "disable_list.hpp"
 #include "realtime_data.hpp"
 #include "settings.hpp"
@@ -998,32 +1001,46 @@ boost::optional<sampling::status> pdh_thread::cpu_status() {
 std::map<std::string, windows::system_info::load_entry> pdh_thread::get_cpu_load(long seconds) {
   std::map<std::string, windows::system_info::load_entry> ret;
   if (this->use_pdh_for_cpu) {
-    for (auto &k : this->get_average("cpu_kernel", seconds)) {
-      auto tags = str::utils::split2(k.first, ",");
-      bool is_numeric = !tags.second.empty() && tags.second.find_first_not_of("0123456789") == std::string::npos;
-      auto alias = is_numeric ? tags.second : "total";
-      auto core = is_numeric ? boost::lexical_cast<int>(tags.second) : 0;
+    const std::map<std::string, double> kernel = this->get_average("cpu_kernel", seconds);
+    const std::map<std::string, double> total = this->get_average("cpu_total", seconds);
+    // The expanded counters are named <alias>_<instance tag>. One row map is
+    // built from the tags of both, so a CPU's kernel and total time land on
+    // the same row even when one counter is missing an instance.
+    auto tag_of = [](const std::string &name, const std::string &alias) {
+      const std::string prefix = alias + "_";
+      return name.compare(0, prefix.size(), prefix) == 0 ? name.substr(prefix.size()) : name;
+    };
+    std::set<std::string> tags;
+    for (const auto &k : kernel) tags.insert(tag_of(k.first, "cpu_kernel"));
+    for (const auto &k : total) tags.insert(tag_of(k.first, "cpu_total"));
+    const auto rows = cpu_reader::rows(tags);
+    auto row_for = [&ret, &rows](const std::string &tag) -> windows::system_info::load_entry * {
+      const auto it = rows.find(tag);
+      if (it == rows.end()) return nullptr;
+      const std::string &alias = it->second;
       if (ret.find(alias) == ret.end()) {
         auto entry = windows::system_info::load_entry();
-        entry.core = core;
+        entry.core = alias == "total" ? 0 : std::stoi(alias);
         ret[alias] = entry;
       }
-      ret[alias].kernel = k.second;
+      return &ret[alias];
+    };
+    for (const auto &k : kernel) {
+      if (auto *row = row_for(tag_of(k.first, "cpu_kernel"))) row->kernel = k.second;
     }
-    for (auto &k : this->get_average("cpu_total", seconds)) {
-      auto tags = str::utils::split2(k.first, ",");
-      bool is_numeric = !tags.second.empty() && tags.second.find_first_not_of("0123456789") == std::string::npos;
-      auto alias = is_numeric ? tags.second : "total";
-      auto core = is_numeric ? boost::lexical_cast<int>(tags.second) : 0;
-      if (ret.find(alias) == ret.end()) {
-        auto entry = windows::system_info::load_entry();
-        entry.core = core;
-        ret[alias] = entry;
+    for (const auto &k : total) {
+      if (auto *row = row_for(tag_of(k.first, "cpu_total"))) {
+        row->user = k.second - row->kernel;
+        row->idle = 100 - k.second;
       }
-      ret[alias].user = k.second - ret[alias].kernel;
-      ret[alias].idle = 100 - k.second;
     }
-    return ret;
+    // When the agent chose PDH itself (a host with several processor
+    // groups) and the counters give nothing - they could not be added, or
+    // have not resolved - fall back to the native reader: one group's load
+    // is better than the empty state this host did not answer with before.
+    if (!ret.empty() || pdh_cpu_reason.empty()) return ret;
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true)) NSC_LOG_MESSAGE("check_cpu: the PDH CPU counters give no data, so CPU load is read natively, which only sees one processor group");
   }
   if (is_disabled("cpu")) {
     // The sampler never feeds the buffer when disabled; returning the buffer
