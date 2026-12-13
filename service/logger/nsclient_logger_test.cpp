@@ -158,6 +158,15 @@ TEST(NsclientLogger, TheJournalBackendWritesTheLevelOnOneLine) {
   EXPECT_EQ(testing::internal::GetCapturedStdout(), "L       core plain\n");
 }
 
+TEST(NsclientLogger, IsBackendKnowsTheNamesSetBackendTakes) {
+  for (const std::string name : {"file", "threaded-file", "console", "journal"}) {
+    EXPECT_TRUE(nsclient_logger::is_backend(name)) << name;
+  }
+  for (const std::string name : {"journald", "syslog", "Journal", ""}) {
+    EXPECT_FALSE(nsclient_logger::is_backend(name)) << name;
+  }
+}
+
 TEST(NsclientLogger, SetLogLevelControlsShouldPredicates) {
   nsclient_logger logger;
   logger.set_log_level("error");

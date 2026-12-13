@@ -189,9 +189,59 @@ TEST(logger_helper, render_journal_message_folds_line_breaks) {
   EXPECT_EQ(std::count(result.begin(), result.end(), '\n'), 1);
 }
 
+// journald splits on line feeds and reads a leading "<N>" as the level, so
+// nothing an entry carries may break the line: not the message, not the
+// sender, not the file name.
+TEST(logger_helper, render_journal_message_cannot_be_split_into_a_second_entry) {
+  const char raw[] = "a\0b\r<0>forged\x1b[0m\x7f";
+  const std::string data = nsclient::logging::log_message_factory::create_error("mod\n<2>x", "f.cpp\n<2>y", 7, std::string(raw, sizeof(raw) - 1));
+  const std::string result = nsclient::logging::logger_helper::render_journal_message(data);
+
+  EXPECT_EQ(result, "<3>E mod | <2>x a b | <0>forged [0m  (f.cpp | <2>y:7)\n");
+  EXPECT_EQ(std::count(result.begin(), result.end(), '\n'), 1);
+  EXPECT_EQ(result.find('\0'), std::string::npos);
+}
+
+TEST(logger_helper, journal_text_folds_breaks_and_blanks_control_characters) {
+  using nsclient::logging::logger_helper;
+  EXPECT_EQ(logger_helper::journal_text("plain"), "plain");
+  EXPECT_EQ(logger_helper::journal_text("a\nb\r\nc\rd"), "a | b | c | d");
+  EXPECT_EQ(logger_helper::journal_text("tail\r\n\n"), "tail");
+  EXPECT_EQ(logger_helper::journal_text("tab\there"), "tab here");
+  EXPECT_EQ(logger_helper::journal_text(std::string("nul\0here", 8)), "nul here");
+  EXPECT_EQ(logger_helper::journal_text("\xc3\xa5"), "\xc3\xa5");  // UTF-8 is left alone
+  EXPECT_EQ(logger_helper::journal_text(""), "");
+}
+
 TEST(logger_helper, render_journal_message_invalid_data_is_an_error_entry) {
   EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message("this is not a valid protobuf message"), "<3>ERROR\n");
   EXPECT_EQ(nsclient::logging::logger_helper::render_journal_message(""), "<3>ERROR\n");
+}
+
+// log_fatal() carries the reports that explain a dead thread or a dead agent;
+// on a journal console they are one entry at crit, not loose lines at info.
+TEST(logger_helper, log_fatal_is_one_crit_entry_on_a_journal_console) {
+  using nsclient::logging::logger_helper;
+  const std::string original = logger_helper::fatal_file();
+  const boost::filesystem::path file = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-journal-fatal-%%%%%%%%.log");
+  logger_helper::set_fatal_file(file.string());
+
+  logger_helper::set_journal_console(true);
+  testing::internal::CaptureStdout();
+  logger_helper::log_fatal("Thread 'x': terminated\n<6>by an uncaught exception");
+  const std::string journal = testing::internal::GetCapturedStdout();
+  logger_helper::set_journal_console(false);
+
+  testing::internal::CaptureStdout();
+  logger_helper::log_fatal("plain");
+  const std::string console = testing::internal::GetCapturedStdout();
+
+  logger_helper::set_fatal_file(original);
+  boost::system::error_code ec;
+  boost::filesystem::remove(file, ec);
+
+  EXPECT_EQ(journal, "<2>Thread 'x': terminated | <6>by an uncaught exception\n");
+  EXPECT_EQ(console, "plain\n");
 }
 
 // ============================================================================

@@ -290,7 +290,9 @@ journalctl -u nsclient -f
 
 Each message is one journal entry: the source file and line of an error follow
 it in parentheses, and line breaks inside a message are written as ` | `.
-`level` under `[/settings/log]` still decides what is logged at all.
+`level` under `[/settings/log]` still decides what is logged at all; `file
+name`, and `max size` and `date format` under `[/settings/log/file]`, configure
+the log file and do nothing while there is none.
 
 To log to `/var/log/nsclient/nsclient.log` instead — to feed a log shipper that
 reads files, say — name the backend in a drop-in (`systemctl edit nsclient`)

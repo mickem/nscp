@@ -25,13 +25,17 @@ foreach ($module in @('Az.Accounts', 'Az.Compute')) {
 function Get-RemoteLog {
     param(
         [string]$FilePath,
-        [string]$Label
+        [string]$Label,
+        # Shell run on the VM first, to produce $FilePath when it is not a
+        # file that is simply there (the journal).
+        [string]$Prepare = ''
     )
     Write-Host "● Fetching $Label..."
 
     # Step 1: Compress the file on the VM and get the number of chunks needed
     $scriptBlock = @"
 #!/bin/bash
+$Prepare
 if [ -f '$FilePath' ]; then
     gzip -c '$FilePath' | base64 > /tmp/log_transfer.b64
     TOTAL=`$(wc -c < /tmp/log_transfer.b64)
@@ -103,6 +107,10 @@ dd if=/tmp/log_transfer.b64 bs=1 skip=$skip count=3000 2>/dev/null
     Write-Host ""
 }
 
-Get-RemoteLog -FilePath '/var/log/nsclient/nsclient.log' -Label 'NSClient++ Log'
+# The packaged systemd unit logs to the journal; the file is only there for a
+# service started with --log-backend file (or left over from before 0.27).
+Get-RemoteLog -FilePath '/tmp/nsclient-journal.log' -Label 'NSClient++ Log (journal)' `
+    -Prepare 'journalctl -u nsclient --no-pager > /tmp/nsclient-journal.log 2>&1'
+Get-RemoteLog -FilePath '/var/log/nsclient/nsclient.log' -Label 'NSClient++ Log (file)'
 Get-RemoteLog -FilePath '/var/log/dnf.log' -Label 'DNF Install Log'
 

@@ -128,6 +128,10 @@ class nsclient_logger : public logger_impl {
   // units) turn the log file on; anything else turns it off. "journal" is
   // the console written for the systemd journal.
   void set_backend(std::string backend) override;
+  // Whether `backend` is a name set_backend() knows. An unknown one is the
+  // plain console - which is also what a mistyped "journald" would get, with
+  // no log file and no levels - so the command line reports it.
+  static bool is_backend(const std::string &backend);
   void destroy() override;
 
   // Adding one that is already on the list reopens it in its place.

@@ -359,7 +359,8 @@ Restart service:
 nscp service --restart
 ```
 
-In `nsclient.log` you'll see entries like:
+In the agent log (`nsclient.log`, or `journalctl -u nsclient` under systemd)
+you'll see entries like:
 
 ```
 INFO  permissions: allowed WEBServer:admin -> CheckSystem.check_cpu

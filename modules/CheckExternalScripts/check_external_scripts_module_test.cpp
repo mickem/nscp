@@ -300,7 +300,7 @@ TEST_F(ExternalScriptsModule, ArgumentsToAScriptAreRefusedByDefault) {
   ASSERT_TRUE(load());
   const PB::Commands::QueryResponseMessage::Response r = query("check_it", {"hello"});
   EXPECT_EQ(r.result(), PB::Common::ResultCode::UNKNOWN);
-  EXPECT_EQ(message_of(r), "Arguments not allowed see nsclient.log for details");
+  EXPECT_EQ(message_of(r), "Arguments not allowed see the agent log for details");
 }
 
 TEST_F(ExternalScriptsModule, NastyCharactersAreRefused) {

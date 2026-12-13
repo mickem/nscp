@@ -58,7 +58,7 @@ void handle_terminate() {
       nsclient::logging::logger_helper::log_fatal("FATAL: NSClient++ was terminated by an uncaught exception on thread " + current_thread_id() + ": " +
                                                   nsclient::describe_current_exception() +
                                                   ". This is a bug: every entry point and worker thread is supposed to catch. Please report it with the "
-                                                  "surrounding nsclient.log at https://github.com/mickem/nscp/issues");
+                                                  "surrounding log (nsclient.log, or the journal under systemd) at https://github.com/mickem/nscp/issues");
     } catch (...) {
       // Nothing left to try. Fall through to the chained handler.
     }

@@ -6,12 +6,15 @@
     For each machine in the manifest this writes .estate-runs/<timestamp>/<machine>/
     with whatever of these exists on the VM:
 
-        nsclient.log         the agent log (last -TailLines lines)
+        nsclient.log         the agent log file (last -TailLines lines); on
+                             Linux only where the service logs to a file -
+                             the packaged systemd unit logs to the journal
         role-install.log     the role install fragment's captured output
         fleet.ini            what the applied bundles rendered (passwords,
                              secrets and tokens redacted)
         agent-state.json     the enrollment state (private key redacted)
-        journal.txt          journalctl -u nsclient, last 500 lines (Linux)
+        journal.txt          journalctl -u nsclient, last -TailLines lines
+                             (Linux): the agent log under systemd
         events.txt           the Application event log, last 500 events (Windows)
         msi-install.log      the MSI log, last -MsiTailLines lines (Windows)
         role-<file>          the extra files the role.json "logs" list names
@@ -156,7 +159,7 @@ if [ -n "`$state" ]; then
     cp "`$state" `$d/agent-state.json
     cp "`$(dirname "`$(dirname "`$state")")/fleet/fleet.ini" `$d/fleet.ini 2>/dev/null
 fi
-journalctl -u nsclient --no-pager -n 500 > `$d/journal.txt 2>&1
+journalctl -u nsclient --no-pager -n $TailLines > `$d/journal.txt 2>&1
 $extraLines
 # Empty files are things that did not exist; leave them out.
 find `$d -type f -empty -delete

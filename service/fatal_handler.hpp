@@ -15,7 +15,7 @@
  * An uncaught C++ exception ends in std::terminate() -> abort(), which on
  * Windows does not reliably reach the SEH filter breakpad installs
  * (that one is for access violations and friends) and on Linux reaches
- * nothing at all. The service simply vanished, with nothing in nsclient.log
+ * nothing at all. The service simply vanished, with nothing in the log
  * and nothing saying what threw.
  *
  * install_fatal_handlers() closes that: whatever is left gets one line naming

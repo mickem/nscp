@@ -144,10 +144,11 @@ render_unit() {
   # the ubuntu-26.04 runner that is xfs_scrub_all.service and walinuxagent
   # using an option systemd has removed - the runner image's business, and
   # nothing a change to our unit could fix. So a line that names another
-  # unit's file is dropped; one that names ours, or no file at all, counts.
+  # unit's file is dropped; one that names ours, a drop-in of ours
+  # (<unit>.d/...), or no file at all, counts.
   PROBLEMS=$(systemd-analyze verify "$UNIT_PATH" 2>&1 \
     | awk -v unit="$UNIT_PATH" '
-        /^\/[^ :]+:[0-9]+: / && index($0, unit ":") != 1 { next }
+        /^\/[^ :]+:[0-9]+: / && index($0, unit ":") != 1 && index($0, unit ".d/") != 1 { next }
         { print }' || true)
   if [ -n "$PROBLEMS" ]; then
     echo "FAIL: systemd-analyze reported a problem with the unit"

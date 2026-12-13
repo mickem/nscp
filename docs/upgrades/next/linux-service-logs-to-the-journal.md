@@ -7,7 +7,10 @@ action: conditional
 Check anything that reads `/var/log/nsclient/nsclient.log` - a log shipper, a
 `check_logfile` or `check_files` on it, a support script: under systemd the
 file is no longer written, and the file from before the upgrade stays as it
-is. The service used to write every line twice, to the file and to stdout,
+is. The same goes for a log file you moved with `file name` under
+`[/settings/log]`: that key, and `max size` and `date format` under
+`[/settings/log/file]`, configure the log file and have no effect while there
+is none (`level` still applies). The service used to write every line twice, to the file and to stdout,
 which systemd stores in the journal - and the journal copy had every line at
 priority `info`, errors included (#1702). The packaged unit now starts the
 service with the new `--log-backend journal` instead of `threaded-file`: no

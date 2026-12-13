@@ -337,6 +337,10 @@ service_check_timeout=80
 
 ### 5.1 Rotate log files
 
+This configures the log file. A Linux service started by the packaged systemd
+unit logs to the journal instead, which journald rotates; see
+[Logging](concepts/file-layout.md#logging).
+
 ```
 [/settings/log]
 date setting = %Y.%m.%d %H:%M:%S

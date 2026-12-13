@@ -93,6 +93,12 @@ void nsclient_logger::set_backend(const std::string backend) {
     file_.reset();
   }
   journal_ = backend == "journal";
+  // The last-resort channel writes the same console.
+  logger_helper::set_journal_console(journal_);
+}
+
+bool nsclient_logger::is_backend(const std::string &backend) {
+  return backend == "file" || backend == "threaded-file" || backend == "console" || backend == "journal";
 }
 
 void nsclient_logger::write_sinks(const std::string &data) {

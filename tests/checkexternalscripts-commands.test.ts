@@ -630,7 +630,7 @@ describe("CheckExternalScripts — argument substitution, lockdown and command n
 
     it("refuses caller-supplied arguments", async () => {
       expect(await query("tes_script_test", ["NOT ALLOWED"])).toEqual({
-        message: "Arguments not allowed see nsclient.log for details",
+        message: "Arguments not allowed see the agent log for details",
         code: UNKNOWN,
       });
     });

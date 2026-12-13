@@ -10,6 +10,7 @@
 #include "../libs/settings_manager/settings_manager_impl.h"
 #include "NSClient++.h"
 #include "discovery_client.hpp"
+#include "logger/nsclient_logger.hpp"
 #include "service_manager.hpp"
 #include "settings_client.hpp"
 #ifndef WIN32
@@ -134,6 +135,11 @@ void cli_parser::init_logger() const {
   }
   for (const std::string &level : log_level) {
     core_->get_logger()->set_log_level(level);
+  }
+  // After the levels, so the console is on to say it.
+  if (!log_backend.empty() && !nsclient::logging::impl::nsclient_logger::is_backend(log_backend)) {
+    core_->get_logger()->error(LOG_MODULE, __FILE__, __LINE__,
+                               "Unknown log backend '" + log_backend + "' (expected file, console or journal): logging to the console only");
   }
 }
 

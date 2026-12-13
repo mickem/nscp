@@ -509,7 +509,7 @@ void CheckExternalScripts::handle_command(const commands::command_object &cd, co
     }
   } else if (args.size() > 0) {
     NSC_LOG_ERROR_STD("Arguments not allowed in CheckExternalScripts set /settings/external scripts/allow arguments=true");
-    nscapi::protobuf::functions::set_response_bad(*response, "Arguments not allowed see nsclient.log for details");
+    nscapi::protobuf::functions::set_response_bad(*response, "Arguments not allowed see the agent log for details");
     return;
   } else {
     argv = argv_template;
@@ -540,7 +540,7 @@ void CheckExternalScripts::handle_command(const commands::command_object &cd, co
                           "': argument contains shell metacharacters and argv-isolation is unavailable for this command (the template is not argv-safe, "
                           "e.g. it uses a backslash path). Fix the command template or set /settings/external scripts/allow nasty characters=true to override.");
         nscapi::protobuf::functions::set_response_bad(
-            *response, "Request contained illegal characters for the shell fallback path; see nsclient.log (allow nasty characters=true to override).");
+            *response, "Request contained illegal characters for the shell fallback path; see the agent log (allow nasty characters=true to override).");
         return;
       }
     }
