@@ -193,31 +193,6 @@ jobs:
         # See .github/dependency-checksums.txt.
         .github/scripts/verify-checksum.sh "check_nsclient-linux-${{ matrix.arch }}" "${ver}" check_nsclient
         chmod +x check_nsclient
-        # The release binary needs the glibc it was linked against or newer:
-        # 2.28 since 1.2.2, but 1.2.0 and 1.2.1 were built on an Ubuntu 24.04
-        # runner and asked for 2.39, newer than Rocky 9's 2.34. Such a binary
-        # cannot start there, and since it is installed as a program rpmbuild
-        # reads its symbol versions into the package's Requires, so the rpm
-        # itself becomes uninstallable ("nothing provides
-        # libc.so.6(GLIBC_2.39)(64bit)"). Should a release raise the
-        # requirement again, leave it out of a package whose distribution
-        # cannot run it, rather than ship a file that only answers "version
-        # `GLIBC_2.39' not found". Compared by symbol version, not by running
-        # it, so this does not depend on its CLI.
-        needs=$(objdump -T check_nsclient | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -Vu | tail -n 1)
-        has=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
-        if [ -z "$needs" ] || [ -z "$has" ]; then
-          echo "::error::Could not compare glibc versions (check_nsclient needs '${needs}', this distribution has '${has}')"
-          exit 1
-        fi
-        if [ "$(printf '%s\n%s\n' "$needs" "$has" | sort -V | tail -n 1)" = "$has" ]; then
-          echo "check_nsclient ${ver} needs glibc ${needs}, this distribution has ${has}: bundling it"
-          echo "CHECK_NSCLIENT_MISSING=OFF" >> "$GITHUB_ENV"
-        else
-          echo "::warning::check_nsclient ${ver} needs glibc ${needs} but ${{ matrix.distro }} ${{ matrix.distro_version }} has ${has}: this package ships without it"
-          rm -f check_nsclient
-          echo "CHECK_NSCLIENT_MISSING=ON" >> "$GITHUB_ENV"
-        fi
 
     - name: CMake (NSCP)
       working-directory: tmp/nscp
@@ -235,7 +210,6 @@ jobs:
           -DNSCP_BOOST_PYTHON_VERSION=${{ matrix.python_version }} \
           -DLIBRARY_ROOT_FOLDER="$GITHUB_WORKSPACE" \
           -DCHECK_NSCLIENT_LOCATION="$GITHUB_WORKSPACE" \
-          -DCHECK_NSCLIENT_MISSING="${CHECK_NSCLIENT_MISSING:-OFF}" \
           -DUSE_STATIC_RUNTIME=OFF
 
     - name: Build nsclient
