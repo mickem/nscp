@@ -391,7 +391,9 @@ inline std::string alpn_wire_format(const std::vector<std::string> &protocols) {
 #ifdef USE_SSL
 struct ssl_socket final : generic_socket {
   boost::asio::ssl::context context_;
-  boost::asio::ssl::stream<tcp::socket> ssl_socket_;
+  // Held by pointer so connect() can replace it by destroying the old stream
+  // rather than move-assigning over it - see connect() for why.
+  std::unique_ptr<boost::asio::ssl::stream<tcp::socket>> ssl_socket_;
   tcp::resolver resolver_;
   boost::asio::ssl::verify_mode verify_;
   net::address_family address_family_ = net::address_family::any;
@@ -406,7 +408,7 @@ struct ssl_socket final : generic_socket {
   socket_helpers::pinned_certificate pin_;
   boost::asio::io_context &io_;
   unsigned int timeout_ = 0;
-  bool connected_once_ = false;  // only read from Boost 1.77 on, see connect()
+  bool connected_once_ = false;
 
   // Build the fully-configured TLS context BEFORE any SSL stream exists. OpenSSL's
   // SSL_new() COPIES the certificate/key state out of the context at creation time
@@ -476,7 +478,7 @@ struct ssl_socket final : generic_socket {
                       const client_identity &identity = client_identity(), const std::vector<std::string> &alpn = std::vector<std::string>(),
                       const long tls_min_version = 0)
       : context_(make_context(method, ca, identity, verify, alpn, tls_min_version)),
-        ssl_socket_(io_service, context_),
+        ssl_socket_(std::make_unique<boost::asio::ssl::stream<tcp::socket>>(io_service, context_)),
         resolver_(io_service),
         verify_(identity.is_pinned() ? boost::asio::ssl::verify_peer : verify),  // the pin IS the peer identity: always verify against it
         sni_(std::move(sni)),
@@ -513,15 +515,15 @@ struct ssl_socket final : generic_socket {
   //    than not pinning at all.
   void apply_verify_callback(const std::string &tls_name) {
     if (!pinned_) {
-      ssl_socket_.set_verify_callback(boost::asio::ssl::host_name_verification(tls_name));
+      ssl_socket_->set_verify_callback(boost::asio::ssl::host_name_verification(tls_name));
       return;
     }
     if (pin_.is_ca) {
-      ssl_socket_.set_verify_callback(boost::asio::ssl::host_name_verification(tls_name));
+      ssl_socket_->set_verify_callback(boost::asio::ssl::host_name_verification(tls_name));
       return;
     }
     const std::string expected = pin_.spki_sha256;
-    ssl_socket_.set_verify_callback([expected](const bool preverified, boost::asio::ssl::verify_context &ctx) -> bool {
+    ssl_socket_->set_verify_callback([expected](const bool preverified, boost::asio::ssl::verify_context &ctx) -> bool {
       if (!preverified) return false;
       // Only the leaf carries the pinned key; the rest of the chain is
       // whatever the server chose to send and is already covered by
@@ -537,7 +539,7 @@ struct ssl_socket final : generic_socket {
 
   ~ssl_socket() override {
     try {
-      ssl_socket_.lowest_layer().close();
+      ssl_socket_->lowest_layer().close();
     } catch (...) {
     }
   }
@@ -547,12 +549,12 @@ struct ssl_socket final : generic_socket {
   // calling thread forever, so it gets the same deadline treatment.
   void handshake(boost::system::error_code &error) {
     if (timeout_ == 0) {
-      ssl_socket_.handshake(boost::asio::ssl::stream_base::client, error);
+      ssl_socket_->handshake(boost::asio::ssl::stream_base::client, error);
       return;
     }
     try {
-      run_with_deadline(io_, ssl_socket_.lowest_layer(), timeout_, "TLS handshake", error, [&](auto handler) {
-        ssl_socket_.async_handshake(boost::asio::ssl::stream_base::client, [handler](const boost::system::error_code &ec) { handler(ec, 0); });
+      run_with_deadline(io_, ssl_socket_->lowest_layer(), timeout_, "TLS handshake", error, [&](auto handler) {
+        ssl_socket_->async_handshake(boost::asio::ssl::stream_base::client, [handler](const boost::system::error_code &ec) { handler(ec, 0); });
       });
     } catch (const socket_helpers::socket_exception &) {
       error = boost::asio::error::timed_out;
@@ -560,16 +562,16 @@ struct ssl_socket final : generic_socket {
   }
 
   void connect_tcp(const tcp_iterator &endpoint_iterator, const std::string &server_name, boost::system::error_code &error) {
-    ssl_socket_.lowest_layer().close();
-    connect_with_deadline(io_, ssl_socket_.lowest_layer(), endpoint_iterator, timeout_, error);
+    ssl_socket_->lowest_layer().close();
+    connect_with_deadline(io_, ssl_socket_->lowest_layer(), endpoint_iterator, timeout_, error);
 
     if (error) {
       return;
     }
     const std::string tls_name = sni_.empty() ? server_name : sni_;
-    ssl_socket_.set_verify_mode(verify_);
+    ssl_socket_->set_verify_mode(verify_);
     if (!tls_name.empty()) {
-      SSL_set_tlsext_host_name(ssl_socket_.native_handle(), tls_name.c_str());
+      SSL_set_tlsext_host_name(ssl_socket_->native_handle(), tls_name.c_str());
     }
     apply_verify_callback(tls_name);
 
@@ -578,17 +580,17 @@ struct ssl_socket final : generic_socket {
 
   boost::optional<long> peer_certificate_expiry_days_opt() const override {
     // native_handle() is non-const; the underlying SSL* is not mutated here.
-    SSL *ssl = const_cast<ssl_socket *>(this)->ssl_socket_.native_handle();
+    SSL *ssl = const_cast<ssl_socket *>(this)->ssl_socket_->native_handle();
     return socket_helpers::peer_certificate_expiry_days(ssl);
   }
 
   boost::optional<socket_helpers::peer_certificate> peer_certificate_details_opt() const override {
-    SSL *ssl = const_cast<ssl_socket *>(this)->ssl_socket_.native_handle();
+    SSL *ssl = const_cast<ssl_socket *>(this)->ssl_socket_->native_handle();
     return socket_helpers::peer_certificate_details(ssl);
   }
 
   std::string peer_verify_result() const override {
-    SSL *ssl = const_cast<ssl_socket *>(this)->ssl_socket_.native_handle();
+    SSL *ssl = const_cast<ssl_socket *>(this)->ssl_socket_->native_handle();
     return socket_helpers::peer_verify_result(ssl);
   }
 
@@ -597,7 +599,7 @@ struct ssl_socket final : generic_socket {
     // Step 1 — TCP connect to the proxy using the underlying stream socket.
     // next_layer() returns the tcp::socket (basic_stream_socket) that supports
     // both connect() and stream I/O; lowest_layer() only gives basic_socket.
-    auto &tcp_sock = ssl_socket_.next_layer();
+    auto &tcp_sock = ssl_socket_->next_layer();
 
     boost::system::error_code error = boost::asio::error::host_not_found;
     auto proxy_endpoints = net::resolve_for_family(resolver_, address_family_, proxy_.host, proxy_.port, error);
@@ -715,9 +717,9 @@ struct ssl_socket final : generic_socket {
 
     // Step 4 — TLS handshake over the established tunnel
     const std::string tls_name = sni_.empty() ? real_host : sni_;
-    ssl_socket_.set_verify_mode(verify_);
+    ssl_socket_->set_verify_mode(verify_);
     if (!tls_name.empty()) {
-      SSL_set_tlsext_host_name(ssl_socket_.native_handle(), tls_name.c_str());
+      SSL_set_tlsext_host_name(ssl_socket_->native_handle(), tls_name.c_str());
     }
     apply_verify_callback(tls_name);
     handshake(error);
@@ -733,13 +735,18 @@ struct ssl_socket final : generic_socket {
     // context: the CA bundle and client certificate are loaded once, per
     // client, not once per request.
     //
-    // ssl::stream is move-assignable from Boost 1.77 on. Before that a TLS
-    // client serves one connection, which is all its other callers use;
-    // CheckKubernetes, the one that reuses a client, is not built there.
-#if BOOST_VERSION >= 107700
-    if (connected_once_) ssl_socket_ = boost::asio::ssl::stream<tcp::socket>(io_, context_);
+    // The old stream is destroyed and a new one built, never move-assigned
+    // over: ssl::stream's move assignment (asio's ssl::detail::engine) did
+    // not free the SSL object it replaced before Boost 1.87, nor its verify
+    // callback before Boost 1.90. Every leaked SSL holds a reference on the
+    // context, so the whole context - the parsed CA bundle, about 1 MB for a
+    // distribution's - leaked with it, once per client that made a second
+    // request (every CheckProxmox check). The destructor frees everything on
+    // every Boost release. This is also what lets a client be reused before
+    // Boost 1.77, where ssl::stream is not move-assignable at all.
+    // Built before the old one goes, so a throw leaves a usable stream.
+    if (connected_once_) ssl_socket_ = std::make_unique<boost::asio::ssl::stream<tcp::socket>>(io_, context_);
     connected_once_ = true;
-#endif
     if (proxy_.is_set() && proxy_.type == proxy_type::HTTP && !should_bypass(server, proxy_.no_proxy)) {
       connect_via_http_proxy(server, port);
       return;
@@ -762,33 +769,33 @@ struct ssl_socket final : generic_socket {
 
   void write(boost::asio::streambuf &buffer) override {
     if (timeout_ == 0) {
-      boost::asio::write(ssl_socket_, buffer);
+      boost::asio::write(*ssl_socket_, buffer);
       return;
     }
     boost::system::error_code ec;
-    run_with_deadline(io_, ssl_socket_.lowest_layer(), timeout_, "Write", ec, [&](auto handler) { boost::asio::async_write(ssl_socket_, buffer, handler); });
+    run_with_deadline(io_, ssl_socket_->lowest_layer(), timeout_, "Write", ec, [&](auto handler) { boost::asio::async_write(*ssl_socket_, buffer, handler); });
     if (ec) throw socket_helpers::socket_exception("Failed to send request: " + ec.message());
   }
   void read_until(boost::asio::streambuf &buffer, const std::string &until) override {
     if (timeout_ == 0) {
-      boost::asio::read_until(ssl_socket_, buffer, until);
+      boost::asio::read_until(*ssl_socket_, buffer, until);
       return;
     }
     boost::system::error_code ec;
-    run_with_deadline(io_, ssl_socket_.lowest_layer(), timeout_, "Read", ec,
-                      [&](auto handler) { boost::asio::async_read_until(ssl_socket_, buffer, until, handler); });
+    run_with_deadline(io_, ssl_socket_->lowest_layer(), timeout_, "Read", ec,
+                      [&](auto handler) { boost::asio::async_read_until(*ssl_socket_, buffer, until, handler); });
     if (ec) throw socket_helpers::socket_exception("Failed to read response: " + ec.message());
   }
   void set_timeouts(const unsigned int seconds) override { timeout_ = seconds; }
-  bool is_open() const override { return ssl_socket_.lowest_layer().is_open(); }
+  bool is_open() const override { return ssl_socket_->lowest_layer().is_open(); }
   std::size_t read_some(boost::asio::streambuf &buffer, boost::system::error_code &error) override {
     if (timeout_ == 0) {
-      return boost::asio::read(ssl_socket_, buffer, boost::asio::transfer_at_least(1), error);
+      return boost::asio::read(*ssl_socket_, buffer, boost::asio::transfer_at_least(1), error);
     }
     // As for plain TCP: a deadline ends the body rather than throwing.
     try {
-      return run_with_deadline(io_, ssl_socket_.lowest_layer(), timeout_, "Read", error,
-                               [&](auto handler) { boost::asio::async_read(ssl_socket_, buffer, boost::asio::transfer_at_least(1), handler); });
+      return run_with_deadline(io_, ssl_socket_->lowest_layer(), timeout_, "Read", error,
+                               [&](auto handler) { boost::asio::async_read(*ssl_socket_, buffer, boost::asio::transfer_at_least(1), handler); });
     } catch (const socket_helpers::socket_exception &) {
       error = boost::asio::error::timed_out;
       return 0;
