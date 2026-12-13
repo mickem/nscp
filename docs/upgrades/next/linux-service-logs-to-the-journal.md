@@ -26,8 +26,6 @@ StandardOutput=null
 
 A unit of your own is not changed: one that names `--log-backend
 threaded-file`, or no backend, keeps writing the file and the journal both -
-switch it to `--log-backend journal` to get the same. journald drops what a
-unit logs beyond 10 000 lines in 30 seconds by default, which `level = debug`
-or `trace` can reach; `LogRateLimitBurst=` raises it. Nothing changes on
+switch it to `--log-backend journal` to get the same. Nothing changes on
 Windows, on macOS or anywhere else the service is started without that option.
 See [Logging](../concepts/file-layout.md#logging).

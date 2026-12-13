@@ -292,10 +292,6 @@ Each message is one journal entry: the source file and line of an error follow
 it in parentheses, and line breaks inside a message are written as ` | `.
 `level` under `[/settings/log]` still decides what is logged at all.
 
-journald limits how fast one unit may log — 10 000 lines in 30 seconds by
-default — and drops what exceeds it, which `debug` or `trace` on a busy agent
-can reach. Raise it for the unit with `LogRateLimitBurst=` in a drop-in.
-
 To log to `/var/log/nsclient/nsclient.log` instead — to feed a log shipper that
 reads files, say — name the backend in a drop-in (`systemctl edit nsclient`)
 and turn the journal copy off:

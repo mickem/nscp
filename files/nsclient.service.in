@@ -34,9 +34,7 @@ Group=nsclient
 #   ExecStart=
 #   ExecStart=@NSCP_SBINDIR@/nscp service --log-backend threaded-file --run
 #   StandardOutput=null
-# (without the last line every line is stored in both). journald limits how
-# fast one unit may log - 10000 lines in 30 seconds by default - and drops the
-# rest, which `debug` or `trace` can reach; LogRateLimitBurst= raises it.
+# (without the last line every line is stored in both).
 ExecStart=@NSCP_SBINDIR@/nscp service --log-backend journal --run
 
 # Hardening.
