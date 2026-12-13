@@ -1,6 +1,6 @@
 ---
 title: "check_domain: the RDAP response size cap was not applied on EL9 packages"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Low (memory use; needs a hostile or compromised RDAP server)"
 modules: [CheckNet]
 action: none

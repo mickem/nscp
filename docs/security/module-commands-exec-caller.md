@@ -1,6 +1,6 @@
 ---
 title: "Module commands: an exec request names its caller, and a broadcast no longer reaches a declared command by accident"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Informational"
 modules: [core, WEBServer, PythonScript, LUAScript]
 action: none

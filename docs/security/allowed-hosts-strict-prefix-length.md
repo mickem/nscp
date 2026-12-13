@@ -1,6 +1,6 @@
 ---
 title: "`allowed hosts`: a malformed prefix length is refused instead of guessed"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Low"
 modules: [NRPEServer, NSClientServer, NSCAServer, CheckMKServer, NCPAServer, WEBServer]
 action: conditional

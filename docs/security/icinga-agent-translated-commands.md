@@ -1,6 +1,6 @@
 ---
 title: "IcingaAgent: Icinga commands answered under their own names"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Informational (experimental module, not loaded by default)"
 modules: [IcingaAgent]
 action: none

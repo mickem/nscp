@@ -1,6 +1,6 @@
 ---
 title: "token id and token file settings are no longer redacted"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Informational"
 modules: [core, CheckProxmox, CheckKubernetes]
 action: none

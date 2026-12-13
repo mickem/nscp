@@ -1,6 +1,6 @@
 ---
 title: "WEB: facts and metrics answers are kept in the browser's cache"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Low"
 modules: [WEBServer]
 action: conditional
