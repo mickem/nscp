@@ -693,7 +693,19 @@ std::list<std::string> socket_helpers::connection_info::validate_ssl() const {
 
 #ifdef USE_SSL
   validate_certificate(ssl.certificate, list);
-  validate_certificate(ssl.ca_path, list);
+  // The CA is what the peer's certificate is verified against, so only a
+  // connection that verifies the peer uses it. The default `ca` names
+  // ${certificate-path}/ca.pem whatever the verify mode, and with the default
+  // `verify mode = none` generating it there meant a warning at every start
+  // on a Linux package (the service cannot write that folder) - and, where it
+  // can, an unused CA private key left on disk. A verify mode that does not
+  // parse is checked as before: the listener refuses it on its own.
+  bool uses_ca = true;
+  try {
+    uses_ca = verifies_peer();
+  } catch (const socket_exception &) {
+  }
+  if (uses_ca) validate_certificate(ssl.ca_path, list);
   // error_code overloads: an untraversable parent must not throw out of
   // module load, which is where this runs.
   boost::system::error_code probe;
@@ -794,7 +806,12 @@ void socket_helpers::connection_info::ssl_opts::configure_ssl_context(boost::asi
     if (er) fail("Failed to set dh file " + dh_key + ": " + utf8::utf8_from_native(er.message()), "Failed to load the configured DH parameters");
   }
 
-  if (!ca_path.empty()) {
+  // A missing CA is only an error where it is used: without verify_peer
+  // nothing is checked against it (see validate_ssl). One that is there is
+  // still loaded, and still reported when it does not load.
+  const bool verifies = (get_verify_mode() & boost::asio::ssl::context_base::verify_peer) != 0;
+  boost::system::error_code probe;
+  if (!ca_path.empty() && (verifies || boost::filesystem::exists(ca_path, probe))) {
     context.load_verify_file(ca_path, er);
     if (er) fail("Failed to load CA " + ca_path + ": " + utf8::utf8_from_native(er.message()), "Failed to load the configured CA bundle");
   }

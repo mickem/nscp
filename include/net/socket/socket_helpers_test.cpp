@@ -1755,6 +1755,95 @@ TEST_F(WriteCertsFixture, ValidateCertificateCreatesATraversableFolderWhateverTh
   EXPECT_EQ(st.st_uid, root ? uid : ::geteuid());
 }
 
+namespace {
+// A TLS listener as the modules configure one: a certificate that is there,
+// and the default CA path in the same folder, which is not.
+socket_helpers::connection_info tls_listener(const std::string &certificate, const std::string &ca, const std::string &verify_mode) {
+  socket_helpers::connection_info info;
+  info.ssl.enabled = true;
+  info.ssl.certificate = certificate;
+  info.ssl.ca_path = ca;
+  info.ssl.verify_mode = verify_mode;
+  info.ssl.tls_version = "1.2+";
+  return info;
+}
+bool mentions(const std::list<std::string> &messages, const std::string &text) {
+  for (const std::string &m : messages)
+    if (m.find(text) != std::string::npos) return true;
+  return false;
+}
+}  // namespace
+
+// The default `verify mode = none` checks nothing against the CA, so neither
+// generating one nor its absence is worth a word: on a Linux package the
+// service cannot write the folder and logged a warning at every start.
+TEST_F(WriteCertsFixture, AListenerThatDoesNotVerifyThePeerNeedsNoCa) {
+  const std::string cert = path_of("certificate.pem");
+  const std::string ca = path_of("ca.pem");
+  socket_helpers::write_certs(cert, false);
+  for (const std::string &mode : {"", "none", "fail-if-no-cert", "client-once"}) {
+    const auto info = tls_listener(cert, ca, mode);
+    const std::list<std::string> messages = info.validate_ssl();
+    EXPECT_TRUE(messages.empty()) << "verify mode '" << mode << "': " << boost::algorithm::join(messages, "; ");
+    EXPECT_FALSE(boost::filesystem::exists(ca)) << "verify mode '" << mode << "' generated a CA nothing uses";
+
+    boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+    std::list<std::string> errors;
+    info.ssl.configure_ssl_context(context, errors);
+    EXPECT_TRUE(errors.empty()) << "verify mode '" << mode << "': " << boost::algorithm::join(errors, "; ");
+  }
+}
+
+TEST_F(WriteCertsFixture, AListenerThatVerifiesThePeerStillGetsItsCa) {
+  const std::string cert = path_of("certificate.pem");
+  const std::string ca = path_of("ca.pem");
+  socket_helpers::write_certs(cert, false);
+  const auto info = tls_listener(cert, ca, "peer-cert");
+  EXPECT_TRUE(mentions(info.validate_ssl(), "CA not found: " + ca));
+  EXPECT_TRUE(boost::filesystem::is_regular_file(ca));
+
+  boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+  std::list<std::string> errors;
+  info.ssl.configure_ssl_context(context, errors);
+  EXPECT_TRUE(errors.empty()) << boost::algorithm::join(errors, "; ");
+}
+
+TEST_F(WriteCertsFixture, AMissingCaIsStillAnErrorWhereThePeerIsVerified) {
+  const std::string cert = path_of("certificate.pem");
+  socket_helpers::write_certs(cert, false);
+  const auto info = tls_listener(cert, path_of("missing/ca.pem"), "peer");
+  boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+  std::list<std::string> errors;
+  info.ssl.configure_ssl_context(context, errors);
+  EXPECT_TRUE(mentions(errors, "Failed to load CA " + path_of("missing/ca.pem")));
+}
+
+// A CA that is there is loaded whatever the verify mode, so a broken one is
+// still reported rather than silently ignored.
+TEST_F(WriteCertsFixture, ABrokenCaIsReportedEvenWithoutPeerVerification) {
+  const std::string cert = path_of("certificate.pem");
+  const std::string ca = path_of("ca.pem");
+  socket_helpers::write_certs(cert, false);
+  std::ofstream(ca.c_str()) << "not a certificate\n";
+  const auto info = tls_listener(cert, ca, "none");
+  boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+  std::list<std::string> errors;
+  info.ssl.configure_ssl_context(context, errors);
+  EXPECT_TRUE(mentions(errors, "Failed to load CA " + ca));
+}
+
+// A verify mode that does not parse gets the CA checked as before; the
+// listener refuses the mode itself when it configures the context.
+TEST_F(WriteCertsFixture, AnUnparsableVerifyModeStillChecksTheCa) {
+  const std::string cert = path_of("certificate.pem");
+  const std::string ca = path_of("ca.pem");
+  socket_helpers::write_certs(cert, false);
+  const auto info = tls_listener(cert, ca, "peer,typo");
+  std::list<std::string> messages;
+  ASSERT_NO_THROW(messages = info.validate_ssl());
+  EXPECT_TRUE(mentions(messages, "CA not found: " + ca));
+}
+
 // A generated CA is handed over as its certificate only. Nothing in the server
 // reads the CA private key - it mints client certificates that pass peer-cert
 // verification, NRPE's only real authentication - so it stays root's, in a
