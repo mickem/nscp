@@ -15,7 +15,16 @@ struct logger_helper {
   // a file, with no queue, no settings lookup and no lock in the way. It is
   // what the parts of the logger that cannot log through the logger use, and
   // what the terminate handler uses when the agent is already dying.
+  //
+  // While the console is the systemd journal (set_journal_console), the
+  // console copy is written as one journal entry at priority crit: this
+  // channel carries the reports that explain why the agent, or one of its
+  // threads, died, and unprefixed the journal would file them at info.
   static void log_fatal(std::string message);
+  // Tell log_fatal() whether the console is being written for the systemd
+  // journal. Set by the logger when its backend is chosen; an atomic, for the
+  // same reason the fatal file's path is one.
+  static void set_journal_console(bool journal);
   // Where log_fatal() appends. Defaults to "nsclient.fatal" in the working
   // directory, which for an installed service is wherever the SCM happened to
   // start it; the core repoints it at the log folder once settings have been
@@ -47,6 +56,24 @@ struct logger_helper {
   // is dropped rather than written somewhere another account controls.
   static std::string fatal_fallback_file(const std::string &file);
   static std::pair<bool, std::string> render_console_message(bool oneline, const std::string &data);
+  // The console line as the systemd journal wants it: every entry starts with
+  // its sd-daemon(3) level ("<3>" for an error, "<4>" for a warning, ...), so
+  // journald files it at that priority instead of at info, and stays on one
+  // line - journald makes an entry of each line it reads, so the file:line of
+  // an error is appended and the line breaks inside a message are folded.
+  // Nothing an entry carries can start a second one: see journal_text().
+  static std::string render_journal_message(const std::string &data);
+  // `text` as it may appear inside a journal line: a line break (CR, LF or
+  // both) becomes " | " and every other control character, NUL included, a
+  // space. journald splits its input on line feeds and reads a leading "<N>"
+  // as the level, so a line break smuggled into a message, a sender or a file
+  // name - a check's output, a script's name - would otherwise let that text
+  // write an entry of its own, at a level of its choosing. Trailing line
+  // breaks are dropped.
+  static std::string journal_text(const std::string &text);
+  // The sd-daemon(3) prefix for a level: critical is 2, error 3, warning 4,
+  // info 6, debug and trace 7.
+  static std::string render_journal_level(PB::Log::LogEntry::Entry::Level l);
   static std::string render_log_level_short(PB::Log::LogEntry::Entry::Level l);
   static std::string render_log_level_long(PB::Log::LogEntry::Entry::Level l);
 };

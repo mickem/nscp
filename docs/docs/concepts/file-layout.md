@@ -36,7 +36,7 @@ configuration, and the writable state.
 └── nsclient.db                             agent storage (event log bookmarks, ...)
 
 /var/log/nsclient/            nsclient      ${log-path}
-└── nsclient.log                            created by the service on first write
+└── nsclient.log                            written by `--log-backend file`; the packaged systemd unit logs to the journal
 ```
 
 The service runs as `nsclient` (see `User=` in the systemd unit), while
@@ -256,16 +256,60 @@ there.
 
 ## Logging
 
-The **service** writes `${log-path}/nsclient.log`. Every other invocation —
-`nscp client`, `nscp test`, `check_nrpe` — logs to the console and writes no
-file, so running a command never needs write access to the install directory or
-to any machine-wide folder.
+The **service** keeps its log: in `${log-path}/nsclient.log`, or — on Linux,
+started by systemd — in the journal. Every other invocation — `nscp client`,
+`nscp test`, `check_nrpe` — logs to the console and writes no file, so running
+a command never needs write access to the install directory or to any
+machine-wide folder.
 
 Ask for a file explicitly if you want one:
 
 ```shell
 nscp client --query check_ok --log-backend threaded-file
 ```
+
+### The journal (Linux with systemd)
+
+systemd stores what a unit writes to stdout in the journal, so a log file next
+to it would hold every line twice. The packaged unit therefore starts the
+service with `--log-backend journal`: no log file, and each console line
+carries the level the journal files it at:
+
+| NSClient++ level | Journal priority |
+|------------------|------------------|
+| `critical`       | `crit` (2)       |
+| `error`          | `err` (3)        |
+| `warning`        | `warning` (4)    |
+| `info`           | `info` (6)       |
+| `debug`, `trace` | `debug` (7)      |
+
+```shell
+journalctl -u nsclient -p warning --since today
+journalctl -u nsclient -f
+```
+
+Each message is one journal entry: the source file and line of an error follow
+it in parentheses, and line breaks inside a message are written as ` | `.
+`level` under `[/settings/log]` still decides what is logged at all; `file
+name` and `date format` in the same section, and `max size` under
+`[/settings/log/file]`, configure the log file and do nothing while there is
+none.
+
+To log to `/var/log/nsclient/nsclient.log` instead — to feed a log shipper that
+reads files, say — name the backend in a drop-in (`systemctl edit nsclient`)
+and turn the journal copy off:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/nscp service --log-backend threaded-file --run
+StandardOutput=null
+```
+
+`journal` is a backend like `file` and `console`, chosen on the command line
+and nowhere else: a service started without it (an init script, a container
+entry point, launchd on macOS, a Windows service, a unit of your own) logs to
+the file as before.
 
 <!-- @formatter:off -->
 !!! note "Changed in 0.16.2"

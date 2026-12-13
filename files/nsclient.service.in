@@ -25,7 +25,17 @@ User=nsclient
 # starts; an account made by hand needs it too.
 Group=nsclient
 
-ExecStart=@NSCP_SBINDIR@/nscp service --log-backend threaded-file --run
+# The log goes to the journal: systemd stores what the service writes to
+# stdout there, and `--log-backend journal` makes the agent write each line
+# with its level, so `journalctl -u nsclient -p warning` works, and write no
+# log file of its own. To log to @NSCP_LOGDIR@/nsclient.log instead, use a
+# drop-in (`systemctl edit nsclient`):
+#   [Service]
+#   ExecStart=
+#   ExecStart=@NSCP_SBINDIR@/nscp service --log-backend threaded-file --run
+#   StandardOutput=null
+# (without the last line every line is stored in both).
+ExecStart=@NSCP_SBINDIR@/nscp service --log-backend journal --run
 
 # Hardening.
 #
@@ -97,9 +107,9 @@ RestrictSUIDSGID=yes
 RestrictRealtime=yes
 LockPersonality=yes
 
-# 0640 for files the service creates. Not for the log file - the logger
-# creates that itself with an explicit 0640 (simple_file_logger.cpp), which no
-# umask in play here would change. It is the bare ofstream writers that this
+# 0640 for files the service creates. Not for the log file, where one is asked
+# for - the logger creates that itself with an explicit 0640
+# (simple_file_logger.cpp), which no umask in play here would change. It is the bare ofstream writers that this
 # covers, because a C++ ofstream asks for 0666 and lets the umask decide:
 # nsclient.db (storage_manager.cpp), and fleet.ini, applied-state.json and the
 # unsealed contents of a bundle (fleet_sync.cpp). Those hold settings and

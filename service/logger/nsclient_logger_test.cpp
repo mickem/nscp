@@ -5,7 +5,8 @@
  * Unit tests for nsclient::logging::impl::nsclient_logger: level and console
  * options, and the subscriber fan-out on its one delivery thread. A fresh
  * logger has the console off and no log file, so nothing here writes
- * anywhere but to the subscribers.
+ * anywhere but to the subscribers - except the journal backend's test, which
+ * turns the console on and captures it.
  */
 
 #include "nsclient_logger.hpp"
@@ -137,6 +138,33 @@ TEST(NsclientLogger, ConfigureWithoutSettingsIsSafe) {
   EXPECT_NO_THROW(logger.configure());
   logger.set_backend("file");
   EXPECT_NO_THROW(logger.configure());
+}
+
+// The "journal" backend is the console written for systemd: the level leads
+// the line and the message stays on one, with no log file beside it.
+TEST(NsclientLogger, TheJournalBackendWritesTheLevelOnOneLine) {
+  nsclient_logger logger;
+  logger.set_backend("journal");
+  logger.set_log_level("console");
+
+  testing::internal::CaptureStdout();
+  logger.error("core", "test.cpp", 42, "line1\nline2");
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "<3>E       core line1 | line2 (test.cpp:42)\n");
+
+  // Any other backend hands the console back as it was.
+  logger.set_backend("console");
+  testing::internal::CaptureStdout();
+  logger.info("core", "test.cpp", 42, "plain");
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "L       core plain\n");
+}
+
+TEST(NsclientLogger, IsBackendKnowsTheNamesSetBackendTakes) {
+  for (const std::string name : {"file", "threaded-file", "console", "journal"}) {
+    EXPECT_TRUE(nsclient_logger::is_backend(name)) << name;
+  }
+  for (const std::string name : {"journald", "syslog", "Journal", ""}) {
+    EXPECT_FALSE(nsclient_logger::is_backend(name)) << name;
+  }
 }
 
 TEST(NsclientLogger, SetLogLevelControlsShouldPredicates) {
