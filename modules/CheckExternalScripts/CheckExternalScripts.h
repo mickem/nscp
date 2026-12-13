@@ -43,6 +43,7 @@ class CheckExternalScripts : public nscapi::impl::simple_plugin {
   // Module calls
   bool loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode);
   bool unloadModule();
+  void prepareShutdown();
   void query_fallback(const PB::Commands::QueryRequestMessage_Request &request, PB::Commands::QueryResponseMessage_Response *response,
                       const PB::Commands::QueryRequestMessage &request_message);
   bool commandLineExec(const int target_mode, const PB::Commands::ExecuteRequestMessage_Request &request,

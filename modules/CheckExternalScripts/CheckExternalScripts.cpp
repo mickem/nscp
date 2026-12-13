@@ -312,6 +312,14 @@ void CheckExternalScripts::fetchDiscovery(const nscapi::discovery::request &requ
   describe_scripts(scripts::files::list_for_discovery(provider_->get_root(), provider_->get_layout().base), response);
 }
 
+// Shutdown's first phase, before any module is unloaded. A script still
+// running is a call in flight inside this module, and the unload that follows
+// waits for those, refuses after 5s and leaves the module loaded - so the
+// kill_all() in unloadModule never ran, and the script and everything it
+// started outlived the agent (Ticket #205). Ending them here lets the call
+// return before that wait starts.
+void CheckExternalScripts::prepareShutdown() { process::kill_all(); }
+
 bool CheckExternalScripts::unloadModule() {
   process::kill_all();
   return true;
