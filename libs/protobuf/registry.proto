@@ -24,6 +24,10 @@ option optimize_for = LITE_RUNTIME;
 		MODULE = 7;
 		SCHEDULE = 8;
 		EVENT = 9;
+		// A module command: a verb behind `nscp <module> <verb>`, declared under
+		// "cli" in module.json. Not part of ALL: a listing of everything predates
+		// it and its readers expect checks, modules and channels.
+		EXEC = 10;
 
 		ALL = 99;
 	};

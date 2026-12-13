@@ -430,6 +430,9 @@ NSCAPI::nagiosReturn nscapi::core_helper::exec_simple_command(const std::string 
                                                               std::list<std::string> &result) {
   std::string request, response;
   protobuf::functions::create_simple_exec_request(target, command, argument, request);
+  // Who is asking, as simple_query_as says it for a query: the core resolves
+  // the id against its own plugin list, so a module cannot name another.
+  protobuf::functions::stamp_exec_caller(request, static_cast<unsigned int>(plugin_id_), "");
   get_core()->exec_command(target, request, response);
   return protobuf::functions::parse_simple_exec_response(response, result);
 }
@@ -454,6 +457,24 @@ void nscapi::core_helper::register_command(std::string command, std::string desc
   for (int i = 0; i < response.payload_size(); i++) {
     if (response.payload(i).result().code() != PB::Common::Result_StatusCodeType_STATUS_OK)
       get_core()->log(NSCAPI::log_level::error, __FILE__, __LINE__, "Failed to register " + command + ": " + response.payload(i).result().message());
+  }
+}
+
+void nscapi::core_helper::register_exec_command(const std::string &verb, const std::string &description) {
+  PB::Registry::RegistryRequestMessage request;
+  PB::Registry::RegistryRequestMessage::Request::Registration *regitem = request.add_payload()->mutable_registration();
+  regitem->set_plugin_id(plugin_id_);
+  regitem->set_type(PB::Registry::ItemType::EXEC);
+  regitem->set_name(verb);
+  regitem->mutable_info()->set_title(verb);
+  regitem->mutable_info()->set_description(description);
+  std::string response_string;
+  get_core()->registry_query(request.SerializeAsString(), response_string);
+  PB::Registry::RegistryResponseMessage response;
+  response.ParseFromString(response_string);
+  for (int i = 0; i < response.payload_size(); i++) {
+    if (response.payload(i).result().code() != PB::Common::Result_StatusCodeType_STATUS_OK)
+      get_core()->log(NSCAPI::log_level::error, __FILE__, __LINE__, "Failed to register " + verb + ": " + response.payload(i).result().message());
   }
 }
 

@@ -8,7 +8,15 @@
 		"version"		: "auto"
 	},
 	"metrics" : "consume",
-	"command line exec" : true,
+	"cli" : {
+		"install"		: "Set up the web server: enable the module, set the password and allowed hosts",
+		"password"		: "Show or set the password of the built-in admin account",
+		"add-user"		: "Add a web user, or change the password or role of one",
+		"add-role"		: "Add a role, or change what one grants",
+		"install-ui"	: "Install the web UI bundle from a zip file or a release",
+		"uninstall-ui"	: "Remove the installed web UI bundle",
+		"ui-status"		: "Show which web UI bundle is installed"
+	},
 	"log messages" : true,
 	"events": true,
 	"channels" : true,

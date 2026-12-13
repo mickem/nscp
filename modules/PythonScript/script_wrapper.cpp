@@ -1058,6 +1058,7 @@ py::tuple script_wrapper::command_wrapper::simple_exec(std::string target, std::
     const std::list<std::string> arguments = convert(args);
     std::string request, response;
     nscapi::protobuf::functions::create_simple_exec_request(target, command, arguments, request);
+    nscapi::protobuf::functions::stamp_exec_caller(request, plugin_id, "");
     bool ok = false;
     {
       thread_unlocker unlocker;
@@ -1076,6 +1077,9 @@ py::tuple script_wrapper::command_wrapper::simple_exec(std::string target, std::
 }
 py::tuple script_wrapper::command_wrapper::exec(std::string target, std::string request) {
   try {
+    // The script composed these bytes, header included: restamp it, as
+    // query() does, so the subject is this module whatever the script wrote.
+    nscapi::protobuf::functions::stamp_exec_caller(request, plugin_id, "");
     std::string response;
     int ret = 0;
     {

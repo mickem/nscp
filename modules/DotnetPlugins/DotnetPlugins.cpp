@@ -7,6 +7,7 @@
 #include <boost/filesystem.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/functions_exec.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <nscapi/protobuf/registry.hpp>
 #include <nscapi/settings/helper.hpp>
@@ -478,8 +479,13 @@ std::int32_t DotnetPlugins::dispatch(std::int32_t op, const char *str, const std
   switch (op) {
     case dotnet::op_query:
       return get_core()->query(request, response) ? 1 : 0;
-    case dotnet::op_exec:
-      return get_core()->exec_command(text, request, response) ? 1 : 0;
+    case dotnet::op_exec: {
+      // The request is composed by the managed plugin: say it came from this
+      // module, whatever subject it wrote into the header itself.
+      std::string stamped = request;
+      nscapi::protobuf::functions::stamp_exec_caller(stamped, get_id(), "");
+      return get_core()->exec_command(text, stamped, response) ? 1 : 0;
+    }
     case dotnet::op_submit:
       return get_core()->submit_message(text, request, response) ? 1 : 0;
     case dotnet::op_reload:

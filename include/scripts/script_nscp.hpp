@@ -39,7 +39,9 @@ struct settings_provider_impl : public settings_provider {
 
 struct core_provider_impl : public core_provider {
   nscapi::core_wrapper *core_;
-  core_provider_impl(nscapi::core_wrapper *core) : core_(core) {}
+  // The module the scripts run in, stamped on the exec requests they make.
+  int plugin_id_;
+  core_provider_impl(int plugin_id, nscapi::core_wrapper *core) : core_(core), plugin_id_(plugin_id) {}
 
   virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
                                      const std::string &perf, std::string &response);
@@ -63,7 +65,7 @@ struct nscp_runtime_impl : public nscp_runtime_interface {
   std::shared_ptr<core_provider_impl> core_provider_;
 
   nscp_runtime_impl(int plugin_id, nscapi::core_wrapper *core)
-      : plugin_id(plugin_id), core_(core), settings_(new settings_provider_impl(plugin_id, core)), core_provider_(new core_provider_impl(core)) {}
+      : plugin_id(plugin_id), core_(core), settings_(new settings_provider_impl(plugin_id, core)), core_provider_(new core_provider_impl(plugin_id, core)) {}
 
   virtual void register_command(const std::string type, const std::string &command, const std::string &description);
   virtual void unregister_command(const std::string type, const std::string &command);

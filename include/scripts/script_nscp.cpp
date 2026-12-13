@@ -135,6 +135,7 @@ NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::exec_simple_command(cons
                                                                             const std::list<std::string> &argument, std::list<std::string> &result) {
   std::string request, response;
   nscapi::protobuf::functions::create_simple_exec_request(target, command, argument, request);
+  nscapi::protobuf::functions::stamp_exec_caller(request, static_cast<unsigned int>(plugin_id_), "");
   // Returned as a status: this used to be declared bool, so the UNKNOWN below
   // reached the caller as `true` - 1, WARNING - and a call nothing could run
   // read as a warning. Worded as PythonScript words it.
@@ -146,7 +147,11 @@ NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::exec_simple_command(cons
 }
 
 bool scripts::nscp::core_provider_impl::exec_command(const std::string target, const std::string &request, std::string &response) {
-  return core_->exec_command(target, request, response);
+  // The script composed these bytes, header included: restamp it, so the
+  // subject is this module whatever the script wrote there.
+  std::string stamped = request;
+  nscapi::protobuf::functions::stamp_exec_caller(stamped, static_cast<unsigned int>(plugin_id_), "");
+  return core_->exec_command(target, stamped, response);
 }
 
 bool scripts::nscp::core_provider_impl::query(const std::string &request, std::string &response) { return core_->query(request, response); }

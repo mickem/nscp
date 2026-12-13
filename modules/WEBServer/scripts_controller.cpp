@@ -9,6 +9,7 @@
 #include <boost/json.hpp>
 #include <boost/regex.hpp>
 #include <nscapi/protobuf/command.hpp>
+#include <nscapi/protobuf/functions_exec.hpp>
 #include <utility>
 
 #include <nscp/name_safety.hpp>
@@ -55,6 +56,14 @@ bool validate_runtime(const std::string &runtime, Mongoose::StreamResponse &resp
   if (!runtime.empty()) return true;
   response.setCodeBadRequest("Unknown script runtime: expected one of ext, py, lua");
   return false;
+}
+
+// Say who is asking, as query_controller::stamp_identity does for a query:
+// WEBServer, and the user the session answered for.
+void stamp_caller(PB::Commands::ExecuteRequestMessage &rm, const unsigned int plugin_id, Mongoose::StreamResponse &response) {
+  std::string user, token;
+  session_manager_interface::get_user_from_response(response, user, token);
+  nscapi::protobuf::functions::stamp_exec_caller(rm, plugin_id, user);
 }
 
 bool validate_response(const PB::Commands::ExecuteResponseMessage &resp, Mongoose::StreamResponse &response) {
@@ -146,6 +155,7 @@ void scripts_controller::get_scripts(Mongoose::Request &request, boost::smatch &
   }
 
   std::string pb_response;
+  stamp_caller(rm, plugin_id, response);
   core->exec_command(runtime, rm.SerializeAsString(), pb_response);
   PB::Commands::ExecuteResponseMessage resp;
   resp.ParseFromString(pb_response);
@@ -180,6 +190,7 @@ void scripts_controller::get_script(Mongoose::Request &request, boost::smatch &w
   payload->add_arguments(script);
 
   std::string pb_response;
+  stamp_caller(rm, plugin_id, response);
   core->exec_command(runtime, rm.SerializeAsString(), pb_response);
   PB::Commands::ExecuteResponseMessage resp;
   resp.ParseFromString(pb_response);
@@ -245,6 +256,7 @@ void scripts_controller::add_script(Mongoose::Request &request, boost::smatch &w
   payload->add_arguments("--replace");
 
   std::string pb_response;
+  stamp_caller(rm, plugin_id, response);
   core->exec_command(runtime, rm.SerializeAsString(), pb_response);
   PB::Commands::ExecuteResponseMessage resp;
   resp.ParseFromString(pb_response);
@@ -282,6 +294,7 @@ void scripts_controller::delete_script(Mongoose::Request &request, boost::smatch
   payload->add_arguments(script);
 
   std::string pb_response;
+  stamp_caller(rm, plugin_id, response);
   core->exec_command(runtime, rm.SerializeAsString(), pb_response);
   PB::Commands::ExecuteResponseMessage resp;
   resp.ParseFromString(pb_response);

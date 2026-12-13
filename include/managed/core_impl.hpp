@@ -11,11 +11,12 @@ ref class CoreImpl : public NSCP::Core::ICore {
 private:
 	typedef cli::array<System::Byte> protobuf_data;
 	nscapi::core_wrapper* core;
+	unsigned int plugin_id;
 
 	nscapi::core_wrapper* get_core();
 
 public:
-	CoreImpl(nscapi::core_wrapper* core);
+	CoreImpl(nscapi::core_wrapper* core, unsigned int plugin_id);
 
 	virtual NSCP::Core::Result^ query(protobuf_data^ request);
 	virtual NSCP::Core::Result^ exec(System::String^ target, protobuf_data^ request);
