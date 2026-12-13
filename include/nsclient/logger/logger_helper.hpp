@@ -56,17 +56,6 @@ struct logger_helper {
   // The sd-daemon(3) prefix for a level: critical is 2, error 3, warning 4,
   // info 6, debug and trace 7.
   static std::string render_journal_level(PB::Log::LogEntry::Entry::Level l);
-  // True when stdout is a stream systemd connected to the journal, which is
-  // how a unit's output is stored unless it says otherwise. systemd names
-  // that stream in $JOURNAL_STREAM as "device:inode"; comparing it against
-  // what stdout really is keeps a command started from inside the service
-  // with its output redirected - or run from a terminal that inherited the
-  // variable - from being taken for one. Always false on Windows.
-  static bool stdout_is_journal();
-  // The comparison stdout_is_journal() makes, on its own so it can be tested:
-  // `journal_stream` is the variable's value, `device` and `inode` what
-  // fstat() says about the stream.
-  static bool is_journal_stream(const std::string &journal_stream, unsigned long long device, unsigned long long inode);
   static std::string render_log_level_short(PB::Log::LogEntry::Entry::Level l);
   static std::string render_log_level_long(PB::Log::LogEntry::Entry::Level l);
 };

@@ -36,7 +36,7 @@ configuration, and the writable state.
 └── nsclient.db                             agent storage (event log bookmarks, ...)
 
 /var/log/nsclient/            nsclient      ${log-path}
-└── nsclient.log                            only when the service logs to a file; under systemd it logs to the journal
+└── nsclient.log                            written by `--log-backend file`; the packaged systemd unit logs to the journal
 ```
 
 The service runs as `nsclient` (see `User=` in the systemd unit), while
@@ -271,9 +271,9 @@ nscp client --query check_ok --log-backend threaded-file
 ### The journal (Linux with systemd)
 
 systemd stores what a unit writes to stdout in the journal, so a log file next
-to it would hold every line twice. When `nscp service --run` finds its stdout
-connected to the journal (systemd says so in `$JOURNAL_STREAM`), it writes no
-log file and gives each line the level the journal files it at:
+to it would hold every line twice. The packaged unit therefore starts the
+service with `--log-backend journal`: no log file, and each console line
+carries the level the journal files it at:
 
 | NSClient++ level | Journal priority |
 |------------------|------------------|
@@ -307,9 +307,10 @@ ExecStart=/usr/sbin/nscp service --log-backend threaded-file --run
 StandardOutput=null
 ```
 
-A service not started by systemd (an init script, a container entry point,
-launchd on macOS, a Windows service) logs to the file as before; so does one
-whose unit sends stdout somewhere other than the journal.
+`journal` is a backend like `file` and `console`, chosen on the command line
+and nowhere else: a service started without it (an init script, a container
+entry point, launchd on macOS, a Windows service, a unit of your own) logs to
+the file as before.
 
 <!-- @formatter:off -->
 !!! note "Changed in 0.16.2"

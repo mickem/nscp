@@ -6,7 +6,6 @@
 #include <config.h>
 
 #include <nsclient/logger/logger.hpp>
-#include <nsclient/logger/logger_helper.hpp>
 
 #include "../libs/settings_manager/settings_manager_impl.h"
 #include "NSClient++.h"
@@ -47,7 +46,7 @@ cli_parser::cli_parser(const std::shared_ptr<NSClient> &core)
 	("settings", po::value<std::string>(&settings_store), "Override (temporarily) settings subsystem to use")
 	("debug", po::bool_switch(&log_debug), "Set log level to debug (and show debug information)")
 	("log", po::value<std::vector<std::string> >(&log_level), "The log level to use")
-	("log-backend", po::value<std::string>(&log_backend), "The log backend to use (file or console)")
+	("log-backend", po::value<std::string>(&log_backend), "The log backend to use (file, console, or journal: the console with systemd journal levels)")
 	("define", po::value<std::vector<std::string> >(&defines), "Defines to use to override settings. Syntax is PATH:KEY=VALUE")
 	("path-override", po::value<std::vector<std::string> >(&path_overrides),
 	 "Override a path-resolver token. Syntax is KEY=VALUE, e.g. --path-override module-path=/foo/bar. "
@@ -402,16 +401,15 @@ int cli_parser::parse_service(int argc, char *argv[]) {
     po::store(do_parse(argc, argv, all), vm);
     po::notify(vm);
 
-    // The service runs unattended, so its log has to be kept somewhere. Under
-    // systemd that is the journal: stdout is connected to it, the console
-    // lines carry their level there (see nsclient_logger::write_sinks), and a
-    // log file next to it would store every line twice. Everywhere else - a
-    // Windows service, launchd, an init script - console output goes nowhere,
-    // so the service logs to a file. Decided here rather than in the
+    // The service is the one invocation that logs to a file by default: it
+    // runs unattended, and as a Windows service or under launchd its console
+    // output goes nowhere. Under systemd it does go somewhere - the journal -
+    // so that unit names its backend itself (--log-backend journal) rather
+    // than have every line stored twice. Decided here rather than in the
     // registered command line, because an already-installed service keeps its
     // old ImagePath until it is re-registered and would silently stop logging
     // on upgrade. An explicit --log-backend still wins.
-    if (vm.count("run") && log_backend.empty() && !nsclient::logging::logger_helper::stdout_is_journal()) {
+    if (vm.count("run") && log_backend.empty()) {
       log_backend = "threaded-file";
     }
 

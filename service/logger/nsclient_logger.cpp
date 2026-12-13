@@ -18,12 +18,12 @@ namespace logging {
 namespace impl {
 
 // Console everywhere, on every platform. Writing to a log file is a thing the
-// *service* does, and only where its console is not already being stored: it
-// selects the file when it starts unless stdout is the systemd journal (see
-// cli_parser::parse_service). Nothing about a one-shot command needs a log
-// file, and needing write access to the install directory to run one is worse
-// than useless.
-nsclient_logger::nsclient_logger() : journal_(logger_helper::stdout_is_journal()), delivery_(std::make_shared<delivery>()) {}
+// *service* does - it selects the file when it starts (see
+// cli_parser::parse_service), unless its command line names another backend,
+// as the systemd unit does with --log-backend journal. Nothing about a
+// one-shot command needs a log file, and needing write access to the install
+// directory to run one is worse than useless.
+nsclient_logger::nsclient_logger() : delivery_(std::make_shared<delivery>()) {}
 
 nsclient_logger::~nsclient_logger() { nsclient_logger::destroy(); }
 
@@ -92,6 +92,7 @@ void nsclient_logger::set_backend(const std::string backend) {
   } else {
     file_.reset();
   }
+  journal_ = backend == "journal";
 }
 
 void nsclient_logger::write_sinks(const std::string &data) {

@@ -4,7 +4,6 @@
 #include <atomic>
 #include <boost/date_time.hpp>
 #include <boost/filesystem.hpp>
-#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -389,31 +388,6 @@ std::string nsclient::logging::logger_helper::render_journal_message(const std::
     log_fatal("Failed to parse data from: " + str::format::strip_ctrl_chars(data));
   }
   return "<3>ERROR\n";
-}
-
-bool nsclient::logging::logger_helper::is_journal_stream(const std::string &journal_stream, const unsigned long long device, const unsigned long long inode) {
-  const std::string::size_type pos = journal_stream.find(':');
-  if (pos == std::string::npos || pos == 0 || pos + 1 == journal_stream.size()) return false;
-  const std::string dev = journal_stream.substr(0, pos);
-  const std::string ino = journal_stream.substr(pos + 1);
-  if (dev.find_first_not_of("0123456789") != std::string::npos || ino.find_first_not_of("0123456789") != std::string::npos) return false;
-  try {
-    return std::stoull(dev) == device && std::stoull(ino) == inode;
-  } catch (const std::exception &) {
-    return false;
-  }
-}
-
-bool nsclient::logging::logger_helper::stdout_is_journal() {
-#ifdef WIN32
-  return false;
-#else
-  const char *journal_stream = ::getenv("JOURNAL_STREAM");
-  if (journal_stream == nullptr || *journal_stream == '\0') return false;
-  struct stat st {};
-  if (::fstat(STDOUT_FILENO, &st) != 0) return false;
-  return is_journal_stream(journal_stream, static_cast<unsigned long long>(st.st_dev), static_cast<unsigned long long>(st.st_ino));
-#endif
 }
 
 std::string nsclient::logging::logger_helper::get_formated_date(const std::string &format) {

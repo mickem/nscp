@@ -25,11 +25,11 @@ User=nsclient
 # starts; an account made by hand needs it too.
 Group=nsclient
 
-# The log goes to the journal: systemd connects stdout to it, the agent sees
-# that ($JOURNAL_STREAM) and writes each line there with its level, so
-# `journalctl -u nsclient -p warning` works, and writes no log file of its
-# own. To log to @NSCP_LOGDIR@/nsclient.log instead, use a drop-in
-# (`systemctl edit nsclient`):
+# The log goes to the journal: systemd stores what the service writes to
+# stdout there, and `--log-backend journal` makes the agent write each line
+# with its level, so `journalctl -u nsclient -p warning` works, and write no
+# log file of its own. To log to @NSCP_LOGDIR@/nsclient.log instead, use a
+# drop-in (`systemctl edit nsclient`):
 #   [Service]
 #   ExecStart=
 #   ExecStart=@NSCP_SBINDIR@/nscp service --log-backend threaded-file --run
@@ -37,7 +37,7 @@ Group=nsclient
 # (without the last line every line is stored in both). journald limits how
 # fast one unit may log - 10000 lines in 30 seconds by default - and drops the
 # rest, which `debug` or `trace` can reach; LogRateLimitBurst= raises it.
-ExecStart=@NSCP_SBINDIR@/nscp service --run
+ExecStart=@NSCP_SBINDIR@/nscp service --log-backend journal --run
 
 # Hardening.
 #

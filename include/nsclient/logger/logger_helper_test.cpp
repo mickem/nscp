@@ -195,30 +195,6 @@ TEST(logger_helper, render_journal_message_invalid_data_is_an_error_entry) {
 }
 
 // ============================================================================
-// Tests for is_journal_stream
-// ============================================================================
-
-TEST(logger_helper, is_journal_stream_matches_device_and_inode) {
-  using nsclient::logging::logger_helper;
-  EXPECT_TRUE(logger_helper::is_journal_stream("9:12345", 9, 12345));
-  EXPECT_FALSE(logger_helper::is_journal_stream("9:12345", 9, 12346));
-  EXPECT_FALSE(logger_helper::is_journal_stream("9:12345", 8, 12345));
-}
-
-TEST(logger_helper, is_journal_stream_rejects_what_is_not_device_colon_inode) {
-  using nsclient::logging::logger_helper;
-  EXPECT_FALSE(logger_helper::is_journal_stream("", 0, 0));
-  EXPECT_FALSE(logger_helper::is_journal_stream(":", 0, 0));
-  EXPECT_FALSE(logger_helper::is_journal_stream("9:", 9, 0));
-  EXPECT_FALSE(logger_helper::is_journal_stream(":12345", 0, 12345));
-  EXPECT_FALSE(logger_helper::is_journal_stream("9", 9, 0));
-  EXPECT_FALSE(logger_helper::is_journal_stream("9:12345:1", 9, 12345));
-  EXPECT_FALSE(logger_helper::is_journal_stream("-9:12345", 9, 12345));
-  EXPECT_FALSE(logger_helper::is_journal_stream("9: 12345", 9, 12345));
-  EXPECT_FALSE(logger_helper::is_journal_stream("99999999999999999999999999:1", 9, 1));
-}
-
-// ============================================================================
 // Tests for get_formated_date
 // ============================================================================
 
