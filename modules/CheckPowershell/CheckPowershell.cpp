@@ -35,9 +35,9 @@ CheckPowershell::CheckPowershell() {
 bool CheckPowershell::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
 	String ^command_path = "/modules/powershell/commands";
 
-	SettingsHelper^ settings = gcnew SettingsHelper(gcnew CoreImpl(get_core()), get_id());
+	SettingsHelper^ settings = gcnew SettingsHelper(gcnew CoreImpl(get_core(), get_id()), get_id());
 	settings->registerPath(command_path, "Powershell scripts", "Native powershell script execution", false);
-	RegistryHelper ^reg = gcnew RegistryHelper(gcnew CoreImpl(get_core()), get_id());
+	RegistryHelper ^reg = gcnew RegistryHelper(gcnew CoreImpl(get_core(), get_id()), get_id());
 
 	for each (String^ s in settings->getKeys(command_path)) {
 		settings->registerKey(command_path, s, 0, "Powershell script", "powershell script", "", false);

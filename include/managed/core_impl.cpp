@@ -3,6 +3,7 @@
 
 #include <NSCAPI.h>
 #include <nscapi/nscapi_plugin_wrapper.hpp>
+#include <nscapi/protobuf/functions_exec.hpp>
 
 #include <win/windows.hpp>
 
@@ -21,8 +22,8 @@ nscapi::core_wrapper* CoreImpl::get_core() {
 	return core;
 }
 
-CoreImpl::CoreImpl(nscapi::core_wrapper* core) 
-	: core(core) 
+CoreImpl::CoreImpl(nscapi::core_wrapper* core, unsigned int plugin_id)
+	: core(core), plugin_id(plugin_id)
 {
 }
 
@@ -35,8 +36,12 @@ NSCP::Core::Result^ CoreImpl::query(protobuf_data^ request) {
 }
 NSCP::Core::Result^ CoreImpl::exec(String^ target, protobuf_data^ request) {
 	std::string response;
+	// The request is composed by managed code: say it came from this module,
+	// whatever subject it wrote into the header itself.
+	std::string stamped = to_nstring(request);
+	nscapi::protobuf::functions::stamp_exec_caller(stamped, plugin_id, "");
 	return gcnew NSCP::Core::Result(
-		get_core()->exec_command(to_nstring(target), to_nstring(request), response),
+		get_core()->exec_command(to_nstring(target), stamped, response),
 		to_pbd(response)
 	);
 }

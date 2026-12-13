@@ -444,7 +444,8 @@ the scheduler, and WEB query endpoints all funnel through. The **exec** surface 
   another.
 - An exec request now says who is asking: `core_helper::exec_simple_command`, the Lua and Python bridges and the WEB
   scripts API stamp `nscp.caller_plugin_id` (and the web user as the principal) the way a query does, and a script
-  cannot put a subject of its own choosing there. With `log allows = true` each exec is logged with that subject.
+  or .NET plugin cannot put a subject of its own choosing there: the module hosting it restamps the request. With
+  `log allows = true` each command in an exec is logged, at info level, with that subject.
 - What is still missing is a name for the thing being run. Most modules work out for themselves which command an
   exec request means, so the core cannot say what a rule would be granting. A module that declares its commands
   (`"cli"` in its `module.json`, WEBServer so far) has commands the core resolves and can name; per-command exec

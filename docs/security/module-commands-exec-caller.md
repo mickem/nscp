@@ -13,8 +13,9 @@ been exploitable through it.
   `core_helper::exec_simple_command`, the Lua and Python bridges or the WEB
   scripts API is stamped with the calling module, and the WEB scripts API adds
   the authenticated user. The core resolves the module from its own plugin
-  list. A request a script composes itself (`Core.exec`, `core:exec`) is
-  restamped, so it cannot name another module or user as its subject. With
+  list. A request a script or a .NET plugin composes itself (`Core.exec`,
+  `core:exec`, `ICore.exec`) is restamped by the module hosting it, so it
+  cannot name another module or user as its subject. With
   `[/settings/permissions] log allows = true` every exec is logged with its
   subject; the decision is still the single `allow exec` switch.
 - **Only a declared command reaches a module that declares its commands.**

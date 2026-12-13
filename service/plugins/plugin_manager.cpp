@@ -11,6 +11,7 @@
 #include <chrono>
 #include <ctime>
 #include <file_helpers.hpp>
+#include <nscapi/protobuf/functions_convert.hpp>
 #include <nscapi/protobuf/functions_exec.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
@@ -301,7 +302,7 @@ void nsclient::core::plugin_manager::load_permissions() {
                        "strict allow-list - calls that don't match any rule are denied.",
                        "false", true, false);
     core->register_key(0xffff, section, "log denials", "bool", "Log denials", "Log every denial at warning level.", "true", true, false);
-    core->register_key(0xffff, section, "log allows", "bool", "Log allows", "Log every allowed call at trace level (noisy).", "false", true, false);
+    core->register_key(0xffff, section, "log allows", "bool", "Log allows", "Log every allowed call at info level (noisy).", "false", true, false);
     core->register_key(0xffff, section, "allow exec", "bool", "Allow exec",
                        "Global toggle for the exec command surface (WEB scripts UI, lua/python core:simple_exec, internal CLI exec). "
                        "Per-command rules in /settings/permissions/policies apply to QUERIES ONLY; exec is gated by this single "
@@ -1434,6 +1435,25 @@ int nsclient::core::plugin_manager::load_and_run(std::string module, run_functio
   return 1;
 }
 
+namespace {
+// What an exec request asks for, one name per payload, for the permission
+// log. A request may name the command in `command` or, with that empty, as
+// its first argument - the same two spellings exec_registry::resolve reads.
+std::vector<std::string> exec_command_names(const PB::Commands::ExecuteRequestMessage &request) {
+  std::vector<std::string> names;
+  for (const auto &payload : request.payload()) {
+    if (!payload.command().empty())
+      names.push_back(payload.command());
+    else if (payload.arguments_size() > 0)
+      names.push_back(payload.arguments(0));
+    else
+      names.push_back("(none)");
+  }
+  if (names.empty()) names.push_back("(unknown)");
+  return names;
+}
+}  // namespace
+
 NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_on_plugin(const plugin_type &plugin, const bool targeted, const std::string &request,
                                                                     std::string &response) {
   if (!plugin || !plugin->has_command_line_exec()) return NSCAPI::cmd_return_codes::returnIgnored;
@@ -1451,6 +1471,8 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_on_plugin(const plugin
   PB::Commands::ExecuteRequestMessage forward;
   forward.mutable_header()->CopyFrom(message.header());
   PB::Commands::ExecuteResponseMessage answer;
+  // The header a module would have returned: the request's, turned around.
+  nscapi::protobuf::functions::make_return_header(answer.mutable_header(), message.header());
   std::vector<int> forwarded_slots;
   const std::string module = plugin->get_alias_or_name();
   for (int i = 0; i < message.payload_size(); i++) {
@@ -1479,6 +1501,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_on_plugin(const plugin
     const NSCAPI::nagiosReturn r = plugin->commandLineExec(targeted, forward_request, module_response);
     PB::Commands::ExecuteResponseMessage parsed;
     const bool answered = r != NSCAPI::cmd_return_codes::returnIgnored && parsed.ParseFromString(module_response);
+    if (answered && parsed.has_header()) answer.mutable_header()->CopyFrom(parsed.header());
     for (std::size_t n = 0; n < forwarded_slots.size(); n++) {
       PB::Commands::ExecuteResponseMessage::Response *slot = answer.mutable_payload(forwarded_slots[n]);
       if (answered && static_cast<int>(n) < parsed.payload_size()) {
@@ -1609,18 +1632,18 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_command(const char *ra
   if (!permissions_.is_exec_allowed()) {
     if (permissions_.should_log_denials()) {
       std::string subject = "*";
-      std::string command = "(unknown)";
+      std::vector<std::string> commands;
       try {
         PB::Commands::ExecuteRequestMessage exec_request;
         if (exec_request.ParseFromString(request)) {
           subject = plugin_manager::extract_subject_from_header(exec_request.header(), &plugin_cache_);
-          if (exec_request.payload_size() > 0) command = exec_request.payload(0).command();
+          commands = exec_command_names(exec_request);
         }
       } catch (...) {
         // Best-effort logging - parse failure just means we log a less
         // informative line, never a reason to drop the denial itself.
       }
-      LOG_ERROR_CORE_STD("permissions: denied (allow exec=false) " + subject + " -> exec " + target + "." + command);
+      for (const std::string &command : commands) LOG_ERROR_CORE_STD("permissions: denied (allow exec=false) " + subject + " -> exec " + target + "." + command);
     }
     PB::Commands::ExecuteResponseMessage denied_response;
     PB::Commands::ExecuteResponseMessage::Response *r = denied_response.add_payload();
@@ -1636,13 +1659,15 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_command(const char *ra
   // not yet decided per command. An unstamped request reads as "*".
   if (permissions_.should_log_allows()) {
     std::string subject = "*";
-    std::string command = "(unknown)";
+    std::vector<std::string> commands;
     PB::Commands::ExecuteRequestMessage exec_request;
     if (exec_request.ParseFromString(request)) {
       subject = plugin_manager::extract_subject_from_header(exec_request.header(), &plugin_cache_);
-      if (exec_request.payload_size() > 0) command = exec_request.payload(0).command();
+      commands = exec_command_names(exec_request);
     }
-    LOG_INFO_CORE_STD("permissions: allowed " + subject + " -> exec " + target + "." + command);
+    // At info, like an allowed query: `log allows = true` is asked for on
+    // purpose and should show without turning the whole log up to trace.
+    for (const std::string &command : commands) LOG_INFO_CORE_STD("permissions: allowed " + subject + " -> exec " + target + "." + command);
   }
 
   std::list<std::string> responses;

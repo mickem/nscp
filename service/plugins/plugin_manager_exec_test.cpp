@@ -345,6 +345,22 @@ TEST_F(ExecTest, payloads_are_answered_in_the_order_they_arrived) {
   ASSERT_EQ(web_->calls.size(), 1u);
 }
 
+// Asked of `any` module the answer is handed back as the module gave it, so
+// the header is the one exec_on_plugin built: the request's, turned around.
+TEST_F(ExecTest, the_answer_carries_the_request_header_turned_around) {
+  PB::Commands::ExecuteRequestMessage message;
+  message.mutable_header()->set_recipient_id("agent");
+  message.mutable_header()->set_source_id("caller");
+  *message.add_payload() = payload("install", {});
+  std::string response;
+  EXPECT_EQ(plugins_->exec_command("any", message.SerializeAsString(), response), NSCAPI::cmd_return_codes::isSuccess);
+  PB::Commands::ExecuteResponseMessage answer;
+  ASSERT_TRUE(answer.ParseFromString(response));
+  ASSERT_TRUE(answer.has_header());
+  EXPECT_EQ(answer.header().source_id(), "agent");
+  EXPECT_EQ(answer.header().recipient_id(), "agent");
+}
+
 TEST_F(ExecTest, a_removed_plugin_takes_its_commands_with_it) {
   plugins_->get_exec_registry()->remove_plugin(1);
   exec("WEBServer", "", {"add-user"});
