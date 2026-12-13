@@ -138,7 +138,17 @@ render_unit() {
   # Verify what was rendered, not the template: systemd-analyze takes a unit
   # *name* and refuses "nsclient.service.in" with "Failed to prepare
   # filename ...: Invalid argument".
-  PROBLEMS=$(systemd-analyze verify "$UNIT_PATH" 2>&1 || true)
+  #
+  # verify also loads the units this one is ordered against and repeats every
+  # complaint systemd has about those, each as "<their file>:<line>: ...". On
+  # the ubuntu-26.04 runner that is xfs_scrub_all.service and walinuxagent
+  # using an option systemd has removed - the runner image's business, and
+  # nothing a change to our unit could fix. So a line that names another
+  # unit's file is dropped; one that names ours, or no file at all, counts.
+  PROBLEMS=$(systemd-analyze verify "$UNIT_PATH" 2>&1 \
+    | awk -v unit="$UNIT_PATH" '
+        /^\/[^ :]+:[0-9]+: / && index($0, unit ":") != 1 { next }
+        { print }' || true)
   if [ -n "$PROBLEMS" ]; then
     echo "FAIL: systemd-analyze reported a problem with the unit"
     echo "$PROBLEMS"
