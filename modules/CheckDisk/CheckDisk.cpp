@@ -460,7 +460,7 @@ void CheckDisk::checkDriveSize(PB::Commands::QueryRequestMessage::Request &reque
     exclude = true;
   }
   if (!perf_unit.empty()) request.add_arguments("perf-config=free(unit:" + perf_unit + ")used(unit:" + perf_unit + ")");
-  request.add_arguments("detail-syntax=%(drive) Total: %(size) - Used: %(used) (%(used_pct)%) - Free: %(free) (%(free_pct)%)");
+  request.add_arguments("detail-syntax=%(drive_or_id) Total: %(size) - Used: %(used) (%(used_pct)%) - Free: %(free) (%(free_pct)%)");
   compat::matchShowAll(vm, request);
   std::string keyword = exclude ? "exclude=" : "drive=";
   for (const std::string &t : times) {
