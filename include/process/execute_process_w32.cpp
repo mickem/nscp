@@ -128,7 +128,8 @@ static std::string readFromFile(buffer_type &buffer, const HANDLE file_handle, c
 }
 
 // A running (non-fork) script: its process, and the Job object holding it and
-// every process it starts, or NULL when the script could not be put in a job.
+// every process it starts, or NULL when the script runs outside one (`kill
+// tree` is off, Windows is older than 8, or the assignment failed).
 struct running_script {
   HANDLE process;
   HANDLE job;
@@ -288,9 +289,9 @@ struct inherit_reset {
 };
 }  // namespace
 
-// Ends every script still running, with whatever it started: the job when
-// there is one, else only the script (Ticket #205: a PowerShell grandchild
-// used to outlive its script and hold up the service stop).
+// Ends every script still running: with whatever it started when it runs in
+// a job (`kill tree`), else only the script (Ticket #205: a script still
+// running used to hold up the service stop and outlive the agent).
 static void kill_registered() {
   for (const running_script &r : pids_) {
     if (r.job != NULL) {
@@ -474,10 +475,18 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
   PROCESS_INFORMATION pi;
   env_handle environment;
   DWORD creation_flags = 0;
+  // `kill tree` puts the script in a job object (below), where the system
+  // has them. Only then: a job changes what the script may do - a child asking
+  // for CREATE_BREAKAWAY_FROM_JOB is refused in one - so a script that did not
+  // ask for its tree to be ended is started exactly as it always was.
+  const bool use_job = !args.fork && args.kill_tree && jobs_nest();
   if (!args.fork) {
-    // Suspended, so the script is in its job (below) before it can start a
-    // child of its own: a child started first would be outside the job.
-    creation_flags |= CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED;
+    creation_flags |= CREATE_NEW_PROCESS_GROUP;
+  }
+  if (use_job) {
+    // Suspended, so the script is in its job before it can start a child of
+    // its own: a child started first would be outside the job.
+    creation_flags |= CREATE_SUSPENDED;
   }
   if (restrict_inheritance) {
     creation_flags |= kExtendedStartupInfoPresent;
@@ -584,21 +593,23 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
       output = "Command started successfully";
       return NSCAPI::query_return_codes::returnOK;
     }
-    // Every process the script starts joins its job, so a timeout or an unload
-    // ends the whole tree in one call (Ticket #133). No KILL_ON_JOB_CLOSE:
-    // closing the handle when the script exits normally leaves alone what it
-    // started in the background on purpose. Before Windows 8 there is no job:
-    // jobs do not nest there, so ours would break every script that starts
-    // something using one of its own (see jobs_nest()). The script then runs
-    // outside one, and a timeout falls back to `kill tree`.
+    // With `kill tree`, every process the script starts joins its job, so a
+    // timeout or an unload ends the whole tree in one call (Ticket #133),
+    // where the snapshot walk of kill_process_tree() misses a child whose
+    // parent has already exited. No KILL_ON_JOB_CLOSE: closing the handle when
+    // the script exits normally leaves alone what it started in the background
+    // on purpose. Before Windows 8 there is no job: jobs do not nest there, so
+    // ours would break every script that starts something using one of its own
+    // (see jobs_nest()). The script then runs outside one, and a timeout falls
+    // back to the snapshot walk.
     generic_handle job;
-    if (jobs_nest()) job.set(CreateJobObjectW(nullptr, nullptr));
+    if (use_job) job.set(CreateJobObjectW(nullptr, nullptr));
     if (job && !AssignProcessToJobObject(job.get(), pi.hProcess)) {
       NSC_DEBUG_MSG("External script '" + args.alias + "' could not be put in a job object, its child processes may outlive a timeout: " +
                     error::lookup::last_error());
       job.close();
     }
-    if (ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+    if (use_job && ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
       output = "Failed to start " + args.alias + ": " + error::lookup::last_error();
       TerminateProcess(pi.hProcess, 5);
       return NSCAPI::query_return_codes::returnUNKNOWN;
@@ -723,8 +734,8 @@ int process::execute_process(const exec_arguments &args, std::string &output) {
       }
       if (state == WAIT_TIMEOUT) {
         if (job) {
-          // The job holds every process the script started, so this ends the
-          // whole tree whatever `kill tree` says.
+          // `kill tree`, with a job: it holds every process the script
+          // started, so this ends the whole tree.
           NSC_LOG_ERROR("External script '" + args.alias + "' (pid=" + str::xtos(pi.dwProcessId) + ") did not exit; ending its process tree");
           TerminateJobObject(job.get(), 5);
         } else if (args.kill_tree) {

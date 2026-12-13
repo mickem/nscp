@@ -87,10 +87,10 @@ common:
             PIDs are reused when killing the process). On Linux the script then runs in a session of its
             own, and the whole process group is signalled when it times out or the module unloads, so
             helpers it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it
-            already leads its session. On Windows every script runs in a job object, so a timeout or a
-            module unload ends it and every process it started whatever this key says. Before Windows 8
-            (Server 2012) there is no job, and this key decides whether a timeout ends the script's
-            children as well.
+            already leads its session. On Windows the script then runs in a job object, so a timeout or
+            a module unload ends it and every process it started; a process the script starts with
+            CREATE_BREAKAWAY_FROM_JOB is refused. Before Windows 8 (Server 2012) there is no job: a
+            timeout then ends the children it can still find and a module unload ends the script only.
           sample: false
           title: Kill process tree
         script path:

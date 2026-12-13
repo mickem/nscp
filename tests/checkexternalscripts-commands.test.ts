@@ -399,10 +399,10 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
     fs.rmSync(scriptsDir, { recursive: true, force: true });
   });
 
-  async function configure(scripts: Record<string, string>, timeout = "30") {
+  async function configure(scripts: Record<string, string>, timeout = "30", killTree = false) {
     await nscp.configure({
       "/modules": { CheckExternalScripts: "enabled" },
-      "/settings/external scripts": { timeout },
+      "/settings/external scripts": { timeout, "kill tree": killTree ? "true" : "false" },
       "/settings/external scripts/scripts": scripts,
     });
   }
@@ -483,12 +483,12 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
   });
 
   it("ends the processes a timed-out script started, not only the script (Ticket #133)", async () => {
-    // The script starts a ping that outlives it and records its PID. Before
-    // the job object only the script was terminated (`kill tree` is off by
-    // default) and the ping ran on, orphaned.
+    // The script starts a ping that outlives it and records its PID. With
+    // `kill tree` the script runs in a job object, which ends the ping with
+    // it.
     const pidFile = script("timeout-grandchild.pid");
     fs.writeFileSync(script("spawner-timeout.ps1"), spawnerScript(pidFile));
-    await configure({ check_spawner: powershell(script("spawner-timeout.ps1")) }, "10");
+    await configure({ check_spawner: powershell(script("spawner-timeout.ps1")) }, "10", true);
 
     const { out } = await query("check_spawner");
 
@@ -571,7 +571,8 @@ describeOnWindows("CheckExternalScripts — stopping the agent ends a running sc
       "/settings/WEB/server/roles": { full: "*" },
       "/settings/WEB/server/users/admin": { role: "full", password: "default-password" },
       // Far past the test's own budget: only the shutdown may end the script.
-      "/settings/external scripts": { timeout: "600" },
+      // `kill tree` puts the script in the job that ends its children too.
+      "/settings/external scripts": { timeout: "600", "kill tree": "true" },
       "/settings/external scripts/scripts": { check_spawner: powershell(spawner) },
     });
   });
@@ -616,10 +617,11 @@ describeOnWindows("CheckExternalScripts — stopping the agent ends a running sc
       // Generous: a fleet-enrolled build directory spends ~60s stopping fleet
       // sync before shutdown reaches the modules.
       await Promise.race([agent, new Promise((r) => setTimeout(r, 120_000))]);
-      await pending;
 
       // The console tail says where shutdown stopped, should it not finish.
+      // Before `pending`: that query cannot return while the agent lives.
       if (agent.exitCode === null) throw new Error(`nscp test did not exit after 'exit':\n${console_.slice(-3000)}`);
+      await pending;
       expect(await waitUntilGone(pid)).toBe(true);
     } finally {
       endIfAlive(pid);
