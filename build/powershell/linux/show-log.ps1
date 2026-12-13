@@ -108,7 +108,7 @@ dd if=/tmp/log_transfer.b64 bs=1 skip=$skip count=3000 2>/dev/null
 }
 
 # The packaged systemd unit logs to the journal; the file is only there for a
-# service started with --log-backend file (or left over from before 0.27).
+# service started with --log-backend file (or left over from before the journal backend).
 Get-RemoteLog -FilePath '/tmp/nsclient-journal.log' -Label 'NSClient++ Log (journal)' `
     -Prepare 'journalctl -u nsclient --no-pager > /tmp/nsclient-journal.log 2>&1'
 Get-RemoteLog -FilePath '/var/log/nsclient/nsclient.log' -Label 'NSClient++ Log (file)'
