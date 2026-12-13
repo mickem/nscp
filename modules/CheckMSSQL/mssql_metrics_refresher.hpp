@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "mssql_metrics.hpp"
 
@@ -31,9 +32,10 @@
 // cannot be read is retried ever less often (retry_wait): every failed login
 // is a line in SQL Server's error log.
 //
-// stop() is final: a settings reload replaces the refresher with a new one
-// (new interval, new connection) and stops the old, so nothing a reload
-// races with can restart a refresher that is on its way out.
+// Stopping is final: a settings reload replaces the refresher with a new one
+// (new interval, new connection) and retires the old (mssql_metrics_slot
+// below), so nothing a reload races with can restart a refresher that is on
+// its way out.
 class mssql_metrics_refresher {
  public:
   typedef check_mssql_counters_command::counters_info snapshot;
@@ -74,9 +76,14 @@ class mssql_metrics_refresher {
   // being stopped died (the guard has reported it): it is started again, at
   // most once per interval, so a body that dies at once cannot spin.
   void ensure_started();
-  // Stop and join; final. The wait between reads ends at once; a read in
-  // flight is not interrupted, so the worst case is one login timeout plus
-  // one query timeout (40s with the defaults).
+  // Ask the thread to end, and return at once; final. The wait between
+  // reads ends at once; a read in flight is not interrupted, and the thread
+  // ends when it returns. running() turns false then.
+  void request_stop();
+  // request_stop() and join. A read in flight is not interrupted, so this
+  // can take as long as one read: never call it on a thread that must not
+  // wait (a settings reload) - retire the refresher into an
+  // mssql_metrics_slot instead.
   void stop();
   bool running();
 
@@ -118,4 +125,44 @@ class mssql_metrics_refresher {
   // Set by the thread's body as it ends, whichever way: an end that was not
   // asked for (stop_requested_ false) is a death.
   std::shared_ptr<std::atomic<bool>> exited_;
+};
+
+// The module's refresher across reloads.
+//
+// A reload must not wait for a read in flight: the read is a login and a
+// query against a server that may not answer, and the reload runs on the
+// thread that applies settings (and, at shutdown, the service stop). So a
+// reload replaces the refresher and retires the old one - asked to stop, not
+// joined - and the old one is dropped once its thread has ended, by the next
+// current() or replace(). Only shutdown() joins, because after it the module's
+// code may be unloaded; it asks every thread to stop before joining any, so
+// it waits for the slowest read, not for the sum of them.
+//
+// While a retired refresher's read is still running, current() says the new
+// one may not start yet, so two refreshers never log in at once.
+class mssql_metrics_slot {
+ public:
+  mssql_metrics_slot() = default;
+  ~mssql_metrics_slot() { shutdown(); }
+  mssql_metrics_slot(const mssql_metrics_slot &) = delete;
+  mssql_metrics_slot &operator=(const mssql_metrics_slot &) = delete;
+
+  // Install `next` (null: none) and retire the one it replaces. Never waits.
+  void replace(std::shared_ptr<mssql_metrics_refresher> next);
+  // The installed refresher (null when none). `may_start` is false while a
+  // retired refresher's thread is still running.
+  std::shared_ptr<mssql_metrics_refresher> current(bool &may_start);
+  // Stop and join everything, the installed refresher included.
+  void shutdown();
+  // Retired refreshers whose thread has not been seen to end yet.
+  std::size_t retired();
+
+ private:
+  // Moves the retired refreshers whose thread has ended into `done`, to be
+  // destroyed outside the lock. Called with mutex_ held.
+  void reap(std::vector<std::shared_ptr<mssql_metrics_refresher>> &done);
+
+  boost::mutex mutex_;  // guards everything below
+  std::shared_ptr<mssql_metrics_refresher> current_;
+  std::vector<std::shared_ptr<mssql_metrics_refresher>> retired_;
 };
