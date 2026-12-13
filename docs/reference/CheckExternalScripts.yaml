@@ -89,7 +89,7 @@ common:
             helpers it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it
             already leads its session. On Windows the script then runs in a job object, so a timeout or
             a module unload ends it and every process it started; a process the script starts with
-            CREATE_BREAKAWAY_FROM_JOB is refused. Before Windows 8 (Server 2012) there is no job: a
+            CREATE_BREAKAWAY_FROM_JOB is refused. Before Windows 8 (Server 2012) there is no job, so a
             timeout then ends the children it can still find and a module unload ends the script only.
           sample: false
           title: Kill process tree

@@ -168,7 +168,7 @@ bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMod
                   "script then runs in a session of its own, and the whole process group is signalled when it times out or the module unloads, so helpers "
                   "it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it already leads its session. On Windows the script then "
                   "runs in a job object, so a timeout or a module unload ends it and every process it started; a process the script starts with "
-                  "CREATE_BREAKAWAY_FROM_JOB is refused. Before Windows 8 (Server 2012) there is no job: a timeout then ends the children it can still find "
+                  "CREATE_BREAKAWAY_FROM_JOB is refused. Before Windows 8 (Server 2012) there is no job, so a timeout then ends the children it can still find "
                   "and a module unload ends the script only.")
 
         .add_bool("allow arguments", sh::bool_key(&allowArgs_, false), "Allow arguments when executing external scripts",
