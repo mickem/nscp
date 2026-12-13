@@ -74,6 +74,7 @@ direction (active vs. passive) and protocol that matches your setup.
 | [Checkmk Agent Integration](check-mk.md)                      | Serve a Checkmk-compatible agent dump from NSClient++ on TCP/6556                |
 | [Prometheus Scraping](prometheus.md)                          | Expose metrics on `/api/v2/openmetrics` for Prometheus to scrape                 |
 | [Explaining Alerts with a Local LLM (Fleet)](fleet-llm-enrichment.md) | Have a fleet server explain a Nagios or Icinga alert with a model on your own network, from the metrics and diagnostics the agent captured when the check failed |
+| [Failure Context and LLM Explanations (check_nsclient)](explained-checks.md) | Run a check through `check_nsclient` and get the metrics and diagnostics the agent recorded when it failed, or a language model's explanation below the check's own output — no fleet server needed |
 
 ### Extensibility
 
