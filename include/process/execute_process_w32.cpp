@@ -11,6 +11,7 @@
 #include <NSCAPI.h>
 #include <win/tool-helper.h>
 
+#include <atomic>
 #include <boost/filesystem/path.hpp>
 #include <boost/thread.hpp>
 #include <boost/thread/locks.hpp>
@@ -136,9 +137,11 @@ struct running_script {
 };
 boost::timed_mutex mutex_;
 std::list<running_script> pids_;
-// Set by shut_down(); guarded by mutex_, so a script is either registered
+// Set by shut_down(). Atomic, so that setting it never depends on getting
+// mutex_: register_proc() reads it with mutex_ held and shut_down() sets it
+// before taking mutex_ for the kill, so a script is either registered
 // before the kill or refused after it, never started in between unseen.
-bool refusing_ = false;
+std::atomic<bool> refusing_(false);
 const char kShuttingDown[] = ": the agent is shutting down";
 
 namespace {
@@ -309,29 +312,26 @@ void process::kill_all() {
 // Shutdown's kill: prepareShutdown runs while the servers and the scheduler
 // of other modules still take work, so a script started just after a plain
 // kill_all() would be a call in flight that nothing ends, and the unload
-// would be refused all the same. The flag and the kill are one step under the
-// lock that register_proc() takes.
+// would be refused all the same. The flag is set first and without the lock,
+// so a stop refuses later launches whatever happens to the kill. The lock is
+// then waited for, not tried: a timed attempt that gave up skipped the kill
+// and left the scripts running past the agent, and every holder of mutex_
+// only edits the list or ends processes, so the wait is short.
 void process::shut_down() {
-  const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
-  if (!lock.owns_lock()) return;
   refusing_ = true;
+  const boost::unique_lock<boost::timed_mutex> lock(mutex_);
   kill_registered();
 }
-void process::allow_launches() {
-  const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
-  if (!lock.owns_lock()) return;
-  refusing_ = false;
-}
-static bool is_refusing() {
-  const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
-  return lock.owns_lock() && refusing_;
-}
+void process::allow_launches() { refusing_ = false; }
+static bool is_refusing() { return refusing_; }
 
 // False when shut_down() has run: the script is not registered and the caller
-// ends it.
+// ends it. Waits for the lock for the same reason shut_down() does: a script
+// that gave up and ran unregistered is one no kill would ever reach. Reading
+// the flag under the lock is what closes the race - if it reads false here,
+// shut_down() has not had the lock yet and its kill will see this script.
 bool register_proc(HANDLE process, HANDLE job) {
-  const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(1));
-  if (!lock.owns_lock()) return true;
+  const boost::unique_lock<boost::timed_mutex> lock(mutex_);
   if (refusing_) return false;
   pids_.push_back({process, job});
   return true;

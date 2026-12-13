@@ -69,9 +69,12 @@ void CheckExternalScripts::addAllScriptsFrom(std::string str_path) {
   }
 }
 
-bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
-  // A module loaded again after a shutdown pass runs scripts again.
-  process::allow_launches();
+bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
+  // A module loaded again after a shutdown pass runs scripts again. Not on a
+  // reload: one can still arrive after prepareShutdown (the servers of other
+  // modules take work until they are unloaded), and it must not switch the
+  // launches back on for a stop that is under way.
+  if (mode != NSCAPI::reloadStart) process::allow_launches();
   try {
     sh::settings_registry settings(nscapi::settings_proxy::create(get_id(), get_core()));
     settings.set_alias(alias, "external scripts");
