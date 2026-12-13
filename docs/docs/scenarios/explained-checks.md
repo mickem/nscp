@@ -62,7 +62,7 @@ On the **monitored host**:
 
 On the **monitoring server**:
 
-* [`check_nsclient`](https://github.com/mickem/check_nsclient) **newer than 1.2.0**. The commands on this page were added after that release, which is the one bundled with the NSClient++ packages at the time of writing — so the binary copied off an agent may be too old. `check_nsclient llm list` tells you: a version without these features does not know the `llm` command.
+* [`check_nsclient`](https://github.com/mickem/check_nsclient) **1.2.1 or later**, the first release with the commands on this page. It is the version bundled with the NSClient++ packages after 0.28.1; 0.28.1 and earlier bundle an older one, so a binary copied off such an agent is too old. `check_nsclient --version` tells you which one you have.
 * Network access to the agent's REST port (8443 by default), and for `--llm` to the model: `api.anthropic.com`, `api.openai.com`, or your Ollama host.
 * For a hosted model, an API key from the provider.
 
