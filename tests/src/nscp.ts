@@ -163,7 +163,7 @@ export interface NscpInstanceOptions {
    *
    * By default `certificate-path` is pinned to `<workDir>/security` so
    * `nrpe install` / `web install` write generated certs into a writable
-   * scratch dir instead of /usr/lib/nsclient/security/ (which needs root).
+   * scratch dir instead of /etc/nsclient/security/ (which needs root).
    * Pass `{ "certificate-path": "/custom/dir" }` to point somewhere else,
    * or add more keys (`module-path`, `scripts-path`, …) on top.
    */

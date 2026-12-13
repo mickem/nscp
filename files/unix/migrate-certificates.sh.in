@@ -1,0 +1,86 @@
+# Move the certificates of an earlier version out of the package directory.
+#
+# This is a fragment, not a script: CMake pastes it into the Debian, RPM and
+# macOS install scripts (as NSCP_MIGRATE_CERTIFICATES), so the three cannot
+# drift apart. tests/package-scripts.test.ts runs it on its own.
+#
+# ${certificate-path} used to be the package directory's security folder,
+# @NSCP_PKGLIBDIR@/security. It is now @NSCP_PKGSYSCONFDIR@/security: the
+# certificates are operator material the service only reads, the package
+# directory belongs to the package manager and may be read-only (#1645). A host
+# installed before that still has its certificate, its key and its client-
+# certificate CA in the old folder, and after the upgrade nothing would look
+# there. So everything in it travels - everything but the DH parameters, which
+# are shipped by the package and stay.
+#
+#   $1  the group the service account is in; empty when there is no account
+#
+# Never fatal, and safe to run again: an entry already at the destination is
+# the live one and is left alone.
+nscp_migrate_certificates() {
+    nscp_old="@NSCP_PKGLIBDIR@/security"
+    nscp_new="@NSCP_PKGSYSCONFDIR@/security"
+    nscp_group="$1"
+
+    # root writes the folder, the service account reads it through its group.
+    mkdir -p "$nscp_new" || return 0
+    if [ -n "$nscp_group" ]; then
+        chown "root:$nscp_group" "$nscp_new" || true
+    fi
+    chmod 0750 "$nscp_new" || true
+
+    [ -d "$nscp_old" ] || return 0
+
+    # Is there anything but the shipped DH parameters to move at all?
+    nscp_found=no
+    for nscp_entry in "$nscp_old"/* "$nscp_old"/.[!.]*; do
+        [ -e "$nscp_entry" ] || [ -L "$nscp_entry" ] || continue
+        case "${nscp_entry##*/}" in
+            nrpe_dh_*) ;;
+            *) nscp_found=yes ;;
+        esac
+    done
+    [ "$nscp_found" = yes ] || return 0
+
+    # A host whose boot.ini says where its certificates are is not on the
+    # default, so the default moving does not concern it. That is
+    # ${certificate-path} itself, and ${shared-path}, which the certificates
+    # used to follow and no longer do.
+    if grep -Eqs '^[[:space:]]*(certificate-path|shared-path)[[:space:]]*=' "@NSCP_PKGSYSCONFDIR@/boot.ini"; then
+        echo "NSClient++: boot.ini sets its own certificate-path or shared-path; the certificates in $nscp_old are left where they are." >&2
+        echo "NSClient++: the default certificate-path is now $nscp_new, see the upgrade notes." >&2
+        return 0
+    fi
+
+    for nscp_entry in "$nscp_old"/* "$nscp_old"/.[!.]*; do
+        [ -e "$nscp_entry" ] || [ -L "$nscp_entry" ] || continue
+        nscp_name="${nscp_entry##*/}"
+        case "$nscp_name" in
+            nrpe_dh_*) continue ;;
+        esac
+        # A file the configuration spells out by its full path is found where
+        # it is, whatever the default says. Moving it would break that setting.
+        if grep -Fqs "$nscp_entry" "@NSCP_PKGSYSCONFDIR@/nsclient.ini"; then
+            echo "NSClient++: nsclient.ini names $nscp_entry, so it is left where it is." >&2
+            continue
+        fi
+        if [ -e "$nscp_new/$nscp_name" ] || [ -L "$nscp_new/$nscp_name" ]; then
+            echo "NSClient++: $nscp_new/$nscp_name is already there; $nscp_entry is left where it is." >&2
+            continue
+        fi
+        # mv, not cp: a private key must not be left behind in a second place,
+        # and as root it keeps the owner and the mode the file had.
+        if mv "$nscp_entry" "$nscp_new/$nscp_name"; then
+            echo "NSClient++: moved $nscp_entry to $nscp_new/"
+        else
+            echo "NSClient++: could not move $nscp_entry to $nscp_new/; move it by hand, or point certificate-path at $nscp_old in boot.ini." >&2
+        fi
+    done
+
+    # A file moved across directories keeps the SELinux label of the one it
+    # came from.
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon -R "$nscp_new" >/dev/null 2>&1 || true
+    fi
+    return 0
+}

@@ -1378,7 +1378,7 @@ First, get a running server with the WEB (REST) API enabled on 8443. Any of:
 
 **Dev build — keep everything in the build dir (no root).** A source build
 defaults its settings and cert paths to the *install* locations
-(`/etc/nsclient/nsclient.ini`, `/usr/lib/nsclient/security/`), which need root
+(`/etc/nsclient/nsclient.ini`, `/etc/nsclient/security/`), which need root
 to write and are easy to get out of sync between install and run. Do what the
 test harness does instead: point both `web install` and `test` at a writable
 settings file and cert dir in your build tree with `--settings` /

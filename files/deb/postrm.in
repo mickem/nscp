@@ -13,4 +13,10 @@ if [ "$1" = "purge" ]; then
 
     # Remove log directory
     rm -rf @NSCP_LOGDIR@
+
+    # The certificates are not conffiles - the install script generates the
+    # default one - so dpkg does not know them and would leave a private key
+    # behind. A purge removes the configuration, and they are part of it.
+    rm -rf @NSCP_PKGSYSCONFDIR@/security
+    rmdir @NSCP_PKGSYSCONFDIR@ 2>/dev/null || true
 fi

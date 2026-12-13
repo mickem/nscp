@@ -1,5 +1,7 @@
 # $1 refers to the number of installed instances (1=install, 2=upgrade)
 
+@NSCP_MIGRATE_CERTIFICATES@
+
 # The account the unit runs as, on install and on upgrade alike: a host
 # installed before the permissions below existed has to be fixed by upgrading,
 # and that needs the same group the fresh install needs.
@@ -67,10 +69,16 @@ if [ -n "$svc_group" ]; then
     chown "nsclient:$svc_group" @NSCP_PKGSTATEDIR@
 fi
 
+# ${certificate-path} is @NSCP_PKGSYSCONFDIR@/security. An install from
+# before it moved there still has its certificates in the package
+# directory: bring them over first, so that the step below finds the
+# certificate this host already has instead of generating a second one.
+nscp_migrate_certificates "$svc_group"
+
 # The TLS certificate NRPE (and the web server) serve: ${certificate-path}/
 # certificate.pem, which NSClient++ generates when it is missing - but the
-# service runs as nsclient and cannot write the package directory that path
-# names, so on a packaged install it was generated only by running
+# service runs as nsclient and can only read the folder that path names, so
+# on a packaged install it was generated only by running
 # `nscp nrpe install` or `nscp web install` as root. A host configured any
 # other way (configuration management writing nsclient.ini) had NRPE refuse
 # every TLS handshake. Generate it here, as root, before the service starts.
