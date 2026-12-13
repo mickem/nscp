@@ -226,6 +226,10 @@ bool Scheduler::run_schedule(const schedules::target_object &item, const forward
     NSC_LOG_ERROR_STD(error + " message will not be sent.");
     return false;
   }
+  // Submit the filtered message, not the one the command answered with: a
+  // response carrying several payloads (check_multi, a check that reports one
+  // line per instance) keeps only the payloads the report mode matched.
+  response = resp_msg_send.SerializeAsString();
   nscapi::protobuf::functions::make_submit_from_query(response, item->channel, item->get_alias(), item->target_id, item->source_id);
   std::string result;
   if (!get_core()->submit_message(item->channel, response, result)) {
