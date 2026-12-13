@@ -20,6 +20,7 @@ export const ICINGA_TABLE: KeyTable = {
     "certificate directory": { builtIn: fixed("${certificate-path}/icinga") },
     "certificate request interval": { builtIn: fixed("86400") },
     "allow arguments": { builtIn: fixed("true") },
+    "translate commands": { builtIn: fixed("true") },
     threads: { builtIn: fixed("4") },
     "tls version": { builtIn: fixed("1.2+") },
     "allowed ciphers": { builtIn: fixed("") },
