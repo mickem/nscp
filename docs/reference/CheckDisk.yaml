@@ -137,6 +137,44 @@ common:
           only thing accepted when ''file access'' is set to predefined.'
         subkey: false
         title: PREDEFINED PATHS
+    /settings/disk/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything;
+            summary keeps each section''s totals and drops its per-instance samples (per core, per interface,
+            per disk), and is a strict subset of full - no key moves; off publishes nothing. The other
+            keys in this section override it for one section, and an empty one inherits it. Also accepted:
+            true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors
+            keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
+        free:
+          advanced: false
+          default_value: ''
+          description: 'Level for disk.free, space per mounted volume plus disk.free.total.{total,free,used,user_free,free_pct,used_pct}:
+            the space of every volume listed added up, with the shares recomputed from the sums. A filesystem
+            mounted at several places (the same mount source) is counted once. The total is published
+            at full and at summary; summary keeps only it and drops the per-volume rows. It has no used_change_1h/24h,
+            and it is left out when no volume reports a size, and when a volume is itself named total.
+            Empty (the default) inherits ''default''.'
+          sample: false
+          title: DISK FREE METRICS
+        io:
+          advanced: false
+          default_value: ''
+          description: Level for disk.io, I/O rates, latencies and queue lengths per physical disk, and
+            the _Total row that aggregates them. summary keeps the _Total row (disk.io._Total.*) and drops
+            the per-disk rows. Empty (the default) inherits 'default'.
+          sample: false
+          title: DISK I/O METRICS
   queries:
     check_disk_health:
       common_fields:
