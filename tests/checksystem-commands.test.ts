@@ -1848,6 +1848,53 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
   });
 });
 
+describeOnWindows("CheckSystem check_cpu read from PDH counters (Windows)", () => {
+  let nscp: NscpInstance;
+  let key: string;
+
+  beforeAll(async () => {
+    nscp = new NscpInstance();
+    key = await setupQueryNscp(nscp, "CheckSystem", {
+      [SYSTEM_PATH]: { "use pdh for cpu": true },
+    });
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+  });
+
+  it("reports the total and one row per logical CPU, each numbered once (#780)", async () => {
+    // A host with more than one processor group is switched to this reader
+    // automatically. PDH numbers the CPUs of each group from 0, so the rows
+    // are numbered across groups; on one group that is PDH's own numbering.
+    const q = await pollQuery(
+      key,
+      "check_cpu",
+      {
+        cores: "true",
+        time: "5s",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "${core}",
+      },
+      (r) => r.result === OK && /\btotal\b/.test(messageOf(r)),
+    );
+    expect(q.result).toBe(OK);
+    const rows = messageOf(q)
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    expect(rows).toContain("total");
+    const cores = rows.filter((r) => r !== "total");
+    const expected = os.cpus().length;
+    expect(cores).toHaveLength(expected);
+    expect([...new Set(cores)].sort((a, b) => Number(a) - Number(b))).toEqual(
+      Array.from({ length: expected }, (_, i) => String(i)),
+    );
+  });
+});
+
 // The Windows delta=true CPU path is backed by the 'process cpu' background
 // collector. This runs in its own nscp instance (own describe) so the main
 // suite can assert the collector-off contract while this one asserts the

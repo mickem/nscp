@@ -12111,7 +12111,7 @@ timezone=local
 
 #### Use PDH to fetch CPU load <a id="/settings/system/windows/use pdh for cpu"></a>
 
-When using PDH you might get better accuracy and hel alleviate invalid CPU values on multi core systems. The drawback is that PDH counters are sometimes missing and have invalid indexes so your milage may vary
+Read CPU load from the PDH counters (Processor Information) instead of the native reader. PDH figures are closer to Task Manager, but a counter can be missing or broken on some hosts, and warmup-state is not supported. On a host with more than 64 logical CPUs (more than one processor group) PDH is used whatever this key says, because the native reader only sees one group.
 
 
 | Key            | Description                                           |

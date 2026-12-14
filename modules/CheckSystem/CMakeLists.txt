@@ -175,6 +175,7 @@ NSCP_CREATE_TEST(
     SOURCES
         check_battery_test.cpp
         disable_list_test.cpp
+        cpu_reader_test.cpp
         check_os_updates_test.cpp
         check_process_history_test.cpp
         check_process_test.cpp

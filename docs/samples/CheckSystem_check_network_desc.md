@@ -204,3 +204,33 @@ On Windows:
 * with `mode=adapter` or `mode=both`, a NIC team and its members are separate
   records and are all counted. Leave one of them out with the filter, for
   instance `filter=team = ''` to count the team and not its members.
+
+#### Performance data labels for Graphite
+
+On Windows each perfdata label is the adapter's name, the driver's description
+of the card: `Realtek PCIe 2.5GbE Family Controller`, `Intel(R) Ethernet
+Connection #2`. That is valid perfdata, but Graphite (for example behind
+Icinga Web 2) builds its metric paths from the label, and parentheses, `#` and
+similar characters in a path make its render requests fail.
+
+`perf-syntax` sets the label. `net_connection_id` is the connection name shown
+in *Network Connections* (`Ethernet`, `Ethernet 2`, `Wi-Fi`), which is short
+and usually plain. With the default labels:
+
+```
+check_network "filter=name like 'Realtek'" "warning=total > 10000000" "critical=total > 100000000"
+OK: Realtek USB GbE Family Controller >0B/s <0B/s, Realtek PCIe 2.5GbE Family Controller >0B/s <0B/s|'Realtek USB GbE Family Controller'=0Bps;10000000;100000000 'Realtek PCIe 2.5GbE Family Controller'=0Bps;10000000;100000000
+```
+
+With `perf-syntax=%(net_connection_id)`:
+
+```
+check_network "filter=name like 'Realtek'" "warning=total > 10000000" "critical=total > 100000000" "perf-syntax=%(net_connection_id)"
+OK: Realtek USB GbE Family Controller >0B/s <0B/s, Realtek PCIe 2.5GbE Family Controller >0B/s <0B/s|'Ethernet 2'=0Bps;10000000;100000000 'Ethernet'=0Bps;10000000;100000000
+```
+
+Only the labels change; the message still names the adapters. A connection
+name can be renamed in Windows, and on a non-English install it is localised
+(a Bluetooth connection on a Swedish host is `Bluetooth-nätverksanslutning`),
+so rename any connection whose name Graphite would still reject. `%(MAC)` is
+another stable choice, if a hardware address is an acceptable metric name.
