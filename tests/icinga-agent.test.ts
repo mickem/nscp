@@ -1035,7 +1035,7 @@ describeWithModules("IcingaAgent", "CheckHelpers")("IcingaAgent with two parents
   /** A fresh agent configured with both parents, these settings on top. */
   async function haAgent(
     settings: Record<string, string>,
-    preinstallCa = false,
+    preinstallCa: boolean | "signed" = false,
     extra: Record<string, Record<string, string>> = {},
   ): Promise<NscpInstance> {
     const agent = new NscpInstance();
@@ -1043,6 +1043,11 @@ describeWithModules("IcingaAgent", "CheckHelpers")("IcingaAgent with two parents
     if (preinstallCa) {
       fs.mkdirSync(certDir, { recursive: true });
       fs.writeFileSync(path.join(certDir, "ca.crt"), pki.ca.certPem);
+    }
+    if (preinstallCa === "signed") {
+      // An identity the CA already signed, as after an import.
+      fs.writeFileSync(path.join(certDir, `${AGENT}.crt`), pki.signed.agent.certPem);
+      fs.writeFileSync(path.join(certDir, `${AGENT}.key`), pki.signed.agent.keyPem);
     }
     await agent.configure({
       "/modules": { IcingaAgent: "enabled", CheckHelpers: "enabled" },
@@ -1154,6 +1159,69 @@ describeWithModules("IcingaAgent", "CheckHelpers")("IcingaAgent with two parents
     expect(bootstrap2.closed).toBe(true);
     const cr = await verified2.execute("ha-signed", "check_ok", { ifw_api_command: "check_ok" });
     expect(cr.exit_status).toBe(0);
+  });
+
+  it("keeps the other parent's connection when one parent renews the certificate", async () => {
+    const before1 = master1.sessions.length;
+
+    const before2 = master2.sessions.length;
+
+    const agent = await haAgent({}, "signed");
+
+    const one = await master1.waitForSession(after(master1, before1));
+
+    const two = await master2.waitForSession(after(master2, before2));
+
+    expect(one.authorized).toBe(true);
+
+    expect(two.authorized).toBe(true);
+
+    await one.waitFor("icinga::Hello");
+
+    await two.waitFor("icinga::Hello");
+
+    // A renewal from the first master: same key, new certificate.
+
+    one.send("pki::UpdateCertificate", { cert: master1.signPeer(one), ca: pki.ca.certPem });
+
+    await waitForLog(agent, "stored the certificate signed by the Icinga CA");
+
+    const renewed = await master1.waitForSession(
+      (s) => after(master1, before1)(s) && s !== one,
+      60_000,
+    );
+
+    await renewed.waitFor("icinga::Hello");
+
+    // The second master's connection was running checks and stays up.
+
+    expect(two.closed).toBe(false);
+
+    const cr = await two.execute("ha-after-renewal", "check_ok", { ifw_api_command: "check_ok" });
+
+    expect(cr.exit_status).toBe(0);
+
+    expect(agent.capturedStdout()).not.toContain("from another parent");
+  });
+
+  it("names the second parent's pin when it does not match", async () => {
+    const agent = await haAgent({ "second parent fingerprint": "00".repeat(32) });
+
+    await waitForLog(agent, "not the pinned `second parent fingerprint`");
+  });
+
+  it("says that a second parent fingerprint without a second parent is not used", async () => {
+    const agent = await haAgent(
+      {
+        "second parent host": "",
+        "second parent endpoint": "",
+        "second parent fingerprint": "00".repeat(32),
+      },
+
+      true,
+    );
+
+    await waitForLog(agent, "`second parent fingerprint` is set but there is no second parent");
   });
 
   it("refuses a second parent that is the first one again", async () => {

@@ -34,6 +34,9 @@ struct connection_config {
   // certificate is verified on the first connection too, the way
   // `icinga2 node setup --trustedcert` pins the parent.
   std::string parent_fingerprint;
+  // How the settings name this parent's keys (`parent`, `second parent`), for
+  // the messages that point at one of them.
+  std::string label = "parent";
   std::string ticket;
   std::string agent_version;
   int heartbeat_interval = 20;  // seconds

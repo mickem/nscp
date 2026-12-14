@@ -90,7 +90,7 @@ void connection::on_handshake(const boost::system::error_code &ec) {
   if (!config_.verify_parent && !config_.parent_fingerprint.empty()) {
     const std::string fingerprint = peer_fingerprint(stream_.native_handle());
     if (fingerprint != config_.parent_fingerprint) {
-      return close("Parent presented a certificate with SHA-256 fingerprint " + fingerprint + ", not the pinned `parent fingerprint`");
+      return close("Parent presented a certificate with SHA-256 fingerprint " + fingerprint + ", not the pinned `" + config_.label + " fingerprint`");
     }
     pinned_ = true;
   }

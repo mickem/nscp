@@ -169,24 +169,126 @@ TEST(IcingaAgentImport, SecondParentOptionsWinOverZonesConf) {
   EXPECT_EQ(plan.second.port, "15665");
 }
 
-TEST(IcingaAgentImport, SecondParentWithoutAnAddress) {
-  // The second master connected to the Icinga agent.
+TEST(IcingaAgentImport, ZonesOfTheNodeWizard) {
+  const std::vector<icinga_zone> zones = parse_zones(ha_zones);
+  ASSERT_EQ(zones.size(), 2u);
+  EXPECT_EQ(zones[0].name, "master");
+  EXPECT_EQ(zones[0].endpoints, (std::vector<std::string>{"master-1", "master-2"}));
+  EXPECT_TRUE(zones[1].is_zone_name);
+  EXPECT_TRUE(zones[1].has_node_name);
+  EXPECT_EQ(zones[1].parent, "master");
+  EXPECT_EQ(parent_zone_endpoints(zones, "agent"), (std::vector<std::string>{"master-1", "master-2"}));
+  // No zone for the agent, or none naming a parent: zones.conf does not say.
+  EXPECT_TRUE(parent_zone_endpoints(parse_zones("object Zone \"master\" { endpoints = [ \"m\" ] }"), "agent").empty());
+}
+
+TEST(IcingaAgentImport, BelowASatelliteTheMasterIsNotASecondParent) {
+  // Three tiers: the agent's parent is the satellite zone; the master is
+  // listed only as the satellite's parent.
   const std::string zones = R"conf(
     object Endpoint "master-1" { host = "master-1.example.com" }
-    object Endpoint "master-2" { }
+    object Zone "master" { endpoints = [ "master-1" ] }
+    object Endpoint "satellite-1" { host = "satellite-1.example.com" }
+    object Zone "satellite" { endpoints = [ "satellite-1" ]; parent = "master" }
+    object Endpoint "agent" { }
+    object Zone "agent" { endpoints = [ "agent" ]; parent = "satellite" }
+  )conf";
+  const import_plan plan = plan_import(import_options(), "agent", zones);
+  EXPECT_EQ(plan.parent.endpoint, "satellite-1");
+  EXPECT_FALSE(plan.has_second());
+}
+
+TEST(IcingaAgentImport, TwoEndpointsWithoutZonesAreNotAssumedToBeOneZone) {
+  const std::string zones = R"conf(
+    object Endpoint "satellite-1" { host = "satellite-1.example.com" }
+    object Endpoint "master-1" { host = "master-1.example.com" }
     object Endpoint NodeName { }
   )conf";
   try {
     plan_import(import_options(), "agent", zones);
-    FAIL() << "a second parent without an address was not refused";
+    FAIL() << "two endpoints without zones were paired";
   } catch (const import_error &e) {
     const std::string what = e.what();
-    EXPECT_NE(what.find("'master-2'"), std::string::npos) << what;
-    EXPECT_NE(what.find("--second-parent-host"), std::string::npos) << what;
+    EXPECT_NE(what.find("(satellite-1, master-1)"), std::string::npos) << what;
+    EXPECT_NE(what.find("--parent-endpoint"), std::string::npos) << what;
   }
+  // Naming one is a single parent; nothing says the other is its partner.
   import_options options;
+  options.parent_endpoint = "satellite-1";
+  EXPECT_FALSE(plan_import(options, "agent", zones).has_second());
+}
+
+namespace {
+// The second master connected to the Icinga agent: no host.
+const char *const half_reachable_zones = R"conf(
+    object Endpoint "master-1" { host = "master-1.example.com" }
+    object Endpoint "master-2" { }
+    object Zone "master" { endpoints = [ "master-1", "master-2" ] }
+    object Endpoint NodeName { }
+    object Zone ZoneName { endpoints = [ NodeName ]; parent = "master" }
+  )conf";
+}  // namespace
+
+TEST(IcingaAgentImport, AFoundSecondParentWithoutAnAddressIsLeftOutWithANote) {
+  import_plan plan = plan_import(import_options(), "agent", half_reachable_zones);
+  EXPECT_EQ(plan.parent.endpoint, "master-1");
+  EXPECT_FALSE(plan.has_second());
+  ASSERT_EQ(plan.notes.size(), 1u);
+  EXPECT_NE(plan.notes[0].find("'master-2'"), std::string::npos) << plan.notes[0];
+  EXPECT_NE(plan.notes[0].find("--second-parent-host"), std::string::npos) << plan.notes[0];
+
+  // As it was before a second parent existed: naming the one it can reach.
+  import_options options;
+  options.parent_endpoint = "master-1";
+  plan = plan_import(options, "agent", half_reachable_zones);
+  EXPECT_FALSE(plan.has_second());
+  EXPECT_EQ(plan.notes.size(), 1u);
+
   options.second_parent_host = "master-2.example.com";
-  EXPECT_EQ(plan_import(options, "agent", zones).second.host, "master-2.example.com");
+  plan = plan_import(options, "agent", half_reachable_zones);
+  EXPECT_EQ(plan.second.endpoint, "master-2");
+  EXPECT_EQ(plan.second.host, "master-2.example.com");
+  EXPECT_TRUE(plan.notes.empty());
+}
+
+TEST(IcingaAgentImport, TheReachableEndpointOfTheZoneGoesFirst) {
+  const std::string zones = R"conf(
+    object Endpoint "master-1" { }
+    object Endpoint "master-2" { host = "master-2.example.com" }
+    object Zone "master" { endpoints = [ "master-1", "master-2" ] }
+    object Endpoint NodeName { }
+    object Zone ZoneName { endpoints = [ NodeName ]; parent = "master" }
+  )conf";
+  const import_plan plan = plan_import(import_options(), "agent", zones);
+  EXPECT_EQ(plan.parent.endpoint, "master-2");
+  EXPECT_FALSE(plan.has_second());
+  EXPECT_EQ(plan.notes.size(), 1u);
+}
+
+TEST(IcingaAgentImport, ANamedSecondParentWithoutAnAddressIsRefused) {
+  import_options options;
+  options.parent_endpoint = "master-1";
+  options.second_parent_endpoint = "master-2";
+  try {
+    plan_import(options, "agent", half_reachable_zones);
+    FAIL() << "a named second parent without an address was not refused";
+  } catch (const import_error &e) {
+    EXPECT_NE(std::string(e.what()).find("--second-parent-host"), std::string::npos) << e.what();
+  }
+}
+
+TEST(IcingaAgentImport, SingleParent) {
+  import_options options;
+  options.single_parent = true;
+  import_plan plan = plan_import(options, "agent", ha_zones);
+  EXPECT_EQ(plan.parent.endpoint, "master-1");
+  EXPECT_FALSE(plan.has_second());
+  options.parent_endpoint = "master-2";
+  plan = plan_import(options, "agent", ha_zones);
+  EXPECT_EQ(plan.parent.endpoint, "master-2");
+  EXPECT_FALSE(plan.has_second());
+  options.second_parent_endpoint = "master-1";
+  EXPECT_THROW(plan_import(options, "agent", ha_zones), import_error);
 }
 
 TEST(IcingaAgentImport, BothParentsNamedOnTheCommandLine) {
@@ -224,14 +326,16 @@ TEST(IcingaAgentImport, ChoosingAmongMoreThanTwoParents) {
     object Endpoint "sat-1" { host = "sat-1.example.com" }
     object Endpoint "sat-2" { host = "sat-2.example.com"; port = "5666" }
     object Endpoint "sat-3" { host = "sat-3.example.com" }
+    object Zone "satellite" { endpoints = [ "sat-1", "sat-2", "sat-3" ] }
     object Endpoint NodeName { }
+    object Zone ZoneName { endpoints = [ NodeName ]; parent = "satellite" }
   )conf";
   try {
     plan_import(import_options(), "agent", zones);
     FAIL() << "three parents were not refused";
   } catch (const import_error &e) {
     const std::string what = e.what();
-    EXPECT_NE(what.find("3 parents (sat-1, sat-2, sat-3)"), std::string::npos) << what;
+    EXPECT_NE(what.find("has 3 endpoints"), std::string::npos) << what;
     EXPECT_NE(what.find("--parent-endpoint"), std::string::npos) << what;
   }
   import_options options;

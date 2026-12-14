@@ -72,18 +72,21 @@ po::options_description describe_options(import_arguments &args) {
     ("endpoint-name", po::value<std::string>(&args.options.endpoint_name),
       "This agent's endpoint name. Default: NodeName in constants.conf, else the name of the only key among the certificates.")
     ("parent-endpoint", po::value<std::string>(&args.options.parent_endpoint),
-      "The parent's endpoint name. Default: the first other Endpoint in zones.conf.")
+      "The parent's endpoint name. Default: an endpoint of the agent's parent zone in zones.conf, or the one other Endpoint there "
+      "when it has no Zone objects.")
     ("parent-host", po::value<std::string>(&args.options.parent_host),
       "The parent's address. Default: `host` of that Endpoint in zones.conf.")
     ("parent-port", po::value<std::string>(&args.options.parent_port),
       "The parent's port. Default: `port` of that Endpoint, else 5665.")
     ("second-parent-endpoint", po::value<std::string>(&args.options.second_parent_endpoint),
       "The second parent's endpoint name, in a parent zone with two endpoints (two masters or two satellites). Default: the other "
-      "of exactly two parent Endpoints in zones.conf.")
+      "endpoint of the agent's parent zone in zones.conf, left out with a note when it has no host.")
     ("second-parent-host", po::value<std::string>(&args.options.second_parent_host),
       "The second parent's address. Default: `host` of that Endpoint in zones.conf.")
     ("second-parent-port", po::value<std::string>(&args.options.second_parent_port),
       "The second parent's port. Default: `port` of that Endpoint, else 5665.")
+    ("single-parent", po::value<bool>(&args.options.single_parent)->implicit_value(true)->default_value(false),
+      "Connect to the first parent only, even when the parent zone has a second endpoint.")
     ("force", po::value<bool>(&args.force)->implicit_value(true)->default_value(false),
       "Replace a different key that is already in the certificate directory.")
     ("stop-icinga", po::value<bool>(&args.stop_icinga)->implicit_value(true)->default_value(false),
@@ -175,6 +178,7 @@ std::string describe(const import_plan &plan, const pki_paths &paths, const fs::
     out << "Second parent: " << plan.second.endpoint << " at " << plan.second.host << ":" << (plan.second.port.empty() ? "5665" : plan.second.port)
         << std::endl;
   }
+  for (const std::string &note : plan.notes) out << "Note: " << note << std::endl;
   return out.str();
 }
 

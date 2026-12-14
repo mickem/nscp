@@ -213,8 +213,10 @@ parent port = 5665
 trust on first use = false                 ; the CA is in place, so never connect unverified
 ```
 
-Below an HA zone - two masters or two satellites, both listed as `Endpoint`s in `zones.conf` - the import takes both
-parents. The dry run says `Second parent: icinga-master-2.example.com at icinga-master-2.example.com:5665`, and three
+Below an HA zone - the agent's parent `Zone` in `zones.conf` lists two endpoints, two masters or two satellites - the
+import takes both parents. If the second one has no `host` (it connected to the Icinga agent), the import configures
+the first only and says so in a `Note:` line; give `--second-parent-host` to connect to both, or `--single-parent` to
+stay with one. The dry run says `Second parent: icinga-master-2.example.com at icinga-master-2.example.com:5665`, and three
 more keys are written:
 
 ```ini
@@ -232,7 +234,8 @@ The key is stored readable by `SYSTEM` and `Administrators` only, on either file
 | The import says                                        | What to do                                                                                   |
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------|
 | `Cannot tell this agent's name`                        | The Icinga agent is not in `C:\ProgramData\icinga2`: point at it with `--from`, or give `--endpoint-name`. |
-| `The Icinga agent has 3 parents`                       | An Icinga zone has at most two endpoints: choose them with `--parent-endpoint` and `--second-parent-endpoint`. |
+| `parent zone has 3 endpoints`                          | An Icinga zone has at most two endpoints: choose them with `--parent-endpoint` and `--second-parent-endpoint`. |
+| `no Zone objects that say which are this agent's parents` | `zones.conf` lists several endpoints and no zones. Choose with `--parent-endpoint`, and in an HA zone add `--second-parent-endpoint`. |
 | `has no host in zones.conf`                            | The master connected to the Icinga agent. Give `--parent-host` (or `--second-parent-host`, for the second parent), and open outbound `5665`. |
 | `The certificate is self-signed`                       | The Icinga agent was never signed. There is nothing to take over: use a ticket (see the tip below). |
 | `There is already a different key`                     | NSClient++ already has an identity under that name. `--force` replaces it.                   |

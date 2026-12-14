@@ -96,6 +96,7 @@ inline std::string make_parent(const parent_setting &setting, const std::string 
     return "`" + label + " endpoint` '" + socket_helpers::escape_for_log(setting.endpoint) +
            "' cannot be a permission principal (no ':', '=' or control characters): not connecting";
   }
+  out.label = label;
   out.host = setting.host;
   out.port = setting.port.empty() ? "5665" : setting.port;
   out.parent_endpoint = setting.endpoint;
@@ -185,6 +186,9 @@ class agent : public std::enable_shared_from_this<agent> {
     std::shared_ptr<asio::ssl::context> ssl;
     std::shared_ptr<connection> conn;
     bool refusal_logged = false;
+    // Whether the current connection presents a certificate the Icinga CA
+    // signed, rather than the self-signed bootstrap one.
+    bool presents_signed = false;
   };
 
   void connect(const std::size_t index) {
@@ -233,8 +237,8 @@ class agent : public std::enable_shared_from_this<agent> {
                       parent);
         if (!target.ticket.empty()) {
           NSC_LOG_ERROR("Icinga agent: the `ticket` is sent over this unverified connection, to whoever answers at " + target.host + ":" + target.port +
-                        ". Anyone holding it can have the master sign a certificate for '" + config_.endpoint_name +
-                        "'. Install the master's ca.crt or set `parent fingerprint` to verify the parent first.");
+                        ". Anyone holding it can have the master sign a certificate for '" + config_.endpoint_name + "'. Install the master's ca.crt or set `" +
+                        target.label + " fingerprint` to verify the parent first.");
         }
         opts.verify_mode = "none";
         target.verify_parent = false;
@@ -250,7 +254,8 @@ class agent : public std::enable_shared_from_this<agent> {
       schedule_reconnect(index);
       return;
     }
-    if (!is_signed(paths_.certificate)) {
+    link.presents_signed = is_signed(paths_.certificate);
+    if (!link.presents_signed) {
       NSC_LOG_MESSAGE("Icinga agent: connecting with a self-signed certificate for '" + config_.endpoint_name + "' to request a signed one" +
                       (target.ticket.empty() ? " (no ticket: sign it on the master with `icinga2 ca sign`)" : ""));
     }
@@ -293,8 +298,11 @@ class agent : public std::enable_shared_from_this<agent> {
   }
 
   // True when a certificate was stored and the connection it came on should
-  // reconnect with it. The other parent's connection still presents the old
-  // certificate, so it is closed here and reconnects with the new one too.
+  // reconnect with it. The other parent's connection is closed too, but only
+  // while it still presents the self-signed bootstrap certificate: no parent
+  // sends it a check then. A connection that presents a signed certificate -
+  // a renewal - keeps running its checks, and takes the new certificate on
+  // its next reconnect (or with the renewal its own parent sends it).
   bool update_certificate(const boost::json::value &params, const std::size_t from) {
     try {
       const auto &obj = params.as_object();
@@ -308,7 +316,9 @@ class agent : public std::enable_shared_from_this<agent> {
                                ca != obj.end() && ca->value().is_string() ? json_util::to_text(ca->value()) : std::string());
       NSC_LOG_MESSAGE("Icinga agent: stored the certificate signed by the Icinga CA in " + paths_.certificate);
       for (std::size_t i = 0; i < links_.size(); ++i) {
-        if (i != from && links_[i]->conn) links_[i]->conn->close("Received a signed certificate from another parent, reconnecting with it");
+        if (i != from && links_[i]->conn && !links_[i]->presents_signed) {
+          links_[i]->conn->close("Received a signed certificate from another parent, reconnecting with it");
+        }
       }
       return true;
     } catch (const std::exception &e) {
@@ -546,6 +556,11 @@ bool IcingaAgent::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode m
       return true;
     }
     config.parents.push_back(connection);
+  }
+  if (second.host.empty() && second.endpoint.empty() && !second.fingerprint.empty()) {
+    NSC_LOG_ERROR(
+        "Icinga agent: `second parent fingerprint` is set but there is no second parent (no `second parent host` or `second parent "
+        "endpoint`): the pin is not used");
   }
   if (!second.host.empty() || !second.endpoint.empty()) {
     const std::string error = icinga_agent::make_parent(second, "second parent", connection);
