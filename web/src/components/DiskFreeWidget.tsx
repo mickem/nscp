@@ -22,7 +22,13 @@ interface DiskFreeWidgetProps {
 export default function DiskFreeWidget({ metrics }: DiskFreeWidgetProps) {
   const disks = useMemo(() => {
     const diskMetrics = metrics.filter((m) => m.module === "disk" && m.type === "free");
-    const instances = [...new Set(diskMetrics.map((m) => m.instance).filter(Boolean))];
+    const all = [...new Set(diskMetrics.map((m) => m.instance).filter(Boolean))];
+    // `total` is the agent's sum of every volume (disk.free.total.*), not a
+    // volume: left out beside the volumes it adds up, the way the I/O widget
+    // leaves out `_Total`, and shown on its own when it is all there is - a
+    // section published as a summary.
+    const volumes = all.filter((instance) => instance !== "total");
+    const instances = volumes.length > 0 ? volumes : all;
     return instances
       .map((instance) => {
         const get = (metric: string) =>
