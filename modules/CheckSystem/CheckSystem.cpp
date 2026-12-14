@@ -15,6 +15,7 @@
 #include <facts/service_facts.hpp>
 #include <discovery/presence.hpp>
 #include <facts/software_facts.hpp>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -35,6 +36,8 @@
 #include <win/sysinfo/win_sysinfo.hpp>
 
 #include "check_battery.hpp"
+#include "cpu_reader.hpp"
+#include "disable_list.hpp"
 #include "check_cpu_frequency.hpp"
 #include "check_gpu.hpp"
 #include "check_hardware.hpp"
@@ -229,6 +232,19 @@ const nscapi::metrics_level::section_key metrics_sections[] = {
 // The sections whose summary drops per-instance samples. Every other section
 // has no aggregate to fall back on, and summary publishes it in full.
 const std::set<std::string> metrics_summarisable = {"cpu", "network", "process_history"};
+
+// The number of active processor groups. Looked up at runtime because
+// GetActiveProcessorGroupCount does not exist before Windows 7, and the
+// legacy-xp build still has to load there (where the answer is always one).
+unsigned long active_processor_groups() {
+  typedef WORD(WINAPI * group_count_fn)();
+  const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+  if (kernel == nullptr) return 1;
+  const auto fn = reinterpret_cast<group_count_fn>(GetProcAddress(kernel, "GetActiveProcessorGroupCount"));
+  if (fn == nullptr) return 1;
+  const WORD groups = fn();
+  return groups == 0 ? 1 : groups;
+}
 }  // namespace
 
 bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
@@ -394,7 +410,7 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
         "Fetch core load", "Set to false to read only the total CPU load and skip the per-core values (check_cpu then has no core rows). The total is read the same way either way, so this does not change how close the figures are to Task Manager; to match Task Manager, enable 'use pdh for cpu'.", true)
 
     .add_bool("use pdh for cpu", sh::bool_key(&fresh->use_pdh_for_cpu, false),
-      "Use PDH to fetch CPU load", "When using PDH you might get better accuracy and hel alleviate invalid CPU values on multi core systems. The drawback is that PDH counters are sometimes missing and have invalid indexes so your milage may vary", true)
+      "Use PDH to fetch CPU load", "Read CPU load from the PDH counters (Processor Information) instead of the native reader. PDH figures are closer to Task Manager, but a counter can be missing or broken on some hosts, and warmup-state is not supported. On a host with more than 64 logical CPUs (more than one processor group) PDH is used whatever this key says, because the native reader only sees one group.", true)
 
     .add_bool("process history", sh::bool_key(&fresh->process_history_enabled, false),
       "Track process history", "Enable tracking of process history for use with check_process_history and check_process_history_new commands.")
@@ -443,6 +459,21 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
 
   if (!pdh_checker.counters_.has_object("disk_queue_length")) add_counter("disk_queue_length", "\\PhysicalDisk($INSTANCE$)\\% Disk Time");
   if (!pdh_checker.counters_.has_object("memory_pages_sec")) add_counter("memory_pages_sec", "\\Memory\\Pages/sec");
+  const std::set<std::string> disabled = disable_list::parse(fresh->disable_);
+  const cpu_reader::choice cpu_choice =
+      cpu_reader::choose(active_processor_groups(), fresh->use_pdh_for_cpu, disabled.count("pdh") > 0, disabled.count("cpu") > 0);
+  fresh->use_pdh_for_cpu = cpu_choice.use_pdh;
+  fresh->pdh_cpu_reason = cpu_choice.reason;
+  if (!cpu_choice.reason.empty() || !cpu_choice.warning.empty()) {
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true)) {
+      if (!cpu_choice.warning.empty()) {
+        NSC_LOG_ERROR("check_cpu: " + cpu_choice.warning);
+      } else {
+        NSC_LOG_MESSAGE("check_cpu: " + cpu_choice.reason);
+      }
+    }
+  }
   if (fresh->use_pdh_for_cpu) {
     if (!pdh_checker.counters_.has_object("cpu_total")) add_rrd_counter("cpu_total", "\\Processor Information($INSTANCE$)\\% Processor Utility");
     if (!pdh_checker.counters_.has_object("cpu_kernel")) add_rrd_counter("cpu_kernel", "\\Processor Information($INSTANCE$)\\% Privileged Utility");
@@ -903,8 +934,10 @@ void CheckSystem::check_cpu(const PB::Commands::QueryRequestMessage::Request &re
     // the option says so instead of silently ignoring it.
     if (filter_helper.warmup_state_given()) {
       return nscapi::protobuf::functions::set_response_bad(
-          *response, "warmup-state is not supported while CPU load is read from PDH counters ('use pdh for cpu' is enabled in "
-                     "/settings/system/windows): that source cannot tell a warm-up from a counter that is unavailable");
+          *response, "warmup-state is not supported while CPU load is read from PDH counters (" +
+                         (collector->pdh_cpu_reason.empty() ? std::string("'use pdh for cpu' is enabled in /settings/system/windows")
+                                                            : collector->pdh_cpu_reason) +
+                         "): that source cannot tell a warm-up from a counter that is unavailable");
     }
   } else {
     if (collector->is_disabled("cpu")) {
