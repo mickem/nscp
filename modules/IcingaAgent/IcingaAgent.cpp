@@ -476,8 +476,8 @@ bool IcingaAgent::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode m
       .add_string("second parent port", sh::string_key(&second.port, "5665"), "SECOND PARENT PORT", "The second parent's cluster port.")
       .add_string("second parent endpoint", sh::string_key(&second.endpoint), "SECOND PARENT ENDPOINT",
                   "The second parent's endpoint name, the CN of its certificate. Required with `second parent host`, for the same reason as "
-                  "`parent endpoint`. Checks it schedules run as `IcingaAgent:<second parent endpoint>`, so the permission policy has to "
-                  "allow both parents.")
+                  "`parent endpoint`. Checks it schedules run as `IcingaAgent:<second parent endpoint>`: a permission policy rule for "
+                  "`IcingaAgent` alone covers both parents, one for `IcingaAgent:<parent endpoint>` only the first.")
       .add_string("second parent fingerprint", sh::string_key(&second.fingerprint), "SECOND PARENT FINGERPRINT",
                   "SHA-256 fingerprint of the second parent's certificate, pinning it on the first connection the way `parent fingerprint` "
                   "pins the first parent. Each parent has a certificate of its own, so each has its own pin. Empty (the default): no pin.")

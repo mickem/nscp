@@ -132,7 +132,7 @@ export default function IcingaPage() {
           key: "second parent endpoint",
           label: "Second parent endpoint",
           kind: "text",
-          help: "The CN of the second parent's certificate. Its checks run as IcingaAgent:<this name>, so the permission policy has to allow both parents.",
+          help: "The CN of the second parent's certificate. Its checks run as IcingaAgent:<this name>; a permission rule for IcingaAgent alone covers both parents.",
         })}
       </PanelSection>
 

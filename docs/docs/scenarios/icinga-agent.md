@@ -241,7 +241,7 @@ Icinga agent: Connected to Icinga endpoint 'icinga-master' at icinga-master.exam
     The agent keeps a connection to each. Each master runs its own share of the zone's checks and fails the rest as
     "not connected" when it has no connection to the agent, so both are needed, not one as a fallback. The same goes
     for two satellites. The ticket works on either master, the agent stores the certificate whichever one signs it,
-    and the permission policy in step 5 needs a rule for each master.
+    and the permission policy in step 5 has to cover both masters.
 
 On Windows, install with `LAYOUT=modern` so that this directory is under `C:\ProgramData\NSClient++`, readable by
 `SYSTEM` and `Administrators` only, rather than in the install folder: see [file layout](../concepts/file-layout.md).
@@ -340,8 +340,9 @@ enabled = true
 IcingaAgent:icinga-master = CheckSystem.*, CheckDisk.check_drivesize
 ```
 
-With two masters, add the same line for the second one (`IcingaAgent:icinga-master-2`): a check runs as the master
-that sent it.
+With two masters, a check runs as the master that sent it. Write the rule for `IcingaAgent` alone to grant the same
+checks to both (`IcingaAgent = CheckSystem.*, CheckDisk.check_drivesize`), or add a second line for
+`IcingaAgent:icinga-master-2` to grant it something else.
 
 A check outside the grant comes back to Icinga as `UNKNOWN: Permission denied: IcingaAgent:icinga-master is not
 allowed to run ...`. To refuse arguments altogether - only argument-less queries and aliases defined on the agent -

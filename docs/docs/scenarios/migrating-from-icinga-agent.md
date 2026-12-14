@@ -224,7 +224,8 @@ second parent port = 5665
 ```
 
 NSClient++ connects to both, because each master runs its own share of the host's checks. Checks run as the master
-that sent them, so a permission policy needs a line for each (`IcingaAgent:<endpoint>`).
+that sent them: a permission policy rule for `IcingaAgent` alone covers both, one for `IcingaAgent:<endpoint>` only
+that master.
 
 The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout.
 

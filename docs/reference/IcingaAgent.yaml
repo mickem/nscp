@@ -87,9 +87,10 @@ common:
         second parent endpoint:
           advanced: false
           default_value: ''
-          description: The second parent's endpoint name, the CN of its certificate. Required with `second
+          description: 'The second parent''s endpoint name, the CN of its certificate. Required with `second
             parent host`, for the same reason as `parent endpoint`. Checks it schedules run as `IcingaAgent:<second
-            parent endpoint>`, so the permission policy has to allow both parents.
+            parent endpoint>`: a permission policy rule for `IcingaAgent` alone covers both parents, one
+            for `IcingaAgent:<parent endpoint>` only the first.'
           sample: false
           title: SECOND PARENT ENDPOINT
         second parent fingerprint:

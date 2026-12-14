@@ -62,8 +62,8 @@ Each parent is verified the same way, against the Icinga CA once the agent holds
 `parent fingerprint` and `second parent fingerprint`. Each result goes back to the parent that asked for it. A
 certificate signed by either parent is stored once and both connections reconnect with it. While one parent is
 unreachable the agent keeps running the other's checks and retries the first every ten seconds. Checks run as the
-parent that sent them, so a permission policy names both: `IcingaAgent:icinga-master-1` and
-`IcingaAgent:icinga-master-2`. An Icinga zone has at most two endpoints, so there is no third parent.
+parent that sent them: a permission policy rule for `IcingaAgent` alone covers both, while
+`IcingaAgent:icinga-master-1` and `IcingaAgent:icinga-master-2` grant each one separately. An Icinga zone has at most two endpoints, so there is no third parent.
 
 #### Taking over from the Icinga 2 agent
 
