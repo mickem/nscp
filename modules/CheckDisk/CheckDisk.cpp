@@ -15,6 +15,7 @@
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_metrics_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_plugin_wrapper.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/command.hpp>
@@ -23,8 +24,10 @@
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
 #include <parsers/helpers.hpp>
+#include <set>
 #include <str/format.hpp>
 #include <str/utf8.hpp>
+#include <vector>
 
 #include "check_disk_health.hpp"
 #include "check_disk_write.hpp"
@@ -49,6 +52,24 @@ namespace po = boost::program_options;
 CheckDisk::CheckDisk() : show_errors_(false), file_access_("file", "files", "/settings/disk") {}
 
 namespace {
+
+// One key per child bundle fetchMetrics publishes under `disk`, named after
+// the bundle ([/settings/disk/metrics]).
+// clang-format off
+const nscapi::metrics_level::section_key metrics_sections[] = {
+  {"io", "DISK I/O METRICS",
+   "Level for disk.io, I/O rates, latencies and queue lengths per physical disk, and the _Total row that aggregates them. summary keeps the "
+   "_Total row (disk.io._Total.*) and drops the per-disk rows."},
+  {"free", "DISK FREE METRICS",
+   "Level for disk.free, space per mounted volume plus disk.free.total.{total,free,used,user_free,free_pct,used_pct}: the space of every volume "
+   "listed added up, with the shares recomputed from the sums. A filesystem mounted at several places (the same mount source) is counted once. "
+   "The total is published at full and at summary; summary keeps only it and drops the per-volume rows. It has no used_change_1h/24h, and it is "
+   "left out when no volume reports a size, and when a volume is itself named total."},
+};
+// clang-format on
+
+// Both sections have an aggregate for a summary to keep.
+const std::set<std::string> metrics_summarisable = {"io", "free"};
 // The collector hands out an immutable, shared snapshot (null before it has
 // ticked, or when no collector is running); the check wants a plain map. The
 // caller keeps the snapshot alive for the duration of the check.
@@ -192,6 +213,18 @@ bool CheckDisk::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
         "Nothing is collected while this is off.")
     ;
   // clang-format on
+
+  nscapi::metrics_level::settings_values metrics_levels;
+  {
+    sh::settings_keys_easy_init keys = settings.alias().add_key_to_settings("metrics");
+    keys.add_string("default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+                    nscapi::metrics_level::default_key_description());
+    for (const nscapi::metrics_level::section_key &section : metrics_sections) {
+      keys.add_string(section.key, sh::string_key(&metrics_levels.sections[section.key], ""), section.title,
+                      std::string(section.description) + " Empty (the default) inherits 'default'.");
+    }
+  }
+
   settings.register_all();
   settings.notify();
 
@@ -199,6 +232,12 @@ bool CheckDisk::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   // every load, a reload included: the core drops a set a producer stops
   // returning, and that is what turning it off means.
   facts_volumes_.store(facts_volumes);
+
+  // The metrics levels, likewise re-read on every load and swapped whole: the
+  // metrics thread keeps whichever policy it took for the rest of its round.
+  std::vector<std::string> metrics_errors;
+  metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+  for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
 
   if (!file_access_.get_config_error().empty()) NSC_LOG_ERROR_STD(file_access_.get_config_error());
 
@@ -383,10 +422,15 @@ void CheckDisk::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
 
   using namespace nscapi::metrics;
 
+  // One copy for the whole round: a reload swapping the policy meanwhile
+  // takes effect on the next one.
+  const std::shared_ptr<const nscapi::metrics_level::policy> levels = metrics_levels_.get();
+  if (!levels->publishes_anything()) return;
+
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("disk");
 
-  const auto disks = collector->get_disk_io();
+  const auto disks = levels->publishes("io") ? collector->get_disk_io() : disk_io_check::disks_type();
   if (!disks.empty()) {
     PB::Metrics::MetricsBundle *section = bundle->add_children();
     section->set_key("io");
@@ -396,7 +440,7 @@ void CheckDisk::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
     }
   }
 
-  const auto drives = collector->get_disk_free();
+  const auto drives = levels->publishes("free") ? collector->get_disk_free() : disk_free_check::drives_type();
   if (!drives.empty()) {
     PB::Metrics::MetricsBundle *section = bundle->add_children();
     section->set_key("free");
@@ -411,7 +455,15 @@ void CheckDisk::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
       }
       v.build_metrics(section, c);
     }
+    // disk.free.total.*, after every volume so the keys the section had keep
+    // their places, and labelled drive="total" like the CPU section's total.
+    disk_free_check::disk_free total;
+    if (disk_free_check::metrics_total(drives, total)) total.build_metrics(section);
   }
+
+  // The disk-I/O section needs no total of its own: the collector already
+  // reports a `_Total` row, which is what its summary keeps.
+  nscapi::metrics_level::apply(*levels, bundle, metrics_summarisable);
 }
 
 void CheckDisk::checkDriveSize(PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {

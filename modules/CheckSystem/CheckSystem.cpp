@@ -19,6 +19,7 @@
 #include <memory>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_metrics_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nsclient/nsclient_exception.hpp>
@@ -180,6 +181,52 @@ void detect_sql_server_tag(const nscapi::core_wrapper *core) {
     core->set_tag("sqlserver", "detected");
   }
 }
+
+// One key per child bundle fetchMetrics publishes under `system`, named after
+// the bundle ([/settings/system/windows/metrics]).
+// clang-format off
+const nscapi::metrics_level::section_key metrics_sections[] = {
+  {"mem", "MEMORY METRICS",
+   "Level for system.mem, commit charge, virtual address space, page file and physical memory. It has no per-instance samples, so summary is "
+   "the same as full."},
+  {"cpu", "CPU METRICS",
+   "Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary keeps the total row (system.cpu.total.*) and drops "
+   "the per-core rows."},
+  {"pressure", "PRESSURE METRICS",
+   "Level for system.pressure, the processor queue length and page faults per second. It has no per-instance samples, so summary is the same "
+   "as full."},
+  {"uptime", "UPTIME METRICS",
+   "Level for system.uptime, time since boot. It has no per-instance samples, so summary is the same as full."},
+  {"metrics", "PERFORMANCE COUNTER METRICS",
+   "Level for system.metrics, the performance counters the agent samples (one sample per instance of a wildcard counter) and the handle, "
+   "thread and process counts. The instances of a counter are whatever the counter defines, so there is no aggregate to keep and summary is "
+   "the same as full."},
+  {"network", "NETWORK METRICS",
+   "Level for system.network, traffic per adapter plus system.network.total.*: the nine per-second rates (bytes and packets received and sent, "
+   "errors, discards) added up over the adapters the section lists - one entry per adapter, as it publishes them - except a loopback adapter. "
+   "The total is published at full and at summary; summary keeps only it and drops the per-adapter rows. It is left out when no adapter has "
+   "counters, and when an adapter is itself named total."},
+  {"temperature", "TEMPERATURE METRICS",
+   "Level for system.temperature, the temperature of each thermal zone. There is no aggregate to keep, so summary is the same as full."},
+  {"cpu_frequency", "CPU FREQUENCY METRICS",
+   "Level for system.cpu_frequency, the clock frequency of each processor. There is no aggregate to keep, so summary is the same as full."},
+  {"battery", "BATTERY METRICS",
+   "Level for system.battery, the state of each battery. There is no aggregate to keep, so summary is the same as full."},
+  {"os_updates", "OS UPDATES METRICS",
+   "Level for system.os_updates, the number of updates available by classification. It has no per-instance samples, so summary is the same as "
+   "full."},
+  {"process_history", "PROCESS HISTORY METRICS",
+   "Level for system.process_history (published only while 'process history' is on). summary keeps the count, running and unique_processes "
+   "totals and drops the per-executable rows."},
+  {"realtime", "REAL-TIME FILTER METRICS",
+   "Level for system.realtime, how often each configured real-time filter has matched or failed. There is no aggregate to keep, so summary is "
+   "the same as full."},
+};
+// clang-format on
+
+// The sections whose summary drops per-instance samples. Every other section
+// has no aggregate to fall back on, and summary publishes it in full.
+const std::set<std::string> metrics_summarisable = {"cpu", "network", "process_history"};
 }  // namespace
 
 bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
@@ -366,6 +413,18 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
       .add_string("timezone", sh::string_key(&timezone_, "local"),
           "Timezone", "Timezone used to render dates such as boot time. Accepts 'local' (default), 'utc', or any POSIX TZ string parseable by Boost.Date_time (e.g. 'MST-07' or 'EST-05EDT,M3.2.0,M11.1.0').", true);
   // clang-format on
+
+  nscapi::metrics_level::settings_values metrics_levels;
+  {
+    sh::settings_keys_easy_init keys = settings.alias().add_key_to_settings("metrics");
+    keys.add_string("default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+                    nscapi::metrics_level::default_key_description());
+    for (const nscapi::metrics_level::section_key &section : metrics_sections) {
+      keys.add_string(section.key, sh::string_key(&metrics_levels.sections[section.key], ""), section.title,
+                      std::string(section.description) + " Empty (the default) inherits 'default'.");
+    }
+  }
+
   settings.register_all();
   settings.notify();
 
@@ -395,6 +454,12 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   facts_network_interfaces_.store(facts_network_interfaces);
   facts_software_installed_.store(facts_software_installed);
   facts_services_installed_.store(facts_services_installed);
+
+  // The metrics levels, likewise re-read on every load and swapped whole: the
+  // metrics thread keeps whichever policy it took for the rest of its round.
+  std::vector<std::string> metrics_errors;
+  metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+  for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
 
   if (mode == NSCAPI::normalStart) {
     // The selector tags, on the other hand, describe the machine rather than
@@ -1583,6 +1648,10 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
 
   const std::shared_ptr<pdh_thread> collector = get_collector();
   if (!collector) return;
+  // One copy for the whole round: a reload swapping the policy meanwhile
+  // takes effect on the next one.
+  const std::shared_ptr<const nscapi::metrics_level::policy> levels = metrics_levels_.get();
+  if (!levels->publishes_anything()) return;
 
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("system");
@@ -1591,255 +1660,269 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
       .help("How often the background collector samples network adapters")
       .unit("seconds")
       .gauge(static_cast<long long>(collector->min_threshold_ + 2));
-  try {
-    PB::Metrics::MetricsBundle *mem = bundle->add_children();
-    mem->set_key("mem");
-    describe(mem, "Memory as reported by GlobalMemoryStatusEx");
-    CheckMemory::memData mem_data = memoryChecker.getMemoryStatus();
-    // Four families per section, and the `%` key already sanitises to
-    // `_percent`, so declaring the unit adds a `# UNIT` line and renames
-    // nothing.
-    metric(mem, "commited.avail").help("Commit charge still available").unit("bytes").gauge(mem_data.commited.avail);
-    metric(mem, "commited.total").help("Commit limit of the machine").unit("bytes").gauge(mem_data.commited.total);
-    metric(mem, "commited.used").help("Commit charge in use").unit("bytes").gauge(mem_data.commited.total - mem_data.commited.avail);
-    metric(mem, "commited.%")
-        .help("Share of the commit limit still available")
-        .unit("percent")
-        .gauge(mem_data.commited.total == 0 ? 0 : (100 * mem_data.commited.avail) / mem_data.commited.total);
-    metric(mem, "virtual.avail").help("Virtual address space still available to this process").unit("bytes").gauge(mem_data.virt.avail);
-    metric(mem, "virtual.total").help("Virtual address space of this process").unit("bytes").gauge(mem_data.virt.total);
-    metric(mem, "virtual.used").help("Virtual address space this process has used").unit("bytes").gauge(mem_data.virt.total - mem_data.virt.avail);
-    metric(mem, "virtual.%")
-        .help("Share of the virtual address space still available")
-        .unit("percent")
-        .gauge(mem_data.virt.total == 0 ? 0 : (100 * mem_data.virt.avail) / mem_data.virt.total);
-    metric(mem, "page.avail").help("Page file space still available").unit("bytes").gauge(mem_data.page.avail);
-    metric(mem, "page.total").help("Page file space in total").unit("bytes").gauge(mem_data.page.total);
-    metric(mem, "page.used").help("Page file space in use").unit("bytes").gauge(mem_data.page.total - mem_data.page.avail);
-    // Both of these used to divide the *commit charge* by the commit limit
-    // while guarding on their own total, so they published the commit figure
-    // under a page-file and a physical-memory name - and divided by zero
-    // whenever a machine reported a page file or physical memory but no commit
-    // limit. Each reads its own numbers now.
-    metric(mem, "page.%")
-        .help("Share of the page file still available")
-        .unit("percent")
-        .gauge(mem_data.page.total == 0 ? 0 : (100 * mem_data.page.avail) / mem_data.page.total);
-    metric(mem, "physical.avail").help("Physical memory still available").unit("bytes").gauge(mem_data.phys.avail);
-    metric(mem, "physical.total").help("Physical memory fitted in the machine").unit("bytes").gauge(mem_data.phys.total);
-    metric(mem, "physical.used").help("Physical memory in use").unit("bytes").gauge(mem_data.phys.total - mem_data.phys.avail);
-    metric(mem, "physical.%")
-        .help("Share of physical memory still available")
-        .unit("percent")
-        .gauge(mem_data.phys.total == 0 ? 0 : (100 * mem_data.phys.avail) / mem_data.phys.total);
-  } catch (CheckMemoryException &e) {
-    NSC_LOG_ERROR("Failed to getch memory metrics: " + e.reason());
-  }
-
-  try {
-    PB::Metrics::MetricsBundle *section = bundle->add_children();
-    section->set_key("cpu");
-    describe(section, "CPU time over the last 5 minutes, per core and totalled");
-
-    std::map<std::string, windows::system_info::load_entry> vals = collector->get_cpu_load(5);
-    typedef std::map<std::string, windows::system_info::load_entry>::value_type vt;
-    for (vt v : vals) {
-      // The key keeps Windows' `core 0` spelling; `core_label` reduces it to
-      // the bare number so the label reads the same here as it does on Linux,
-      // where the key is `core_0`.
-      const instance_scope c = for_instance(section, v.first, "core", core_label(v.first));
-      c.metric("idle").help("Share of CPU time spent idle").unit("percent").gauge(v.second.idle);
-      c.metric("total").help("Share of CPU time spent doing anything but idling").unit("percent").gauge(v.second.user + v.second.kernel);
-      c.metric("user").help("Share of CPU time spent in user space").unit("percent").gauge(v.second.user);
-      c.metric("kernel").help("Share of CPU time spent in the kernel").unit("percent").gauge(v.second.kernel);
+  if (levels->publishes("mem")) {
+    try {
+      PB::Metrics::MetricsBundle *mem = bundle->add_children();
+      mem->set_key("mem");
+      describe(mem, "Memory as reported by GlobalMemoryStatusEx");
+      CheckMemory::memData mem_data = memoryChecker.getMemoryStatus();
+      // Four families per section, and the `%` key already sanitises to
+      // `_percent`, so declaring the unit adds a `# UNIT` line and renames
+      // nothing.
+      metric(mem, "commited.avail").help("Commit charge still available").unit("bytes").gauge(mem_data.commited.avail);
+      metric(mem, "commited.total").help("Commit limit of the machine").unit("bytes").gauge(mem_data.commited.total);
+      metric(mem, "commited.used").help("Commit charge in use").unit("bytes").gauge(mem_data.commited.total - mem_data.commited.avail);
+      metric(mem, "commited.%")
+          .help("Share of the commit limit still available")
+          .unit("percent")
+          .gauge(mem_data.commited.total == 0 ? 0 : (100 * mem_data.commited.avail) / mem_data.commited.total);
+      metric(mem, "virtual.avail").help("Virtual address space still available to this process").unit("bytes").gauge(mem_data.virt.avail);
+      metric(mem, "virtual.total").help("Virtual address space of this process").unit("bytes").gauge(mem_data.virt.total);
+      metric(mem, "virtual.used").help("Virtual address space this process has used").unit("bytes").gauge(mem_data.virt.total - mem_data.virt.avail);
+      metric(mem, "virtual.%")
+          .help("Share of the virtual address space still available")
+          .unit("percent")
+          .gauge(mem_data.virt.total == 0 ? 0 : (100 * mem_data.virt.avail) / mem_data.virt.total);
+      metric(mem, "page.avail").help("Page file space still available").unit("bytes").gauge(mem_data.page.avail);
+      metric(mem, "page.total").help("Page file space in total").unit("bytes").gauge(mem_data.page.total);
+      metric(mem, "page.used").help("Page file space in use").unit("bytes").gauge(mem_data.page.total - mem_data.page.avail);
+      // Both of these used to divide the *commit charge* by the commit limit
+      // while guarding on their own total, so they published the commit figure
+      // under a page-file and a physical-memory name - and divided by zero
+      // whenever a machine reported a page file or physical memory but no commit
+      // limit. Each reads its own numbers now.
+      metric(mem, "page.%")
+          .help("Share of the page file still available")
+          .unit("percent")
+          .gauge(mem_data.page.total == 0 ? 0 : (100 * mem_data.page.avail) / mem_data.page.total);
+      metric(mem, "physical.avail").help("Physical memory still available").unit("bytes").gauge(mem_data.phys.avail);
+      metric(mem, "physical.total").help("Physical memory fitted in the machine").unit("bytes").gauge(mem_data.phys.total);
+      metric(mem, "physical.used").help("Physical memory in use").unit("bytes").gauge(mem_data.phys.total - mem_data.phys.avail);
+      metric(mem, "physical.%")
+          .help("Share of physical memory still available")
+          .unit("percent")
+          .gauge(mem_data.phys.total == 0 ? 0 : (100 * mem_data.phys.avail) / mem_data.phys.total);
+    } catch (CheckMemoryException &e) {
+      NSC_LOG_ERROR("Failed to getch memory metrics: " + e.reason());
     }
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to getch memory metrics: ");
   }
 
-  try {
-    // How much the system is waiting on something, next to how busy it is:
-    // what tells a slow host from a merely busy one in a failure snapshot.
-    // Each value is left out, not published as 0, while its counter cannot
-    // be read.
-    const pdh_thread::pressure_sample pressure = collector->get_pressure();
-    if (pressure.has_processor_queue || pressure.has_page_faults) {
+  if (levels->publishes("cpu")) {
+    try {
       PB::Metrics::MetricsBundle *section = bundle->add_children();
-      section->set_key("pressure");
-      describe(section, "How much the system is waiting: the processor's ready queue and page faults");
-      if (pressure.has_processor_queue) {
-        metric(section, "processor_queue_length")
-            .help("Threads ready to run and waiting for a processor, at the last sample")
-            .gauge(pressure.processor_queue);
+      section->set_key("cpu");
+      describe(section, "CPU time over the last 5 minutes, per core and totalled");
+
+      std::map<std::string, windows::system_info::load_entry> vals = collector->get_cpu_load(5);
+      typedef std::map<std::string, windows::system_info::load_entry>::value_type vt;
+      for (vt v : vals) {
+        // The key keeps Windows' `core 0` spelling; `core_label` reduces it to
+        // the bare number so the label reads the same here as it does on Linux,
+        // where the key is `core_0`.
+        const instance_scope c = for_instance(section, v.first, "core", core_label(v.first));
+        c.metric("idle").help("Share of CPU time spent idle").unit("percent").gauge(v.second.idle);
+        c.metric("total").help("Share of CPU time spent doing anything but idling").unit("percent").gauge(v.second.user + v.second.kernel);
+        c.metric("user").help("Share of CPU time spent in user space").unit("percent").gauge(v.second.user);
+        c.metric("kernel").help("Share of CPU time spent in the kernel").unit("percent").gauge(v.second.kernel);
       }
-      // A per-second rate: no unit.
-      if (pressure.has_page_faults) {
-        metric(section, "page_faults_per_sec").help("Page faults per second, soft and hard").gauge(pressure.page_faults_per_sec);
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to getch memory metrics: ");
+    }
+  }
+
+  if (levels->publishes("pressure")) {
+    try {
+      // How much the system is waiting on something, next to how busy it is:
+      // what tells a slow host from a merely busy one in a failure snapshot.
+      // Each value is left out, not published as 0, while its counter cannot
+      // be read.
+      const pdh_thread::pressure_sample pressure = collector->get_pressure();
+      if (pressure.has_processor_queue || pressure.has_page_faults) {
+        PB::Metrics::MetricsBundle *section = bundle->add_children();
+        section->set_key("pressure");
+        describe(section, "How much the system is waiting: the processor's ready queue and page faults");
+        if (pressure.has_processor_queue) {
+          metric(section, "processor_queue_length")
+              .help("Threads ready to run and waiting for a processor, at the last sample")
+              .gauge(pressure.processor_queue);
+        }
+        // A per-second rate: no unit.
+        if (pressure.has_page_faults) {
+          metric(section, "page_faults_per_sec").help("Page faults per second, soft and hard").gauge(pressure.page_faults_per_sec);
+        }
       }
-    }
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to get pressure metrics");
-  }
-
-  try {
-    PB::Metrics::MetricsBundle *section = bundle->add_children();
-    section->set_key("uptime");
-    describe(section, "How long the machine has been up");
-    unsigned long long value = nscpGetTickCount64();
-    if (value == 0) value = GetTickCount();
-    value /= 1000;
-
-    boost::posix_time::ptime now = nscp_time::now(timezone_);
-    boost::posix_time::ptime epoch(boost::gregorian::date(1970, 1, 1));
-    boost::posix_time::ptime boot = now - boost::posix_time::time_duration(0, 0, value);
-
-    metric(section, "ticks.raw").help("Time since the machine booted").unit("seconds").gauge(value);
-    // Historically the same number as ticks.raw, not the boot timestamp its
-    // name suggests. Kept as it is because dashboards and Graphite trees read
-    // the key; the help says what the value really is.
-    metric(section, "boot.raw").help("Time since the machine booted, the same value as ticks.raw").unit("seconds").gauge(value);
-    metric(section, "uptime").help("Time since the machine booted, human readable").info(str::format::itos_as_time(value * 1000));
-    metric(section, "boot").help("When the machine booted, human readable").info(str::format::format_date(boot));
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to getch memory metrics: ");
-  }
-
-  try {
-    PB::Metrics::MetricsBundle *section = bundle->add_children();
-    section->set_key("metrics");
-    describe(section, "Performance counters the agent samples, plus the machine's handle, thread and process counts");
-
-    const pdh_thread::counter_meta_map meta = collector->get_counter_meta();
-    // A counter configured with instances publishes one key per instance. The
-    // key stays exactly that; the label is what lets the instances of one
-    // counter be queried as a family, which is the whole reason an operator
-    // configures a wildcard counter in the first place.
-    const pdh_thread::dimension_hash dimensions = collector->get_metric_dimensions();
-    for (const pdh_thread::metrics_hash::value_type &e : collector->get_metrics()) {
-      const pdh_thread::dimension_hash::const_iterator dim = dimensions.find(e.first);
-      add_visitor adder(section, e.first, meta_for(meta, e.first), dim == dimensions.end() ? pdh_thread::dimension() : dim->second);
-      boost::apply_visitor(adder, e.second);
-    }
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to getch memory metrics: ");
-  }
-
-  const auto net = collector->get_network();
-  if (!net.empty()) {
-    PB::Metrics::MetricsBundle *section = bundle->add_children();
-    section->set_key("network");
-    // The collector reports one entry per (adapter, WMI source): an adapter
-    // that Win32_NetworkAdapter knows about is carried in both the
-    // `interface` and the `adapter` list, which is what `check_network
-    // mode=` picks between. Both spell the metric key `<adapter>.<field>`,
-    // so publishing both publishes one adapter twice - the JSON views keep
-    // whichever came first and drop the other silently, and the OpenMetrics
-    // renderer reports one "another metric already claimed that name" error
-    // per field on every single snapshot. Publish one entry per adapter -
-    // the first, which is exactly the one those views were already showing,
-    // except where it carries no counters and its twin does. The two perf
-    // classes name an adapter differently, so one of them having no row for
-    // it is the normal case, and publishing the metadata-only copy would
-    // hide readings the agent has taken.
-    std::map<std::string, const network_check::network_interface *> chosen;
-    std::vector<std::string> order;
-    for (const network_check::nics_type::value_type &v : net) {
-      const std::map<std::string, const network_check::network_interface *>::iterator it = chosen.find(v.get_name());
-      if (it == chosen.end()) {
-        chosen[v.get_name()] = &v;
-        order.push_back(v.get_name());
-      } else if (!it->second->has_prd && v.has_prd) {
-        it->second = &v;
-      }
-    }
-    for (const std::string &name : order) {
-      chosen[name]->build_metrics(section);
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to get pressure metrics");
     }
   }
 
-  const auto temps = collector->get_temperature();
-  if (!temps.empty()) {
-    PB::Metrics::MetricsBundle *section = bundle->add_children();
-    section->set_key("temperature");
-    for (const temperature_check::zones_type::value_type &v : temps) {
-      v.build_metrics(section);
-    }
-  }
-
-  try {
-    const auto cpu_frequencies = collector->get_cpu_frequency();
-    if (!cpu_frequencies.empty()) {
+  if (levels->publishes("uptime")) {
+    try {
       PB::Metrics::MetricsBundle *section = bundle->add_children();
-      section->set_key("cpu_frequency");
-      for (const cpu_frequency_check::cpus_type::value_type &v : cpu_frequencies) {
+      section->set_key("uptime");
+      describe(section, "How long the machine has been up");
+      unsigned long long value = nscpGetTickCount64();
+      if (value == 0) value = GetTickCount();
+      value /= 1000;
+
+      boost::posix_time::ptime now = nscp_time::now(timezone_);
+      boost::posix_time::ptime epoch(boost::gregorian::date(1970, 1, 1));
+      boost::posix_time::ptime boot = now - boost::posix_time::time_duration(0, 0, value);
+
+      metric(section, "ticks.raw").help("Time since the machine booted").unit("seconds").gauge(value);
+      // Historically the same number as ticks.raw, not the boot timestamp its
+      // name suggests. Kept as it is because dashboards and Graphite trees read
+      // the key; the help says what the value really is.
+      metric(section, "boot.raw").help("Time since the machine booted, the same value as ticks.raw").unit("seconds").gauge(value);
+      metric(section, "uptime").help("Time since the machine booted, human readable").info(str::format::itos_as_time(value * 1000));
+      metric(section, "boot").help("When the machine booted, human readable").info(str::format::format_date(boot));
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to getch memory metrics: ");
+    }
+  }
+
+  if (levels->publishes("metrics")) {
+    try {
+      PB::Metrics::MetricsBundle *section = bundle->add_children();
+      section->set_key("metrics");
+      describe(section, "Performance counters the agent samples, plus the machine's handle, thread and process counts");
+
+      const pdh_thread::counter_meta_map meta = collector->get_counter_meta();
+      // A counter configured with instances publishes one key per instance. The
+      // key stays exactly that; the label is what lets the instances of one
+      // counter be queried as a family, which is the whole reason an operator
+      // configures a wildcard counter in the first place.
+      const pdh_thread::dimension_hash dimensions = collector->get_metric_dimensions();
+      for (const pdh_thread::metrics_hash::value_type &e : collector->get_metrics()) {
+        const pdh_thread::dimension_hash::const_iterator dim = dimensions.find(e.first);
+        add_visitor adder(section, e.first, meta_for(meta, e.first), dim == dimensions.end() ? pdh_thread::dimension() : dim->second);
+        boost::apply_visitor(adder, e.second);
+      }
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to getch memory metrics: ");
+    }
+  }
+
+  if (levels->publishes("network")) {
+    const auto net = collector->get_network();
+    if (!net.empty()) {
+      PB::Metrics::MetricsBundle *section = bundle->add_children();
+      section->set_key("network");
+      // One entry per adapter: see metrics_adapters() for why the collector's
+      // list cannot be published as it is.
+      const std::vector<const network_check::network_interface *> adapters = network_check::metrics_adapters(net);
+      for (const network_check::network_interface *adapter : adapters) {
+        adapter->build_metrics(section);
+      }
+      // system.network.total.*, after every adapter so the keys the section
+      // had keep their places, and labelled nic="total" like the CPU
+      // section's total. Summed over the same de-duplicated adapters, so an
+      // adapter both WMI classes report is counted once.
+      network_check::network_interface total;
+      if (network_check::metrics_total(adapters, total)) total.build_rate_metrics(section);
+    }
+  }
+
+  if (levels->publishes("temperature")) {
+    const auto temps = collector->get_temperature();
+    if (!temps.empty()) {
+      PB::Metrics::MetricsBundle *section = bundle->add_children();
+      section->set_key("temperature");
+      for (const temperature_check::zones_type::value_type &v : temps) {
         v.build_metrics(section);
       }
     }
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to get CPU frequency metrics");
   }
 
-  try {
-    const auto batteries = collector->get_battery();
-    if (!batteries.empty()) {
-      PB::Metrics::MetricsBundle *section = bundle->add_children();
-      section->set_key("battery");
-      for (const battery_check::batteries_type::value_type &v : batteries) {
-        v.build_metrics(section);
+  if (levels->publishes("cpu_frequency")) {
+    try {
+      const auto cpu_frequencies = collector->get_cpu_frequency();
+      if (!cpu_frequencies.empty()) {
+        PB::Metrics::MetricsBundle *section = bundle->add_children();
+        section->set_key("cpu_frequency");
+        for (const cpu_frequency_check::cpus_type::value_type &v : cpu_frequencies) {
+          v.build_metrics(section);
+        }
       }
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to get CPU frequency metrics");
     }
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to get battery metrics");
   }
 
-  try {
-    const auto updates = collector->get_os_updates();
-    if (updates.fetch_succeeded) {
-      PB::Metrics::MetricsBundle *section = bundle->add_children();
-      section->set_key("os_updates");
-      updates.build_metrics(section);
-    }
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to get OS updates metrics");
-  }
-
-  try {
-    const auto history = collector->get_process_history();
-    if (!history.empty()) {
-      PB::Metrics::MetricsBundle *section = bundle->add_children();
-      section->set_key("process_history");
-      describe(section, "Which processes the collector has seen since the agent started");
-      long long running = 0;
-      for (const process_history_check::process_record &rec : history) {
-        rec.build_metrics(section);
-        if (rec.currently_running) ++running;
+  if (levels->publishes("battery")) {
+    try {
+      const auto batteries = collector->get_battery();
+      if (!batteries.empty()) {
+        PB::Metrics::MetricsBundle *section = bundle->add_children();
+        section->set_key("battery");
+        for (const battery_check::batteries_type::value_type &v : batteries) {
+          v.build_metrics(section);
+        }
       }
-      metric(section, "count").help("Distinct executables seen since the agent started").gauge(static_cast<long long>(history.size()));
-      metric(section, "running").help("Of those, the ones running right now").gauge(running);
-      metric(section, "unique_processes").help("Distinct executables seen since the agent started").gauge(static_cast<long long>(history.size()));
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to get battery metrics");
     }
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to get process history metrics");
   }
 
-  try {
-    const auto filter_counts = collector->get_realtime_filter_counts();
-    if (!filter_counts.empty()) {
-      PB::Metrics::MetricsBundle *section = bundle->add_children();
-      section->set_key("realtime");
-      describe(section, "How often each configured real-time filter has matched");
-      for (const auto &e : filter_counts) {
-        // `<alias>.fired` and `<alias>.errors`, both only growing while the
-        // agent runs, so a scraper may rate() them to see how often a filter
-        // is firing or failing.
-        const bool errors = e.first.size() > 7 && e.first.compare(e.first.size() - 7, 7, ".errors") == 0;
-        metric(section, e.first)
-            .help(errors ? "Errors this real-time filter has hit since the agent was started"
-                         : "Times this real-time filter has matched since the agent was started")
-            .counter(e.second);
+  if (levels->publishes("os_updates")) {
+    try {
+      const auto updates = collector->get_os_updates();
+      if (updates.fetch_succeeded) {
+        PB::Metrics::MetricsBundle *section = bundle->add_children();
+        section->set_key("os_updates");
+        updates.build_metrics(section);
       }
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to get OS updates metrics");
     }
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to get realtime filter metrics");
   }
+
+  if (levels->publishes("process_history")) {
+    try {
+      const auto history = collector->get_process_history();
+      if (!history.empty()) {
+        PB::Metrics::MetricsBundle *section = bundle->add_children();
+        section->set_key("process_history");
+        describe(section, "Which processes the collector has seen since the agent started");
+        long long running = 0;
+        for (const process_history_check::process_record &rec : history) {
+          rec.build_metrics(section);
+          if (rec.currently_running) ++running;
+        }
+        metric(section, "count").help("Distinct executables seen since the agent started").gauge(static_cast<long long>(history.size()));
+        metric(section, "running").help("Of those, the ones running right now").gauge(running);
+        metric(section, "unique_processes").help("Distinct executables seen since the agent started").gauge(static_cast<long long>(history.size()));
+      }
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to get process history metrics");
+    }
+  }
+
+  if (levels->publishes("realtime")) {
+    try {
+      const auto filter_counts = collector->get_realtime_filter_counts();
+      if (!filter_counts.empty()) {
+        PB::Metrics::MetricsBundle *section = bundle->add_children();
+        section->set_key("realtime");
+        describe(section, "How often each configured real-time filter has matched");
+        for (const auto &e : filter_counts) {
+          // `<alias>.fired` and `<alias>.errors`, both only growing while the
+          // agent runs, so a scraper may rate() them to see how often a filter
+          // is firing or failing.
+          const bool errors = e.first.size() > 7 && e.first.compare(e.first.size() - 7, 7, ".errors") == 0;
+          metric(section, e.first)
+              .help(errors ? "Errors this real-time filter has hit since the agent was started"
+                           : "Times this real-time filter has matched since the agent was started")
+              .counter(e.second);
+        }
+      }
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to get realtime filter metrics");
+    }
+  }
+
+  // Off sections were skipped above, but a summary is cut down here, from what
+  // the full section would have been: it can only remove, so it can never
+  // publish a key full does not.
+  nscapi::metrics_level::apply(*levels, bundle, metrics_summarisable);
 }

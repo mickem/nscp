@@ -17,10 +17,13 @@
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_metrics_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscp_time.hpp>
+#include <set>
 #include <str/format.hpp>
+#include <vector>
 
 #include "check_battery.h"
 #include "check_cpu.h"
@@ -50,6 +53,44 @@
 
 namespace sh = nscapi::settings_helper;
 namespace po = boost::program_options;
+
+namespace {
+
+// One key per child bundle fetchMetrics publishes under `system`, named after
+// the bundle ([/settings/system/unix/metrics]).
+// clang-format off
+const nscapi::metrics_level::section_key metrics_sections[] = {
+  {"cpu", "CPU METRICS",
+   "Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary keeps the total row (system.cpu.total.*) and drops "
+   "the per-core rows."},
+  {"mem", "MEMORY METRICS",
+   "Level for system.mem, physical, cached and swap memory. It has no per-instance samples, so summary is the same as full."},
+  {"pressure", "PRESSURE METRICS",
+   "Level for system.pressure, pressure stall information per resource (cpu, memory, io) and major page faults. The resources are different "
+   "things rather than instances that add up, so summary is the same as full."},
+  {"uptime", "UPTIME METRICS",
+   "Level for system.uptime, time since boot. It has no per-instance samples, so summary is the same as full."},
+  {"cpu_frequency", "CPU FREQUENCY METRICS",
+   "Level for system.cpu_frequency, the clock frequency of each core. There is no aggregate to keep, so summary is the same as full."},
+  {"temperature", "TEMPERATURE METRICS",
+   "Level for system.temperature, the temperature of each thermal zone. There is no aggregate to keep, so summary is the same as full."},
+  {"battery", "BATTERY METRICS",
+   "Level for system.battery, the state of each battery and the mains. There is no aggregate to keep, so summary is the same as full."},
+  {"network", "NETWORK METRICS",
+   "Level for system.network, traffic per interface plus system.network.total.{received,sent,total}: the sum over every interface except the "
+   "loopback (lo, lo0), whose traffic never leaves the host. The total is published at full and at summary; summary keeps only it and drops the "
+   "per-interface rows. It is left out when the loopback is the only interface, and when an interface is itself named total."},
+  {"process_history", "PROCESS HISTORY METRICS",
+   "Level for system.process_history (published only while 'process history' is on). summary keeps the count and running totals and drops the "
+   "per-executable rows."},
+};
+// clang-format on
+
+// The sections whose summary drops per-instance samples. Every other section
+// has no aggregate to fall back on, and summary publishes it in full.
+const std::set<std::string> metrics_summarisable = {"cpu", "network", "process_history"};
+
+}  // namespace
 
 /**
  * New version of the load call.
@@ -178,6 +219,17 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     ;
   // clang-format on
 
+  nscapi::metrics_level::settings_values metrics_levels;
+  {
+    sh::settings_keys_easy_init keys = settings.alias().add_key_to_settings("metrics");
+    keys.add_string("default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+                    nscapi::metrics_level::default_key_description());
+    for (const nscapi::metrics_level::section_key &section : metrics_sections) {
+      keys.add_string(section.key, sh::string_key(&metrics_levels.sections[section.key], ""), section.title,
+                      std::string(section.description) + " Empty (the default) inherits 'default'.");
+    }
+  }
+
   // Cache the configured timezone (issue #365). Mirrors the per-module
   // pattern used elsewhere (e.g. WEBServer "allowed hosts").
   settings.alias()
@@ -217,6 +269,12 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   facts_network_interfaces_.store(facts_network_interfaces);
   facts_software_installed_.store(facts_software_installed);
   facts_services_installed_.store(facts_services_installed);
+
+  // The metrics levels, likewise re-read on every load and swapped whole: the
+  // metrics thread keeps whichever policy it took for the rest of its round.
+  std::vector<std::string> metrics_errors;
+  metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+  for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
 
   if (mode == NSCAPI::normalStart) {
     // The selector tags, on the other hand, describe the machine rather than
@@ -417,6 +475,11 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
   using nscapi::metrics::instance_scope;
   using nscapi::metrics::metric;
 
+  // One copy for the whole round: a reload swapping the policy meanwhile
+  // takes effect on the next one.
+  const std::shared_ptr<const nscapi::metrics_level::policy> levels = metrics_levels_.get();
+  if (!levels->publishes_anything()) return;
+
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("system");
   metric(bundle, "refresh_interval").help("How often the background collector samples the system").unit("seconds").gauge(1);
@@ -424,148 +487,171 @@ void CheckSystem::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
   const std::shared_ptr<pdh_thread> collector_ = get_collector();
   if (!collector_) return;
 
-  // CPU metrics: system.cpu.<core>.{idle,user,kernel,total}
-  try {
-    PB::Metrics::MetricsBundle *cpu = bundle->add_children();
-    cpu->set_key("cpu");
-    describe(cpu, "CPU time over the last 5 minutes, per core and totalled");
-    if (collector_->has_cpu_data()) {
-      const auto vals = collector_->get_cpu_load(5);
-      for (const auto &v : vals) {
-        const load_entry &load = v.second;
-        std::string name = v.first;
-        // Normalize "core 0" -> "core_0" (web UI prefers underscore-separated keys)
-        std::replace(name.begin(), name.end(), ' ', '_');
-        // The key keeps that per-core spelling; the label carries the core on
-        // its own, so `sum by (core)` has something to group on and the Windows
-        // `core 0` / Linux `core_0` split stays out of the label value.
-        const instance_scope c = for_instance(cpu, name, "core", core_label(name));
-        c.metric("idle").help("Share of CPU time spent idle").unit("percent").gauge(load.idle);
-        c.metric("user").help("Share of CPU time spent in user space").unit("percent").gauge(load.user);
-        c.metric("kernel").help("Share of CPU time spent in the kernel").unit("percent").gauge(load.kernel);
-        c.metric("total").help("Share of CPU time spent doing anything but idling").unit("percent").gauge(load.user + load.kernel);
+  if (levels->publishes("cpu")) {
+    // CPU metrics: system.cpu.<core>.{idle,user,kernel,total}
+    try {
+      PB::Metrics::MetricsBundle *cpu = bundle->add_children();
+      cpu->set_key("cpu");
+      describe(cpu, "CPU time over the last 5 minutes, per core and totalled");
+      if (collector_->has_cpu_data()) {
+        const auto vals = collector_->get_cpu_load(5);
+        for (const auto &v : vals) {
+          const load_entry &load = v.second;
+          std::string name = v.first;
+          // Normalize "core 0" -> "core_0" (web UI prefers underscore-separated keys)
+          std::replace(name.begin(), name.end(), ' ', '_');
+          // The key keeps that per-core spelling; the label carries the core on
+          // its own, so `sum by (core)` has something to group on and the Windows
+          // `core 0` / Linux `core_0` split stays out of the label value.
+          const instance_scope c = for_instance(cpu, name, "core", core_label(name));
+          c.metric("idle").help("Share of CPU time spent idle").unit("percent").gauge(load.idle);
+          c.metric("user").help("Share of CPU time spent in user space").unit("percent").gauge(load.user);
+          c.metric("kernel").help("Share of CPU time spent in the kernel").unit("percent").gauge(load.kernel);
+          c.metric("total").help("Share of CPU time spent doing anything but idling").unit("percent").gauge(load.user + load.kernel);
+        }
       }
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch cpu metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch cpu metrics");
     }
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch cpu metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch cpu metrics");
   }
 
-  // Memory metrics: system.mem.{physical,cached,swap}.{total,avail,used,%}
-  try {
-    PB::Metrics::MetricsBundle *mem = bundle->add_children();
-    mem->set_key("mem");
-    describe(mem, "Memory as the kernel accounts for it");
-    if (collector_->has_memory_data()) {
-      const memory_info m = collector_->get_memory(1);
-      auto add_mem_section = [&](const std::string &prefix, unsigned long long total, unsigned long long avail) {
-        const unsigned long long used = total > avail ? total - avail : 0;
-        metric(mem, prefix + ".total").help("Total " + prefix + " memory").unit("bytes").gauge(total);
-        metric(mem, prefix + ".avail").help("Free " + prefix + " memory").unit("bytes").gauge(avail);
-        metric(mem, prefix + ".used").help("Used " + prefix + " memory").unit("bytes").gauge(used);
-        // The key already ends in `%`, which sanitises to `_percent`, so the
-        // unit adds a `# UNIT` line without renaming anything.
-        metric(mem, prefix + ".%").help("Share of " + prefix + " memory in use").unit("percent").gauge(str::format::calc_pct_round(used, total));
-      };
-      add_mem_section("physical", m.physical.total, m.physical.free);
-      add_mem_section("cached", m.cached.total, m.cached.free);
-      add_mem_section("swap", m.swap.total, m.swap.free);
-    }
-    // States only some kernels track (Darwin: wired and compressed). Read
-    // live rather than averaged, like the other gauges above, and absent
-    // where the kernel has no such state rather than reported as 0.
-    for (const auto &extra : collector_source::read_memory_extras()) {
-      if (extra.first == "wired") {
-        metric(mem, "wired").help("Memory the kernel has wired down and cannot page out").unit("bytes").gauge(extra.second);
-      } else if (extra.first == "compressed") {
-        metric(mem, "compressed").help("Memory held in compressed form by the memory compressor").unit("bytes").gauge(extra.second);
+  if (levels->publishes("mem")) {
+    // Memory metrics: system.mem.{physical,cached,swap}.{total,avail,used,%}
+    try {
+      PB::Metrics::MetricsBundle *mem = bundle->add_children();
+      mem->set_key("mem");
+      describe(mem, "Memory as the kernel accounts for it");
+      if (collector_->has_memory_data()) {
+        const memory_info m = collector_->get_memory(1);
+        auto add_mem_section = [&](const std::string &prefix, unsigned long long total, unsigned long long avail) {
+          const unsigned long long used = total > avail ? total - avail : 0;
+          metric(mem, prefix + ".total").help("Total " + prefix + " memory").unit("bytes").gauge(total);
+          metric(mem, prefix + ".avail").help("Free " + prefix + " memory").unit("bytes").gauge(avail);
+          metric(mem, prefix + ".used").help("Used " + prefix + " memory").unit("bytes").gauge(used);
+          // The key already ends in `%`, which sanitises to `_percent`, so the
+          // unit adds a `# UNIT` line without renaming anything.
+          metric(mem, prefix + ".%").help("Share of " + prefix + " memory in use").unit("percent").gauge(str::format::calc_pct_round(used, total));
+        };
+        add_mem_section("physical", m.physical.total, m.physical.free);
+        add_mem_section("cached", m.cached.total, m.cached.free);
+        add_mem_section("swap", m.swap.total, m.swap.free);
       }
+      // States only some kernels track (Darwin: wired and compressed). Read
+      // live rather than averaged, like the other gauges above, and absent
+      // where the kernel has no such state rather than reported as 0.
+      for (const auto &extra : collector_source::read_memory_extras()) {
+        if (extra.first == "wired") {
+          metric(mem, "wired").help("Memory the kernel has wired down and cannot page out").unit("bytes").gauge(extra.second);
+        } else if (extra.first == "compressed") {
+          metric(mem, "compressed").help("Memory held in compressed form by the memory compressor").unit("bytes").gauge(extra.second);
+        }
+      }
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch memory metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch memory metrics");
     }
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch memory metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch memory metrics");
   }
 
-  // Pressure metrics: system.pressure.<resource>.{some,full}_{avg10,avg60,avg300,stall_seconds}
-  // and system.pressure.major_faults. Read live: the kernel already averages
-  // the stall figures, and a source this kernel does not have is left out.
-  try {
-    pressure::build_pressure_metrics(bundle, pressure::read_pressure());
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch pressure metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch pressure metrics");
-  }
-
-  // Uptime metrics: system.uptime.{uptime,boot,ticks.raw,boot.raw}
-  try {
-    PB::Metrics::MetricsBundle *up = bundle->add_children();
-    up->set_key("uptime");
-    describe(up, "How long the machine has been up");
-    double uptime_secs = 0;
-    std::string uptime_error;
-    if (checks::read_uptime_seconds(uptime_secs, uptime_error)) {
-      const auto value = static_cast<unsigned long long>(uptime_secs);
-      const boost::posix_time::ptime now = nscp_time::now(timezone_);
-      const boost::posix_time::ptime boot = now - boost::posix_time::time_duration(0, 0, static_cast<long>(value));
-      metric(up, "ticks.raw").help("Time since the machine booted").unit("seconds").gauge(value);
-      // Historically the same number as ticks.raw, not the boot timestamp its
-      // name suggests. Kept as it is because dashboards and Graphite trees read
-      // the key; the help says what the value really is.
-      metric(up, "boot.raw").help("Time since the machine booted, the same value as ticks.raw").unit("seconds").gauge(value);
-      metric(up, "uptime").help("Time since the machine booted, human readable").info(str::format::itos_as_time(value * 1000));
-      metric(up, "boot").help("When the machine booted, human readable").info(str::format::format_date(boot));
+  if (levels->publishes("pressure")) {
+    // Pressure metrics: system.pressure.<resource>.{some,full}_{avg10,avg60,avg300,stall_seconds}
+    // and system.pressure.major_faults. Read live: the kernel already averages
+    // the stall figures, and a source this kernel does not have is left out.
+    try {
+      pressure::build_pressure_metrics(bundle, pressure::read_pressure());
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch pressure metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch pressure metrics");
     }
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch uptime metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch uptime metrics");
   }
 
-  // CPU frequency metrics: system.cpu_frequency.<core>.{current_mhz,max_mhz,frequency_pct}
-  try {
-    cpu_frequency_check::build_cpu_frequency_metrics(bundle);
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch cpu frequency metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch cpu frequency metrics");
+  if (levels->publishes("uptime")) {
+    // Uptime metrics: system.uptime.{uptime,boot,ticks.raw,boot.raw}
+    try {
+      PB::Metrics::MetricsBundle *up = bundle->add_children();
+      up->set_key("uptime");
+      describe(up, "How long the machine has been up");
+      double uptime_secs = 0;
+      std::string uptime_error;
+      if (checks::read_uptime_seconds(uptime_secs, uptime_error)) {
+        const auto value = static_cast<unsigned long long>(uptime_secs);
+        const boost::posix_time::ptime now = nscp_time::now(timezone_);
+        const boost::posix_time::ptime boot = now - boost::posix_time::time_duration(0, 0, static_cast<long>(value));
+        metric(up, "ticks.raw").help("Time since the machine booted").unit("seconds").gauge(value);
+        // Historically the same number as ticks.raw, not the boot timestamp its
+        // name suggests. Kept as it is because dashboards and Graphite trees read
+        // the key; the help says what the value really is.
+        metric(up, "boot.raw").help("Time since the machine booted, the same value as ticks.raw").unit("seconds").gauge(value);
+        metric(up, "uptime").help("Time since the machine booted, human readable").info(str::format::itos_as_time(value * 1000));
+        metric(up, "boot").help("When the machine booted, human readable").info(str::format::format_date(boot));
+      }
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch uptime metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch uptime metrics");
+    }
   }
 
-  // Temperature metrics: system.temperature.<sensor>.temperature
-  try {
-    temperature_check::build_temperature_metrics(bundle);
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch temperature metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch temperature metrics");
+  if (levels->publishes("cpu_frequency")) {
+    // CPU frequency metrics: system.cpu_frequency.<core>.{current_mhz,max_mhz,frequency_pct}
+    try {
+      cpu_frequency_check::build_cpu_frequency_metrics(bundle);
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch cpu frequency metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch cpu frequency metrics");
+    }
   }
 
-  // Battery metrics: system.battery.<name>.{charge,health,status}
-  try {
-    battery_check::build_battery_metrics(bundle);
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch battery metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch battery metrics");
+  if (levels->publishes("temperature")) {
+    // Temperature metrics: system.temperature.<sensor>.temperature
+    try {
+      temperature_check::build_temperature_metrics(bundle);
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch temperature metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch temperature metrics");
+    }
   }
 
-  // Network metrics: system.network.<iface>.{received,sent,total,status}
-  try {
-    if (collector_) network_check::build_network_metrics(bundle, collector_->get_network());
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch network metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch network metrics");
+  if (levels->publishes("battery")) {
+    // Battery metrics: system.battery.<name>.{charge,health,status}
+    try {
+      battery_check::build_battery_metrics(bundle);
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch battery metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch battery metrics");
+    }
   }
 
-  // Process history metrics: system.process_history.{<exe>.*,count,running}
-  try {
-    if (collector_ && collector_->has_process_history()) process_history_check::build_process_history_metrics(bundle, collector_->get_process_history());
-  } catch (const std::exception &e) {
-    NSC_LOG_ERROR(std::string("Failed to fetch process history metrics: ") + e.what());
-  } catch (...) {
-    NSC_LOG_ERROR("Failed to fetch process history metrics");
+  if (levels->publishes("network")) {
+    // Network metrics: system.network.<iface>.{received,sent,total,status}
+    try {
+      if (collector_) network_check::build_network_metrics(bundle, collector_->get_network());
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch network metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch network metrics");
+    }
   }
+
+  if (levels->publishes("process_history")) {
+    // Process history metrics: system.process_history.{<exe>.*,count,running}
+    try {
+      if (collector_ && collector_->has_process_history()) process_history_check::build_process_history_metrics(bundle, collector_->get_process_history());
+    } catch (const std::exception &e) {
+      NSC_LOG_ERROR(std::string("Failed to fetch process history metrics: ") + e.what());
+    } catch (...) {
+      NSC_LOG_ERROR("Failed to fetch process history metrics");
+    }
+  }
+
+  // Off sections were skipped above, but a summary is cut down here, from what
+  // the full section would have been: it can only remove, so it can never
+  // publish a key full does not.
+  nscapi::metrics_level::apply(*levels, bundle, metrics_summarisable);
 }

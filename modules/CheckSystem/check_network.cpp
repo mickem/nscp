@@ -6,6 +6,7 @@
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/program_options.hpp>
 #include <boost/thread/locks.hpp>
+#include <cctype>
 #include <map>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nsclient/nsclient_exception.hpp>
@@ -19,6 +20,7 @@
 #include <str/format.hpp>
 #include <str/xtos.hpp>
 #include <utility>
+#include <vector>
 
 namespace po = boost::program_options;
 
@@ -163,22 +165,82 @@ void network_interface::build_metrics(PB::Metrics::MetricsBundle *section) const
   nic.metric("NetConnectionStatus").help("Connection state Windows reports for the adapter").info(NetConnectionStatus);
   nic.metric("NetEnabled").help("Whether the adapter is enabled").info(NetEnabled);
   nic.metric("Speed").help("Negotiated link speed in bits per second, as WMI spells it").info(Speed);
-  if (has_prd) {
-    // Per-second rates, so no unit: the sample is a rate, not a byte or packet
-    // count, and a `_bytes` suffix would say otherwise.
-    nic.metric("BytesReceivedPersec").help("Bytes received per second").gauge(BytesReceivedPersec);
-    nic.metric("BytesSentPersec").help("Bytes sent per second").gauge(BytesSentPersec);
-    nic.metric("BytesTotalPersec").help("Bytes sent and received per second").gauge(BytesTotalPersec);
-    nic.metric("PacketsReceivedPersec").help("Packets received per second").gauge(PacketsReceivedPersec);
-    nic.metric("PacketsSentPersec").help("Packets sent per second").gauge(PacketsSentPersec);
-    // WMI hands these four over as running totals, but query_prd() has already
-    // turned them into per-second rates like the five above - so they are
-    // gauges, not counters, however much their names read like counts.
-    nic.metric("PacketsReceivedErrors").help("Inbound packets per second that could not be received because of an error").gauge(PacketsReceivedErrors);
-    nic.metric("PacketsOutboundErrors").help("Outbound packets per second that could not be sent because of an error").gauge(PacketsOutboundErrors);
-    nic.metric("PacketsReceivedDiscarded").help("Inbound packets per second discarded although no error was found").gauge(PacketsReceivedDiscarded);
-    nic.metric("PacketsOutboundDiscarded").help("Outbound packets per second discarded although no error was found").gauge(PacketsOutboundDiscarded);
+  if (has_prd) build_rate_metrics(section);
+}
+
+void network_interface::build_rate_metrics(PB::Metrics::MetricsBundle *section) const {
+  using nscapi::metrics::for_instance;
+  using nscapi::metrics::instance_scope;
+  const instance_scope nic = for_instance(section, name, "nic");
+  // Per-second rates, so no unit: the sample is a rate, not a byte or packet
+  // count, and a `_bytes` suffix would say otherwise.
+  nic.metric("BytesReceivedPersec").help("Bytes received per second").gauge(BytesReceivedPersec);
+  nic.metric("BytesSentPersec").help("Bytes sent per second").gauge(BytesSentPersec);
+  nic.metric("BytesTotalPersec").help("Bytes sent and received per second").gauge(BytesTotalPersec);
+  nic.metric("PacketsReceivedPersec").help("Packets received per second").gauge(PacketsReceivedPersec);
+  nic.metric("PacketsSentPersec").help("Packets sent per second").gauge(PacketsSentPersec);
+  // WMI hands these four over as running totals, but query_prd() has already
+  // turned them into per-second rates like the five above - so they are
+  // gauges, not counters, however much their names read like counts.
+  nic.metric("PacketsReceivedErrors").help("Inbound packets per second that could not be received because of an error").gauge(PacketsReceivedErrors);
+  nic.metric("PacketsOutboundErrors").help("Outbound packets per second that could not be sent because of an error").gauge(PacketsOutboundErrors);
+  nic.metric("PacketsReceivedDiscarded").help("Inbound packets per second discarded although no error was found").gauge(PacketsReceivedDiscarded);
+  nic.metric("PacketsOutboundDiscarded").help("Outbound packets per second discarded although no error was found").gauge(PacketsOutboundDiscarded);
+}
+
+std::vector<const network_interface *> metrics_adapters(const nics_type &data) {
+  // The collector reports one entry per (adapter, WMI source): an adapter
+  // that Win32_NetworkAdapter knows about is carried in both the `interface`
+  // and the `adapter` list, which is what `check_network mode=` picks
+  // between. Both spell the metric key `<adapter>.<field>`, so publishing
+  // both publishes one adapter twice - the JSON views keep whichever came
+  // first and drop the other silently, and the OpenMetrics renderer reports
+  // one "another metric already claimed that name" error per field on every
+  // single snapshot. Publish one entry per adapter - the first, which is
+  // exactly the one those views were already showing, except where it
+  // carries no counters and its twin does. The two perf classes name an
+  // adapter differently, so one of them having no row for it is the normal
+  // case, and publishing the metadata-only copy would hide readings the agent
+  // has taken.
+  std::map<std::string, const network_interface *> chosen;
+  std::vector<std::string> order;
+  for (const network_interface &v : data) {
+    const std::map<std::string, const network_interface *>::iterator it = chosen.find(v.get_name());
+    if (it == chosen.end()) {
+      chosen[v.get_name()] = &v;
+      order.push_back(v.get_name());
+    } else if (!it->second->has_prd && v.has_prd) {
+      it->second = &v;
+    }
   }
+  std::vector<const network_interface *> out;
+  for (const std::string &name : order) out.push_back(chosen[name]);
+  return out;
+}
+
+bool is_loopback_adapter(const std::string &name) {
+  std::string lower = name;
+  for (char &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return lower.find("loopback") != std::string::npos;
+}
+
+bool metrics_total(const std::vector<const network_interface *> &adapters, network_interface &total) {
+  network_interface sum = make_total();
+  sum.has_prd = true;
+  bool any = false;
+  for (const network_interface *v : adapters) {
+    // An adapter named `total` would publish `total.BytesReceivedPersec`
+    // itself; the sum is left out rather than published over it.
+    if (v->get_name() == "total") return false;
+    // A loopback carries traffic that never leaves the host, and an adapter
+    // without counters has nothing to add.
+    if (!v->has_prd || is_loopback_adapter(v->get_name())) continue;
+    sum.add(*v);
+    any = true;
+  }
+  if (!any) return false;
+  total = sum;
+  return true;
 }
 
 void network_data::query_nif(netmap_type &netmap, HANDLE abort_event) {

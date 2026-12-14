@@ -113,6 +113,22 @@ inline network_interface make_total() {
 void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::QueryRequestMessage::Request &request,
                    PB::Commands::QueryResponseMessage::Response *response);
 
+// Whether an interface is the loopback, by name: `lo` on Linux, `lo0` (or
+// another `lo<N>`) on macOS. The collector keeps no interface type, and the
+// name is what both kernels have always called it.
+bool is_loopback_name(const std::string &name);
+
+// The `total` instance of the network metrics section: the sum of every
+// interface in `data` except the loopback, whose traffic never leaves the
+// host and would count every local connection a second time. Returns false,
+// leaving `total` alone, when there is nothing to add up - no interface but
+// the loopback - or when an interface is itself named `total`, whose keys the
+// sum would collide with.
+bool metrics_total(const nics_type &data, network_interface &total);
+
+// The network section of the metrics snapshot: one instance per interface and
+// the `total` from metrics_total(), which is published at every level that
+// publishes the section (a summary keeps only it).
 void build_network_metrics(PB::Metrics::MetricsBundle *parent, const nics_type &data);
 
 }  // namespace network_check

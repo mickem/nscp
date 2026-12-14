@@ -10,6 +10,7 @@
 #include <nscapi/protobuf/metrics.hpp>
 #include <string>
 #include <threads/stop_signal.hpp>
+#include <vector>
 #include <win/wmi/wmi_query.hpp>
 
 namespace network_check {
@@ -131,6 +132,9 @@ struct network_interface {
   // metadata or counters as "complete enough to report".
   bool is_compleate() const { return has_nif || has_prd; }
   void build_metrics(PB::Metrics::MetricsBundle *section) const;
+  // The nine per-second rates alone, labelled with `name`: what build_metrics
+  // publishes after the adapter's strings, and all a total has to publish.
+  void build_rate_metrics(PB::Metrics::MetricsBundle *section) const;
 
   std::string get_name() const { return name; }
   std::string get_NetConnectionID() const { return NetConnectionID; }
@@ -199,6 +203,24 @@ inline network_interface make_total() {
   return total;
 }
 typedef boost::unordered_map<std::string, network_interface> netmap_type;
+
+// The adapters the network metrics section publishes, one per name, in the
+// order the collector listed them. The collector reports one entry per
+// (adapter, WMI source); the first entry of a name wins, unless it has no
+// counters and a later one does.
+std::vector<const network_interface *> metrics_adapters(const nics_type &data);
+
+// Whether an adapter is a loopback, by its WMI name ("Software Loopback
+// Interface 1", "Microsoft KM-TEST Loopback Adapter"), case-insensitively.
+bool is_loopback_adapter(const std::string &name);
+
+// The `total` instance of the network metrics section: the rates of every
+// adapter in `adapters` that has counters, except a loopback, added up.
+// `adapters` is metrics_adapters()'s de-duplicated list, so an adapter both
+// WMI classes report is counted once. Returns false, leaving `total` alone,
+// when no adapter is left to add up or when an adapter is itself named
+// `total`, whose keys the sum would collide with.
+bool metrics_total(const std::vector<const network_interface *> &adapters, network_interface &total);
 
 class network_data {
   boost::shared_mutex mutex_;

@@ -16,6 +16,7 @@
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
 #include <parsers/where/node.hpp>
+#include <set>
 
 namespace disk_io_check {
 
@@ -143,6 +144,25 @@ void disk_free::build_metrics(PB::Metrics::MetricsBundle *section, const used_hi
     vol.metric("used_change_1h").help("Change in used space over the last hour (negative when space was freed)").unit("bytes").gauge(changes->change_1h.value());
   if (changes != nullptr && changes->change_24h)
     vol.metric("used_change_24h").help("Change in used space over the last 24 hours (negative when space was freed)").unit("bytes").gauge(changes->change_24h.value());
+}
+
+bool metrics_total(const drives_type &drives, disk_free &total) {
+  disk_free sum;
+  sum.name = "total";
+  std::set<std::string> sources;
+  bool any = false;
+  for (const disk_free &d : drives) {
+    if (d.name == "total") return false;
+    if (d.total <= 0) continue;
+    if (!d.source.empty() && !sources.insert(d.source).second) continue;
+    sum.total += d.total;
+    sum.free += d.free;
+    sum.user_free += d.user_free;
+    any = true;
+  }
+  if (!any) return false;
+  total = sum;
+  return true;
 }
 
 void disk_free_data::set(const drives_type &drives) {

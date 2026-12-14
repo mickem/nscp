@@ -1582,6 +1582,7 @@ set(NSCP_DEF_PLUGIN_HPP
     ${NSCP_INCLUDEDIR}/nscapi/settings/object.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_common_options.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.hpp
+    ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_level.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_plugin_impl.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_plugin_wrapper.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.hpp

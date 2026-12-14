@@ -48,6 +48,7 @@ if(WIN32)
         ${NSCP_INCLUDEDIR}/nscapi/settings/helper.hpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.hpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.hpp
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_level.hpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_facts_helper.hpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_diagnostics_helper.hpp
         ${NSCP_INCLUDEDIR}/metrics/metrics_store_map.hpp
@@ -105,6 +106,7 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_core_wrapper_test.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper_test.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_level_test.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_facts_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_facts_helper_test.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_diagnostics_helper_test.cpp

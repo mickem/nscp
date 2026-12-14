@@ -13,16 +13,18 @@
 // sources) are covered by check_system_unix_test; none of the tests here
 // depends on what the host is running.
 
-#include "CheckSystem.h"
-
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <facts/service_facts.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/facts.hpp>
 #include <nscapi/test_helpers.hpp>
+#include <set>
 #include <string>
 #include <vector>
+
+#include "CheckSystem.h"
 
 // Test binaries have no generated module glue, so the plugin singleton
 // (normally provided by NSC_WRAP_DLL()) must be defined here.
@@ -290,4 +292,147 @@ TEST_F(CheckSystemModule, MetricsAfterUnloadOnlyCarryTheRefreshInterval) {
   ASSERT_EQ(response.bundles_size(), 1);
   EXPECT_EQ(response.bundles(0).value_size(), 1);
   EXPECT_EQ(response.bundles(0).children_size(), 0);
+}
+
+// ============================================================================
+// Metrics levels ([/settings/system/unix/metrics])
+// ============================================================================
+
+namespace {
+
+const std::string kMetrics = std::string(kRoot) + "/metrics";
+
+// Every key of a snapshot, with its section: `cpu/total.idle`, `/refresh_interval`.
+std::set<std::string> snapshot_keys(const PB::Metrics::MetricsMessage::Response &response) {
+  std::set<std::string> keys;
+  for (const PB::Metrics::MetricsBundle &top : response.bundles()) {
+    for (const PB::Metrics::Metric &m : top.value()) keys.insert(top.key() + "/" + m.key());
+    for (const PB::Metrics::MetricsBundle &child : top.children()) {
+      keys.insert(top.key() + "." + child.key() + "/");
+      for (const PB::Metrics::Metric &m : child.value()) keys.insert(top.key() + "." + child.key() + "/" + m.key());
+    }
+  }
+  return keys;
+}
+
+std::vector<std::string> sections_of(const PB::Metrics::MetricsMessage::Response &response) {
+  std::vector<std::string> out;
+  if (response.bundles_size() == 0) return out;
+  for (const PB::Metrics::MetricsBundle &child : response.bundles(0).children()) out.push_back(child.key());
+  return out;
+}
+
+}  // namespace
+
+TEST_F(CheckSystemModule, MetricsLevelsDefaultToFullWithEverySectionInheriting) {
+  ASSERT_TRUE(load());
+
+  EXPECT_EQ(core().default_for(kMetrics, "default"), "full");
+  for (const char *key : {"cpu", "mem", "pressure", "uptime", "cpu_frequency", "temperature", "battery", "network", "process_history"}) {
+    EXPECT_EQ(core().default_for(kMetrics, key), "") << key;
+  }
+}
+
+// Turning the setting on at its default changes nothing: every key the module
+// published before is still there, in the same sections.
+TEST_F(CheckSystemModule, MetricsAtTheDefaultLevelLoseNoKey) {
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response untouched;
+  module_.fetchMetrics(&untouched);
+
+  core().set_setting(kMetrics, "default", "full");
+  core().set_setting(kMetrics, "cpu", "full");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response explicit_full;
+  module_.fetchMetrics(&explicit_full);
+
+  EXPECT_EQ(snapshot_keys(untouched), snapshot_keys(explicit_full));
+  EXPECT_EQ(sections_of(untouched), sections_of(explicit_full));
+}
+
+TEST_F(CheckSystemModule, MetricsOffPublishesNothingAtAll) {
+  core().set_setting(kMetrics, "default", "off");
+  ASSERT_TRUE(load());
+
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  EXPECT_EQ(response.bundles_size(), 0);
+}
+
+TEST_F(CheckSystemModule, ASectionTurnedBackOnUnderADefaultOfOffIsPublishedAlone) {
+  core().set_setting(kMetrics, "default", "off");
+  core().set_setting(kMetrics, "uptime", "full");
+  ASSERT_TRUE(load());
+
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  ASSERT_EQ(response.bundles_size(), 1);
+  EXPECT_EQ(sections_of(response), std::vector<std::string>{"uptime"});
+  EXPECT_EQ(response.bundles(0).value(0).key(), "refresh_interval");
+}
+
+TEST_F(CheckSystemModule, AnOffSectionIsLeftOut) {
+  core().set_setting(kMetrics, "cpu", "off");
+  core().set_setting(kMetrics, "network", "false");
+  ASSERT_TRUE(load());
+
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  const std::vector<std::string> sections = sections_of(response);
+  EXPECT_EQ(std::find(sections.begin(), sections.end(), "cpu"), sections.end());
+  EXPECT_EQ(std::find(sections.begin(), sections.end(), "network"), sections.end());
+  EXPECT_NE(std::find(sections.begin(), sections.end(), "mem"), sections.end());
+}
+
+// A summary only ever removes: whatever it publishes, full publishes too,
+// under the same key. Live sections (pressure, temperature, frequencies)
+// carry whatever this host has, which is what makes it a real comparison.
+TEST_F(CheckSystemModule, MetricsSummaryIsASubsetOfFull) {
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response full;
+  module_.fetchMetrics(&full);
+
+  core().set_setting(kMetrics, "default", "summary");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response summary;
+  module_.fetchMetrics(&summary);
+
+  const std::set<std::string> full_keys = snapshot_keys(full);
+  for (const std::string &k : snapshot_keys(summary)) EXPECT_EQ(full_keys.count(k), 1u) << k;
+  EXPECT_EQ(sections_of(summary), sections_of(full));
+}
+
+// A typo neither switches the metrics off nor stops the module loading: it is
+// logged, and the section inherits (the default reads as full).
+TEST_F(CheckSystemModule, AnUnknownMetricsLevelIsLoggedAndIgnored) {
+  core().set_setting(kMetrics, "default", "everything");
+  core().set_setting(kMetrics, "cpu", "most");
+  ASSERT_TRUE(load());
+
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  const std::vector<std::string> sections = sections_of(response);
+  EXPECT_NE(std::find(sections.begin(), sections.end(), "cpu"), sections.end());
+  EXPECT_NE(out_.str().find("'everything'"), std::string::npos) << out_.str();
+  EXPECT_NE(out_.str().find("'most'"), std::string::npos) << out_.str();
+}
+
+// A reload swaps the policy: a section switched off disappears from the next
+// snapshot, and comes back when it is switched on again.
+TEST_F(CheckSystemModule, AReloadChangesTheMetricsLevel) {
+  ASSERT_TRUE(load());
+  core().set_setting(kMetrics, "uptime", "off");
+  ASSERT_TRUE(load());
+
+  PB::Metrics::MetricsMessage::Response off;
+  module_.fetchMetrics(&off);
+  std::vector<std::string> sections = sections_of(off);
+  EXPECT_EQ(std::find(sections.begin(), sections.end(), "uptime"), sections.end());
+
+  core().set_setting(kMetrics, "uptime", "");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response on;
+  module_.fetchMetrics(&on);
+  sections = sections_of(on);
+  EXPECT_NE(std::find(sections.begin(), sections.end(), "uptime"), sections.end());
 }

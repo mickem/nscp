@@ -248,6 +248,11 @@ struct disk_free {
   // Left empty on Windows, where disk_io and disk_free already share the same
   // logical-disk key (e.g. "C:") and join directly by name.
   std::string device;
+  // What is mounted (/dev/sda1, server:/export), on Unix. A filesystem mounted
+  // at several places - a bind mount, a btrfs subvolume - lists the same
+  // source each time, which is how the metrics total counts it once. Empty on
+  // Windows, where every drive letter is a volume of its own.
+  std::string source;
   long long total;
   long long free;
   long long user_free;
@@ -273,6 +278,15 @@ struct disk_free {
 };
 
 typedef std::list<disk_free> drives_type;
+
+// The `total` instance of the disk-free metrics section: the size, free, used
+// and user-free space of every volume in `drives` added up, with the shares
+// recomputed from the sums. A volume whose `source` was already counted (the
+// same filesystem mounted again) is skipped, and so is one that reports no
+// size. Returns false, leaving `total` alone, when no volume is left to add up
+// or when a volume is itself named `total`, whose keys the sum would collide
+// with.
+bool metrics_total(const drives_type &drives, disk_free &total);
 
 class disk_free_data {
   boost::shared_mutex mutex_;

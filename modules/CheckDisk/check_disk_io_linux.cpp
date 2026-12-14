@@ -249,7 +249,8 @@ bool disk_free_data::fetch() {
     const unsigned long long bs = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
     disk_free d;
     d.name = mountpoint;
-    d.device = device_to_disk(ent.mnt_fsname ? ent.mnt_fsname : "");
+    d.source = ent.mnt_fsname ? ent.mnt_fsname : "";
+    d.device = device_to_disk(d.source);
     d.total = static_cast<long long>(vfs.f_blocks * bs);
     d.free = static_cast<long long>(vfs.f_bfree * bs);
     d.user_free = static_cast<long long>(vfs.f_bavail * bs);
