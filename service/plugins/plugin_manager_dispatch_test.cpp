@@ -332,11 +332,20 @@ TEST_F(DispatchTest, exec_command_with_no_module_able_to_run_it_is_ignored) {
 TEST_F(DispatchTest, a_metrics_round_without_fetchers_carries_the_core_bundle) {
   PB::Metrics::MetricsBundle core;
   core.set_key("core");
-  const auto message = plugins_->process_metrics(core);
+  const auto message = plugins_->process_metrics({core});
   ASSERT_EQ(1, message.payload_size());
   EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, message.payload(0).result().code());
   ASSERT_EQ(1, message.payload(0).bundles_size());
   EXPECT_EQ("core", message.payload(0).bundles(0).key());
+}
+
+// [/settings/core/metrics] default = off: the core hands over no bundle of
+// its own, and the round is still a good, empty one.
+TEST_F(DispatchTest, a_metrics_round_with_the_core_bundle_off_carries_nothing) {
+  const auto message = plugins_->process_metrics({});
+  ASSERT_EQ(1, message.payload_size());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, message.payload(0).result().code());
+  EXPECT_EQ(0, message.payload(0).bundles_size());
 }
 
 TEST_F(DispatchTest, a_diagnostics_round_without_producers_is_empty) {

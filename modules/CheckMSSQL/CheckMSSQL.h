@@ -8,6 +8,7 @@
 #include <mutex>
 #include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -69,6 +70,10 @@ class CheckMSSQL : public nscapi::impl::simple_plugin {
   // reload's interval and connection take effect.
   std::mutex metrics_mutex_;
   std::shared_ptr<mssql_metrics_refresher> metrics_;
+  // How much of the `mssql` bundle fetchMetrics publishes
+  // ([/settings/mssql/metrics]). Rebuilt and swapped whole by every load
+  // while the core's metrics thread may be reading it.
+  nscapi::metrics_level::policy_holder metrics_levels_;
   bool sample_for_metrics(mssql_metrics::sampler &state, mssql_metrics_refresher::snapshot &out, std::string &error);
   std::shared_ptr<mssql_metrics_refresher> metrics_refresher();
   void stop_metrics();

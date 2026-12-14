@@ -304,6 +304,41 @@ TEST_F(CheckProxmoxModule, MetricsSurviveAReloadAndStopOnUnload) {
   EXPECT_EQ(after.bundles_size(), 0);
 }
 
+// [/settings/proxmox/metrics]: a level for the module and one per section.
+TEST_F(CheckProxmoxModule, MetricsLevelsDefaultToFullWithEverySectionInheriting) {
+  ASSERT_TRUE(load());
+  EXPECT_EQ(core().default_for("/settings/proxmox/metrics", "default"), "full");
+  for (const char *section : {"cluster", "node", "guest", "storage"}) EXPECT_EQ(core().default_for("/settings/proxmox/metrics", section), "") << section;
+}
+
+// Off publishes nothing - not even `up` - while the walk goes on.
+TEST_F(CheckProxmoxModule, MetricsOffPublishesNoBundleAndAReloadTurnsThemBackOn) {
+  enable_metrics(core());
+  core().set_setting("/settings/proxmox/metrics", "default", "off");
+  ASSERT_TRUE(load());
+  for (int i = 0; i < 20; ++i) {
+    PB::Metrics::MetricsMessage::Response response;
+    module_.fetchMetrics(&response);
+    EXPECT_EQ(response.bundles_size(), 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  core().set_setting("/settings/proxmox/metrics", "default", "summary");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  ASSERT_EQ(metrics_once_walked(module_).bundles_size(), 1);
+}
+
+// A level read while `metrics` is off still takes effect once it is on: the
+// early return for "off" does not skip it.
+TEST_F(CheckProxmoxModule, TheMetricsLevelIsReadEvenWhileMetricsAreOff) {
+  core().set_setting("/settings/proxmox/metrics", "default", "off");
+  ASSERT_TRUE(load());
+  enable_metrics(core());
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  EXPECT_EQ(response.bundles_size(), 0);
+}
+
 // --- the real transport, as far as it goes without a server -------------------
 
 namespace {

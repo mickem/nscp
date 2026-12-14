@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <map>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nsclient/logger/logger.hpp>
 #include <service/system_service.hpp>
 
@@ -75,6 +76,10 @@ class NSClientT : public nsclient::core::core_interface {
   // True when `diagnostics interval` is empty: the diagnostics round then runs
   // at the end of every metrics round instead of on a task of its own.
   bool diagnostics_with_metrics_ = true;
+  // [/settings/core/metrics]: whether the core publishes its own `workers`
+  // bundle. Swapped whole on every reload while the metrics round may be
+  // reading it.
+  nscapi::metrics_level::policy_holder own_metrics_level_;
   // How many tables the last diagnostics round left out for size, so the
   // warning about it is logged when that changes and not every round.
   std::atomic<std::size_t> diagnostics_oversized_{0};
@@ -184,6 +189,8 @@ class NSClientT : public nsclient::core::core_interface {
   // loaded happens to use. Runs once every module has registered its settings.
   void report_settings_problems();
   void read_facts_max_size();
+  // Re-read [/settings/core/metrics]. Called at boot and on every reload.
+  void read_metrics_level();
   // Build the `agent` fact set (or drop it, when [/settings/facts] agent is
   // off) ahead of every facts round.
   void collect_agent_facts();

@@ -1927,10 +1927,10 @@ struct metrics_fetcher {
 
 bool nsclient::core::plugin_manager::is_enabled(const std::string module) { return parse_plugin(module).enabled; }
 
-PB::Metrics::MetricsMessage nsclient::core::plugin_manager::process_metrics(PB::Metrics::MetricsBundle bundle) {
+PB::Metrics::MetricsMessage nsclient::core::plugin_manager::process_metrics(const std::vector<PB::Metrics::MetricsBundle> &own) {
   metrics_fetcher f(log_instance_);
   metrics_fetchers_.do_all([&f](auto key) { return f.fetch(key); });
-  f.get_root()->add_bundles()->CopyFrom(bundle);
+  for (const PB::Metrics::MetricsBundle &bundle : own) f.get_root()->add_bundles()->CopyFrom(bundle);
   f.render();
   metrics_submitters_.do_all([&f](auto key) { return f.digest(key); });
   return f.result;

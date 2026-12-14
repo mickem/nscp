@@ -12,9 +12,12 @@
 #include <net/http/client.hpp>
 #include <net/socket/socket_helpers.hpp>
 #include <nscapi/macros.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "check_proxmox.hpp"
 #include "check_proxmox_nodes.hpp"
@@ -30,6 +33,31 @@ const int kDefaultMetricsInterval = 60;
 const int kMinMetricsInterval = 10;
 // The last good walk is published for this many intervals after it.
 const int kStaleAfterIntervals = 3;
+
+// One key per child bundle of `proxmox` ([/settings/proxmox/metrics]), named
+// after the bundle. The summary rules live in pve_metrics.
+// clang-format off
+const nscapi::metrics_level::section_key metrics_sections[] = {
+  {"cluster", "CLUSTER METRICS",
+   "Level for proxmox.cluster: quorum, node counts, the version and the guest counts per type. The section is already the cluster as a whole, "
+   "so summary publishes it in full."},
+  {"node", "NODE METRICS",
+   "Level for proxmox.node, one set of rows per node in scope, plus proxmox.node.total.{cpus,cpu,memory_used,memory_total,rootfs_used,rootfs_total}: "
+   "the nodes added up, each family over the nodes that publish it (cpus over every node that reports a count, the rest over the online "
+   "nodes, which are the ones that report usage), with cpu recomputed as the busy share of those nodes' CPUs. Every node's root file system "
+   "is its own, so nothing is counted twice. No online or uptime total. The total is published at full and at summary; summary keeps only it "
+   "and drops the per-node rows. It is left out when a node is itself named total."},
+  {"guest", "GUEST METRICS",
+   "Level for proxmox.guest, one set of rows per VM and container in scope, plus proxmox.guest.total.{vcpus,memory_max,disk_max,memory_used}: "
+   "what is allocated to every guest in scope, templates excluded and those past the 2500 published one by one included, and the memory "
+   "the guests that report usage use. No state, running, cpu or uptime total. The total is published at full and at summary; summary keeps "
+   "only it and drops the per-guest rows."},
+  {"storage", "STORAGE METRICS",
+   "Level for proxmox.storage, one set of rows per storage (a shared one once, a node-local one per node). There is no total: two storages "
+   "can be the same space (a ZFS pool behind both `local` and `local-zfs` reports its free space to each, and two storage ids can point at "
+   "one export), so a sum would count it twice. Summary publishes the section in full."},
+};
+// clang-format on
 }  // namespace
 
 // The real transport: HTTPS to whichever endpoint the failover client asks
@@ -175,8 +203,28 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
+    nscapi::metrics_level::settings_values metrics_levels;
+    {
+      sh::settings_keys_easy_init keys = settings.alias().add_key_to_settings("metrics");
+      keys.add_string("default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+                      nscapi::metrics_level::default_key_description("per node, per guest") +
+                          " Applies while `metrics` under [/settings/proxmox] is on; the API is walked at every level, off included, so to stop the "
+                          "walks turn `metrics` off.");
+      for (const nscapi::metrics_level::section_key &section : metrics_sections) {
+        keys.add_string(section.key, sh::string_key(&metrics_levels.sections[section.key], ""), section.title,
+                        std::string(section.description) + " Empty (the default) inherits 'default'.");
+      }
+    }
+
     settings.register_all();
     settings.notify();
+
+    // Re-read on every load, a reload included, and swapped whole - before the
+    // early return below, so turning `metrics` off and on again never leaves
+    // an older level in force.
+    std::vector<std::string> metrics_errors;
+    metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+    for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
     try {
       fresh.local_hostname = boost::asio::ip::host_name();
     } catch (const std::exception &e) {
@@ -301,7 +349,8 @@ void CheckProxmox::fetchMetrics(PB::Metrics::MetricsMessage::Response *response)
   // refresher finishes its next walk and replaces its own.
   const pve_metrics_refresher::status status = refresher->get();
   const pve_metrics::publication what = pve_metrics_refresher::publication_of(status, std::chrono::steady_clock::now(), stale_after);
-  if (!what.silent) pve_metrics::publish(what, response);
+  // The level only decides what is published: the walk above goes on at off.
+  if (!what.silent) pve_metrics::publish(what, response, *metrics_levels_.get());
 }
 
 void CheckProxmox::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {

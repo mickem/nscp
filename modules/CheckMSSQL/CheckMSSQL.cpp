@@ -9,6 +9,8 @@
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <str/utf8.hpp>
+#include <string>
+#include <vector>
 
 #include "check_mssql.hpp"
 #include "check_mssql_availability_groups.hpp"
@@ -140,9 +142,32 @@ bool CheckMSSQL::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
+    // [/settings/mssql/metrics]: one section, the server's engine counters.
+    nscapi::metrics_level::settings_values metrics_levels;
+    // clang-format off
+    settings.alias().add_key_to_settings("metrics")
+      .add_string("default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+        nscapi::metrics_level::default_key_description("none here: the engine counters describe the server as a whole, so summary publishes the same as full") +
+        " Applies while `metrics` under [/settings/mssql] is on; the server is read at every level, off included, so to stop the reads turn "
+        "`metrics` off.")
+      .add_string("counters", sh::string_key(&metrics_levels.sections["counters"], ""),
+        "ENGINE COUNTER METRICS",
+        "Level for mssql.counters: the engine counters of the configured server (hit ratio, page life expectancy, batch, compilation, lazy "
+        "write, deadlock and lock wait rates, latch wait). They describe the server as a whole and have no per-instance samples, so summary "
+        "publishes the same as full. Empty (the default) inherits 'default'.")
+      ;
+    // clang-format on
+
     settings.register_all();
     settings.notify();
     defaults_.set(fresh);
+
+    // Re-read on every load, a reload included, and swapped whole - before the
+    // early return below, so turning `metrics` off and on again never leaves
+    // an older level in force.
+    std::vector<std::string> metrics_errors;
+    metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+    for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
 
     // Which parts of the set fetchFacts builds is configuration, so it is
     // re-read on every load, a reload included: the core drops a set a
@@ -270,7 +295,8 @@ void CheckMSSQL::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
   // refresher finishes its next read and replaces its own.
   const mssql_metrics_refresher::status status = refresher->get();
   const mssql_metrics::publication what = mssql_metrics_refresher::publication_of(status, std::chrono::steady_clock::now(), stale_after);
-  if (!what.silent) mssql_metrics::publish(what, response);
+  // The level only decides what is published: the sampling above goes on at off.
+  if (!what.silent) mssql_metrics::publish(what, response, *metrics_levels_.get());
 }
 
 void CheckMSSQL::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {

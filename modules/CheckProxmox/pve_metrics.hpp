@@ -4,7 +4,9 @@
 #pragma once
 
 #include <cstddef>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/protobuf/metrics.hpp>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -31,7 +33,9 @@
 //   proxmox.cluster.<type>.guests       per guest type (qemu, lxc), templates excluded,
 //   proxmox.cluster.<type>.guests_running   labelled type=
 //   proxmox.node.<node>.<name>          labelled node=
+//   proxmox.node.total.<name>           the nodes added up, labelled node=total
 //   proxmox.guest.<vmid>.<name>         labelled vmid=, name=, node=, type=
+//   proxmox.guest.total.<name>          the guests added up, labelled vmid=total
 //   proxmox.storage.<label>.<name>      labelled storage= (and node= for node-local storage)
 //
 // A guest is keyed by its VMID - unique in a cluster and stable across a
@@ -74,7 +78,49 @@ struct publication {
   long long last_success_age = -1;
 };
 
-// Append the `proxmox` bundle to `response`.
-void publish(const publication &what, PB::Metrics::MetricsMessage::Response *response);
+// The nodes in scope added up: proxmox.node.total.*. Each sum is over the
+// nodes that publish that family: cpus over every node that reports a count,
+// the memory and root file system figures over the nodes that report usage
+// (the online ones), and the CPU share is the busy CPUs of those nodes over
+// their CPUs. False when there is nothing to add up, and when a node is
+// itself named `total` (or `_Total`), whose rows would then be mistaken for
+// the total.
+struct node_total {
+  bool has_cpus = false;
+  bool has_usage = false;
+  bool has_cpu = false;
+  long long cpus = 0;
+  double cpu_pct = 0.0;
+  long long memory_used = 0;
+  long long memory_total = 0;
+  long long rootfs_used = 0;
+  long long rootfs_total = 0;
+};
+bool node_totals(const std::vector<pve_checks::node_resource> &nodes, node_total &out);
+
+// The guests in scope added up: proxmox.guest.total.*. What is allocated
+// (vcpus, memory_max, disk_max, each over the guests that report it) and the
+// memory used by the guests that report usage. Every guest in scope counts,
+// those past max_guests included. False when there is nothing to add up.
+struct guest_total {
+  bool has_vcpus = false;
+  bool has_memory_max = false;
+  bool has_disk_max = false;
+  bool has_usage = false;
+  long long vcpus = 0;
+  long long memory_max = 0;
+  long long disk_max = 0;
+  long long memory_used = 0;
+};
+bool guest_totals(const std::vector<pve_checks::guest> &guests, guest_total &out);
+
+// The sections a summary reduces to their totals: node and guest. The others
+// are published in full at summary.
+const std::set<std::string> &summarisable_sections();
+
+// Append the `proxmox` bundle to `response`, at the levels `levels` sets
+// ([/settings/proxmox/metrics]); the default publishes everything.
+void publish(const publication &what, PB::Metrics::MetricsMessage::Response *response,
+             const nscapi::metrics_level::policy &levels = nscapi::metrics_level::policy());
 
 }  // namespace pve_metrics

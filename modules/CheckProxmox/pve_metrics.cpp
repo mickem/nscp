@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <boost/json.hpp>
 #include <nscapi/nscapi_metrics_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 
 #include "pve_facts.hpp"
 #include "pve_query.hpp"
@@ -73,6 +74,65 @@ bool gather(pve_checks::api_client &client, const pve_checks::settings &defaults
   return true;
 }
 
+bool node_totals(const std::vector<pve_checks::node_resource> &nodes, node_total &out) {
+  out = node_total();
+  double busy = 0.0;
+  long long busy_cpus = 0;
+  for (const pve_checks::node_resource &n : nodes) {
+    if (nscapi::metrics_level::is_aggregate_label(n.name)) return false;
+    if (n.cpus > 0) {
+      out.has_cpus = true;
+      out.cpus += n.cpus;
+    }
+    if (!n.reports_usage()) continue;
+    out.has_usage = true;
+    out.memory_used += n.memory;
+    out.memory_total += n.memory_max;
+    out.rootfs_used += n.disk;
+    out.rootfs_total += n.disk_max;
+    if (n.cpus > 0) {
+      busy += n.cpu * static_cast<double>(n.cpus);
+      busy_cpus += n.cpus;
+    }
+  }
+  if (busy_cpus > 0) {
+    out.has_cpu = true;
+    out.cpu_pct = pve_checks::cpu_percent(busy / static_cast<double>(busy_cpus));
+  }
+  return out.has_cpus || out.has_usage;
+}
+
+bool guest_totals(const std::vector<pve_checks::guest> &guests, guest_total &out) {
+  out = guest_total();
+  for (const pve_checks::guest &g : guests) {
+    if (g.vcpus > 0) {
+      out.has_vcpus = true;
+      out.vcpus += g.vcpus;
+    }
+    if (g.memory_max > 0) {
+      out.has_memory_max = true;
+      out.memory_max += g.memory_max;
+    }
+    if (g.disk_max > 0) {
+      out.has_disk_max = true;
+      out.disk_max += g.disk_max;
+    }
+    if (g.reports_usage()) {
+      out.has_usage = true;
+      out.memory_used += g.memory;
+    }
+  }
+  return out.has_vcpus || out.has_memory_max || out.has_disk_max || out.has_usage;
+}
+
+const std::set<std::string> &summarisable_sections() {
+  // The cluster section is already the aggregate (its per-type guest counts
+  // are the only labelled values, and they are not instances), and storage
+  // has no total that is safe to add: see the `storage` key's description.
+  static const std::set<std::string> sections = {"node", "guest"};
+  return sections;
+}
+
 namespace {
 
 using nscapi::metrics::describe;
@@ -108,6 +168,23 @@ void publish_cluster(PB::Metrics::MetricsBundle *cluster, const snapshot &s) {
       .gauge(unpublished);
 }
 
+// proxmox.node.total.*, labelled node="total": each family the sum of the
+// samples published for it above, and the CPU share recomputed from the sums.
+// Every node has a root file system of its own, so nothing is counted twice.
+// Left out when a node is itself named total, whose rows a summary then keeps.
+void publish_node_total(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
+  node_total t;
+  if (!node_totals(s.nodes, t)) return;
+  const auto node = for_instance(bundle, "total", "node");
+  if (t.has_cpus) node.metric("cpus").help("Logical CPUs of the node").gauge(t.cpus);
+  if (!t.has_usage) return;
+  if (t.has_cpu) node.metric("cpu").help("CPU in use, across all logical CPUs of the node").unit("percent").gauge(t.cpu_pct);
+  node.metric("memory_used").help("Memory in use").unit("bytes").gauge(t.memory_used);
+  node.metric("memory_total").help("Memory of the node").unit("bytes").gauge(t.memory_total);
+  node.metric("rootfs_used").help("Space used on the root file system").unit("bytes").gauge(t.rootfs_used);
+  node.metric("rootfs_total").help("Size of the root file system").unit("bytes").gauge(t.rootfs_total);
+}
+
 void publish_nodes(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
   describe(bundle, "A Proxmox VE node");
   for (const pve_checks::node_resource &n : s.nodes) {
@@ -124,6 +201,7 @@ void publish_nodes(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
     node.metric("rootfs_total").help("Size of the root file system").unit("bytes").gauge(n.disk_max);
     node.metric("uptime").help("Seconds since the node started").unit("seconds").gauge(n.uptime);
   }
+  publish_node_total(bundle, s);
 }
 
 void publish_guests(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
@@ -147,6 +225,18 @@ void publish_guests(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
     guest("memory_used").help("Memory the guest uses").unit("bytes").gauge(g.memory);
     guest("uptime").help("Seconds since the guest started (0 when it is not running)").unit("seconds").gauge(g.uptime);
   }
+  // proxmox.guest.total.*, labelled vmid="total" (a VMID is a number, so no
+  // guest can be named that): what is allocated to every guest in scope, and
+  // the memory they use. Guests past the publishing limit are in it, as they
+  // are in the per-type counts. No CPU share: a stopped guest's vCPUs would
+  // weigh it down, and the running ones' alone are not what the family means.
+  guest_total t;
+  if (!guest_totals(s.guests, t)) return;
+  const auto total = for_instance(bundle, "total", "vmid");
+  if (t.has_vcpus) total.metric("vcpus").help("Virtual CPUs allocated to the guest").gauge(t.vcpus);
+  if (t.has_memory_max) total.metric("memory_max").help("Memory allocated to the guest").unit("bytes").gauge(t.memory_max);
+  if (t.has_disk_max) total.metric("disk_max").help("Size of the guest's root disk").unit("bytes").gauge(t.disk_max);
+  if (t.has_usage) total.metric("memory_used").help("Memory the guest uses").unit("bytes").gauge(t.memory_used);
 }
 
 void publish_storage(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
@@ -165,7 +255,8 @@ void publish_storage(PB::Metrics::MetricsBundle *bundle, const snapshot &s) {
 
 }  // namespace
 
-void publish(const publication &what, PB::Metrics::MetricsMessage::Response *response) {
+void publish(const publication &what, PB::Metrics::MetricsMessage::Response *response, const nscapi::metrics_level::policy &levels) {
+  if (!levels.publishes_anything()) return;
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("proxmox");
   describe(bundle, "Proxmox VE, read through its API");
@@ -186,6 +277,7 @@ void publish(const publication &what, PB::Metrics::MetricsMessage::Response *res
   PB::Metrics::MetricsBundle *storage = bundle->add_children();
   storage->set_key("storage");
   publish_storage(storage, *what.data);
+  nscapi::metrics_level::apply(levels, bundle, summarisable_sections());
 }
 
 }  // namespace pve_metrics

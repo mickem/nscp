@@ -231,10 +231,11 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   NSCAPI::nagiosReturn emit_event(const std::string &request);
 
   bool is_enabled(const std::string module);
-  // Fetch metrics from every fetcher, append `bundle` (the core's own) and hand
+  // Fetch metrics from every fetcher, append `own` (the core's own bundles:
+  // `workers`, or none when [/settings/core/metrics] turns it off) and hand
   // the result to every submitter. Returns the assembled message so a caller can
   // feed non-plugin consumers from the same snapshot.
-  PB::Metrics::MetricsMessage process_metrics(PB::Metrics::MetricsBundle bundle);
+  PB::Metrics::MetricsMessage process_metrics(const std::vector<PB::Metrics::MetricsBundle> &own);
 
   // Ask every diagnostics producer for the sections it holds and return them
   // together, each stamped with the module that produced it. Uncapped: the

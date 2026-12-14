@@ -8,6 +8,7 @@
 #include <mutex>
 #include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/plugin.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -46,6 +47,10 @@ class CheckProxmox : public nscapi::impl::simple_plugin {
   // interval, urls and scope take effect and no stale snapshot outlives it.
   std::mutex metrics_mutex_;
   std::shared_ptr<pve_metrics_refresher> metrics_;
+  // How much of each section of the `proxmox` bundle fetchMetrics publishes
+  // ([/settings/proxmox/metrics]). Rebuilt and swapped whole by every load
+  // while the core's metrics thread may be reading it.
+  nscapi::metrics_level::policy_holder metrics_levels_;
 
   // `user_agent` tells the metrics walk apart from the checks in pveproxy's
   // access log.
