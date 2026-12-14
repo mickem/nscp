@@ -3,6 +3,7 @@ import { Box, Card, CardContent, FormControl, InputLabel, MenuItem, Select, Sele
 import Typography from "@mui/material/Typography";
 import { LineChart } from "@mui/x-charts/LineChart";
 import { Metric } from "../metric_parser.ts";
+import { diskIoInstances } from "../common/dashboardInstances.ts";
 import type { ComponentProps } from "react";
 import { useAppDispatch, useAppSelector } from "../store/store.ts";
 import { DashboardSample, setSelectedDisk } from "../common/dashboardSlice.ts";
@@ -25,15 +26,7 @@ export default function DiskIoWidget({ metrics, samples, xAxis }: DiskIoWidgetPr
   const dispatch = useAppDispatch();
   const userSelectedDisk = useAppSelector((state) => state.dashboard.selectedDisk);
 
-  const diskDrives = useMemo(() => {
-    return [
-      ...new Set(
-        metrics
-          .filter((m) => m.module === "disk" && m.type === "io" && m.instance && m.instance !== "_Total")
-          .map((m) => m.instance!),
-      ),
-    ].sort();
-  }, [metrics]);
+  const diskDrives = useMemo(() => diskIoInstances(metrics), [metrics]);
 
   const selectedDisk =
     userSelectedDisk && diskDrives.includes(userSelectedDisk)
@@ -74,7 +67,7 @@ export default function DiskIoWidget({ metrics, samples, xAxis }: DiskIoWidgetPr
             >
               {diskDrives.map((drive) => (
                 <MenuItem key={drive} value={drive}>
-                  {drive}
+                  {drive === "_Total" ? "All disks" : drive}
                 </MenuItem>
               ))}
             </Select>
