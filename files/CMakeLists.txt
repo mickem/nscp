@@ -117,9 +117,20 @@ if(NOT WIN32)
             ${PROJECT_BINARY_DIR}/nsclient.service
             @ONLY
         )
+        # The certificate renewal timer and the oneshot it starts. Installed,
+        # not enabled: renewing replaces a certificate that clients using
+        # `verify mode = peer-cert` pin, so it is the operator's call
+        # (nsclient-cert-renew.service.in says why and how).
+        configure_file(
+            nsclient-cert-renew.service.in
+            ${PROJECT_BINARY_DIR}/nsclient-cert-renew.service
+            @ONLY
+        )
         install(
             FILES
                 ${PROJECT_BINARY_DIR}/nsclient.service
+                ${PROJECT_BINARY_DIR}/nsclient-cert-renew.service
+                nsclient-cert-renew.timer
             DESTINATION ${SYSTEMD_TARGET_FOLDER}
             COMPONENT runtime
         )

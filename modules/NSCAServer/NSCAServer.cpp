@@ -150,6 +150,7 @@ bool NSCAServer::loadModuleEx(const std::string &alias, const NSCAPI::moduleLoad
     NSC_DEBUG_MSG_STD("Non-standard buffer length (hope you have recompiled check_nsca changing #define MAX_PACKETBUFFER_LENGTH = " +
                       str::xtos(payload_length_));
   NSC_LOG_ERROR_LISTS(info_.validate());
+  NSC_LOG_ERROR_LISTS(info_.validate_expiry());
 
   std::list<std::string> errors;
   info_.allowed_hosts.refresh(errors);

@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iomanip>
 #include <net/socket/socket_helpers.hpp>
 #include <sstream>
@@ -391,6 +392,39 @@ std::string create_certificate_folder(const boost::filesystem::path &dir, std::v
 }  // namespace
 #endif
 
+void socket_helpers::check_certificate_expiry(const std::string &path, std::list<std::string> &list, const long warning_days) {
+#ifdef USE_SSL
+  if (path.empty()) return;
+  boost::system::error_code probe;
+  if (!boost::filesystem::is_regular_file(path, probe)) return;
+  std::string error;
+  const boost::optional<peer_certificate> details = certificate_file_details(path, error);
+  if (!details || !details.value().expiry_days) return;
+  const long days = details.value().expiry_days.value();
+  if (days >= warning_days) return;
+  std::string message = "WARNING: The certificate " + path;
+  if (days < 0)
+    message += " expired " + std::to_string(-days) + (days == -1 ? " day ago" : " days ago");
+  else if (days == 0)
+    message += " expires within a day";
+  else
+    message += " expires in " + std::to_string(days) + (days == 1 ? " day" : " days");
+  message += ", and TLS clients that check it will refuse it once it has. ";
+  if (details.value().is_ca)
+    message += "It is a CA: replacing it means issuing new certificates to the clients it signed.";
+  else if (is_generated_certificate(details.value()))
+    message += "NSClient++ generated it; renew it, as an administrator, with: nscp nrpe make-cert --certificate \"" + path + "\" --renew-within " +
+               std::to_string(warning_days) + " and restart the service. Clients that verify it (verify mode = peer-cert) need the new file.";
+  else
+    message += "Replace it with a new certificate from its issuer.";
+  list.push_back(message);
+#else
+  static_cast<void>(path);
+  static_cast<void>(list);
+  static_cast<void>(warning_days);
+#endif
+}
+
 void socket_helpers::validate_certificate(const std::string &certificate, std::list<std::string> &list) { validate_certificate(certificate, list, ""); }
 
 void socket_helpers::validate_certificate(const std::string &certificate, std::list<std::string> &list, const std::string &owner_reference) {
@@ -683,6 +717,21 @@ std::string socket_helpers::extract_peer_subject_cn(void *ssl) {
   return format_subject_cn_only(cert.get());
 }
 #endif
+
+std::list<std::string> socket_helpers::connection_info::validate_expiry() const {
+  std::list<std::string> list;
+  if (!ssl.enabled) return list;
+  check_certificate_expiry(ssl.certificate, list);
+#ifdef USE_SSL
+  bool uses_ca = true;
+  try {
+    uses_ca = verifies_peer();
+  } catch (const socket_exception &) {
+  }
+  if (uses_ca) check_certificate_expiry(ssl.ca_path, list);
+#endif
+  return list;
+}
 
 std::list<std::string> socket_helpers::connection_info::validate_ssl() const {
   std::list<std::string> list;
@@ -1088,7 +1137,11 @@ void make_certificate(const X509_ptr &cert, EVP_PKEY_ptr &pkey, const std::strin
   }
 
   X509_gmtime_adj(X509_getm_notBefore(cert.get()), 0);
-  X509_gmtime_adj(X509_getm_notAfter(cert.get()), days * 24 * 3600);
+  // In days rather than X509_gmtime_adj's seconds: ten years of seconds is
+  // within a 32-bit long, but not by the margin a --days option wants.
+  if (X509_time_adj_ex(X509_getm_notAfter(cert.get()), days, 0, nullptr) == nullptr) {
+    throw socket_helpers::socket_exception("Failed to set the expiry date: " + get_open_ssl_error());
+  }
 
   if (X509_set_pubkey(cert.get(), pkey.get()) == 0) {
     throw socket_helpers::socket_exception("Failed to set public key: " + get_open_ssl_error());
@@ -1365,8 +1418,11 @@ socket_helpers::generated_certificate socket_helpers::generate_self_signed(const
   return generated_certificate{drain_bio(key_bio.get(), "key"), drain_bio(cert_bio.get(), "certificate")};
 }
 
-void socket_helpers::write_certs(const std::string &cert, const bool ca) {
-  const generated_certificate generated = generate_self_signed("generated-certificate", 2048, 365, ca);
+void socket_helpers::write_certs(const std::string &cert, const bool ca, const int days) {
+  if (days < 1 || days > 36500) {
+    throw socket_exception("A certificate's validity must be between 1 and 36500 days, not " + std::to_string(days));
+  }
+  const generated_certificate generated = generate_self_signed(generated_certificate_common_name, 2048, days, ca);
   const std::string &key_pem = generated.key_pem;
   const std::string &cert_pem = generated.cert_pem;
 
@@ -1584,6 +1640,7 @@ boost::optional<socket_helpers::peer_certificate> socket_helpers::certificate_de
   // is the canonical comparison, and two DNs that render identically are not
   // necessarily equal (nor the reverse).
   info.self_signed = subject != nullptr && issuer != nullptr && X509_NAME_cmp(subject, issuer) == 0;
+  info.is_ca = (X509_get_extension_flags(cert) & EXFLAG_CA) != 0;
 
   auto *names = static_cast<GENERAL_NAMES *>(X509_get_ext_d2i(cert, NID_subject_alt_name, nullptr, nullptr));
   if (names != nullptr) {
@@ -1607,6 +1664,41 @@ boost::optional<socket_helpers::peer_certificate> socket_helpers::peer_certifica
   const boost::optional<peer_certificate> info = certificate_details(cert);
   X509_free(cert);
   return info;
+}
+
+boost::optional<socket_helpers::peer_certificate> socket_helpers::certificate_file_details(const std::string &path, std::string &error) {
+  std::ifstream in(path.c_str(), std::ios::binary);
+  if (!in) {
+    error = "could not open " + path;
+    return boost::none;
+  }
+  const std::string pem((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const BIO_ptr bio(BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())), BIO_free);
+  if (!bio) {
+    error = "out of memory";
+    return boost::none;
+  }
+  // PEM_read_bio_X509 skips the blocks that are not a certificate, so the
+  // private key write_certs() puts first in the file is passed over.
+  X509 *cert = PEM_read_bio_X509(bio.get(), nullptr, nullptr, nullptr);
+  if (cert == nullptr) {
+    error = path + " holds no PEM certificate";
+    return boost::none;
+  }
+  const boost::optional<peer_certificate> details = certificate_details(cert);
+  X509_free(cert);
+  if (!details) error = "could not read the certificate in " + path;
+  return details;
+}
+
+bool socket_helpers::is_generated_certificate(const peer_certificate &details) {
+  if (!details.self_signed || details.subject_cn != generated_certificate_common_name) return false;
+  // The subject is RFC 2253, most specific first, and escapes the `+`:
+  // "CN=generated-certificate,O=NSClient\+\+,C=SE". No value in it contains a
+  // comma, so a plain split finds the components.
+  std::vector<std::string> parts;
+  boost::algorithm::split(parts, details.subject, boost::algorithm::is_any_of(","));
+  return std::find(parts.begin(), parts.end(), "O=NSClient\\+\\+") != parts.end();
 }
 
 std::string socket_helpers::peer_verify_result(SSL *ssl) {

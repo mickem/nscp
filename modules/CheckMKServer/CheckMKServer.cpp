@@ -140,6 +140,7 @@ bool CheckMKServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode)
   }
 #endif
   NSC_LOG_ERROR_LISTS(info_.validate());
+  NSC_LOG_ERROR_LISTS(info_.validate_expiry());
 
   std::list<std::string> errors;
   info_.allowed_hosts.refresh(errors);

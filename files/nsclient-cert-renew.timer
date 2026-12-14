@@ -1,0 +1,18 @@
+# Runs nsclient-cert-renew.service once a day. Installed, not enabled: see
+# that unit for why, and for what it replaces.
+#
+#   systemctl enable --now nsclient-cert-renew.timer
+
+[Unit]
+Description=Daily check that the NSClient++ TLS certificate is not about to expire
+Documentation=https://nsclient.org/docs/
+
+[Timer]
+OnCalendar=daily
+# Hosts installed together should not all restart their agent in one minute.
+RandomizedDelaySec=1h
+# A host that was off at the scheduled time checks when it comes back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
