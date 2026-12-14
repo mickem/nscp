@@ -40,8 +40,8 @@ common:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         auth rate limit block seconds:
@@ -317,10 +317,10 @@ common:
           title: Role for reading metrics only
         monitoring:
           advanced: false
-          default_value: public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list
-          description: Default role for checks, queries and metrics
+          default_value: public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get
+          description: Default role for checks, queries, metrics and facts
           sample: false
-          title: Role for checks, queries and metrics
+          title: Role for checks, queries, metrics and facts
         restricted:
           advanced: false
           default_value: public,queries.execute.noargs,aliases.list,login.get
@@ -383,8 +383,8 @@ unix:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         bind to:
@@ -478,8 +478,8 @@ windows:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         bind to:

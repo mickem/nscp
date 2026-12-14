@@ -142,6 +142,12 @@ export default function IcingaPage() {
           kind: "bool",
           help: "Icinga CheckCommands carry their thresholds as arguments; off runs only argument-less queries and aliases. Which queries may run at all is the permission policy's job.",
         })}
+        {f({
+          key: "translate commands",
+          label: "Translate Icinga commands",
+          kind: "bool",
+          help: "Answer the ITL's Windows commands (disk-windows, load-windows, ...) under their Icinga names by turning their variables into the matching query; off runs only ifw-api commands, aliases and queries called by their own name.",
+        })}
         {version && <RiskBanner risk={version} />}
       </PanelSection>
 

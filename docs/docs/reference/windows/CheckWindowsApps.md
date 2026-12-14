@@ -8,7 +8,7 @@
     and output may change in a future release. Please try it and report
     anything that does not behave the way you expect.
 
-Checks for Windows applications and server roles: IIS, Remote Desktop Services, NPS authentication, accounting and performance counters, and Failover Clustering groups, resources, nodes and networks.
+Checks for Windows applications and server roles: IIS, Remote Desktop Services, NPS authentication, accounting and performance counters, DHCP Server scope utilisation and packet statistics, and Failover Clustering groups, resources, nodes and networks.
 
 ## Enable module
 
@@ -27,23 +27,25 @@ A quick reference for all available queries (check commands) in the CheckWindows
 
 A list of all available queries (check commands)
 
-| Command                                                                    | Description                                                                                   |
-|----------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------|
-| [check_cluster_groups](#check_cluster_groups) *(experimental)*             | Check Windows Failover Cluster roles and their current owner nodes.                           |
-| [check_cluster_networks](#check_cluster_networks) *(experimental)*         | Check Windows Failover Cluster network states.                                                |
-| [check_cluster_nodes](#check_cluster_nodes) *(experimental)*               | Check Windows Failover Cluster node states.                                                   |
-| [check_cluster_resources](#check_cluster_resources) *(experimental)*       | Check Windows Failover Cluster resources, types, groups and owners.                           |
-| [check_iis_app_pools](#check_iis_app_pools) *(experimental)*               | Check IIS application pools (state, uptime, recycles).                                        |
-| [check_iis_request_queues](#check_iis_request_queues) *(experimental)*     | Check HTTP.sys request queues (length, rejections, age).                                      |
-| [check_iis_sites](#check_iis_sites) *(experimental)*                       | Check IIS web sites (state, connections, traffic).                                            |
-| [check_iis_worker_processes](#check_iis_worker_processes) *(experimental)* | Check IIS worker processes (active and served requests per w3wp).                             |
-| [check_nps_accounting](#check_nps_accounting) *(experimental)*             | Check discarded NPS accounting requests and optional accounting log freshness.                |
-| [check_nps_auth](#check_nps_auth) *(experimental)*                         | Check NPS authentication outcomes, rejection percentages and reason codes over a time window. |
-| [check_nps_counters](#check_nps_counters) *(experimental)*                 | Check the installed NPS/RADIUS performance counters using two samples.                        |
-| [check_rds_broker](#check_rds_broker) *(experimental)*                     | Check the Remote Desktop Connection Broker counterset (failed/pending connections).           |
-| [check_rds_licenses](#check_rds_licenses) *(experimental)*                 | Check Remote Desktop licensing (CAL key packs: issued versus available licenses).             |
-| [check_rds_session_load](#check_rds_session_load) *(experimental)*         | Check per-session resource usage (CPU, working set, protocol bytes).                          |
-| [check_rds_sessions](#check_rds_sessions) *(experimental)*                 | Check session counts on a session host (active, inactive, total).                             |
+| Command                                                                    | Description                                                                                                                   |
+|----------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| [check_cluster_groups](#check_cluster_groups) *(experimental)*             | Check Windows Failover Cluster roles and their current owner nodes.                                                           |
+| [check_cluster_networks](#check_cluster_networks) *(experimental)*         | Check Windows Failover Cluster network states.                                                                                |
+| [check_cluster_nodes](#check_cluster_nodes) *(experimental)*               | Check Windows Failover Cluster node states.                                                                                   |
+| [check_cluster_resources](#check_cluster_resources) *(experimental)*       | Check Windows Failover Cluster resources, types, groups and owners.                                                           |
+| [check_dhcp_scopes](#check_dhcp_scopes) *(experimental)*                   | Check the address utilisation of the IPv4 scopes on the local DHCP server (addresses in use, free and offered, percent used). |
+| [check_dhcp_server](#check_dhcp_server) *(experimental)*                   | Check the DHCP server's packet statistics (discovers, offers, requests, acks, nacks, declines per second and queue lengths).  |
+| [check_iis_app_pools](#check_iis_app_pools) *(experimental)*               | Check IIS application pools (state, uptime, recycles).                                                                        |
+| [check_iis_request_queues](#check_iis_request_queues) *(experimental)*     | Check HTTP.sys request queues (length, rejections, age).                                                                      |
+| [check_iis_sites](#check_iis_sites) *(experimental)*                       | Check IIS web sites (state, connections, traffic).                                                                            |
+| [check_iis_worker_processes](#check_iis_worker_processes) *(experimental)* | Check IIS worker processes (active and served requests per w3wp).                                                             |
+| [check_nps_accounting](#check_nps_accounting) *(experimental)*             | Check discarded NPS accounting requests and optional accounting log freshness.                                                |
+| [check_nps_auth](#check_nps_auth) *(experimental)*                         | Check NPS authentication outcomes, rejection percentages and reason codes over a time window.                                 |
+| [check_nps_counters](#check_nps_counters) *(experimental)*                 | Check the installed NPS/RADIUS performance counters using two samples.                                                        |
+| [check_rds_broker](#check_rds_broker) *(experimental)*                     | Check the Remote Desktop Connection Broker counterset (failed/pending connections).                                           |
+| [check_rds_licenses](#check_rds_licenses) *(experimental)*                 | Check Remote Desktop licensing (CAL key packs: issued versus available licenses).                                             |
+| [check_rds_session_load](#check_rds_session_load) *(experimental)*         | Check per-session resource usage (CPU, working set, protocol bytes).                                                          |
+| [check_rds_sessions](#check_rds_sessions) *(experimental)*                 | Check session counts on a session host (active, inactive, total).                                                             |
 
 ### check_cluster_groups
 
@@ -581,6 +583,389 @@ This command also accepts the standard [help options](../common-options.md#stand
 | state    | Object state (lowercase; mappings differ by object kind) |
 | state_id | Native state code for this object kind                   |
 | type     | Resource type (resources)                                |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_dhcp_scopes
+
+Check the address utilisation of the IPv4 scopes on the local DHCP server (addresses in use, free and offered, percent used).
+
+#### About `check_dhcp_scopes`
+
+`check_dhcp_scopes` reads every IPv4 scope of the DHCP server on this host
+through the DHCP Server Management API — the same source the DHCP console and
+`Get-DhcpServerv4ScopeStatistics` use: `DhcpEnumSubnets` lists the scopes,
+`DhcpGetSubnetInfo` gives each one's mask, name and state, and `DhcpGetMibInfo`
+gives the addresses in use, free and offered. Each scope becomes one row.
+
+A scope that runs out of addresses takes every client on its subnet offline as
+their leases expire, and nothing else on the server looks wrong while it
+happens: the service is running, the counters are quiet, it simply answers
+nobody. This check is the early warning.
+
+Defaults: **WARNING** when `used_pct > 80` (or the scope has no statistics,
+below), **CRITICAL** when `used_pct > 95`,
+over the enabled scopes only (`filter=enabled = 1`) — a disabled scope leases
+nothing and cannot run out. `-w`/`-c` bound `used_pct` (`w=70 c=90`). On a large
+scope a percentage can leave a lot of room; threshold on the free addresses
+instead (`warning=free < 50`) when a fixed reserve matters more.
+
+`addresses` is what the scope can actually lease: its range minus its
+exclusions, which is `in_use + free`. A scope whose whole range is excluded has
+0 addresses and reads 0% used; it never alerts. Reservations count as
+`in_use` once the reserved client has taken its lease.
+
+**No-DHCP-server contract:** on a host without the DHCP Server role (or with
+the service stopped) the check returns **UNKNOWN** with "DHCP Server service is
+not running or not installed on this host". `dhcpsapi.dll` is delay-loaded,
+so the other `CheckWindowsApps` checks never need it; should it be missing, the
+check returns **UNKNOWN** saying so rather than failing the module.
+
+**Nothing matched:** when no scope passes the filter the check is **UNKNOWN**
+with "No DHCP scopes matched the filter (N on the server)". With the default
+filter that means the server has no enabled scope; with your own filter it
+means the filter matched nothing; N says how many scopes the server has in
+all, so "0 on the server" is a server with no scopes. A check for exhaustion on
+a server that leases nothing is pointed at the wrong host; pass
+`empty-state=ok` where that is expected.
+
+**Scopes without statistics:** the scope list and the statistics are two reads,
+so a scope created between them has no statistics. It is reported with
+`stats_known` false and no value for `in_use`, `free`, `pending_offers`,
+`addresses`, `used_pct` and `free_pct`: they render `unknown`, match no numeric
+comparison and write no perfdata, rather than a 0 that would read as an empty,
+healthy scope. The default warning (`used_pct > 80 or stats_known = 0`, kept by
+`-w`) flags it, and the detail line reads "no statistics". It clears on the
+next run.
+
+**Permissions:** the agent's default LocalSystem account can read the server.
+Under another account, that account must be a member of *DHCP Users* (or *DHCP
+Administrators*); otherwise the check returns **UNKNOWN** with "access denied".
+
+**Failover:** each partner of a DHCP failover relationship reports the scope as
+it sees it. Run the check on both partners.
+
+The check reads the local server only, and IPv6 scopes are not covered.
+
+**Jump to section:**
+
+* [Sample Commands](#check_dhcp_scopes_samples)
+* [Data sources and privileges](#check_dhcp_scopes_sources)
+* [Command-line Arguments](#check_dhcp_scopes_options)
+* [Filter keywords](#check_dhcp_scopes_filter_keys)
+
+
+<a id="check_dhcp_scopes_samples"></a>
+#### Sample Commands
+
+**Default check (warns above 80% used, critical above 95%, enabled scopes only):**
+
+```
+check_dhcp_scopes
+```
+
+**Short thresholds on the used percentage:**
+
+```
+check_dhcp_scopes w=70 c=90
+```
+
+**Keep a fixed reserve of free addresses rather than a percentage:**
+
+```
+check_dhcp_scopes "warning=free < 50" "critical=free < 10"
+```
+
+**Only one scope, by name:**
+
+```
+check_dhcp_scopes "filter=name = 'Guest WiFi'"
+```
+
+**Include disabled scopes:**
+
+```
+check_dhcp_scopes "filter=none"
+```
+
+**List every scope, with the in-use, offered and total counts:**
+
+```
+check_dhcp_scopes show-all "detail-syntax=${scope} ${name} (${state}): ${in_use}/${addresses} in use, ${pending_offers} offered"
+```
+
+
+
+<a id="check_dhcp_scopes_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                     | Provides                                                                                                                                                            | Privilege        | Requires                                                            | Notes  |
+|----------|--------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------|---------------------------------------------------------------------|--------|
+| Windows  | `dhcpsapi.dll` loaded by absolute System32 path (`GetSystemDirectoryW` + `LoadLibraryW`) before the first DHCP call                        | the DHCP Server Management API the scope read below uses                                                                                                            | none             |                                                                     | note 1 |
+| Windows  | DHCP Server Management API against the local server: `DhcpEnumSubnets`, `DhcpGetMibInfo` (`SCOPE_MIB_INFO`), `DhcpGetSubnetInfo` per scope | one row per IPv4 scope: scope, subnet, mask, prefix, name, comment, state, enabled, in_use, free, pending_offers, addresses, used_pct, free_pct, usage, stats_known | *not determined* | DHCP Server role, with the DHCP Server service running on this host | note 2 |
+
+1. The DLL is delay-loaded by CheckWindowsApps, so the module's other commands never map it. It ships with Windows whether or not the DHCP Server role is installed. *Without it:* UNKNOWN "The DHCP Server Management API (dhcpsapi.dll) is not available on this host: ..."
+2. Local RPC to the DHCP Server service; the server only answers read requests from members of DHCP Users, DHCP Administrators or Administrators (LocalSystem qualifies). The calls take no timeout. IPv6 scopes are not read. *Without it:* UNKNOWN "DHCP Server service is not running or not installed on this host: ..." when there is no RPC endpoint to bind to; UNKNOWN "&lt;step&gt;: access denied - the service account must be a member of DHCP Users or DHCP Administrators" when the account may not read the server. A scope deleted between the list and its info read is skipped; one created between the list and the statistics read reports stats_known = 0 with no value for its counts and percentages, which the default warning flags.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_dhcp_scopes_options"></a>
+#### Command-line Arguments
+
+        
+        
+| Option                    | Default Value | Description                                                                                                                                                |
+|---------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [w](#check_dhcp_scopes_w) | 80            | Short form of warning: -w N is the same as warning="used_pct > N or stats_known = 0": the default warning with its bound moved, the other conditions stay. |
+| [c](#check_dhcp_scopes_c) | 95            | Short form of critical: -c N is the same as critical="used_pct > N" and replaces the default critical.                                                     |
+
+
+
+<h5 id="check_dhcp_scopes_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="used_pct > N or stats_known = 0": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `80`
+
+<h5 id="check_dhcp_scopes_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="used_pct > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `95`
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                            | Default Value                                              |
+|-------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
+| <a id="check_dhcp_scopes_filter"></a>[filter](../common-options.md#filter)                                        | enabled = 1                                                |
+| <a id="check_dhcp_scopes_warning"></a>[warning](../common-options.md#warning)                                     | used_pct > 80 or stats_known = 0                           |
+| <a id="check_dhcp_scopes_warn"></a>[warn](../common-options.md#warn)                                              |                                                            |
+| <a id="check_dhcp_scopes_critical"></a>[critical](../common-options.md#critical)                                  | used_pct > 95                                              |
+| <a id="check_dhcp_scopes_crit"></a>[crit](../common-options.md#crit)                                              |                                                            |
+| <a id="check_dhcp_scopes_ok"></a>[ok](../common-options.md#ok)                                                    |                                                            |
+| <a id="check_dhcp_scopes_debug"></a>[debug](../common-options.md#debug)                                           | false                                                      |
+| <a id="check_dhcp_scopes_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                      |
+| <a id="check_dhcp_scopes_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                    |
+| <a id="check_dhcp_scopes_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                            |
+| <a id="check_dhcp_scopes_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                      |
+| <a id="check_dhcp_scopes_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                          |
+| <a id="check_dhcp_scopes_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${problem_list}                                 |
+| <a id="check_dhcp_scopes_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): all %(count) scopes are below their thresholds  |
+| <a id="check_dhcp_scopes_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No DHCP scopes matched the filter (%(total) on the server) |
+| <a id="check_dhcp_scopes_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${scope} (${name}): ${usage}                               |
+| <a id="check_dhcp_scopes_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${scope}                                                   |
+| <a id="check_dhcp_scopes_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                      |
+| <a id="check_dhcp_scopes_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                            |
+| <a id="check_dhcp_scopes_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                            |
+| <a id="check_dhcp_scopes_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                         |
+| <a id="check_dhcp_scopes_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                            |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_dhcp_scopes_filter_keys"></a>
+#### Filter keywords
+
+| Option         | Description                                                                                                                                                                   |
+|----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| addresses      | Addresses the scope can lease: in_use plus free (the range minus its exclusions)                                                                                              |
+| comment        | The description of the scope                                                                                                                                                  |
+| enabled        | True when the scope hands out addresses (state enabled or enabled_switched)                                                                                                   |
+| free           | Addresses of the scope that are still free to lease                                                                                                                           |
+| free_pct       | Free addresses as a percentage of the addresses the scope can lease                                                                                                           |
+| in_use         | Addresses of the scope that are leased (reservations in use included)                                                                                                         |
+| mask           | The subnet mask of the scope, for instance 255.255.255.0                                                                                                                      |
+| name           | The name of the scope as set in the DHCP console                                                                                                                              |
+| pending_offers | Addresses offered to a client that has not yet requested them                                                                                                                 |
+| prefix         | The prefix length of the subnet mask (24 for 255.255.255.0)                                                                                                                   |
+| scope          | The scope as network/prefix, for instance 192.168.1.0/24                                                                                                                      |
+| state          | The scope state: enabled, disabled, enabled_switched, disabled_switched or invalid                                                                                            |
+| stats_known    | False when the server returned no statistics for the scope (it was created while the check ran): the counts and percentages then have no value, and the default warning fires |
+| subnet         | The network address of the scope, for instance 192.168.1.0                                                                                                                    |
+| usage          | The utilisation as the default detail line shows it: "85% used, 30 of 200 free", or "no statistics"                                                                           |
+| used_pct       | Addresses in use as a percentage of the addresses the scope can lease                                                                                                         |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_dhcp_server
+
+Check the DHCP server's packet statistics (discovers, offers, requests, acks, nacks, declines per second and queue lengths).
+
+#### About `check_dhcp_server`
+
+`check_dhcp_server` reads the *DHCP Server* performance counter set, sampled
+twice a second apart so the per-second rates carry real values: the DORA
+exchange (`discovers`, `offers`, `requests`, `acks`), the refusals and
+conflicts (`nacks`, `declines`), `informs`, `releases`, the packets received,
+dropped as duplicates and expired in the queue, and the two queue lengths
+(`active_queue`, `conflict_queue`). Every counter is written as perfdata, so
+the check doubles as the source for a DHCP traffic graph.
+
+Defaults: **WARNING** when `active_queue > 50 or declines > 0 or nacks > 10`,
+**CRITICAL** when `active_queue > 200`.
+
+- A **DHCPDECLINE** is a client reporting that the address it was offered is
+  already in use on the network — an address conflict: a static address inside
+  a scope's range, or a second DHCP server handing out the same range. Worth a
+  look whenever the check sees one.
+- A few **NAKs** are routine (a laptop asking for the address it had on another
+  network); only a sustained rate points at a misconfigured scope or relay.
+- The **active queue** is the overload signal: packets the server has not got
+  to yet. `packets_expired` above 0 means it is already dropping them.
+
+`-w`/`-c` bound `active_queue` and keep the `declines` and `nacks` conditions
+of the default warning.
+
+**What one second can see:** the rates are the average over that one-second
+sample and nothing else. A check scheduled every five minutes watches the
+server for a third of a percent of the time, so the `declines > 0` and
+`nacks > 10` conditions only fire on a rate that is sustained - conflicts or
+refusals arriving every second or so. A handful of declines an hour will read 0
+on almost every run and the check stays OK; it does not replace the DHCP
+server's own event log for the occasional conflict. For trends, graph the
+perfdata; for alerting on scope exhaustion use `check_dhcp_scopes`.
+
+**No-DHCP-server contract:** on a host without the DHCP Server role the counter
+set does not exist and the check returns **UNKNOWN** with "DHCP Server
+performance counters are not available - is the DHCP Server role installed on
+this host?".
+
+**Jump to section:**
+
+* [Sample Commands](#check_dhcp_server_samples)
+* [Data sources and privileges](#check_dhcp_server_sources)
+* [Command-line Arguments](#check_dhcp_server_options)
+* [Filter keywords](#check_dhcp_server_filter_keys)
+
+
+<a id="check_dhcp_server_samples"></a>
+#### Sample Commands
+
+**Default check (warns on a decline or more than 10 NAKs a second during the one-second sample, or 50 queued packets; critical at 200 queued):**
+
+```
+check_dhcp_server
+```
+
+**Only alert on server overload, through the short thresholds (the decline and NAK conditions stay):**
+
+```
+check_dhcp_server w=20 c=100
+```
+
+**Alert when packets start expiring in the queue:**
+
+```
+check_dhcp_server "warning=packets_expired > 0" "critical=active_queue > 200"
+```
+
+**Ignore NAKs entirely (a network with many roaming clients):**
+
+```
+check_dhcp_server "warning=declines > 0 or active_queue > 50"
+```
+
+
+
+<a id="check_dhcp_server_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                                                                                                                        | Provides                                                                                                                                                   | Privilege        | Requires                                          | Notes  |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------|---------------------------------------------------|--------|
+| Windows  | PDH counter object `DHCP Server` (Packets Received/sec, Duplicates Dropped/sec, Packets Expired/sec, Discovers/sec, Offers/sec, Requests/sec, Informs/sec, Acks/sec, Nacks/sec, Declines/sec, Releases/sec, Active Queue Length, Conflict Check Queue Length) | packets_received, duplicates_dropped, packets_expired, discovers, offers, requests, informs, acks, nacks, declines, releases, active_queue, conflict_queue | *not determined* | DHCP Server role (it installs the counter object) | note 1 |
+
+1. Sampled twice, one second apart, so the per-second rates carry real values. A counter this Windows version does not have reads 0, as long as one counter of the object resolves. *Without it:* UNKNOWN "DHCP Server performance counters are not available - is the DHCP Server role installed on this host? (...)"
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_dhcp_server_options"></a>
+#### Command-line Arguments
+
+        
+        
+| Option                    | Default Value | Description                                                                                                                                                               |
+|---------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [w](#check_dhcp_server_w) | 50            | Short form of warning: -w N is the same as warning="active_queue > N or declines > 0 or nacks > 10": the default warning with its bound moved, the other conditions stay. |
+| [c](#check_dhcp_server_c) | 200           | Short form of critical: -c N is the same as critical="active_queue > N" and replaces the default critical.                                                                |
+
+
+
+<h5 id="check_dhcp_server_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="active_queue > N or declines > 0 or nacks > 10": the default warning with its bound moved, the other conditions stay.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `50`
+
+<h5 id="check_dhcp_server_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="active_queue > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `200`
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                            | Default Value                                                                                                                                          |
+|-------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| <a id="check_dhcp_server_filter"></a>[filter](../common-options.md#filter)                                        |                                                                                                                                                        |
+| <a id="check_dhcp_server_warning"></a>[warning](../common-options.md#warning)                                     | active_queue > 50 or declines > 0 or nacks > 10                                                                                                        |
+| <a id="check_dhcp_server_warn"></a>[warn](../common-options.md#warn)                                              |                                                                                                                                                        |
+| <a id="check_dhcp_server_critical"></a>[critical](../common-options.md#critical)                                  | active_queue > 200                                                                                                                                     |
+| <a id="check_dhcp_server_crit"></a>[crit](../common-options.md#crit)                                              |                                                                                                                                                        |
+| <a id="check_dhcp_server_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                                                                                                        |
+| <a id="check_dhcp_server_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                                                                                                  |
+| <a id="check_dhcp_server_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                                                                                                  |
+| <a id="check_dhcp_server_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | unknown                                                                                                                                                |
+| <a id="check_dhcp_server_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                                                                                                        |
+| <a id="check_dhcp_server_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                                                                                                  |
+| <a id="check_dhcp_server_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                                                                                                      |
+| <a id="check_dhcp_server_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                                                                                                     |
+| <a id="check_dhcp_server_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               |                                                                                                                                                        |
+| <a id="check_dhcp_server_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No DHCP server counters found                                                                                                                          |
+| <a id="check_dhcp_server_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${discovers} discovers/s, ${offers} offers/s, ${requests} requests/s, ${acks} acks/s, ${nacks} nacks/s, ${declines} declines/s, ${active_queue} queued |
+| <a id="check_dhcp_server_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | dhcp                                                                                                                                                   |
+| <a id="check_dhcp_server_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                                                                                                  |
+| <a id="check_dhcp_server_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                                                                                                        |
+| <a id="check_dhcp_server_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                                                                                                        |
+| <a id="check_dhcp_server_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                                                                                                     |
+| <a id="check_dhcp_server_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                                                                                                        |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_dhcp_server_filter_keys"></a>
+#### Filter keywords
+
+| Option             | Description                                                                                                 |
+|--------------------|-------------------------------------------------------------------------------------------------------------|
+| acks               | DHCPACK messages sent per second                                                                            |
+| active_queue       | Packets waiting in the server's processing queue                                                            |
+| conflict_queue     | Packets waiting for conflict detection (a ping of the address before it is offered)                         |
+| declines           | DHCPDECLINE messages received per second (a client found the offered address already in use on the network) |
+| discovers          | DHCPDISCOVER messages received per second                                                                   |
+| duplicates_dropped | Duplicate packets dropped per second (a client retransmitting before the server answered)                   |
+| informs            | DHCPINFORM messages received per second                                                                     |
+| nacks              | DHCPNAK messages sent per second (requests the server refused)                                              |
+| offers             | DHCPOFFER messages sent per second                                                                          |
+| packets_expired    | Packets per second that expired in the queue before the server got to them (the server is overloaded)       |
+| packets_received   | Packets received per second                                                                                 |
+| releases           | DHCPRELEASE messages received per second                                                                    |
+| requests           | DHCPREQUEST messages received per second                                                                    |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 

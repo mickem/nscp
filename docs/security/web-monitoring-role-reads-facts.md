@@ -1,6 +1,6 @@
 ---
 title: "WEB: the monitoring role reads the facts inventory"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Low"
 modules: [WEBServer]
 action: conditional

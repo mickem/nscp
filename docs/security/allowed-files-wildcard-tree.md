@@ -1,6 +1,6 @@
 ---
 title: "A wildcard in allowed files let a check list the tree beneath a directory it matched"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Low"
 modules: [CheckDisk, CheckSecurity]
 action: conditional

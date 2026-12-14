@@ -1,6 +1,6 @@
 ---
 title: "check_file_security: describes any path the agent can reach, and with max-depth lists directories"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Low"
 modules: [CheckSecurity]
 action: conditional

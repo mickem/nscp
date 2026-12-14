@@ -1,6 +1,6 @@
 ---
 title: "CheckProxmox stores a Proxmox VE API token and sends it to the configured urls"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Informational (a new module; nothing changes unless it is enabled and given a token)"
 modules: [CheckProxmox]
 action: none

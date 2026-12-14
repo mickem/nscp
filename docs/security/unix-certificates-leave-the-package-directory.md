@@ -1,6 +1,6 @@
 ---
 title: "Unix: TLS certificates and keys leave the package directory"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Hardening"
 modules: [packaging, NRPEServer, NSCAServer, NSClientServer, CheckMKServer, NCPAServer, WEBServer]
 action: none

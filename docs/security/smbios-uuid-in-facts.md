@@ -1,6 +1,6 @@
 ---
 title: "Facts: the SMBIOS system UUID is reported in the hardware and VM fact sets"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Informational"
 modules: [CheckSystem, CheckProxmox, CheckHyperV]
 action: conditional

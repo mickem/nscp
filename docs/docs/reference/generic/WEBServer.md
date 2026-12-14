@@ -132,7 +132,7 @@ allowed ciphers=
 
 #### Allowed hosts <a id="/settings/WEB/server/allowed hosts"></a>
 
-A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to create ranges.
+A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24) or * (10.0.0.*) to create ranges.
 
 
 | Key            | Description                                   |
@@ -686,7 +686,7 @@ A list of roles and with coma separated list of access rights.
 | [full](#role-for-full-access)                                                         | *                                                                                                             | Role for Full access                                                         |
 | [legacy](#role-for-legacy-api)                                                        | legacy,login.get                                                                                              | Role for legacy API                                                          |
 | [metrics](#role-for-reading-metrics-only)                                             | public,metrics.list,openmetrics.list,login.get                                                                | Role for reading metrics only                                                |
-| [monitoring](#role-for-checks,-queries-and-metrics)                                   | public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list                                   | Role for checks, queries and metrics                                         |
+| [monitoring](#role-for-checks,-queries,-metrics-and-facts)                            | public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get                         | Role for checks, queries, metrics and facts                                  |
 | [restricted](#role-for-checks-and-queries-only,-without-arguments)                    | public,queries.execute.noargs,aliases.list,login.get                                                          | Role for checks and queries only, without arguments                          |
 
 
@@ -697,7 +697,7 @@ client=public,info.get,info.get.version,queries.list,queries.get,queries.execute
 full=*
 legacy=legacy,login.get
 metrics=public,metrics.list,openmetrics.list,login.get
-monitoring=public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list
+monitoring=public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get
 restricted=public,queries.execute.noargs,aliases.list,login.get
 ```
 
@@ -781,24 +781,24 @@ Default role for reading metrics only
 metrics=public,metrics.list,openmetrics.list,login.get
 ```
 
-#### Role for checks, queries and metrics <a id="/settings/WEB/server/roles/monitoring"></a>
+#### Role for checks, queries, metrics and facts <a id="/settings/WEB/server/roles/monitoring"></a>
 
-Default role for checks, queries and metrics
+Default role for checks, queries, metrics and facts
 
 
-| Key            | Description                                                                   |
-|----------------|-------------------------------------------------------------------------------|
-| Path:          | [/settings/WEB/server/roles](#/settings/WEB/server/roles)                     |
-| Key:           | monitoring                                                                    |
-| Default value: | `public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list` |
+| Key            | Description                                                                             |
+|----------------|-----------------------------------------------------------------------------------------|
+| Path:          | [/settings/WEB/server/roles](#/settings/WEB/server/roles)                               |
+| Key:           | monitoring                                                                              |
+| Default value: | `public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get` |
 
 
 **Sample:**
 
 ```
 [/settings/WEB/server/roles]
-# Role for checks, queries and metrics
-monitoring=public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list
+# Role for checks, queries, metrics and facts
+monitoring=public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get
 ```
 
 #### Role for checks and queries only, without arguments <a id="/settings/WEB/server/roles/restricted"></a>
@@ -892,7 +892,7 @@ timezone=local
 
 #### Allowed hosts <a id="/settings/default/allowed hosts"></a>
 
-A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to create ranges.
+A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24) or * (10.0.0.*) to create ranges.
 
 
 | Key            | Description                             |

@@ -1,6 +1,6 @@
 ---
 title: "check_tasksched on Linux reports the command lines of timer services"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Informational"
 modules: [CheckTaskSched]
 action: conditional

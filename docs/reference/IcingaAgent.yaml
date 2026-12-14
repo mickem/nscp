@@ -109,6 +109,19 @@ common:
             that version or later, or `any`. The default, 1.2+, is what Icinga 2 accepts out of the box.'
           sample: false
           title: TLS VERSION
+        translate commands:
+          advanced: false
+          default_value: 'true'
+          description: 'Whether the agent answers the Windows check commands of the Icinga Template Library
+            under their Icinga names: `disk-windows`, `load-windows`, `memory-windows`, `swap-windows`,
+            `service-windows`, `procs-windows`, `uptime-windows`, `users-windows`, `network-windows`,
+            `perfmon-windows`, `update-windows`, `ping-windows` and the `nscp-local` commands. The master
+            sends such a command with the variables the service set (`disk_win_warn`, `disk_win_path`,
+            ...); the agent turns them into the matching query and its `-w` / `-c`, so a host that ran
+            the Icinga 2 agent keeps its services unchanged. True (the default); false runs only `ifw-api`
+            commands, the aliases under `commands` and queries called by their own name.'
+          sample: false
+          title: TRANSLATE ICINGA COMMANDS
         trust on first use:
           advanced: false
           default_value: 'true'
@@ -120,6 +133,18 @@ common:
             the CA or the pin up front.'
           sample: false
           title: TRUST ON FIRST USE
+    /settings/Icinga/agent/commands:
+      info:
+        advanced: false
+        description: 'Icinga check commands this agent answers as an NSClient++ query: `<Icinga command>
+          = <query> <argument>...`. An argument may use the macros the master sends with the check, as
+          the command''s own arguments do on the master (`disk-windows = check_drivesize drive=$disk_win_path$`):
+          an argument whose macro has no value is left out, and one that is a single list macro becomes
+          one argument per element. An alias here takes precedence over the built-in translation of the
+          same command (see `translate commands`). Commands that import `ifw-api` name their own query
+          and are not looked up here.'
+        subkey: true
+        title: Icinga command aliases
 module: IcingaAgent
 namespace: client
 platforms:

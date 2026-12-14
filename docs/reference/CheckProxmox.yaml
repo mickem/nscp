@@ -1,8 +1,4 @@
-module: CheckProxmox
-namespace: check
-platforms:
-- unix
-unix:
+common:
   info:
     description: 'Check a Proxmox VE node or cluster through its REST API: cluster quorum, its nodes,
       its storage and the state of its VMs and containers.'
@@ -694,3 +690,8 @@ unix:
         required: false
         short_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
           each read), per endpoint tried. A positive number.
+module: CheckProxmox
+namespace: check
+platforms:
+- unix
+- windows
