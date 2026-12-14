@@ -20,4 +20,7 @@ out with a note (new options: `--second-parent-endpoint`,
 `zones.conf` with several endpoints and no zones is still refused, so a
 satellite and the master listed beside it are never paired. With trust on
 first use and no pin, the `ticket` now goes to both parent addresses on the
-first connection. Setups with one parent are unaffected.
+first connection. Pin both parents or neither: while one parent is pinned
+and the agent has no CA yet, it does not trust the other on first use, since
+a CA taken from that parent unverified would verify both and undo the pin.
+Setups with one parent are unaffected.

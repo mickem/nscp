@@ -216,12 +216,21 @@ class agent : public std::enable_shared_from_this<agent> {
         NSC_LOG_MESSAGE("Icinga agent: no CA at " + paths_.ca + " yet, verifying the parent by its pinned fingerprint" + parent);
         opts.verify_mode = "none";
         target.verify_parent = false;
-      } else if (!config_.trust_on_first_use) {
+      } else if (!config_.trust_on_first_use || other_parent_pinned(index)) {
         // Checked on every attempt, so a ca.crt put in place later is picked
-        // up without a restart; said once, not every ten seconds.
+        // up without a restart; said once, not every ten seconds. When the
+        // other parent is pinned this one is not trusted on first use either:
+        // the CA an unverified parent hands over would verify both, so it
+        // would undo the other parent's pin.
         if (!link.refusal_logged) {
-          NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca + " and no fingerprint pinned for this parent, and `trust on first use` is off: not connecting" +
-                        parent + ". Copy the master's ca.crt there, or pin its certificate.");
+          if (config_.trust_on_first_use) {
+            NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca + " and no fingerprint pinned for this parent, while the other parent is pinned: not connecting" +
+                          parent + ". A CA taken from this parent unverified would undo that pin; set `" + target.label +
+                          " fingerprint` too, or copy the master's ca.crt there.");
+          } else {
+            NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca + " and no fingerprint pinned for this parent, and `trust on first use` is off: not connecting" +
+                          parent + ". Copy the master's ca.crt there, or pin its certificate.");
+          }
           link.refusal_logged = true;
         }
         schedule_reconnect(index);
@@ -286,6 +295,14 @@ class agent : public std::enable_shared_from_this<agent> {
     link.conn->start();
   }
 
+  // Whether another parent is pinned by its fingerprint.
+  bool other_parent_pinned(const std::size_t index) const {
+    for (std::size_t i = 0; i < links_.size(); ++i) {
+      if (i != index && !links_[i]->config.parent_fingerprint.empty()) return true;
+    }
+    return false;
+  }
+
   void schedule_reconnect(const std::size_t index) {
     if (stopping_) return;
     asio::steady_timer &timer = links_[index]->reconnect_timer;
@@ -299,8 +316,8 @@ class agent : public std::enable_shared_from_this<agent> {
 
   // True when a certificate was stored and the connection it came on should
   // reconnect with it. The other parent's connection is closed too, but only
-  // while it still presents the self-signed bootstrap certificate: no parent
-  // sends it a check then. A connection that presents a signed certificate -
+  // while it still presents the self-signed bootstrap certificate or has not
+  // verified its parent: no check runs on it then. A connection that presents a signed certificate -
   // a renewal - keeps running its checks, and takes the new certificate on
   // its next reconnect (or with the renewal its own parent sends it).
   bool update_certificate(const boost::json::value &params, const std::size_t from) {
@@ -316,7 +333,7 @@ class agent : public std::enable_shared_from_this<agent> {
                                ca != obj.end() && ca->value().is_string() ? json_util::to_text(ca->value()) : std::string());
       NSC_LOG_MESSAGE("Icinga agent: stored the certificate signed by the Icinga CA in " + paths_.certificate);
       for (std::size_t i = 0; i < links_.size(); ++i) {
-        if (i != from && links_[i]->conn && !links_[i]->presents_signed) {
+        if (i != from && links_[i]->conn && (!links_[i]->presents_signed || !links_[i]->conn->parent_verified())) {
           links_[i]->conn->close("Received a signed certificate from another parent, reconnecting with it");
         }
       }
