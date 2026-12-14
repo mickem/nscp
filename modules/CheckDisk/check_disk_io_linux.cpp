@@ -252,6 +252,8 @@ bool disk_free_data::fetch() {
     d.name = mountpoint;
     d.source = ent.mnt_fsname ? ent.mnt_fsname : "";
     d.device = device_to_disk(d.source);
+    // A ZFS dataset is `<pool>[/<dataset>...]`.
+    if (fstype == "zfs") d.pool = d.source.substr(0, d.source.find('/'));
     struct stat st;
     if (stat(mountpoint.c_str(), &st) == 0) d.fs_id = static_cast<unsigned long long>(st.st_dev);
     d.total = static_cast<long long>(vfs.f_blocks * bs);

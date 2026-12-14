@@ -546,6 +546,27 @@ TEST(CheckDiskMetricsTotal, CountsAFilesystemOnceByIdOrByBlockDevice) {
   EXPECT_EQ(total.free, 500);
 }
 
+// Every dataset of a ZFS pool reports the pool's free space as its own and a
+// size of what it has used plus that. Ten datasets are not ten pools: what
+// they have used adds up, the free space counts once.
+TEST(CheckDiskMetricsTotal, AddsAPoolsDatasetsAsThePoolTheyShare) {
+  auto dataset = [](const std::string &name, const std::string &source, const long long used, const long long pool_free, const unsigned long long fs_id) {
+    disk_free_check::disk_free d = mounted(volume(name, source, used + pool_free, pool_free), fs_id);
+    d.pool = source.substr(0, source.find('/'));
+    return d;
+  };
+  disk_free_check::disk_free total;
+  ASSERT_TRUE(disk_free_check::metrics_total(
+      {dataset("/", "rpool/ROOT/pve-1", 100, 700, 1), dataset("/rpool/data", "rpool/data", 200, 700, 2),
+       // A quota: this dataset sees less free space than the pool has.
+       dataset("/rpool/quota", "rpool/quota", 0, 50, 3), dataset("/tank", "tank", 40, 60, 4), mounted(volume("/boot", "/dev/sda1", 10, 5), 5)},
+      total));
+  // rpool: 300 used + 700 free; tank: 40 + 60; /boot: 10.
+  EXPECT_EQ(total.total, 1000 + 100 + 10);
+  EXPECT_EQ(total.free, 700 + 60 + 5);
+  EXPECT_EQ(total.get_used(), 300 + 40 + 5);
+}
+
 TEST(CheckDiskMetricsTotal, NoTotalOfNothingOrOverAVolumeNamedTotal) {
   disk_free_check::disk_free total;
   EXPECT_FALSE(disk_free_check::metrics_total({}, total));

@@ -8,7 +8,9 @@
 
 #include "check_disk_io.hpp"
 
+#include <algorithm>
 #include <boost/thread/locks.hpp>
+#include <map>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nsclient/nsclient_exception.hpp>
 #include <parsers/filter/cli_helper.hpp>
@@ -151,6 +153,12 @@ bool metrics_total(const drives_type &drives, disk_free &total) {
   sum.name = "total";
   std::set<unsigned long long> filesystems;
   std::set<std::string> devices;
+  struct pooled {
+    long long used = 0;
+    long long free = 0;
+    long long user_free = 0;
+  };
+  std::map<std::string, pooled> pools;
   bool any = false;
   for (const disk_free &d : drives) {
     if (d.name == "total") return false;
@@ -162,12 +170,28 @@ bool metrics_total(const drives_type &drives, disk_free &total) {
     const bool new_fs = d.fs_id == 0 || filesystems.insert(d.fs_id).second;
     const bool new_device = d.source.empty() || d.source[0] != '/' || devices.insert(d.source).second;
     if (!new_fs || !new_device) continue;
+    if (!d.pool.empty()) {
+      // Each dataset reports the pool's free space as its own free space, and
+      // what it has used plus that as its size. So: used adds up, free is the
+      // pool's - the largest any dataset sees, a quota showing one less.
+      pooled &p = pools[d.pool];
+      p.used += d.total - d.free;
+      p.free = (std::max)(p.free, d.free);
+      p.user_free = (std::max)(p.user_free, d.user_free);
+      any = true;
+      continue;
+    }
     sum.total += d.total;
     sum.free += d.free;
     sum.user_free += d.user_free;
     any = true;
   }
   if (!any) return false;
+  for (const std::pair<const std::string, pooled> &p : pools) {
+    sum.total += p.second.used + p.second.free;
+    sum.free += p.second.free;
+    sum.user_free += p.second.user_free;
+  }
   total = sum;
   return true;
 }
