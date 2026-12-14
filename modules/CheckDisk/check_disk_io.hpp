@@ -250,9 +250,14 @@ struct disk_free {
   std::string device;
   // What is mounted (/dev/sda1, server:/export), on Unix. A filesystem mounted
   // at several places - a bind mount, a btrfs subvolume - lists the same
-  // source each time, which is how the metrics total counts it once. Empty on
+  // source each time. Empty on
   // Windows, where every drive letter is a volume of its own.
   std::string source;
+  // The filesystem's device id (stat's st_dev), on Unix; 0 when unknown and on
+  // Windows. Two mounts of one filesystem share it whatever their source
+  // string says, and two filesystems never do - which a source string cannot
+  // promise: every s3fs or tmpfs mount may list the same one.
+  unsigned long long fs_id = 0;
   long long total;
   long long free;
   long long user_free;
@@ -281,9 +286,10 @@ typedef std::list<disk_free> drives_type;
 
 // The `total` instance of the disk-free metrics section: the size, free, used
 // and user-free space of every volume in `drives` added up, with the shares
-// recomputed from the sums. A volume whose `source` was already counted (the
-// same filesystem mounted again) is skipped, and so is one that reports no
-// size. Returns false, leaving `total` alone, when no volume is left to add up
+// recomputed from the sums. A filesystem already counted (mounted again: the
+// same `fs_id`, or the same block device as `source`, which is what a btrfs
+// subvolume shares with its siblings) is skipped, and so is one that reports
+// no size. Returns false, leaving `total` alone, when no volume is left to add up
 // or when a volume is itself named `total`, whose keys the sum would collide
 // with.
 bool metrics_total(const drives_type &drives, disk_free &total);

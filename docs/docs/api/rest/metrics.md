@@ -323,8 +323,10 @@ sum without (core) (system_cpu_idle_percent{core!="total"})
 ```
 
 `nic="total"` (`system.network.total.*`) and `drive="total"`
-(`disk.free.total.*`) are aggregates in the same way: the summed rates of every
-interface but the loopback, and the summed space of every volume. Exclude them
+(`disk.free.total.*`) are aggregates in the same way: the summed rates of the
+physical interfaces (not the loopback, nor a bond, bridge, VLAN, veth pair or
+team stacked on them, so traffic is counted once), and the summed space of
+every filesystem. Exclude them
 from a sum over the label (`sum by (instance) (system_network_received{nic!="total"})`).
 
 The labels also decide which series of a section's `_info` family a string

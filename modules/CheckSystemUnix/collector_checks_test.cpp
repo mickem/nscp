@@ -419,6 +419,32 @@ TEST(CheckNetworkMetrics, TheTotalAddsUpEveryInterfaceButTheLoopback) {
   EXPECT_EQ(0u, by_key.count("total.status"));
 }
 
+// Stacked interfaces carry bytes a NIC below them has already counted: a bond
+// over its slaves, a VLAN and a bridge over the bond, a veth pair into a
+// container. Only the interfaces with a device of their own are added.
+TEST(CheckNetworkMetrics, TheTotalCountsPhysicalInterfacesAndNotWhatIsStackedOnThem) {
+  auto physical = [](network_check::network_interface nic) {
+    nic.physical = true;
+    return nic;
+  };
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total(
+      {physical(nic_with("eth0", 600, 300)), physical(nic_with("eth1", 400, 200)), nic_with("bond0", 1000, 500), nic_with("bond0.100", 1000, 500),
+       nic_with("br0", 1000, 500), nic_with("docker0", 50, 50), nic_with("veth1a2b", 50, 50), nic_with("lo", 9, 9)},
+      total));
+  EXPECT_EQ(1000, total.rx_bytes_per_sec);
+  EXPECT_EQ(500, total.tx_bytes_per_sec);
+}
+
+// A container has no physical interface - its eth0 is one end of a veth pair -
+// so the total falls back to everything but the loopback.
+TEST(CheckNetworkMetrics, TheTotalFallsBackToEveryInterfaceWhereNoneIsPhysical) {
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total({nic_with("eth0", 70, 30), nic_with("lo", 9, 9)}, total));
+  EXPECT_EQ(70, total.rx_bytes_per_sec);
+  EXPECT_EQ(30, total.tx_bytes_per_sec);
+}
+
 TEST(CheckNetworkMetrics, TheTotalComesAfterEveryInterface) {
   PB::Metrics::MetricsBundle root;
   network_check::build_network_metrics(&root, {nic_with("eth0", 1, 1), nic_with("eth1", 1, 1)});

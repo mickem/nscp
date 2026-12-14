@@ -8,6 +8,7 @@
 
 #include <dirent.h>
 #include <mntent.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 
 #include <algorithm>
@@ -251,6 +252,8 @@ bool disk_free_data::fetch() {
     d.name = mountpoint;
     d.source = ent.mnt_fsname ? ent.mnt_fsname : "";
     d.device = device_to_disk(d.source);
+    struct stat st;
+    if (stat(mountpoint.c_str(), &st) == 0) d.fs_id = static_cast<unsigned long long>(st.st_dev);
     d.total = static_cast<long long>(vfs.f_blocks * bs);
     d.free = static_cast<long long>(vfs.f_bfree * bs);
     d.user_free = static_cast<long long>(vfs.f_bavail * bs);

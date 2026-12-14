@@ -139,18 +139,26 @@ bool is_loopback_name(const std::string &name) {
 }
 
 bool metrics_total(const nics_type &data, network_interface &total) {
-  network_interface sum = make_total();
+  // Two sums in one pass: the physical interfaces, and - for a host that has
+  // none - everything but the loopback.
+  network_interface physical = make_total();
+  network_interface fallback = make_total();
+  bool any_physical = false;
   bool any = false;
   for (const network_interface &v : data) {
     // An interface named `total` would publish `total.received` itself; the
     // sum is left out rather than published over it.
     if (v.name == "total") return false;
     if (is_loopback_name(v.name)) continue;
-    sum.add(v);
+    fallback.add(v);
     any = true;
+    if (v.physical) {
+      physical.add(v);
+      any_physical = true;
+    }
   }
   if (!any) return false;
-  total = sum;
+  total = any_physical ? physical : fallback;
   return true;
 }
 

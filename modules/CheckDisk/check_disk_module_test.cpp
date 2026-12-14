@@ -515,6 +515,37 @@ TEST(CheckDiskMetricsTotal, CountsAFilesystemMountedTwiceOnce) {
   EXPECT_EQ(total.free, 600);
 }
 
+namespace {
+disk_free_check::disk_free mounted(disk_free_check::disk_free d, const unsigned long long fs_id) {
+  d.fs_id = fs_id;
+  return d;
+}
+}  // namespace
+
+// Device-less mounts list a label for a source, and unrelated filesystems
+// share it: two s3fs buckets are two filesystems, told apart by their id.
+TEST(CheckDiskMetricsTotal, CountsEveryFilesystemBehindASharedSourceLabel) {
+  disk_free_check::disk_free total;
+  ASSERT_TRUE(disk_free_check::metrics_total({mounted(volume("/mnt/a", "s3fs", 1000, 400), 50), mounted(volume("/mnt/b", "s3fs", 3000, 1000), 51)}, total));
+  EXPECT_EQ(total.total, 4000);
+  // ... and with no id to go by, a label still does not merge them.
+  ASSERT_TRUE(disk_free_check::metrics_total({volume("/mnt/a", "s3fs", 1000, 400), volume("/mnt/b", "s3fs", 3000, 1000)}, total));
+  EXPECT_EQ(total.total, 4000);
+}
+
+// One filesystem mounted again is one filesystem: by its id (an NFS export or
+// a tmpfs bound elsewhere) or by its block device (a btrfs subvolume, which
+// has an id of its own).
+TEST(CheckDiskMetricsTotal, CountsAFilesystemOnceByIdOrByBlockDevice) {
+  disk_free_check::disk_free total;
+  ASSERT_TRUE(
+      disk_free_check::metrics_total({mounted(volume("/export", "nas:/export", 1000, 400), 60), mounted(volume("/srv/export", "nas:/export", 1000, 400), 60),
+                                      mounted(volume("/", "/dev/sda2", 500, 100), 70), mounted(volume("/home", "/dev/sda2", 500, 100), 71)},
+                                     total));
+  EXPECT_EQ(total.total, 1500);
+  EXPECT_EQ(total.free, 500);
+}
+
 TEST(CheckDiskMetricsTotal, NoTotalOfNothingOrOverAVolumeNamedTotal) {
   disk_free_check::disk_free total;
   EXPECT_FALSE(disk_free_check::metrics_total({}, total));

@@ -203,9 +203,11 @@ const nscapi::metrics_level::section_key metrics_sections[] = {
    "the same as full."},
   {"network", "NETWORK METRICS",
    "Level for system.network, traffic per adapter plus system.network.total.*: the nine per-second rates (bytes and packets received and sent, "
-   "errors, discards) added up over the adapters the section lists - one entry per adapter, as it publishes them - except a loopback adapter. "
-   "The total is published at full and at summary; summary keeps only it and drops the per-adapter rows. It is left out when no adapter has "
-   "counters, and when an adapter is itself named total."},
+   "errors, discards) added up over the physical adapters that have counters, each counted once. A loopback adapter is left out, and so is a NIC "
+   "team's own adapter and any counter row Windows reports under a name no physical adapter has, since those repeat bytes the team's members "
+   "and the listed adapters already counted. A virtual switch adapter Windows lists as physical (Hyper-V vEthernet) is still added. "
+   "The total is published at full and at summary; summary keeps only it and drops the per-adapter rows. It is left out when no physical "
+   "adapter has counters, and when an adapter is itself named total."},
   {"temperature", "TEMPERATURE METRICS",
    "Level for system.temperature, the temperature of each thermal zone. There is no aggregate to keep, so summary is the same as full."},
   {"cpu_frequency", "CPU FREQUENCY METRICS",

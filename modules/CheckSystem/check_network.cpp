@@ -228,13 +228,27 @@ bool metrics_total(const std::vector<const network_interface *> &adapters, netwo
   network_interface sum = make_total();
   sum.has_prd = true;
   bool any = false;
+  // The teams the members name: a team's own adapter carries the traffic its
+  // members have already counted.
+  std::set<std::string> teams;
+  for (const network_interface *v : adapters) {
+    if (!v->team.empty()) teams.insert(v->team);
+  }
   for (const network_interface *v : adapters) {
     // An adapter named `total` would publish `total.BytesReceivedPersec`
     // itself; the sum is left out rather than published over it.
     if (v->get_name() == "total") return false;
-    // A loopback carries traffic that never leaves the host, and an adapter
-    // without counters has nothing to add.
-    if (!v->has_prd || is_loopback_adapter(v->get_name())) continue;
+    // Only an adapter Win32_NetworkAdapter lists as physical (has_nif) and
+    // that has counters. A row with counters alone is one the perf class
+    // named on its own: the team aggregate, or a second spelling of an
+    // adapter already in the list - both would add bytes a second time. The
+    // price is an adapter whose perf name matches nothing: it is left out of
+    // the total rather than risked twice.
+    if (!v->has_nif || !v->has_prd) continue;
+    // A loopback carries traffic that never leaves the host.
+    if (is_loopback_adapter(v->get_name())) continue;
+    // The team's own adapter, where Windows lists that as physical too.
+    if (v->team.empty() && (teams.count(v->NetConnectionID) != 0 || teams.count(v->get_name()) != 0)) continue;
     sum.add(*v);
     any = true;
   }

@@ -77,9 +77,11 @@ const nscapi::metrics_level::section_key metrics_sections[] = {
   {"battery", "BATTERY METRICS",
    "Level for system.battery, the state of each battery and the mains. There is no aggregate to keep, so summary is the same as full."},
   {"network", "NETWORK METRICS",
-   "Level for system.network, traffic per interface plus system.network.total.{received,sent,total}: the sum over every interface except the "
-   "loopback (lo, lo0), whose traffic never leaves the host. The total is published at full and at summary; summary keeps only it and drops the "
-   "per-interface rows. It is left out when the loopback is the only interface, and when an interface is itself named total."},
+   "Level for system.network, traffic per interface plus system.network.total.{received,sent,total}: the traffic entering and leaving the host, counted "
+   "once. That is the sum over the interfaces backed by a device of their own (a NIC, physical or a hypervisor's): a bond, bridge, VLAN, veth "
+   "pair or tunnel carries bytes one of those has already counted, and the loopback's never leave the host. A host with no such interface (a "
+   "container) sums every interface except the loopback instead. The total is published at full and at summary; summary keeps only it and drops "
+   "the per-interface rows. It is left out when the loopback is the only interface, and when an interface is itself named total."},
   {"process_history", "PROCESS HISTORY METRICS",
    "Level for system.process_history (published only while 'process history' is on). summary keeps the count and running totals and drops the "
    "per-executable rows."},

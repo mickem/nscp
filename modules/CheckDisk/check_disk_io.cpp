@@ -149,12 +149,19 @@ void disk_free::build_metrics(PB::Metrics::MetricsBundle *section, const used_hi
 bool metrics_total(const drives_type &drives, disk_free &total) {
   disk_free sum;
   sum.name = "total";
-  std::set<std::string> sources;
+  std::set<unsigned long long> filesystems;
+  std::set<std::string> devices;
   bool any = false;
   for (const disk_free &d : drives) {
     if (d.name == "total") return false;
     if (d.total <= 0) continue;
-    if (!d.source.empty() && !sources.insert(d.source).second) continue;
+    // Both sets are fed before either skips, so a mount is remembered by its
+    // device and its id even when only one of them marks it as a repeat.
+    // Only a path names a device: a device-less mount's source is a label
+    // ("s3fs", "tmpfs") that unrelated filesystems share.
+    const bool new_fs = d.fs_id == 0 || filesystems.insert(d.fs_id).second;
+    const bool new_device = d.source.empty() || d.source[0] != '/' || devices.insert(d.source).second;
+    if (!new_fs || !new_device) continue;
     sum.total += d.total;
     sum.free += d.free;
     sum.user_free += d.user_free;

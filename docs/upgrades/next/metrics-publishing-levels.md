@@ -15,7 +15,9 @@ keeps only the aggregate row of a per-instance section (`core="total"`,
 The level only decides what reaches `/api/v2/metrics`, `/api/v2/openmetrics`
 and the metrics clients — checks read the collectors as before. Two additive
 keys are published at `full` and `summary` alike: `system.network.total.*`, the
-summed rates of every interface except the loopback, and `disk.free.total.*`,
-the summed space of every volume (a bind mount counted once). A PromQL sum over
+summed rates of the physical interfaces (the loopback and anything stacked on
+a NIC - a bond, bridge, VLAN, veth pair or team - is left out, so traffic is
+counted once), and `disk.free.total.*`, the summed space of every filesystem
+(one mounted at several places counted once). A PromQL sum over
 `nic` or `drive` should exclude them, as it already excludes `core="total"`.
 See [Publishing levels](../api/rest/metrics.md#publishing-levels).

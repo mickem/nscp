@@ -108,6 +108,11 @@ struct net_sample {
   std::string status;
   std::string mac;
   long long speed_bps = 0;
+  // Backed by a device of its own - a NIC, physical or a hypervisor's - rather
+  // than stacked on other interfaces (a bond, bridge, VLAN, veth or tunnel).
+  // What the metrics total adds up, so traffic is counted where it enters and
+  // leaves the host and not once more per layer above that.
+  bool physical = false;
 };
 
 std::map<std::string, net_sample> read_network();

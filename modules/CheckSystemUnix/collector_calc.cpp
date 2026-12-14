@@ -156,6 +156,7 @@ network_check::nics_type calculate_network(const std::map<std::string, collector
     nif.status = nc.status.empty() ? "unknown" : nc.status;
     nif.mac = nc.mac;
     nif.speed_bps = nc.speed_bps;
+    nif.physical = nc.physical;
 
     result.push_back(nif);
   }

@@ -170,6 +170,10 @@ std::map<std::string, net_sample> read_network() {
         } catch (...) {
         }
       }
+      // A NIC has a `device` link to what it sits on (PCI, virtio, USB, ...);
+      // a bond, bridge, VLAN, veth, tunnel or the loopback lives under
+      // /sys/devices/virtual/net and has none.
+      c.physical = access((base + "device").c_str(), F_OK) == 0;
       result[name] = c;
     }
   }

@@ -290,6 +290,7 @@ network_check::network_interface adapter_with(const std::string &name, const std
   network_check::network_interface n;
   n.name = name;
   n.source = source;
+  n.has_nif = true;
   n.has_prd = has_prd;
   n.BytesReceivedPersec = received;
   n.BytesSentPersec = received / 2;
@@ -351,6 +352,40 @@ TEST(NetworkMetrics, TheTotalAddsUpEachAdapterOnceAndSkipsTheLoopback) {
   EXPECT_EQ("nic", received->dims(0).key());
   EXPECT_EQ("total", received->dims(0).value());
   EXPECT_EQ(nullptr, find_metric(section, "total.MACAddress"));
+}
+
+// A row the perf class reported under a name Win32_NetworkAdapter does not
+// have - the team aggregate, or a second spelling of an adapter in the list -
+// carries bytes the listed adapters already counted.
+TEST(NetworkMetrics, TheTotalLeavesOutRowsThePerfClassNamedOnItsOwn) {
+  network_check::network_interface perf_only = adapter_with("Intel(R) I350 _2", "adapter", true, 100);
+  perf_only.has_nif = false;
+  const network_check::nics_type data = {adapter_with("Intel(R) I350 #2", "interface", true, 100), perf_only};
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total(network_check::metrics_adapters(data), total));
+  EXPECT_EQ(100, total.getBytesReceivedPersec());
+
+  const network_check::nics_type nothing_listed = {perf_only};
+  EXPECT_FALSE(network_check::metrics_total(network_check::metrics_adapters(nothing_listed), total));
+}
+
+// A NIC team: the members are counted, the team's own adapter is not -
+// whether the perf class alone reports it or Windows lists it as physical.
+TEST(NetworkMetrics, TheTotalCountsATeamsMembersAndNotTheTeam) {
+  network_check::network_interface a = adapter_with("Intel(R) I350", "interface", true, 100);
+  a.NetConnectionID = "NIC1";
+  a.team = "Team0";
+  network_check::network_interface b = adapter_with("Intel(R) I350 _2", "interface", true, 40);
+  b.NetConnectionID = "NIC2";
+  b.team = "Team0";
+  network_check::network_interface listed_team = adapter_with("Microsoft Network Adapter Multiplexor Driver", "interface", true, 140);
+  listed_team.NetConnectionID = "Team0";
+  network_check::network_interface perf_team = adapter_with("Team0", "adapter", true, 140);
+  perf_team.has_nif = false;
+  const network_check::nics_type data = {a, b, listed_team, perf_team};
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total(network_check::metrics_adapters(data), total));
+  EXPECT_EQ(140, total.getBytesReceivedPersec());
 }
 
 TEST(NetworkMetrics, NoTotalOfNothingOrOverAnAdapterNamedTotal) {

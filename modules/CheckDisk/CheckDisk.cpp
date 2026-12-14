@@ -62,7 +62,7 @@ const nscapi::metrics_level::section_key metrics_sections[] = {
    "_Total row (disk.io._Total.*) and drops the per-disk rows."},
   {"free", "DISK FREE METRICS",
    "Level for disk.free, space per mounted volume plus disk.free.total.{total,free,used,user_free,free_pct,used_pct}: the space of every volume "
-   "listed added up, with the shares recomputed from the sums. A filesystem mounted at several places (the same mount source) is counted once. "
+   "listed added up, with the shares recomputed from the sums. A filesystem mounted at several places (the same device id or block device) is counted once; on Windows every volume listed is added. "
    "The total is published at full and at summary; summary keeps only it and drops the per-volume rows. It has no used_change_1h/24h, and it is "
    "left out when no volume reports a size, and when a volume is itself named total."},
 };

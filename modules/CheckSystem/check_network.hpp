@@ -214,10 +214,13 @@ std::vector<const network_interface *> metrics_adapters(const nics_type &data);
 // Interface 1", "Microsoft KM-TEST Loopback Adapter"), case-insensitively.
 bool is_loopback_adapter(const std::string &name);
 
-// The `total` instance of the network metrics section: the rates of every
-// adapter in `adapters` that has counters, except a loopback, added up.
-// `adapters` is metrics_adapters()'s de-duplicated list, so an adapter both
-// WMI classes report is counted once. Returns false, leaving `total` alone,
+// The `total` instance of the network metrics section: the traffic entering
+// and leaving the host, counted once. That is the sum of the adapters in
+// `adapters` (metrics_adapters()'s list, one entry per name) that
+// Win32_NetworkAdapter lists as physical and that have counters, except a
+// loopback and except a NIC team's own adapter, whose members are counted
+// instead. A row the perf class reported under a name of its own - the team
+// aggregate, or another spelling of a listed adapter - is not added. Returns false, leaving `total` alone,
 // when no adapter is left to add up or when an adapter is itself named
 // `total`, whose keys the sum would collide with.
 bool metrics_total(const std::vector<const network_interface *> &adapters, network_interface &total);
