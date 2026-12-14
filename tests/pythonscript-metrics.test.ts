@@ -201,3 +201,71 @@ describeWithModules("PythonScript")("PythonScript metrics", () => {
     expect(metrics[".pyfixture.novalue"]).toBeUndefined();
   });
 });
+
+const LEVELS_SCRIPT = `
+from NSCP import Registry
+
+def my_metrics():
+    return {
+        "pylevels.plain": 1,
+        "pylevels.depth": {"value": 2, "labels": {"queue": "inbound"}},
+        "pylevels.depth_all": {"value": 3, "labels": {"queue": "total"}},
+    }
+
+def init(plugin_id, plugin_alias, script_alias):
+    Registry.get(plugin_id).fetch_metrics(my_metrics)
+
+def shutdown():
+    pass
+`;
+
+// The publishing levels on a module whose sections are not known until a
+// script returns them ([/settings/python/metrics]), next to two whose bundle
+// has no instances at all: the Scheduler's and the core's own `workers`.
+describeWithModules("PythonScript")("PythonScript metrics levels", () => {
+  let nscp: NscpInstance;
+  let key: string;
+
+  beforeAll(async () => {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "nscp-py-levels-"));
+    const scriptDir = path.join(workDir, "scripts");
+    fs.mkdirSync(path.join(scriptDir, "python"), { recursive: true });
+    fs.writeFileSync(path.join(scriptDir, "python", "levels_fixture.py"), LEVELS_SCRIPT);
+    nscp = new NscpInstance({ workDir, pathOverrides: { scripts: scriptDir } });
+
+    key = await setupQueryNscp(nscp, "PythonScript", {
+      "/modules": { PythonScript: "enabled", Scheduler: "enabled", WEBServer: "enabled" },
+      "/settings/core": { "metrics interval": "1s" },
+      "/settings/core/metrics": { default: "off" },
+      "/settings/scheduler/metrics": { default: "false" },
+      "/settings/python/metrics": { default: "summary" },
+      "/settings/python/scripts": { levels_fixture: "levels_fixture.py" },
+    });
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+  });
+
+  it("keeps a script's unlabelled and total metrics at summary, and nothing of a bundle that is off", async () => {
+    let metrics: Record<string, unknown> = {};
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      const res = await request(REST_URL)
+        .get("/api/v2/metrics")
+        .set("Authorization", `Bearer ${key}`)
+        .trustLocalhost(true)
+        .expect(200);
+      // Empty until the first metrics round has run.
+      metrics = res.text ? (JSON.parse(res.text) as Record<string, unknown>) : {};
+      if (metrics[".pylevels.plain"] !== undefined) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    expect(metrics[".pylevels.plain"]).toBe(1);
+    expect(metrics[".pylevels.depth_all"]).toBe(3);
+    expect(metrics[".pylevels.depth"]).toBeUndefined();
+    const keys = Object.keys(metrics);
+    expect(keys.filter((k) => k.startsWith("workers."))).toEqual([]);
+    expect(keys.filter((k) => k.startsWith("scheduler."))).toEqual([]);
+  });
+});
