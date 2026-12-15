@@ -290,13 +290,13 @@ particular host has. The same metric is still `system.cpu.core_0.idle` on
 |----------------------------|------------|--------------------------------------------------------------|
 | `system.cpu`               | `core`         | `0`, `1`, … and `total` for the aggregate                  |
 | `system.cpu_frequency`     | `cpu`          | the sysfs core (`cpu0`, `total`) on Linux; the processor's `DeviceID` (`CPU0`, `CPU1`) on Windows, which is one per socket |
-| `system.network`           | `nic`          | the interface as the OS names it — `eth0` on Linux, the adapter *description* on Windows (`Intel(R) Ethernet Connection I219-LM`), not the friendly `Ethernet 1` |
+| `system.network`           | `nic`          | the interface as the OS names it — `eth0` on Linux, the adapter *description* on Windows (`Intel(R) Ethernet Connection I219-LM`), not the friendly `Ethernet 1` — and `total` for the aggregate |
 | `system.temperature`       | `zone`         | the thermal zone or sensor                                 |
 | `system.battery`           | `battery`      | the battery (`BAT0`); absent for a single unnamed battery  |
 | `system.process_history`   | `exe`          | the executable name                                        |
 | `system.metrics`           | `pdh_instance` | the PDH instance, for a counter configured with instances  |
 | `disk.io`                  | `disk`         | the device (`sda`, `_Total`)                               |
-| `disk.free`                | `drive`        | the drive or mount point (`C:`, `/`)                       |
+| `disk.free`                | `drive`        | the drive or mount point (`C:`, `/`) and `total` for the aggregate |
 | `proxmox.cluster`          | `type`         | the guest type of the per-type counts: `qemu`, `lxc`       |
 | `proxmox.node`             | `node`         | the Proxmox VE node name                                   |
 | `proxmox.guest`            | `vmid`, `name`, `node`, `type` | the guest's VMID (also its key), name, node and `qemu`/`lxc` |
@@ -321,6 +321,13 @@ double-counts — exclude it explicitly:
 ```promql
 sum without (core) (system_cpu_idle_percent{core!="total"})
 ```
+
+`nic="total"` (`system.network.total.*`) and `drive="total"`
+(`disk.free.total.*`) are aggregates in the same way: the summed rates of the
+physical interfaces (not the loopback, nor a bond, bridge, VLAN, veth pair or
+team stacked on them, so traffic is counted once), and the summed space of
+every filesystem. Exclude them
+from a sum over the label (`sum by (instance) (system_network_received{nic!="total"})`).
 
 The labels also decide which series of a section's `_info` family a string
 metric lands on, so one NIC's link state, MAC address and speed share a line
@@ -412,6 +419,44 @@ scrape_configs:
 
 ```
 curl -s -k -u admin https://localhost:8443/api/v2/openmetrics
+```
+
+## Publishing levels
+
+`CheckSystem`, `CheckSystemUnix` and `CheckDisk` each have a `metrics` section
+that decides how much of what they collect is published — on
+`/api/v2/metrics`, `/api/v2/openmetrics`, `/metrics` and to the metrics
+clients (Graphite, collectd, …). It does not change what a check sees: the
+collectors run as before, and `check_cpu` still reads every core.
+
+| Module            | Section                            | Section keys |
+|-------------------|------------------------------------|--------------|
+| `CheckSystem`     | `/settings/system/windows/metrics` | `mem`, `cpu`, `pressure`, `uptime`, `metrics`, `network`, `temperature`, `cpu_frequency`, `battery`, `os_updates`, `process_history`, `realtime` |
+| `CheckSystemUnix` | `/settings/system/unix/metrics`    | `cpu`, `mem`, `pressure`, `uptime`, `cpu_frequency`, `temperature`, `battery`, `network`, `process_history` |
+| `CheckDisk`       | `/settings/disk/metrics`           | `io`, `free` |
+
+`default` is the level of the whole module, and each section key overrides it
+for one bundle (`system.cpu`, `disk.free`, …); a section key left empty
+inherits `default`.
+
+| Level     | Publishes |
+|-----------|-----------|
+| `full`    | everything, exactly as before the setting existed (the default) |
+| `summary` | the aggregate row of a per-instance section and nothing per instance: `core="total"` of `cpu`, `nic="total"` of `network`, `disk="_Total"` of `io`, `drive="total"` of `free`, and the counts of `process_history`. A section without instances publishes in full. |
+| `off`     | nothing from the section; with `default = off` and no section turned back on, the module publishes nothing at all |
+
+`true`, `on`, `yes` and `1` are accepted for `full`, and `false`, `no` and `0`
+for `off`, in any case. A value that is none of these is logged when the
+settings load; the section then inherits `default`, and a bad `default` is
+read as `full`. The Metrics page of the web UI sets the same keys.
+
+```ini
+[/settings/system/windows/metrics]
+default = summary
+; every core, not only the total
+cpu = full
+; nothing about the patch level
+os_updates = off
 ```
 
 ## Legacy /metrics

@@ -338,6 +338,97 @@ unix:
             fit the facts document.'
           sample: false
           title: INSTALLED SOFTWARE FACTS
+    /settings/system/unix/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        battery:
+          advanced: false
+          default_value: ''
+          description: Level for system.battery, the state of each battery and the mains. There is no
+            aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: BATTERY METRICS
+        cpu:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary
+            keeps the total row (system.cpu.total.*) and drops the per-core rows. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: CPU METRICS
+        cpu_frequency:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu_frequency, the clock frequency of each core. There is no aggregate
+            to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: CPU FREQUENCY METRICS
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything;
+            summary keeps each section''s totals and drops its per-instance samples (per core, per interface,
+            per disk), and is a strict subset of full - no key moves; off publishes nothing. The other
+            keys in this section override it for one section, and an empty one inherits it. Also accepted:
+            true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors
+            keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
+        mem:
+          advanced: false
+          default_value: ''
+          description: Level for system.mem, physical, cached and swap memory. It has no per-instance
+            samples, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: MEMORY METRICS
+        network:
+          advanced: false
+          default_value: ''
+          description: 'Level for system.network, traffic per interface plus system.network.total.{received,sent,total}:
+            the traffic entering and leaving the host, counted once. That is the sum over the interfaces
+            backed by a device of their own (a NIC, physical or a hypervisor''s): a bond, bridge, VLAN,
+            veth pair or tunnel carries bytes one of those has already counted, and the loopback''s never
+            leave the host. A host with no such interface (a container) sums every interface except the
+            loopback instead. The total is published at full and at summary; summary keeps only it and
+            drops the per-interface rows. It is left out when the loopback is the only interface, and
+            when an interface is itself named total. Empty (the default) inherits ''default''.'
+          sample: false
+          title: NETWORK METRICS
+        pressure:
+          advanced: false
+          default_value: ''
+          description: Level for system.pressure, pressure stall information per resource (cpu, memory,
+            io) and major page faults. The resources are different things rather than instances that add
+            up, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: PRESSURE METRICS
+        process_history:
+          advanced: false
+          default_value: ''
+          description: Level for system.process_history (published only while 'process history' is on).
+            summary keeps the count and running totals and drops the per-executable rows. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: PROCESS HISTORY METRICS
+        temperature:
+          advanced: false
+          default_value: ''
+          description: Level for system.temperature, the temperature of each thermal zone. There is no
+            aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: TEMPERATURE METRICS
+        uptime:
+          advanced: false
+          default_value: ''
+          description: Level for system.uptime, time since boot. It has no per-instance samples, so summary
+            is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: UPTIME METRICS
     /settings/system/unix/real-time/cpu:
       info:
         advanced: false
@@ -3803,6 +3894,124 @@ windows:
             is truncated (with an error saying so) past the point where it would not fit the facts document.'
           sample: false
           title: INSTALLED SOFTWARE FACTS
+    /settings/system/windows/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        battery:
+          advanced: false
+          default_value: ''
+          description: Level for system.battery, the state of each battery. There is no aggregate to keep,
+            so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: BATTERY METRICS
+        cpu:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary
+            keeps the total row (system.cpu.total.*) and drops the per-core rows. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: CPU METRICS
+        cpu_frequency:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu_frequency, the clock frequency of each processor. There is
+            no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: CPU FREQUENCY METRICS
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything;
+            summary keeps each section''s totals and drops its per-instance samples (per core, per interface,
+            per disk), and is a strict subset of full - no key moves; off publishes nothing. The other
+            keys in this section override it for one section, and an empty one inherits it. Also accepted:
+            true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors
+            keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
+        mem:
+          advanced: false
+          default_value: ''
+          description: Level for system.mem, commit charge, virtual address space, page file and physical
+            memory. It has no per-instance samples, so summary is the same as full. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: MEMORY METRICS
+        metrics:
+          advanced: false
+          default_value: ''
+          description: Level for system.metrics, the performance counters the agent samples (one sample
+            per instance of a wildcard counter) and the handle, thread and process counts. The instances
+            of a counter are whatever the counter defines, so there is no aggregate to keep and summary
+            is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: PERFORMANCE COUNTER METRICS
+        network:
+          advanced: false
+          default_value: ''
+          description: 'Level for system.network, traffic per adapter plus system.network.total.*: the
+            nine per-second rates (bytes and packets received and sent, errors, discards) added up over
+            the physical adapters that have counters, each counted once. A loopback adapter is left out,
+            and so is a NIC team''s own adapter and any counter row Windows reports under a name no physical
+            adapter has, since those repeat bytes the team''s members and the listed adapters already
+            counted. A virtual switch adapter Windows lists as physical (Hyper-V vEthernet) is still added.
+            The total is published at full and at summary; summary keeps only it and drops the per-adapter
+            rows. It is left out when no physical adapter has counters, and when an adapter is itself
+            named total. Empty (the default) inherits ''default''.'
+          sample: false
+          title: NETWORK METRICS
+        os_updates:
+          advanced: false
+          default_value: ''
+          description: Level for system.os_updates, the number of updates available by classification.
+            It has no per-instance samples, so summary is the same as full. Empty (the default) inherits
+            'default'.
+          sample: false
+          title: OS UPDATES METRICS
+        pressure:
+          advanced: false
+          default_value: ''
+          description: Level for system.pressure, the processor queue length and page faults per second.
+            It has no per-instance samples, so summary is the same as full. Empty (the default) inherits
+            'default'.
+          sample: false
+          title: PRESSURE METRICS
+        process_history:
+          advanced: false
+          default_value: ''
+          description: Level for system.process_history (published only while 'process history' is on).
+            summary keeps the count, running and unique_processes totals and drops the per-executable
+            rows. Empty (the default) inherits 'default'.
+          sample: false
+          title: PROCESS HISTORY METRICS
+        realtime:
+          advanced: false
+          default_value: ''
+          description: Level for system.realtime, how often each configured real-time filter has matched
+            or failed. There is no aggregate to keep, so summary is the same as full. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: REAL-TIME FILTER METRICS
+        temperature:
+          advanced: false
+          default_value: ''
+          description: Level for system.temperature, the temperature of each thermal zone. There is no
+            aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: TEMPERATURE METRICS
+        uptime:
+          advanced: false
+          default_value: ''
+          description: Level for system.uptime, time since boot. It has no per-instance samples, so summary
+            is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: UPTIME METRICS
     /settings/system/windows/real-time/checks:
       info:
         advanced: false

@@ -34,6 +34,33 @@ describe("DiskFreeWidget", () => {
     expect(screen.getAllByRole("progressbar")).toHaveLength(2);
   });
 
+  it("leaves the agent's total out beside the volumes it adds up", () => {
+    const { metrics } = parseMetrics({
+      "disk.free.C:.total": 100 * GB,
+      "disk.free.C:.used_pct": 60,
+      "disk.free.total.total": 300 * GB,
+      "disk.free.total.used_pct": 40,
+    });
+    render(<DiskFreeWidget metrics={metrics} />);
+
+    expect(screen.getByText("C:")).toBeInTheDocument();
+    expect(screen.queryByText("total")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("progressbar")).toHaveLength(1);
+  });
+
+  it("shows the total when it is all a summary publishes", () => {
+    const { metrics } = parseMetrics({
+      "disk.free.total.total": 300 * GB,
+      "disk.free.total.free": 180 * GB,
+      "disk.free.total.used": 120 * GB,
+      "disk.free.total.used_pct": 40,
+    });
+    render(<DiskFreeWidget metrics={metrics} />);
+
+    expect(screen.getByText("total")).toBeInTheDocument();
+    expect(screen.getByText("40%")).toBeInTheDocument();
+  });
+
   it("skips disks reporting a zero total", () => {
     const { metrics } = parseMetrics({
       "disk.free.E:.total": 0,

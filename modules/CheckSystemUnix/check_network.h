@@ -38,6 +38,9 @@ struct network_interface {
   // The record `total=true` adds: the sum of the interfaces the filter keeps,
   // not an interface. See total_of().
   bool is_total = false;
+  // Backed by a device of its own rather than stacked on other interfaces;
+  // see collector_source::net_sample. Decides what the metrics total sums.
+  bool physical = false;
 
   network_interface()
       : speed_bps(0),
@@ -113,6 +116,27 @@ inline network_interface make_total() {
 void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::QueryRequestMessage::Request &request,
                    PB::Commands::QueryResponseMessage::Response *response);
 
+// Whether an interface is the loopback, by name: `lo` on Linux, `lo0` (or
+// another `lo<N>`) on macOS. The collector keeps no interface type, and the
+// name is what both kernels have always called it.
+bool is_loopback_name(const std::string &name);
+
+// The `total` instance of the network metrics section: the traffic entering
+// and leaving the host, counted once. That is the sum of the `physical`
+// interfaces - a bond, bridge, VLAN, veth pair or tunnel carries bytes one of
+// those has already counted (or, between two containers, bytes that never
+// leave the host), so adding them would count the same traffic once per
+// layer. A host with no physical interface at all - a container, whose eth0
+// is one end of a veth pair - falls back to every interface except the
+// loopback, which is right for the usual single interface and may count
+// stacked ones twice. Returns false, leaving `total` alone, when there is
+// nothing to add up or when an interface is itself named `total`, whose keys
+// the sum would collide with.
+bool metrics_total(const nics_type &data, network_interface &total);
+
+// The network section of the metrics snapshot: one instance per interface and
+// the `total` from metrics_total(), which is published at every level that
+// publishes the section (a summary keeps only it).
 void build_network_metrics(PB::Metrics::MetricsBundle *parent, const nics_type &data);
 
 }  // namespace network_check

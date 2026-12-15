@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <map>
 #include <memory>
 #include <parsers/filter/cli_helper.hpp>
 #include <string>
@@ -350,7 +351,8 @@ TEST(CheckNetworkMetrics, OneSectionWithAnInstancePerInterface) {
   ASSERT_EQ(1, root.children_size());
   const PB::Metrics::MetricsBundle &section = root.children(0);
   EXPECT_EQ("network", section.key());
-  ASSERT_EQ(8, section.value_size());
+  // Four per interface, then the three rates of the total.
+  ASSERT_EQ(11, section.value_size());
 
   std::map<std::string, const PB::Metrics::Metric *> by_key;
   for (const auto &m : section.value()) by_key[m.key()] = &m;
@@ -365,6 +367,112 @@ TEST(CheckNetworkMetrics, OneSectionWithAnInstancePerInterface) {
   ASSERT_EQ(1, by_key["eth0.received"]->dims_size());
   EXPECT_EQ("nic", by_key["eth0.received"]->dims(0).key());
   EXPECT_EQ("eth0", by_key["eth0.received"]->dims(0).value());
+}
+
+namespace {
+network_check::network_interface nic_with(const std::string &name, const long long rx, const long long tx) {
+  network_check::network_interface nic;
+  nic.name = name;
+  nic.status = "up";
+  nic.rx_bytes_per_sec = rx;
+  nic.tx_bytes_per_sec = tx;
+  return nic;
+}
+
+std::map<std::string, const PB::Metrics::Metric *> metrics_by_key(const PB::Metrics::MetricsBundle &section) {
+  std::map<std::string, const PB::Metrics::Metric *> by_key;
+  for (const auto &m : section.value()) by_key[m.key()] = &m;
+  return by_key;
+}
+}  // namespace
+
+TEST(CheckNetworkMetrics, TheLoopbackIsRecognisedByName) {
+  EXPECT_TRUE(network_check::is_loopback_name("lo"));
+  EXPECT_TRUE(network_check::is_loopback_name("lo0"));
+  EXPECT_TRUE(network_check::is_loopback_name("lo12"));
+  EXPECT_FALSE(network_check::is_loopback_name("l"));
+  EXPECT_FALSE(network_check::is_loopback_name("lob"));
+  EXPECT_FALSE(network_check::is_loopback_name("lo0a"));
+  EXPECT_FALSE(network_check::is_loopback_name("eth0"));
+  EXPECT_FALSE(network_check::is_loopback_name("vlo"));
+}
+
+// The total adds up every interface but the loopback, whose traffic never
+// leaves the host and would count each local connection a second time.
+TEST(CheckNetworkMetrics, TheTotalAddsUpEveryInterfaceButTheLoopback) {
+  PB::Metrics::MetricsBundle root;
+  network_check::build_network_metrics(&root, {nic_with("eth0", 1000, 500), nic_with("lo", 70000, 70000), nic_with("wlan0", 10, 20)});
+  const auto by_key = metrics_by_key(root.children(0));
+  ASSERT_TRUE(by_key.count("total.received"));
+  EXPECT_DOUBLE_EQ(1010, by_key.at("total.received")->gauge_value().value());
+  EXPECT_DOUBLE_EQ(520, by_key.at("total.sent")->gauge_value().value());
+  EXPECT_DOUBLE_EQ(1530, by_key.at("total.total")->gauge_value().value());
+  // Typed, described and labelled like the interfaces it sums, so it is one
+  // more sample of the same family rather than a family of its own.
+  const PB::Metrics::Metric &received = *by_key.at("total.received");
+  EXPECT_EQ(by_key.at("eth0.received")->desc(), received.desc());
+  EXPECT_EQ("received", received.alias());
+  ASSERT_EQ(1, received.dims_size());
+  EXPECT_EQ("nic", received.dims(0).key());
+  EXPECT_EQ("total", received.dims(0).value());
+  // The link state does not add up.
+  EXPECT_EQ(0u, by_key.count("total.status"));
+}
+
+// Stacked interfaces carry bytes a NIC below them has already counted: a bond
+// over its slaves, a VLAN and a bridge over the bond, a veth pair into a
+// container. Only the interfaces with a device of their own are added.
+TEST(CheckNetworkMetrics, TheTotalCountsPhysicalInterfacesAndNotWhatIsStackedOnThem) {
+  auto physical = [](network_check::network_interface nic) {
+    nic.physical = true;
+    return nic;
+  };
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total(
+      {physical(nic_with("eth0", 600, 300)), physical(nic_with("eth1", 400, 200)), nic_with("bond0", 1000, 500), nic_with("bond0.100", 1000, 500),
+       nic_with("br0", 1000, 500), nic_with("docker0", 50, 50), nic_with("veth1a2b", 50, 50), nic_with("lo", 9, 9)},
+      total));
+  EXPECT_EQ(1000, total.rx_bytes_per_sec);
+  EXPECT_EQ(500, total.tx_bytes_per_sec);
+}
+
+// A container has no physical interface - its eth0 is one end of a veth pair -
+// so the total falls back to everything but the loopback.
+TEST(CheckNetworkMetrics, TheTotalFallsBackToEveryInterfaceWhereNoneIsPhysical) {
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total({nic_with("eth0", 70, 30), nic_with("lo", 9, 9)}, total));
+  EXPECT_EQ(70, total.rx_bytes_per_sec);
+  EXPECT_EQ(30, total.tx_bytes_per_sec);
+}
+
+TEST(CheckNetworkMetrics, TheTotalComesAfterEveryInterface) {
+  PB::Metrics::MetricsBundle root;
+  network_check::build_network_metrics(&root, {nic_with("eth0", 1, 1), nic_with("eth1", 1, 1)});
+  const PB::Metrics::MetricsBundle &section = root.children(0);
+  ASSERT_EQ(11, section.value_size());
+  EXPECT_EQ("eth1.status", section.value(7).key());
+  EXPECT_EQ("total.received", section.value(8).key());
+}
+
+TEST(CheckNetworkMetrics, NoTotalOfTheLoopbackAlone) {
+  PB::Metrics::MetricsBundle root;
+  network_check::build_network_metrics(&root, {nic_with("lo", 5, 5)});
+  EXPECT_EQ(0u, metrics_by_key(root.children(0)).count("total.received"));
+  PB::Metrics::MetricsBundle empty;
+  network_check::build_network_metrics(&empty, {});
+  EXPECT_EQ(0, empty.children(0).value_size());
+}
+
+// An interface that is itself called `total` keeps its keys; the sum is left
+// out rather than published over them.
+TEST(CheckNetworkMetrics, AnInterfaceNamedTotalSuppressesTheSum) {
+  PB::Metrics::MetricsBundle root;
+  network_check::build_network_metrics(&root, {nic_with("eth0", 1000, 500), nic_with("total", 3, 4)});
+  const auto by_key = metrics_by_key(root.children(0));
+  ASSERT_EQ(8u, by_key.size());
+  EXPECT_DOUBLE_EQ(3, by_key.at("total.received")->gauge_value().value());
+  network_check::network_interface sum;
+  EXPECT_FALSE(network_check::metrics_total({nic_with("eth0", 1, 1), nic_with("total", 1, 1)}, sum));
 }
 
 // --- against a live collector -----------------------------------------------

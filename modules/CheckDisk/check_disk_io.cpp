@@ -8,7 +8,9 @@
 
 #include "check_disk_io.hpp"
 
+#include <algorithm>
 #include <boost/thread/locks.hpp>
+#include <map>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nsclient/nsclient_exception.hpp>
 #include <parsers/filter/cli_helper.hpp>
@@ -16,6 +18,7 @@
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
 #include <parsers/where/node.hpp>
+#include <set>
 
 namespace disk_io_check {
 
@@ -143,6 +146,54 @@ void disk_free::build_metrics(PB::Metrics::MetricsBundle *section, const used_hi
     vol.metric("used_change_1h").help("Change in used space over the last hour (negative when space was freed)").unit("bytes").gauge(changes->change_1h.value());
   if (changes != nullptr && changes->change_24h)
     vol.metric("used_change_24h").help("Change in used space over the last 24 hours (negative when space was freed)").unit("bytes").gauge(changes->change_24h.value());
+}
+
+bool metrics_total(const drives_type &drives, disk_free &total) {
+  disk_free sum;
+  sum.name = "total";
+  std::set<unsigned long long> filesystems;
+  std::set<std::string> devices;
+  struct pooled {
+    long long used = 0;
+    long long free = 0;
+    long long user_free = 0;
+  };
+  std::map<std::string, pooled> pools;
+  bool any = false;
+  for (const disk_free &d : drives) {
+    if (d.name == "total") return false;
+    if (d.total <= 0) continue;
+    // Both sets are fed before either skips, so a mount is remembered by its
+    // device and its id even when only one of them marks it as a repeat.
+    // Only a path names a device: a device-less mount's source is a label
+    // ("s3fs", "tmpfs") that unrelated filesystems share.
+    const bool new_fs = d.fs_id == 0 || filesystems.insert(d.fs_id).second;
+    const bool new_device = d.source.empty() || d.source[0] != '/' || devices.insert(d.source).second;
+    if (!new_fs || !new_device) continue;
+    if (!d.pool.empty()) {
+      // Each dataset reports the pool's free space as its own free space, and
+      // what it has used plus that as its size. So: used adds up, free is the
+      // pool's - the largest any dataset sees, a quota showing one less.
+      pooled &p = pools[d.pool];
+      p.used += d.total - d.free;
+      p.free = (std::max)(p.free, d.free);
+      p.user_free = (std::max)(p.user_free, d.user_free);
+      any = true;
+      continue;
+    }
+    sum.total += d.total;
+    sum.free += d.free;
+    sum.user_free += d.user_free;
+    any = true;
+  }
+  if (!any) return false;
+  for (const std::pair<const std::string, pooled> &p : pools) {
+    sum.total += p.second.used + p.second.free;
+    sum.free += p.second.free;
+    sum.user_free += p.second.user_free;
+  }
+  total = sum;
+  return true;
 }
 
 void disk_free_data::set(const drives_type &drives) {

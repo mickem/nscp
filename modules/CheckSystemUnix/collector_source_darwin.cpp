@@ -134,6 +134,11 @@ std::map<std::string, net_sample> read_network() {
       s.status = nic.status;
       s.mac = nic.mac;
       s.speed_bps = nic.speed_bps;
+      // The kernel's interface list carries no "stacked on" relation here, so
+      // by name: `en<N>` is what macOS calls an Ethernet, Wi-Fi or Thunderbolt
+      // port, and everything layered on them (bridge, utun, awdl, llw, gif,
+      // stf, vlan, bond) is called something else.
+      s.physical = nic.name.size() > 2 && nic.name.compare(0, 2, "en") == 0 && nic.name.find_first_not_of("0123456789", 2) == std::string::npos;
       result[nic.name] = s;
     }
   }

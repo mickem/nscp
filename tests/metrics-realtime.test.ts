@@ -821,3 +821,70 @@ describeWithModules("CheckSystem")("metrics and real-time checks", () => {
     expect(drained.length).toBeGreaterThan(0);
   });
 });
+
+// The publishing levels ([<module>/metrics]) on a second instance of their
+// own, so the suite above keeps every metric it asserts on. Module-wide
+// summary, one section switched off: what is published is each section's
+// aggregate row and the sections without instances, and nothing of the
+// section that is off.
+describeWithModules("CheckSystem")("metrics publishing levels", () => {
+  let nscp: NscpInstance;
+  let key: string;
+
+  beforeAll(async () => {
+    nscp = new NscpInstance();
+    key = await setupQueryNscp(nscp, "CheckSystem", {
+      "/modules": {
+        CheckSystem: "enabled",
+        ...(withDisk ? { CheckDisk: "enabled" } : {}),
+        WEBServer: "enabled",
+      },
+      "/settings/core": { "metrics interval": "1s" },
+      [`${SYSTEM_PATH}/metrics`]: { default: "summary", uptime: "off" },
+      ...(withDisk ? { "/settings/disk/metrics": { default: "summary" } } : {}),
+    });
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+  });
+
+  it("publishes only the aggregate rows at summary and nothing of a section that is off", async () => {
+    const metrics = await poll(
+      () => getMetrics(key),
+      (m) =>
+        Object.keys(m).some((k) => k.startsWith("system.cpu.total.")) &&
+        Object.keys(m).some((k) => k.startsWith("system.mem.")),
+    );
+    const keys = Object.keys(metrics);
+    expect(keys.some((k) => k.startsWith("system.cpu.total."))).toBe(true);
+    // No per-core row: `core 0` on Windows, `core_0` on Linux.
+    expect(keys.filter((k) => /^system\.cpu\.core/.test(k))).toEqual([]);
+    // A section without instances is published in full at summary.
+    expect(keys.some((k) => k.startsWith("system.mem."))).toBe(true);
+    expect(keys.filter((k) => k.startsWith("system.uptime."))).toEqual([]);
+    // Of the network section only the aggregate over the interfaces is left
+    // (absent altogether on a host whose only interface is the loopback).
+    expect(
+      keys.filter((k) => k.startsWith("system.network.") && !k.startsWith("system.network.total.")),
+    ).toEqual([]);
+  });
+
+  itWithModules("CheckDisk")("publishes only the disk totals at summary", async () => {
+    const metrics = await poll(
+      () => getMetrics(key),
+      (m) =>
+        Object.keys(m).some((k) => k.startsWith("disk.io.")) &&
+        Object.keys(m).some((k) => k.startsWith("disk.free.")),
+    );
+    const keys = Object.keys(metrics);
+    expect(keys.some((k) => k.startsWith("disk.io._Total."))).toBe(true);
+    expect(
+      keys.filter((k) => k.startsWith("disk.io.") && !k.startsWith("disk.io._Total.")),
+    ).toEqual([]);
+    expect(keys.some((k) => k.startsWith("disk.free.total."))).toBe(true);
+    expect(
+      keys.filter((k) => k.startsWith("disk.free.") && !k.startsWith("disk.free.total.")),
+    ).toEqual([]);
+  });
+});

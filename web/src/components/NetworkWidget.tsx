@@ -3,6 +3,7 @@ import { Box, Card, CardContent, FormControl, InputLabel, MenuItem, Select, Sele
 import Typography from "@mui/material/Typography";
 import { LineChart } from "@mui/x-charts/LineChart";
 import { Metric } from "../metric_parser.ts";
+import { networkInstances } from "../common/dashboardInstances.ts";
 import type { ComponentProps } from "react";
 import { useAppDispatch, useAppSelector } from "../store/store.ts";
 import { DashboardSample, setSelectedNic } from "../common/dashboardSlice.ts";
@@ -25,13 +26,7 @@ export default function NetworkWidget({ metrics, samples, xAxis }: NetworkWidget
   const dispatch = useAppDispatch();
   const userSelectedNic = useAppSelector((state) => state.dashboard.selectedNic);
 
-  const networkCards = useMemo(() => {
-    const cards = new Map<string, string>();
-    metrics
-      .filter((m) => m.type === "network" && m.instance && m.metric === "NetConnectionID")
-      .forEach((m) => cards.set(m.instance!, m.value as string));
-    return cards;
-  }, [metrics]);
+  const networkCards = useMemo(() => networkInstances(metrics), [metrics]);
 
   const selectedNic =
     userSelectedNic && networkCards.has(userSelectedNic)

@@ -1,6 +1,7 @@
 ﻿import Stack from "@mui/material/Stack";
 import { nsclientApi, useGetDescribedMetricsQuery } from "../api/api.ts";
 import {
+  Box,
   Chip,
   FormControl,
   InputLabel,
@@ -26,6 +27,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import { Metric, parseMetrics } from "../metric_parser.ts";
 import { formatMetricValue } from "../common/format.ts";
 import FilterField from "../components/atoms/FilterField.tsx";
+import MetricsLevelsWidget from "../components/MetricsLevelsWidget.tsx";
 
 const REFRESH_RATES = [
   { label: "Off", value: 0 },
@@ -241,6 +243,11 @@ export default function Metrics() {
           </ToggleButtonGroup>
         </Toolbar>
       )}
+      {/* How much each module publishes, above what it published: a module
+          missing from the table below may simply be switched off here. */}
+      <Box sx={{ px: 2, pb: 2 }}>
+        <MetricsLevelsWidget />
+      </Box>
       <TableContainer sx={{ width: "100%" }}>
         <Table size="small">
           <TableHead>
