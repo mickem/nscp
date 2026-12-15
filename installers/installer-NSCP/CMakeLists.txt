@@ -115,6 +115,29 @@ else()
 endif()
 message(STATUS "Installer: CRT merge module bundled: ${HAS_CRT_MERGE_MODULE}")
 
+# installer_lib is configured and built as its own project (it needs the
+# static runtime). CI builds it in a sibling of the main build directory, which
+# is the default; a local tree laid out differently points at it explicitly:
+#   -DNSCP_INSTALLER_LIB_DIR=C:/src/build/installer_lib/Release
+get_filename_component(
+    _default_installer_lib_dir
+    "${NSCP_PROJECT_BINARY_DIR}/../installer_lib/Release"
+    ABSOLUTE
+)
+set(NSCP_INSTALLER_LIB_DIR
+    "${_default_installer_lib_dir}"
+    CACHE PATH
+    "Directory holding installer_lib.dll (the MSI custom-action DLL)"
+)
+if(NOT EXISTS "${NSCP_INSTALLER_LIB_DIR}/installer_lib.dll")
+    message(
+        WARNING
+        "installer_lib.dll not found in ${NSCP_INSTALLER_LIB_DIR}: the MSI will fail to link. Build installer_lib and set NSCP_INSTALLER_LIB_DIR to its output directory."
+    )
+endif()
+file(TO_NATIVE_PATH "${NSCP_INSTALLER_LIB_DIR}" _installer_lib_dir_native)
+message(STATUS "Installer: installer_lib.dll from ${NSCP_INSTALLER_LIB_DIR}")
+
 set(WIX_CANDLE_FLAGS
     -dboost=true
     -darch=${ARCH}
@@ -132,7 +155,7 @@ set(WIX_CANDLE_FLAGS
     "-dOP5ConfigSource=${NSCP_PROJECT_BINARY_DIR}"
     "-dInSource=${CMAKE_CURRENT_SOURCE_DIR}"
     "-dResources=${CMAKE_SOURCE_DIR}/resources"
-    "-dInstallerDllPath=${NSCP_PROJECT_BINARY_DIR_NATIVE}/../installer_lib/Release"
+    "-dInstallerDllPath=${_installer_lib_dir_native}"
     "-dApp.Title=NSClient++"
     "-dApp.Path=NSClient++"
     "-dApp.ShortPath=NSClient"
