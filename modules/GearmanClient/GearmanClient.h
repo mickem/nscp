@@ -4,6 +4,7 @@
 #pragma once
 
 #include <client/command_line_parser.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/nscapi_targets.hpp>
 #include <nscapi/protobuf/command.hpp>
@@ -72,10 +73,17 @@ class GearmanClient : public nscapi::impl::simple_plugin {
   worker_setup build_config(const std::string &alias, gearman::worker_config &config);
   /** Read the passive channel's own settings and register its channel. */
   void build_client(const std::string &alias);
+  /** Read [/settings/gearman/worker/metrics] into `metrics_levels_`. */
+  void read_metrics_levels(const std::string &alias);
   void add_target(const std::string &key, const std::string &args);
   void add_command(const std::string &key, const std::string &args);
 
   gearman::worker_pool pool_;
+  /**
+   * Whether fetchMetrics publishes the `gearman` bundle. Rebuilt and swapped
+   * whole by every load while the core's metrics thread may be reading it.
+   */
+  nscapi::metrics_level::policy_holder metrics_levels_;
 
   /** The channel the Scheduler and CheckHelpers submit to; `GEARMAN` by default. */
   std::string channel_;

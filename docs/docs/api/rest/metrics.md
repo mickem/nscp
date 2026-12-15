@@ -423,27 +423,65 @@ curl -s -k -u admin https://localhost:8443/api/v2/openmetrics
 
 ## Publishing levels
 
-`CheckSystem`, `CheckSystemUnix` and `CheckDisk` each have a `metrics` section
-that decides how much of what they collect is published — on
-`/api/v2/metrics`, `/api/v2/openmetrics`, `/metrics` and to the metrics
-clients (Graphite, collectd, …). It does not change what a check sees: the
-collectors run as before, and `check_cpu` still reads every core.
+Every module that publishes metrics has a `metrics` section that decides how
+much of what it collects is published — on `/api/v2/metrics`,
+`/api/v2/openmetrics`, `/metrics` and to the metrics clients (Graphite,
+collectd, …). The core has one too, for its own `workers` bundle. It does not
+change what a check sees: the collectors run as before, and `check_cpu` still
+reads every core. Nor does it stop a module's own polling: the Proxmox walk,
+the SQL Server reads and the Hyper-V VM walk go on at every level, `off`
+included, for as long as the module's `metrics` (or `vm metrics`) switch is on.
 
-| Module            | Section                            | Section keys |
-|-------------------|------------------------------------|--------------|
-| `CheckSystem`     | `/settings/system/windows/metrics` | `mem`, `cpu`, `pressure`, `uptime`, `metrics`, `network`, `temperature`, `cpu_frequency`, `battery`, `os_updates`, `process_history`, `realtime` |
-| `CheckSystemUnix` | `/settings/system/unix/metrics`    | `cpu`, `mem`, `pressure`, `uptime`, `cpu_frequency`, `temperature`, `battery`, `network`, `process_history` |
-| `CheckDisk`       | `/settings/disk/metrics`           | `io`, `free` |
+| Module            | Section                             | Section keys |
+|-------------------|-------------------------------------|--------------|
+| `CheckSystem`     | `/settings/system/windows/metrics`  | `mem`, `cpu`, `pressure`, `uptime`, `metrics`, `network`, `temperature`, `cpu_frequency`, `battery`, `os_updates`, `process_history`, `realtime` |
+| `CheckSystemUnix` | `/settings/system/unix/metrics`     | `cpu`, `mem`, `pressure`, `uptime`, `cpu_frequency`, `temperature`, `battery`, `network`, `process_history` |
+| `CheckDisk`       | `/settings/disk/metrics`            | `io`, `free` |
+| `CheckProxmox`    | `/settings/proxmox/metrics`         | `cluster`, `node`, `guest`, `storage` |
+| `CheckMSSQL`      | `/settings/mssql/metrics`           | `counters` |
+| `CheckHyperV`     | `/settings/hyperv/metrics`          | none: `default` only |
+| `Scheduler`       | `/settings/scheduler/metrics`       | none: `default` only |
+| `GearmanClient`   | `/settings/gearman/worker/metrics`  | none: `default` only |
+| `PythonScript`    | `/settings/python/metrics`          | none: `default` only |
+| the core          | `/settings/core/metrics`            | none: `default` only |
 
 `default` is the level of the whole module, and each section key overrides it
-for one bundle (`system.cpu`, `disk.free`, …); a section key left empty
-inherits `default`.
+for one bundle (`system.cpu`, `disk.free`, `proxmox.node`, …); a section key
+left empty inherits `default`.
 
 | Level     | Publishes |
 |-----------|-----------|
 | `full`    | everything, exactly as before the setting existed (the default) |
-| `summary` | the aggregate row of a per-instance section and nothing per instance: `core="total"` of `cpu`, `nic="total"` of `network`, `disk="_Total"` of `io`, `drive="total"` of `free`, and the counts of `process_history`. A section without instances publishes in full. |
+| `summary` | the aggregate row of a per-instance section and nothing per instance (see below). A section without instances, or without an aggregate that is safe to compute, publishes in full. |
 | `off`     | nothing from the section; with `default = off` and no section turned back on, the module publishes nothing at all |
+
+What `summary` keeps, module by module:
+
+| Module            | Kept at `summary` |
+|-------------------|-------------------|
+| `CheckSystem`, `CheckSystemUnix` | `core="total"` of `cpu`, `nic="total"` of `network`, the counts of `process_history`; sections without instances in full |
+| `CheckDisk`       | `disk="_Total"` of `io`, `drive="total"` of `free` |
+| `CheckProxmox`    | `node="total"` of `node`, `vmid="total"` of `guest`; `cluster` (already the cluster as a whole) and `storage` (no safe total, see below) in full |
+| `CheckMSSQL`      | everything: the engine counters are server-wide |
+| `CheckHyperV`     | the host counters and `vms.total` / `vms.running`; the per-VM rows (`vm=`) go |
+| `PythonScript`    | the metrics a script published without labels, and those whose every label value is `total` or `_Total`; a script that labels nothing publishes the same as at `full` |
+| `Scheduler`, `GearmanClient`, the core | everything: their bundles describe a pool as a whole |
+
+Some sections had no aggregate row, so one was added. It is published at
+`full` and `summary` alike, after every instance, labelled like the CPU
+section's total, so a PromQL sum over the instance label should exclude it:
+
+| Key | What it adds up |
+|-----|-----------------|
+| `system.network.total.*` | the rates of the physical interfaces; the loopback and anything stacked on a NIC (bond, bridge, VLAN, veth, team) are left out so traffic counts once |
+| `disk.free.total.*` | the space of every filesystem, one mounted at several places counted once, a ZFS pool once |
+| `proxmox.node.total.*` | `cpus` over every node that reports a count; `memory_used`, `memory_total`, `rootfs_used`, `rootfs_total` over the online nodes; `cpu` recomputed as the busy share of those nodes' CPUs. No `online` or `uptime` total. Left out when a node is itself named `total`. |
+| `proxmox.guest.total.*` | `vcpus`, `memory_max`, `disk_max` over every guest in scope (templates excluded; the guests past the 2500 published one by one included) and `memory_used` over the guests that report usage. No `state`, `running`, `cpu` or `uptime` total. |
+
+`proxmox.storage` has no total on purpose: two storages can be the same space
+(a ZFS pool behind both `local` and `local-zfs` reports its free space to
+each, and two storage ids can point at one export), so a sum would count it
+twice.
 
 `true`, `on`, `yes` and `1` are accepted for `full`, and `false`, `no` and `0`
 for `off`, in any case. A value that is none of these is logged when the
@@ -457,6 +495,10 @@ default = summary
 cpu = full
 ; nothing about the patch level
 os_updates = off
+
+[/settings/proxmox/metrics]
+; one row per node, not one per guest
+guest = summary
 ```
 
 ## Legacy /metrics

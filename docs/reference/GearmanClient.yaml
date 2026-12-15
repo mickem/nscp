@@ -259,6 +259,25 @@ common:
             own checks.
           sample: false
           title: WORKER THREADS
+    /settings/gearman/worker/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything
+            and off publishes nothing. The `gearman` bundle (worker.jobs, worker.errors, worker.connected,
+            worker.last_job_age) describes the worker pool as a whole and has no per-connection or per-queue
+            samples, so summary publishes the same as full. Also accepted: true, on, yes, 1 (full) and
+            false, no, 0 (off). Only what is published changes: collectors keep running and checks see
+            the same data.'
+          sample: false
+          title: Metrics level
   queries:
     submit_gearman:
       common_options:

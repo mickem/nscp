@@ -477,6 +477,7 @@ bool NSClientT::boot_start_plugins(bool boot) {
     scheduler_.set_threads(count);
     boot_facts();
     boot_failed_checks();
+    read_metrics_level();
     scheduler_.start();
   }
   try {
@@ -545,6 +546,20 @@ void NSClientT::register_core_settings() {
                                                  "with a fleet server (yes or no - never which server or with which identity). The one set the core produces "
                                                  "itself; it is re-read at start and on every settings reload, which is when any of it can change.",
                                                  "false", false, false);
+    }
+    {
+      const std::string path = nsclient::core::core_settings::metrics_section;
+      settings_manager::get_core()->register_path(0xffff, path, "Core metrics",
+                                                  "How much of the core's own metrics to publish. Every module that publishes metrics has a `metrics` "
+                                                  "section of its own under its settings.",
+                                                  true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "default", "string", nscapi::metrics_level::default_key_title(),
+          nscapi::metrics_level::whole_key_description(
+              "This is the core's own `workers` bundle only (jobs, submitted, errors, threads and refresh_interval of the agent's scheduler pool): "
+              "every module that publishes metrics has a section of its own. The bundle describes the pool as a whole and has no "
+              "per-instance samples, so summary publishes the same as full. Re-read on a settings reload."),
+          "full", false, false);
     }
     {
       const std::string path = "/settings/core/failed checks";
@@ -714,6 +729,25 @@ void NSClientT::read_failed_check_settings() {
     errors.push_back("Failed to read the failed-check log settings: " + utf8::utf8_from_native(e.what()));
   } catch (...) {
     errors.push_back("Failed to read the failed-check log settings");
+  }
+  log_setting_errors(log_instance_, errors);
+}
+
+// [/settings/core/metrics], read at boot and on every reload, settings-only
+// or full. The policy is swapped whole: a metrics round that already took the
+// old one finishes with it.
+void NSClientT::read_metrics_level() {
+  std::vector<std::string> errors;
+  try {
+    own_metrics_level_.set(nsclient::core::core_settings::read_metrics_level(
+        [](const std::string &key, const std::string &fallback) {
+          return settings_manager::get_settings()->get_string(nsclient::core::core_settings::metrics_section, key, fallback);
+        },
+        errors));
+  } catch (const std::exception &e) {
+    errors.push_back("Failed to read the metrics level settings: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    errors.push_back("Failed to read the metrics level settings");
   }
   log_setting_errors(log_instance_, errors);
 }
@@ -913,6 +947,7 @@ void NSClientT::reloadPlugins() {
   // the next hourly round.
   process_facts("reload", true);
   read_failed_check_settings();
+  read_metrics_level();
 }
 
 bool NSClientT::do_reload(const std::string module) {
@@ -938,6 +973,7 @@ bool NSClientT::do_reload(const std::string module) {
         collect_agent_facts();
       }
       read_failed_check_settings();
+      read_metrics_level();
       report_settings_problems();
       return true;
     } catch (const std::exception &e) {
@@ -1062,7 +1098,7 @@ PB::Metrics::MetricsBundle NSClientT::ownMetricsFetcher() {
   return bundle;
 }
 void NSClientT::process_metrics() {
-  PB::Metrics::MetricsMessage snapshot = plugins_->process_metrics(ownMetricsFetcher());
+  PB::Metrics::MetricsMessage snapshot = plugins_->process_metrics(nsclient::core::core_settings::own_metrics(*own_metrics_level_.get(), ownMetricsFetcher()));
   // Kept only while something wants it: the failed-check log records the
   // latest snapshot with each failure when `capture metrics` is on, and
   // otherwise the core holds nothing between rounds.

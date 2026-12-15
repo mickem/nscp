@@ -362,3 +362,52 @@ TEST(CoreSettingsDisabledChecks, NamesAreSplitOnCommasAndTrimmed) {
   EXPECT_EQ(parse_disabled_checks(" check_cpu ,check_nscp*,\tCheck_Process "), (std::vector<std::string>{"check_cpu", "check_nscp*", "Check_Process"}));
   EXPECT_EQ(parse_disabled_checks("check_cpu,,check_memory,"), (std::vector<std::string>{"check_cpu", "check_memory"}));
 }
+
+// ============================================================================
+// [/settings/core/metrics]
+// ============================================================================
+
+namespace {
+PB::Metrics::MetricsBundle workers_bundle() {
+  PB::Metrics::MetricsBundle b;
+  b.set_key("workers");
+  PB::Metrics::Metric *m = b.add_value();
+  m->set_key("jobs");
+  m->mutable_counter_value()->set_value(3);
+  return b;
+}
+}  // namespace
+
+TEST(CoreSettingsMetricsLevel, AnEmptySectionPublishesTheWorkersBundleUnchanged) {
+  std::vector<std::string> errors;
+  const auto levels = cs::read_metrics_level(section({}), errors);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_TRUE(levels->is_full());
+  const std::vector<PB::Metrics::MetricsBundle> own = cs::own_metrics(*levels, workers_bundle());
+  ASSERT_EQ(own.size(), 1u);
+  EXPECT_EQ(own[0].SerializeAsString(), workers_bundle().SerializeAsString());
+}
+
+TEST(CoreSettingsMetricsLevel, OffPublishesNoBundleOfTheCoresOwn) {
+  for (const std::string off : {"off", "false", " OFF ", "0"}) {
+    std::vector<std::string> errors;
+    const auto levels = cs::read_metrics_level(section({{"default", off}}), errors);
+    EXPECT_TRUE(errors.empty()) << off;
+    EXPECT_TRUE(cs::own_metrics(*levels, workers_bundle()).empty()) << off;
+  }
+}
+
+TEST(CoreSettingsMetricsLevel, SummaryPublishesTheSameAsFull) {
+  std::vector<std::string> errors;
+  const auto levels = cs::read_metrics_level(section({{"default", "summary"}}), errors);
+  const std::vector<PB::Metrics::MetricsBundle> own = cs::own_metrics(*levels, workers_bundle());
+  ASSERT_EQ(own.size(), 1u);
+  EXPECT_EQ(own[0].SerializeAsString(), workers_bundle().SerializeAsString());
+}
+
+TEST(CoreSettingsMetricsLevel, AnUnknownLevelIsReportedAndReadsAsFull) {
+  std::vector<std::string> errors;
+  const auto levels = cs::read_metrics_level(section({{"default", "most"}}), errors);
+  EXPECT_TRUE(mentions(errors, "Invalid metrics level 'most' for 'default' in /settings/core/metrics")) << (errors.empty() ? "" : errors[0]);
+  EXPECT_EQ(cs::own_metrics(*levels, workers_bundle()).size(), 1u);
+}

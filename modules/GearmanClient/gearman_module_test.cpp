@@ -329,6 +329,41 @@ TEST_F(GearmanModule, MetricsBeforeAnyJobSayNoneHasArrived) {
   EXPECT_EQ(values["worker.last_job_age"], -1) << "no job yet is -1, not 0";
 }
 
+// [/settings/gearman/worker/metrics]: the bundle describes the pool as a
+// whole, so there is only the module-wide level, and summary is full.
+TEST_F(GearmanModule, TheMetricsLevelDefaultsToFull) {
+  ASSERT_TRUE(load());
+  EXPECT_EQ(core().default_for("/settings/gearman/worker/metrics", "default"), "full");
+}
+
+TEST_F(GearmanModule, MetricsOffPublishesNoBundleAndAReloadTurnsThemBackOn) {
+  core().set_setting("/settings/gearman/worker/metrics", "default", "off");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response off;
+  module_.fetchMetrics(&off);
+  EXPECT_EQ(off.bundles_size(), 0);
+
+  core().set_setting("/settings/gearman/worker/metrics", "default", "full");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response on;
+  module_.fetchMetrics(&on);
+  ASSERT_EQ(on.bundles_size(), 1);
+  EXPECT_EQ(on.bundles(0).key(), "gearman");
+}
+
+TEST_F(GearmanModule, MetricsSummaryPublishesTheSameKeysAsFull) {
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response full;
+  module_.fetchMetrics(&full);
+  core().set_setting("/settings/gearman/worker/metrics", "default", "summary");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response summary;
+  module_.fetchMetrics(&summary);
+  ASSERT_EQ(summary.bundles_size(), 1);
+  ASSERT_EQ(summary.bundles(0).value_size(), full.bundles(0).value_size());
+  for (int i = 0; i < full.bundles(0).value_size(); ++i) EXPECT_EQ(summary.bundles(0).value(i).key(), full.bundles(0).value(i).key());
+}
+
 TEST_F(GearmanModule, CommandLineExecOutsideTheModuleIsNotClaimed) {
   ASSERT_TRUE(load());
 

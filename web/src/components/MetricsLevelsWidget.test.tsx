@@ -167,6 +167,75 @@ describe("MetricsLevelsWidget", () => {
     expect(fetchMock.mock.calls.find(([input]) => (input as Request).method === "PUT")).toBeUndefined();
   });
 
+  // CheckProxmox: opt-in polling behind `[/settings/proxmox] metrics`, with
+  // its levels in `[/settings/proxmox/metrics]` beside it.
+  const proxmox = (gate: string): SettingsDescription[] => [
+    description({
+      path: "/settings/proxmox",
+      key: "metrics",
+      type: "bool",
+      default_value: "false",
+      value: gate,
+      plugins: ["CheckProxmox"],
+    }),
+    description({ path: "/settings/proxmox/metrics", plugins: ["CheckProxmox"] }),
+    section("node", { path: "/settings/proxmox/metrics", plugins: ["CheckProxmox"] }),
+  ];
+  const puts = async (fetchMock: ReturnType<typeof installFetchMock>) =>
+    Promise.all(
+      fetchMock.mock.calls
+        .map(([input]) => input as Request)
+        .filter((request) => request.method === "PUT")
+        .map((request) => request.clone().json()),
+    );
+
+  it("shows a module that is not collecting metrics as off, whatever its level", async () => {
+    installFetchMock({ "/api/v2/settings/descriptions": jsonResponse(proxmox("")) });
+    renderWithProviders(<MetricsLevelsWidget />, { withRouter: false });
+
+    const def = await screen.findByRole("group", { name: "CheckProxmox default" });
+    expect(within(def).getByRole("button", { name: "off" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(def).getByRole("button", { name: "full" })).toHaveAttribute("aria-pressed", "false");
+    // A section's level changes nothing until the module collects.
+    const node = screen.getByRole("group", { name: "CheckProxmox node" });
+    expect(within(node).getByRole("button", { name: "summary" })).toBeDisabled();
+  });
+
+  it("turns the module's metrics on when a level is picked", async () => {
+    const fetchMock = installFetchMock({
+      "/api/v2/settings/descriptions": jsonResponse(proxmox("")),
+      "/api/v2/settings": jsonResponse("saved"),
+    });
+    renderWithProviders(<MetricsLevelsWidget />, { withRouter: false });
+
+    const def = await screen.findByRole("group", { name: "CheckProxmox default" });
+    await userEvent.click(within(def).getByRole("button", { name: "summary" }));
+
+    await waitFor(async () => expect(await puts(fetchMock)).toHaveLength(2));
+    expect(await puts(fetchMock)).toEqual([
+      { path: "/settings/proxmox/metrics", key: "default", value: "summary" },
+      { path: "/settings/proxmox", key: "metrics", value: "true" },
+    ]);
+  });
+
+  it("turns the module's metrics off, keeping its level, when off is picked", async () => {
+    const fetchMock = installFetchMock({
+      "/api/v2/settings/descriptions": jsonResponse(proxmox("true")),
+      "/api/v2/settings": jsonResponse("saved"),
+    });
+    renderWithProviders(<MetricsLevelsWidget />, { withRouter: false });
+
+    const def = await screen.findByRole("group", { name: "CheckProxmox default" });
+    expect(within(def).getByRole("button", { name: "full" })).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(screen.getByRole("group", { name: "CheckProxmox node" })).getByRole("button", { name: "summary" }),
+    ).toBeEnabled();
+    await userEvent.click(within(def).getByRole("button", { name: "off" }));
+
+    await waitFor(async () => expect(await puts(fetchMock)).toHaveLength(1));
+    expect(await puts(fetchMock)).toEqual([{ path: "/settings/proxmox", key: "metrics", value: "false" }]);
+  });
+
   it("starts folded under its title", async () => {
     window.localStorage.removeItem("nscp.collapsible.metrics.levels");
     installFetchMock({ "/api/v2/settings/descriptions": jsonResponse(descriptions) });

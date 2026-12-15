@@ -230,3 +230,57 @@ TEST(MetricsLevel, TheUnderscoreTotalOfTheDiskSectionIsAnAggregate) {
   nscapi::metrics_level::summarise(&section);
   EXPECT_EQ(keys_of(section), (std::vector<std::string>{"_Total.reads_per_sec", "loose"}));
 }
+
+// --- apply_whole ------------------------------------------------------------
+
+namespace {
+// What a module that publishes whole hands the core: another module's bundle
+// first, then its own - loose host counters, per-instance samples, a count.
+PB::Metrics::MetricsMessage::Response whole_response() {
+  using namespace nscapi::metrics;
+  PB::Metrics::MetricsMessage::Response r;
+  PB::Metrics::MetricsBundle *other = r.add_bundles();
+  other->set_key("other");
+  for_instance(other, "a", "thing").metric("x").gauge(1);
+  PB::Metrics::MetricsBundle *own = r.add_bundles();
+  own->set_key("hyperv");
+  metric(own, "logical_processors").gauge(8);
+  for (const std::string vm : {"web", "db"}) for_instance(own, vm, "vm").metric("vcpus").gauge(2);
+  metric(own, "vms.total").gauge(2);
+  return r;
+}
+}  // namespace
+
+TEST(MetricsLevel, WholeAtFullChangesNothing) {
+  const PB::Metrics::MetricsMessage::Response original = whole_response();
+  PB::Metrics::MetricsMessage::Response r = original;
+  nscapi::metrics_level::apply_whole(level::full, &r, 1);
+  EXPECT_EQ(r.SerializeAsString(), original.SerializeAsString());
+}
+
+TEST(MetricsLevel, WholeOffRemovesOnlyTheModulesOwnBundles) {
+  PB::Metrics::MetricsMessage::Response r = whole_response();
+  nscapi::metrics_level::apply_whole(level::off, &r, 1);
+  ASSERT_EQ(r.bundles_size(), 1);
+  EXPECT_EQ(r.bundles(0).key(), "other");
+}
+
+TEST(MetricsLevel, WholeSummaryKeepsWhatHasNoInstanceLabelAndLeavesOthersAlone) {
+  const PB::Metrics::MetricsMessage::Response full = whole_response();
+  PB::Metrics::MetricsMessage::Response r = full;
+  nscapi::metrics_level::apply_whole(level::summary, &r, 1);
+  ASSERT_EQ(r.bundles_size(), 2);
+  EXPECT_EQ(r.bundles(0).SerializeAsString(), full.bundles(0).SerializeAsString());
+  EXPECT_EQ(keys_of(r.bundles(1)), (std::vector<std::string>{"logical_processors", "vms.total"}));
+}
+
+TEST(MetricsLevel, WholeWithNothingOfItsOwnIsANoOp) {
+  PB::Metrics::MetricsMessage::Response r = whole_response();
+  nscapi::metrics_level::apply_whole(level::off, &r, 2);
+  EXPECT_EQ(r.bundles_size(), 2);
+}
+
+TEST(MetricsLevel, TheDefaultDescriptionNamesTheInstancesASummaryDrops) {
+  EXPECT_NE(nscapi::metrics_level::default_key_description().find("samples (per core, per interface, per disk), and is"), std::string::npos);
+  EXPECT_NE(nscapi::metrics_level::default_key_description("per node").find("samples (per node), and is"), std::string::npos);
+}
