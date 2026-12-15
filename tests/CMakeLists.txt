@@ -390,6 +390,19 @@ if(TARGET mustache_test)
     )
 endif()
 
+# The document a notification template is rendered against, and the one-line
+# templates over it.
+NSCP_CREATE_TEST(
+    notification_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/notification/notification_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${NSCP_DEF_PLUGIN_LIB}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
 NSCP_CREATE_TEST(
     simple_expression_test
     SOURCES

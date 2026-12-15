@@ -8,3 +8,7 @@ all:
   - An SMTP relay or submission server reachable on `host`/`port`
   - A mailbox `username`/`password` when the server requires authentication
   - A CA that verifies the server certificate (unless `insecure-skip-verify`)
+- source: The file named by the target's `template file` setting
+  provides: the layout of the mail body, as a Mustache template
+  privilege: none
+  note: Read with the agent's own account on every submission, and only when the setting is used. It is a setting of the target; a request cannot name a file.

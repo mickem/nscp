@@ -5,6 +5,8 @@
 
 #include <boost/asio.hpp>
 #include <net/socket/socket_helpers.hpp>
+#include <notification/document.hpp>
+#include <notification/line_template.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/functions_convert.hpp>
@@ -168,9 +170,12 @@ struct syslog_client_handler : public client::handler_interface {
       std::string date = str::format::format_date(now, "%b %e %H:%M:%S");
       std::string tag = con.tag_syntax;
       std::string message = con.message_syntax;
-      std::string nagios_msg = nscapi::protobuf::functions::query_data_to_nagios_string(p, nscapi::protobuf::functions::no_truncation);
-      str::utils::replace(message, "%message%", nagios_msg);
-      str::utils::replace(tag, "%message%", nagios_msg);
+      // Both templates see the whole result (notification/document.hpp), not
+      // only %message%: ${alias}, ${status}, ${output}, ... - in one pass, so
+      // check output that contains a placeholder is sent, not expanded.
+      const mustache::value document = notification::build_document(p, host_field, str::format::format_date(now));
+      message = notification::render_line(message, document);
+      tag = notification::render_line(tag, document);
 
       std::string severity = con.severity;
       if (p.result() == PB::Common::ResultCode::OK) severity = con.ok_severity;

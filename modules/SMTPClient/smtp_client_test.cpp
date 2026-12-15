@@ -13,7 +13,9 @@
 
 #include <gtest/gtest.h>
 
+#include <boost/filesystem.hpp>
 #include <client/command_line_parser.hpp>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -404,4 +406,162 @@ TEST_F(SmtpTargetSettings, ATargetInheritsWhatItLeavesOutFromItsParent) {
   EXPECT_EQ(t->get_property_string("sender"), "alerts@example.com");
   EXPECT_EQ(t->get_property_string("username"), "alerts@example.com");
   EXPECT_EQ(t->get_property_string("security"), "tls");
+}
+
+// --- The message built for a result ------------------------------------------
+
+namespace {
+
+PB::Commands::QueryResponseMessage::Response disk_result(const std::string &message = "C: 37.4GB/39.3GB used") {
+  PB::Commands::QueryResponseMessage::Response r;
+  r.set_command("check_drivesize");
+  r.set_alias("disk_c");
+  r.set_result(PB::Common::ResultCode::CRITICAL);
+  auto *line = r.add_lines();
+  line->set_message(message);
+  auto *perf = line->add_perf();
+  perf->set_alias("C: used");
+  perf->mutable_float_value()->set_value(37.4);
+  perf->mutable_float_value()->set_unit("GB");
+  return r;
+}
+
+smtp::message message_for(std::map<std::string, std::string> options, const PB::Commands::QueryResponseMessage::Response &result = disk_result()) {
+  options["address"] = "h";
+  client::destination_container sender;
+  sender.set_host("web01");
+  return smtp_client::build_message(connection_for(options, sender), result, "2026-12-15 10:00:00");
+}
+
+// A template file that removes itself, so a failed assertion leaves nothing
+// behind in the temp directory.
+struct temp_template {
+  boost::filesystem::path path;
+  explicit temp_template(const std::string &text) : path(boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-smtp-%%%%-%%%%.txt")) {
+    std::ofstream file(path.string(), std::ios::binary);
+    file << text;
+  }
+  ~temp_template() {
+    boost::system::error_code ignored;
+    boost::filesystem::remove(path, ignored);
+  }
+};
+
+}  // namespace
+
+TEST(SmtpMessage, TheOlderPlaceholdersStillWork) {
+  // The documented defaults, and what every template written before the
+  // document existed uses.
+  const smtp::message msg = message_for({{"subject", "[NSClient++] %source%"}, {"template", "Hello, this is %source% reporting %message%!"}});
+  EXPECT_EQ(msg.subject, "[NSClient++] disk_c");
+  EXPECT_EQ(msg.body, "Hello, this is disk_c reporting C: 37.4GB/39.3GB used|'C: used'=37.4GB!");
+}
+
+TEST(SmtpMessage, TheSubjectAndBodySeeTheWholeResult) {
+  const smtp::message msg = message_for({{"subject", "${alias} on ${host} is ${status}"}, {"template", "%(time): ${output}"}});
+  EXPECT_EQ(msg.subject, "disk_c on web01 is CRITICAL");
+  EXPECT_EQ(msg.body, "2026-12-15 10:00:00: C: 37.4GB/39.3GB used");
+}
+
+TEST(SmtpMessage, TheEnvelopeComesFromTheTarget) {
+  const smtp::message msg = message_for({{"sender", "alerts@example.com"}, {"recipient", "ops@example.com"}});
+  EXPECT_EQ(msg.from, "alerts@example.com");
+  EXPECT_EQ(msg.to, "ops@example.com");
+}
+
+TEST(SmtpMessage, ABodyTemplateCanBreakLines) {
+  const smtp::message msg = message_for({{"template", "${alias} is ${status}\\n\\n${output}"}});
+  EXPECT_EQ(msg.body, "disk_c is CRITICAL\n\nC: 37.4GB/39.3GB used");
+}
+
+TEST(SmtpMessage, CheckOutputCannotAddAHeaderThroughTheSubject) {
+  const smtp::message msg = message_for({{"subject", "${alias}: ${output}"}}, disk_result("disk full\r\nBcc: attacker@example.com"));
+  EXPECT_EQ(msg.subject.find('\r'), std::string::npos);
+  EXPECT_EQ(msg.subject.find('\n'), std::string::npos);
+  EXPECT_EQ(msg.subject, "disk_c: disk full  Bcc: attacker@example.com");
+}
+
+TEST(SmtpMessage, CheckOutputIsNotExpandedAsATemplate) {
+  const smtp::message msg = message_for({{"subject", "%message%"}, {"template", "%message% from %source%"}}, disk_result("%source% ${host}"));
+  EXPECT_EQ(msg.body, "%source% ${host}|'C: used'=37.4GB from disk_c");
+}
+
+TEST(SmtpMessage, ATemplateFileIsAMustacheBody) {
+  const temp_template file(
+      "{{alias}} on {{host}} is {{status}}\n"
+      "\n"
+      "{{output}}\n"
+      "{{#has_perf}}\n"
+      "{{#lines}}\n"
+      "{{#perf}}\n"
+      "  {{alias}} = {{value}}{{unit}}\n"
+      "{{/perf}}\n"
+      "{{/lines}}\n"
+      "{{/has_perf}}\n");
+  const smtp::message msg = message_for({{"template", "ignored"}, {"template file", file.path.string()}});
+  EXPECT_EQ(msg.body,
+            "disk_c on web01 is CRITICAL\n"
+            "\n"
+            "C: 37.4GB/39.3GB used\n"
+            "  C: used = 37.4GB\n");
+}
+
+TEST(SmtpMessage, ATemplateFileBodyIsPlainTextSoNothingIsEscaped) {
+  const temp_template file("{{output}}");
+  const smtp::message msg = message_for({{"template file", file.path.string()}}, disk_result("used > 85% & \"rising\""));
+  EXPECT_EQ(msg.body, "used > 85% & \"rising\"");
+}
+
+TEST(SmtpMessage, AMissingTemplateFileIsAnErrorThatKeepsThePathForTheLog) {
+  try {
+    message_for({{"template file", "/nonexistent/nscp/alert.txt"}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "cannot read the template file");
+    EXPECT_EQ(e.detail(), "/nonexistent/nscp/alert.txt");
+  }
+}
+
+TEST(SmtpMessage, AnInvalidTemplateFileNamesTheLine) {
+  const temp_template file("ok\n{{#lines}}\nnever closed\n");
+  try {
+    message_for({{"template file", file.path.string()}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "the template file is not valid: line 2: section 'lines' is never closed");
+  }
+}
+
+TEST(SmtpMessage, AnOversizedTemplateFileIsRefused) {
+  const temp_template file(std::string(1024 * 1024 + 1, 'x'));
+  EXPECT_THROW(message_for({{"template file", file.path.string()}}), smtp_client::template_exception);
+}
+
+TEST(SmtpOptions, TheTemplateFileIsNotARequestOption) {
+  // The agent reads the file and mails it: naming it is the operator's call,
+  // not that of whoever can run submit_smtp.
+  smtp_handler::options_reader_impl reader;
+  boost::program_options::options_description desc;
+  client::destination_container source, data;
+  reader.process(desc, source, data);
+  EXPECT_EQ(desc.find_nothrow("template file", false), nullptr);
+  EXPECT_EQ(desc.find_nothrow("template-file", false), nullptr);
+  EXPECT_NE(desc.find_nothrow("template", false), nullptr);
+}
+
+TEST_F(SmtpTargetSettings, AConfiguredTemplateFileReachesTheConnection) {
+  set("ops", {{"address", "mail.example.com"}, {"template file", "/etc/nscp/alert.txt"}});
+
+  const auto t = load("ops");
+  ASSERT_TRUE(t);
+  EXPECT_TRUE(settings_->has_registered("template file"));
+  EXPECT_EQ(connection_of(t).template_file, "/etc/nscp/alert.txt");
+}
+
+TEST_F(SmtpTargetSettings, WithoutATemplateFileTheBodyIsTheTemplateSetting) {
+  set("ops", {{"address", "mail.example.com"}});
+
+  const auto t = load("ops");
+  ASSERT_TRUE(t);
+  EXPECT_EQ(connection_of(t).template_file, "");
 }

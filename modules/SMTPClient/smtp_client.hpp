@@ -4,7 +4,10 @@
 #pragma once
 
 #include <client/command_line_parser.hpp>
+#include <fstream>
 #include <net/socket/socket_helpers.hpp>
+#include <notification/document.hpp>
+#include <notification/line_template.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/protobuf/functions_convert.hpp>
 #include <nscapi/protobuf/functions_exec.hpp>
@@ -13,6 +16,8 @@
 #include <nscapi/protobuf/functions_response.hpp>
 #include <nscapi/protobuf/functions_submit.hpp>
 #include <nscapi/protobuf/metrics.hpp>
+#include <sstream>
+#include <str/format.hpp>
 #include <str/utils.hpp>
 
 #include "smtp.hpp"
@@ -35,6 +40,7 @@ struct connection_data : socket_helpers::connection_info {
   std::string recipient_str;
   std::string subject_template;
   std::string template_string;
+  std::string template_file;  // a Mustache template for the body; wins over template_string
 
   connection_data(client::destination_container arguments, client::destination_container sender_container) {
     address = arguments.address.host;
@@ -68,6 +74,7 @@ struct connection_data : socket_helpers::connection_info {
     recipient_str = arguments.get_string_data("recipient");
     subject_template = arguments.get_string_data("subject");
     template_string = arguments.get_string_data("template");
+    template_file = arguments.get_string_data("template file");
 
     // get_host(), not the data map: destination_container routes the
     // well-known "host" key into a typed field, so the map lookup never found
@@ -89,9 +96,66 @@ struct connection_data : socket_helpers::connection_info {
     ss << ", ca: " << (ca_path.empty() ? "<openssl defaults>" : ca_path);
     ss << ", subject: " << subject_template;
     ss << ", template-len: " << template_string.size();
+    if (!template_file.empty()) ss << ", template-file: " << template_file;
     return ss.str();
   }
 };
+
+// A template the operator named could not be turned into a message. what()
+// is safe to hand back to whoever submitted the result; the path, and why it
+// could not be read, stay in detail() for the log.
+struct template_exception : std::runtime_error {
+  template_exception(const std::string& what, std::string detail) : std::runtime_error(what), detail_(std::move(detail)) {}
+  const std::string& detail() const { return detail_; }
+
+ private:
+  std::string detail_;
+};
+
+// A template is a page of text; anything near this size is the wrong file.
+static const std::streamoff max_template_file_size = 1024 * 1024;
+
+inline std::string read_template_file(const std::string& path) {
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file) throw template_exception("cannot read the template file", path);
+  const std::streamoff size = file.tellg();
+  if (size > max_template_file_size) throw template_exception("the template file is too large", path + " is " + std::to_string(size) + " bytes");
+  file.seekg(0);
+  std::stringstream text;
+  text << file.rdbuf();
+  return text.str();
+}
+
+// The mail for one result. The subject and the `template` setting are
+// one-line templates (notification/line_template.hpp: ${name}, %(name) and
+// the older %name%); `template file` is a Mustache template and, when set,
+// is the body. Both are rendered against the same document, so they see the
+// same fields.
+//
+// The Mustache body is rendered without escaping: it is sent as text/plain,
+// where &lt; would arrive as four characters.
+inline smtp::message build_message(const connection_data& con, const ::PB::Commands::QueryResponseMessage_Response& p, const std::string& time) {
+  const mustache::value document = notification::build_document(p, con.sender_hostname, time);
+
+  smtp::message msg;
+  msg.from = con.sender;
+  msg.to = con.recipient_str;
+  // A header is one line, whatever the check printed.
+  msg.subject = notification::single_line(notification::render_line(con.subject_template, document));
+  if (con.template_file.empty()) {
+    msg.body = notification::render_line(notification::expand_newlines(con.template_string), document);
+  } else {
+    const std::string text = read_template_file(con.template_file);
+    mustache::options plain;
+    plain.escape = nullptr;
+    try {
+      msg.body = mustache::render(text, document, plain);
+    } catch (const mustache::error& e) {
+      throw template_exception(std::string("the template file is not valid: ") + e.what(), con.template_file);
+    }
+  }
+  return msg;
+}
 
 struct smtp_client_handler : client::handler_interface {
   // The agent's trusted CA bundle, resolved once from ${ca-path} at module
@@ -133,18 +197,17 @@ struct smtp_client_handler : client::handler_interface {
     cfg.timeout_seconds = static_cast<int>(con.timeout);
 
     for (const ::PB::Commands::QueryResponseMessage_Response& p : request_message.payload()) {
-      const std::string nagios_msg = nscapi::protobuf::functions::query_data_to_nagios_string(p, nscapi::protobuf::functions::no_truncation);
       const std::string source_alias = p.alias().empty() ? p.command() : p.alias();
 
       smtp::message msg;
-      msg.from = con.sender;
-      msg.to = con.recipient_str;
-      msg.subject = con.subject_template;
-      str::utils::replace(msg.subject, "%message%", nagios_msg);
-      str::utils::replace(msg.subject, "%source%", source_alias);
-      msg.body = con.template_string;
-      str::utils::replace(msg.body, "%message%", nagios_msg);
-      str::utils::replace(msg.body, "%source%", source_alias);
+      try {
+        msg = build_message(con, p, str::format::format_date(boost::posix_time::second_clock::local_time()));
+      } catch (const template_exception& e) {
+        NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + " (" + e.detail() + ")");
+        nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, false,
+                                                                           std::string("SMTP send failed: ") + e.what());
+        continue;
+      }
 
       try {
         smtp::send(cfg, msg);

@@ -19,19 +19,20 @@ username = alerts@example.com
 password = <app password>
 sender = alerts@example.com
 recipient = ops@example.com
-subject = [NSClient++] %source%
-template = %source% reports: %message%
+subject = ${alias} on ${host} is ${status}
+template = ${alias} is ${status}\n\n${output}
 ```
 
 **Compose the mail from the command line:**
 
 ```
-submit_smtp target=mail command=check_drivesize result=CRITICAL "message=/var is full" "subject=[ALERT] %source%" "template=%source%: %message%"
+submit_smtp target=mail command=check_drivesize result=CRITICAL "message=/var is full" "subject=[ALERT] ${alias} is ${status}" "template=${alias}: ${output}"
 OK: Message submitted
 ```
 
-`%source%` is the originating check name and `%message%` the plugin output. Put
-the status in the subject if the mail is going to a phone.
+`${alias}` is the originating check name, `${status}` its state and `${output}`
+what it said; the older `%source%` and `%message%` still work. Put the status in
+the subject if the mail is going to a phone.
 
 **One recipient per submission:**
 
