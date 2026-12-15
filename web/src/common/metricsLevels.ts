@@ -1,4 +1,5 @@
 import { SettingsDescription } from "../api/api.ts";
+import { isBoolTrue } from "./settings.ts";
 
 /**
  * The metrics publishing levels the agent reads (nscapi_metrics_level.hpp),
@@ -31,6 +32,26 @@ export interface LevelSection {
   owner: string;
   default: SettingsDescription;
   sections: SettingsDescription[];
+  /**
+   * The module's own switch for collecting metrics at all, where it has one:
+   * the boolean `metrics` key of the section this one sits under
+   * (`[/settings/proxmox] metrics` beside `[/settings/proxmox/metrics]`). A
+   * module that has to poll something to have metrics - an API, a database -
+   * is opt-in, and publishes nothing while the switch is off whatever the
+   * levels say. Here the switch is the `off` of the module's level, so the
+   * two cannot disagree on screen.
+   */
+  gate?: SettingsDescription;
+}
+
+/** Whether the module collects metrics at all: true for a module with no switch for it. */
+export function gateOn(section: LevelSection): boolean {
+  return section.gate === undefined || isBoolTrue(section.gate.value || section.gate.default_value);
+}
+
+/** The module-wide level as the agent ends up applying it: off while the module's switch is off. */
+export function effectiveDefault(section: LevelSection): Level {
+  return gateOn(section) ? defaultLevel(section.default) : "off";
 }
 
 /** The metrics level sections, in a stable order so the list does not reshuffle on a re-fetch. */
@@ -44,7 +65,9 @@ export function groupMetricsLevels(descriptions: SettingsDescription[]): LevelSe
   for (const [path, keys] of byPath) {
     const def = keys.find((k) => k.key === "default");
     if (def === undefined || levelOf(def.default_value) === null) continue;
+    const parent = path.slice(0, -"/metrics".length);
     out.push({
+      gate: descriptions.find((d) => d.path === parent && d.key === "metrics" && d.type === "bool"),
       path,
       owner: def.plugins.length > 0 ? def.plugins.join(", ") : "Core",
       default: def,
