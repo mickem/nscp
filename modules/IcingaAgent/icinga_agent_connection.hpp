@@ -53,6 +53,12 @@ class connection : public std::enable_shared_from_this<connection> {
   struct callbacks {
     std::function<void(const std::string &)> log_info;
     std::function<void(const std::string &)> log_error;
+    // Why a connection attempt ended before the parent was verified: no
+    // address, no TCP, a failed handshake, a refused certificate. Falls back
+    // to log_error when not set.
+    std::function<void(const std::string &)> attempt_failed;
+    // The parent is verified and the session has started.
+    std::function<void()> established;
     std::function<void(const std::string &)> log_debug;
     // An event::ExecuteCommand. The handler runs it and calls send() with the
     // event::CheckResult.

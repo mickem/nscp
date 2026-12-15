@@ -97,6 +97,7 @@ void connection::on_handshake(const boost::system::error_code &ec) {
   parent_cn_ = cn;
   established_ = true;
   cb_.log_info("Connected to Icinga endpoint '" + cn + "' at " + config_.host + ":" + config_.port);
+  if (cb_.established) cb_.established();
   // Same opening as Icinga for Windows: Hello, then ask for a (renewed)
   // certificate. The master answers the latter with pki::UpdateCertificate
   // once it has signed one - immediately with a valid ticket, or after
@@ -232,7 +233,11 @@ void connection::close(const std::string &reason) {
   if (established_) {
     cb_.log_info("Disconnected from " + config_.host + ": " + reason);
   } else {
-    cb_.log_error(reason);
+    if (cb_.attempt_failed) {
+      cb_.attempt_failed(reason);
+    } else {
+      cb_.log_error(reason);
+    }
   }
   boost::system::error_code ignored;
   resolver_.cancel();

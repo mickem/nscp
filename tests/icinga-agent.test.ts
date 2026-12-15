@@ -1126,6 +1126,10 @@ describeWithModules("IcingaAgent", "CheckHelpers")("IcingaAgent with two parents
     const cr = await one.execute("ha-alone", "check_ok", { ifw_api_command: "check_ok" });
     expect(cr.exit_status).toBe(0);
     await waitForLog(agent, `Failed to connect to 127.0.0.1:${deadPort}`);
+    // Only the first failure is an error; the retries while the parent stays
+    // down are warnings.
+    await waitForLog(agent, "(still failing, retrying every 10s)");
+    expect(agent.capturedStdout()).toMatch(/^W .*still failing/m);
   });
 
   it("reconnects to both parents with the certificate one of them signed", async () => {

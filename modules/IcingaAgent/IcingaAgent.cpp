@@ -186,6 +186,9 @@ class agent : public std::enable_shared_from_this<agent> {
     std::shared_ptr<asio::ssl::context> ssl;
     std::shared_ptr<connection> conn;
     bool refusal_logged = false;
+    // Whether the last attempt failed: while a parent is down every retry
+    // fails the same way, and only the first of them is an error.
+    bool failing = false;
     // Whether the current connection presents a certificate the Icinga CA
     // signed, rather than the self-signed bootstrap one.
     bool presents_signed = false;
@@ -224,12 +227,14 @@ class agent : public std::enable_shared_from_this<agent> {
         // would undo the other parent's pin.
         if (!link.refusal_logged) {
           if (config_.trust_on_first_use) {
-            NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca + " and no fingerprint pinned for this parent, while the other parent is pinned: not connecting" +
-                          parent + ". A CA taken from this parent unverified would undo that pin; set `" + target.label +
+            NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca +
+                          " and no fingerprint pinned for this parent, while the other parent is pinned: not connecting" + parent +
+                          ". A CA taken from this parent unverified would undo that pin; set `" + target.label +
                           " fingerprint` too, or copy the master's ca.crt there.");
           } else {
-            NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca + " and no fingerprint pinned for this parent, and `trust on first use` is off: not connecting" +
-                          parent + ". Copy the master's ca.crt there, or pin its certificate.");
+            NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca +
+                          " and no fingerprint pinned for this parent, and `trust on first use` is off: not connecting" + parent +
+                          ". Copy the master's ca.crt there, or pin its certificate.");
           }
           link.refusal_logged = true;
         }
@@ -273,6 +278,19 @@ class agent : public std::enable_shared_from_this<agent> {
     cb.log_info = [](const std::string &m) { NSC_LOG_MESSAGE("Icinga agent: " + m); };
     cb.log_error = [](const std::string &m) { NSC_LOG_ERROR("Icinga agent: " + m); };
     cb.log_debug = [](const std::string &m) { NSC_DEBUG_MSG("Icinga agent: " + m); };
+    // Both run on the connection thread, which owns the links.
+    cb.attempt_failed = [weak, index](const std::string &m) {
+      const auto me = weak.lock();
+      if (me && me->links_[index]->failing) {
+        NSC_LOG_WARNING("Icinga agent: " + m + " (still failing, retrying every " + str::xtos(me->config_.reconnect_seconds) + "s)");
+        return;
+      }
+      NSC_LOG_ERROR("Icinga agent: " + m);
+      if (me) me->links_[index]->failing = true;
+    };
+    cb.established = [weak, index]() {
+      if (const auto me = weak.lock()) me->links_[index]->failing = false;
+    };
     cb.execute = [weak](std::shared_ptr<connection> conn, const boost::json::value &params) {
       const auto me = weak.lock();
       if (!me) return;
