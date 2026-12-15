@@ -853,6 +853,44 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
       }
     });
 
+    // The ITL gives these four no default thresholds. The plugins still
+    // reported perfdata, so a service on the defaults must keep its graphs.
+    itIf(moduleBuiltHere("CheckSystem") && moduleBuiltHere("CheckSecurity"))(
+      "keeps the perfdata of an ITL command run on its defaults",
+      async () => {
+        const before = master.sessions.length;
+        await freshAgent({ "parent fingerprint": masterFingerprint }, false, {
+          CheckSystem: "enabled",
+          CheckSecurity: "enabled",
+        });
+        const session = await master.waitForSession((s) => master.sessions.indexOf(s) >= before);
+        await session.waitFor("icinga::Hello");
+        const commands: Array<[string, Json, string]> = [
+          ["load-windows", {}, "total"],
+          ["uptime-windows", { uptime_win_unit: "s" }, "uptime"],
+          ["users-windows", {}, "count"],
+          ["network-windows", {}, "total"],
+        ];
+        for (const [command, macros, label] of commands) {
+          let cr: Json = {};
+          // The collector-backed checks have nothing to report for the first
+          // seconds after start.
+          for (let attempt = 0; attempt < 30; attempt++) {
+            cr = await session.execute(`perf-${command}-${attempt}`, command, macros);
+            if (!/still initializing/.test(String(cr.output))) break;
+            await sleep(1000);
+          }
+          const perf = (cr.performance_data as string[]) ?? [];
+          const what = `${command}: ${String(cr.output)} | ${perf.join(" ")}`;
+          expect(cr.exit_status).toBe(0);
+          expect(perf.length).toBeGreaterThan(0);
+          expect(perf.join(" ")).toContain(label);
+          // Values, not the empty `'x'=` a query gives a keyword without one.
+          expect(what).not.toMatch(/'=( |$)/);
+        }
+      },
+    );
+
     it("refuses a parent whose certificate does not match the pin", async () => {
       const before = master.sessions.length;
       const { agent } = await freshAgent({ "parent fingerprint": "00".repeat(32) });
