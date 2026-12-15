@@ -38,8 +38,16 @@ double unix_now() { return std::chrono::duration<double>(std::chrono::system_clo
 
 }  // namespace
 
-connection::connection(asio::io_context &io, asio::ssl::context &ctx, connection_config config, callbacks cb)
-    : io_(io), resolver_(io), stream_(io, ctx), heartbeat_timer_(io), certificate_timer_(io), idle_timer_(io), config_(std::move(config)), cb_(std::move(cb)) {}
+connection::connection(asio::io_context &io, std::shared_ptr<asio::ssl::context> ctx, connection_config config, callbacks cb)
+    : io_(io),
+      resolver_(io),
+      ctx_(std::move(ctx)),
+      stream_(io, *ctx_),
+      heartbeat_timer_(io),
+      certificate_timer_(io),
+      idle_timer_(io),
+      config_(std::move(config)),
+      cb_(std::move(cb)) {}
 
 void connection::start() {
   auto self = shared_from_this();
@@ -82,13 +90,14 @@ void connection::on_handshake(const boost::system::error_code &ec) {
   if (!config_.verify_parent && !config_.parent_fingerprint.empty()) {
     const std::string fingerprint = peer_fingerprint(stream_.native_handle());
     if (fingerprint != config_.parent_fingerprint) {
-      return close("Parent presented a certificate with SHA-256 fingerprint " + fingerprint + ", not the pinned `parent fingerprint`");
+      return close("Parent presented a certificate with SHA-256 fingerprint " + fingerprint + ", not the pinned `" + config_.label + " fingerprint`");
     }
     pinned_ = true;
   }
   parent_cn_ = cn;
   established_ = true;
   cb_.log_info("Connected to Icinga endpoint '" + cn + "' at " + config_.host + ":" + config_.port);
+  if (cb_.established) cb_.established();
   // Same opening as Icinga for Windows: Hello, then ask for a (renewed)
   // certificate. The master answers the latter with pki::UpdateCertificate
   // once it has signed one - immediately with a valid ticket, or after
@@ -224,7 +233,11 @@ void connection::close(const std::string &reason) {
   if (established_) {
     cb_.log_info("Disconnected from " + config_.host + ": " + reason);
   } else {
-    cb_.log_error(reason);
+    if (cb_.attempt_failed) {
+      cb_.attempt_failed(reason);
+    } else {
+      cb_.log_error(reason);
+    }
   }
   boost::system::error_code ignored;
   resolver_.cancel();

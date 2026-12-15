@@ -46,7 +46,7 @@ before you plan a host's migration:
 | The Icinga agent on this host...                                               | With NSClient++                                                                                   |
 |--------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------|
 | Is connected **to** by the master (`host` set on its `Endpoint` on the master) | Not supported: the agent connects out. The host needs outbound TCP `5665` to its parent.          |
-| Has **two parents** (a zone with two masters or two satellites)                | Not supported yet: the agent keeps one connection, to `parent host`. Leave these hosts for later. |
+| Has **two parents** (a zone with two masters or two satellites)                | Supported: the import takes both, and the agent keeps a connection to each. Both need a `host` it can reach. |
 | Runs event commands or notifications, or the master's `execute-command`        | Refused: the module only runs check queries.                                                      |
 | Keeps checking on its own schedule while the master is unreachable             | No: checks run while the parent is connected, and nothing is replayed afterwards.                 |
 | Receives configuration from the master (`accept_config`)                       | Not needed: there is no Icinga configuration on the host. Check definitions live on the master.   |
@@ -213,13 +213,32 @@ parent port = 5665
 trust on first use = false                 ; the CA is in place, so never connect unverified
 ```
 
-The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout.
+Below an HA zone - the agent's parent `Zone` in `zones.conf` lists two endpoints, two masters or two satellites - the
+import takes both parents. If the second one has no `host` (it connected to the Icinga agent), the import configures
+the first only and says so in a `Note:` line; give `--second-parent-host` to connect to both, or `--single-parent` to
+stay with one. The dry run says `Second parent: icinga-master-2.example.com at icinga-master-2.example.com:5665`, and three
+more keys are written:
+
+```ini
+second parent endpoint = icinga-master-2.example.com
+second parent host = icinga-master-2.example.com
+second parent port = 5665
+```
+
+NSClient++ connects to both, because each master runs its own share of the host's checks. Checks run as the master
+that sent them: a permission policy rule for `IcingaAgent` alone covers both, one for `IcingaAgent:<endpoint>` only
+that master.
+
+The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout. The account that ran the
+import keeps an entry of its own on the files it wrote (`icacls` lists it beside the two groups); it is an
+administrator already, so this gives no one access they did not have.
 
 | The import says                                        | What to do                                                                                   |
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------|
 | `Cannot tell this agent's name`                        | The Icinga agent is not in `C:\ProgramData\icinga2`: point at it with `--from`, or give `--endpoint-name`. |
-| `The Icinga agent has 2 parents`                       | NSClient++ connects to one: choose it with `--parent-endpoint`. See [does the host fit](#before-you-start-does-the-host-fit). |
-| `has no host in zones.conf`                            | The master connected to the Icinga agent. Give `--parent-host`, and open outbound `5665`.    |
+| `parent zone has 3 endpoints`                          | An Icinga zone has at most two endpoints: choose them with `--parent-endpoint` and `--second-parent-endpoint`. |
+| `no Zone objects that say which are this agent's parents` | `zones.conf` lists several endpoints and no zones. Choose with `--parent-endpoint`, and in an HA zone add `--second-parent-endpoint`. |
+| `has no host in zones.conf`                            | The master connected to the Icinga agent. Give `--parent-host` (or `--second-parent-host`, for the second parent), and open outbound `5665`. |
 | `The certificate is self-signed`                       | The Icinga agent was never signed. There is nothing to take over: use a ticket (see the tip below). |
 | `There is already a different key`                     | NSClient++ already has an identity under that name. `--force` replaces it.                   |
 | `The import is complete, but the Icinga 2 agent was not stopped` | The service could not be stopped or disabled (the reason follows). Stop it yourself, then restart NSClient++. |
@@ -256,8 +275,8 @@ curl -k -s -u <api user> 'https://localhost:5665/v1/objects/services?filter=host
 
 ```
 disk      OK   OK All 2 drive(s) are ok      check_drivesize filter=mounted = 1 and type in ('fixed', 'remote') w=@~:20% c=@~:10%
-load      OK   OK: CPU load is ok.           check_cpu w=~:80 c=~:95
-memory    OK   OK: physical = 6.2GB          check_memory type=physical w=@~:10% c=@~:5%
+load      OK   OK: CPU load is ok.           check_cpu w=none c=none perf-config=extra(load)
+memory    OK   OK: physical: 1.722GB/3.999GB check_memory type=physical w=@~:10% c=@~:5%
 ```
 
 Check three things before you end the downtime:
@@ -277,6 +296,7 @@ measures or reports something else than the plugin did:
 |-------------------|---------------------------------------------------------------------------------------------------------------------|
 | All               | The output text and the performance data labels are NSClient++'s. A graphing backend starts new series; the old ones remain. |
 | All               | A threshold range whose ends are reversed (`[20-10]`) is refused. The plugins took it and never alerted on it (or always, with `!`); swap the ends, or remove the threshold. |
+| `load-windows`, `network-windows`, `uptime-windows`, `users-windows` | Left on their defaults, these have no thresholds: the service is always `OK`, as before, and the query adds `perf-config=extra(...)` so the performance data is still reported, without warning and critical fields. |
 | `load-windows`    | `check_load.exe` sampled the CPU for one second. `check_cpu` reads the collector's averages over 5 seconds, 1 minute and 5 minutes and alerts when any of them is over: steadier, and slower to clear. |
 | `disk-windows`    | Without `disk_win_path` the plugin walked fixed and remote volumes; so does the query, through a filter on the drive type that also keeps the query's own `mounted = 1`, so a locked or disconnected volume is left out rather than reported. Volumes without a drive letter are listed by their mount point. |
 | `procs-windows`   | With `procs_win_user` the query resolves each process's owner, which needs the agent to run as an account that may (LocalSystem does). |

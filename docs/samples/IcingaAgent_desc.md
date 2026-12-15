@@ -41,6 +41,32 @@ scenario.
 `parent endpoint` is required, and must be the CN of the master's certificate: a parent presenting any other name is
 refused, even one the same CA signed. `endpoint name` must match the agent's `Endpoint` object on the master.
 
+#### Two parents: an HA zone
+
+When the agent's parent zone has two endpoints - two masters, or two satellites - set the other one as the second
+parent. The agent then keeps a connection to each at the same time, as the Icinga 2 agent does. That is not optional
+redundancy: in an HA zone each parent runs the checks it is responsible for, and a parent the agent is not connected to
+fails its share as "not connected".
+
+```ini
+[/settings/Icinga/agent]
+parent host = icinga-master-1.example.com
+parent endpoint = icinga-master-1
+second parent host = icinga-master-2.example.com
+second parent endpoint = icinga-master-2
+endpoint name = win-host-01
+ticket = <the ticket>
+```
+
+Each parent is verified the same way, against the Icinga CA once the agent holds it, and before that by its own pin:
+`parent fingerprint` and `second parent fingerprint`. Each result goes back to the parent that asked for it. A
+certificate is stored once, whichever parent signs it. On the first signing both connections reconnect with it; a renewal
+reconnects only the connection it came on, and the other keeps running its checks on the certificate it has until it
+reconnects or its own parent renews it. While one parent is
+unreachable the agent keeps running the other's checks and retries the first about every ten seconds. It logs one error when the parent goes, a warning now and then while it stays down (after 5 minutes, then with a doubling gap up to one an hour) and a line when it is reachable again. Checks run as the
+parent that sent them: a permission policy rule for `IcingaAgent` alone covers both, while
+`IcingaAgent:icinga-master-1` and `IcingaAgent:icinga-master-2` grant each one separately. An Icinga zone has at most two endpoints, so there is no third parent.
+
 #### Taking over from the Icinga 2 agent
 
 On a host that runs the Icinga 2 agent, `nscp icinga-agent import` does the setup above from that agent's own files:
@@ -52,7 +78,8 @@ nscp icinga-agent import
 
 It reads the endpoint name from the agent's `constants.conf` and the parent from its `zones.conf`, copies
 `<name>.crt`, `<name>.key` and `ca.crt` into the certificate directory, and writes `endpoint name`, `parent endpoint`,
-`parent host`, `parent port` and `trust on first use = false`. NSClient++ then connects as the endpoint the master
+`parent host`, `parent port` and `trust on first use = false` - and, when the agent's parent zone in `zones.conf` is an
+HA zone with two endpoints, `second parent endpoint`, `second parent host` and `second parent port` as well. NSClient++ then connects as the endpoint the master
 already knows: no ticket, nothing to sign, and the first connection is verified. Stop the Icinga 2 agent before
 NSClient++ is restarted, since both cannot be connected under one name; `--stop-icinga` does it as part of the
 import.
@@ -62,14 +89,18 @@ import.
 | `--from <directory>`                      | The Icinga 2 data directory: `%ProgramData%\icinga2` on Windows, `/` elsewhere |
 | `--certificates`, `--config`              | `<from>/var/lib/icinga2/certs` and `<from>/etc/icinga2`                  |
 | `--endpoint-name`                         | `NodeName` in `constants.conf`, else the name of the only key            |
-| `--parent-endpoint`, `--parent-host`, `--parent-port` | The one other `Endpoint` in `zones.conf`                     |
+| `--parent-endpoint`, `--parent-host`, `--parent-port` | An endpoint of the agent's parent `Zone` in `zones.conf`; the one other `Endpoint` there when it has no zones |
+| `--second-parent-endpoint`, `--second-parent-host`, `--second-parent-port` | The other endpoint of the parent zone, when it has two; left out, with a note, when it has no `host` |
+| `--single-parent`                         | Off: when set, only the first parent is configured, even in an HA zone   |
 | `--force`                                 | Off: a different key already stored under that name is not replaced      |
 | `--stop-icinga`                           | Off: when set, the `icinga2` service is stopped and disabled once the import has succeeded |
 | `--dry-run`                               | Off                                                                      |
 
 Nothing is copied unless it would work: the certificate has to be for that endpoint name and that key, and issued by
-the CA beside it. An agent with two parents, or one its parent connected to, is refused with the option that settles
-it. The key is written readable only by its owner. On Linux, where the import runs as root and the packaged service
+the CA beside it. The parents are read from the `Zone` objects - the zone the agent's own zone names as `parent` - so
+below a satellite the master listed beside it is not taken for a second parent. A parent zone with more than two
+endpoints, a `zones.conf` with several endpoints and no zones to tell them apart, and a first parent that connected
+to the agent are refused with the option that settles it. The key is written readable by `SYSTEM` and `Administrators` only on Windows, and `0600` on Linux. On Linux, where the import runs as root and the packaged service
 as `nsclient`, the imported files are then handed to the service account (the owner of `${data-path}`); when that
 fails the command says how to repair it, exits non-zero and leaves the Icinga 2 agent running. The
 [migration scenario](../../scenarios/migrating-from-icinga-agent.md) walks through the whole move.
@@ -313,6 +344,5 @@ invalid value is reported once when the module loads, and the agent does not con
 
 #### Not supported yet
 
-Listening for the master (the agent only connects out), several parents for high availability, check deadlines, and
-local scheduling while the parent is unreachable: the agent runs what the parent sends while connected and nothing
+Listening for the master (the agent only connects out), check deadlines, and local scheduling while the parent is unreachable: the agent runs what the parent sends while connected and nothing
 else, as the new Icinga for Windows does.
