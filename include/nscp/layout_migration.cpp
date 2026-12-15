@@ -339,6 +339,7 @@ migration_report run(const std::string &from_path, const std::string &to_path, c
   if (policy == destination_policy::require_pristine && fs::is_directory(to, ec)) {
     const std::string contents = describe_destination_contents(to);
     if (!contents.empty()) {
+      report.destination_not_pristine = true;
       report.steps.push_back(make("", migration_action::failed,
                                   "the destination " + to_path + " already contains files (" + contents +
                                       "); refusing to migrate into it. A file here before the first switch is either a previous partial migration or content "

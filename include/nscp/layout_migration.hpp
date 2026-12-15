@@ -60,6 +60,11 @@ enum class destination_policy {
 
 struct migration_report {
   std::vector<migration_step> steps;
+  // Set when require_pristine refused a populated destination. Nothing was
+  // moved in that case, which is what tells this refusal apart from a
+  // migration that failed half way: the destination holds only what was there
+  // before, none of it ours.
+  bool destination_not_pristine = false;
   // True when every essential entry ended up where it belongs. `blocked` counts
   // as success under adopt_existing: an existing target is the live copy and
   // must not be replaced. Under require_pristine a populated destination is a

@@ -1736,6 +1736,52 @@ extern "C" UINT __stdcall ExecPrepareLayout(MSIHANDLE hInstall) {
     // Everything below is modern-only: create the folder, lock it down, then
     // move the old installation's files into it.
     {
+      // First switch vs. an upgrade of an install already on the modern
+      // layout. On an already-modern upgrade the destination legitimately
+      // holds the state migrated last time. On the first switch a file already
+      // in %ProgramData%\NSClient++ may be planted - any user can pre-create
+      // the folder - and must not be adopted (round-2 #3).
+      const bool migrating = shared_folder != install_folder;
+      const bool already_modern = nscp::paths::layout_from_boot_ini_file(boot_ini.string()) == nscp::paths::layout::modern;
+
+      // With one exception, which has to be decided now, before the lockdown
+      // below makes every folder look the same: a folder that is *already*
+      // owned by SYSTEM or Administrators and grants nobody else anything.
+      // That is what an uninstall leaves behind - it keeps the operator's
+      // nsclient.ini and removes boot.ini, so the reinstall arrives here
+      // looking like a first switch - and nobody but an administrator can have
+      // put a file in it, so its content is as trustworthy as the install
+      // folder's own. Refusing it made uninstall-then-reinstall fail with 1603
+      // until the folder was moved aside by hand.
+      bool trusted_leftover = false;
+      if (migrating && !already_modern) {
+        boost::system::error_code ec;
+        if (boost::filesystem::is_directory(shared_folder, ec)) {
+          std::list<std::string> inspect_errors;
+          trusted_leftover = nsclient::windows_acl::is_protected(shared_folder, inspect_errors);
+          if (trusted_leftover) {
+            h.logMessage("layout: " + shared_folder +
+                         " is left from an earlier installation and already restricted to SYSTEM and administrators; keeping what is in it");
+          } else {
+            // Not ours to trust. If it holds anything, refuse *before* locking
+            // it down: a refused folder that we had restricted on the way
+            // would pass the test above on the next attempt, planted files and
+            // all. The dry run asks the migration's own question and gets its
+            // wording.
+            const nscp::paths::migration_report plan =
+                nscp::paths::plan_migration(install_folder, shared_folder, nscp::paths::destination_policy::require_pristine);
+            if (plan.destination_not_pristine) {
+              for (const std::string &e : inspect_errors) h.logMessage("acl: " + e);
+              for (const std::string &line : plan.describe()) h.logMessage("layout: " + line);
+              h.setError(L"ExecPrepareLayout", L"Refusing to use " + utf8::cvt<std::wstring>(shared_folder) +
+                                                   L": it already contains files and is not restricted to SYSTEM and administrators, so they cannot be "
+                                                   L"told apart from files placed by another user. Move the folder aside and run the installer again.");
+              return ERROR_INSTALL_FAILURE;
+            }
+          }
+        }
+      }
+
       boost::system::error_code ec;
       boost::filesystem::create_directories(shared_folder, ec);
       if (ec) {
@@ -1755,21 +1801,34 @@ extern "C" UINT __stdcall ExecPrepareLayout(MSIHANDLE hInstall) {
       // An upgrade from the legacy layout: move what the old installation left
       // in the install folder. A no-op on a fresh install because there is
       // nothing there yet.
-      if (shared_folder != install_folder) {
-        // First switch vs. an upgrade of an install already on the modern
-        // layout. On the first switch the folder we just created and adopted
-        // must be empty - a file already in %ProgramData%\NSClient++ is planted
-        // or leftover, not ours, and must not be adopted (round-2 #3). On an
-        // already-modern upgrade the destination legitimately holds the state
-        // migrated last time, so keep the idempotent behaviour.
-        const nscp::paths::layout current = nscp::paths::layout_from_boot_ini_file(boot_ini.string());
-        const nscp::paths::destination_policy policy =
-            current == nscp::paths::layout::modern ? nscp::paths::destination_policy::adopt_existing : nscp::paths::destination_policy::require_pristine;
+      if (migrating) {
+        const nscp::paths::destination_policy policy = (already_modern || trusted_leftover) ? nscp::paths::destination_policy::adopt_existing
+                                                                                           : nscp::paths::destination_policy::require_pristine;
         const nscp::paths::migration_report report = nscp::paths::apply_migration(install_folder, shared_folder, policy);
         for (const std::string &line : report.describe()) h.logMessage("layout: " + line);
+        if (report.destination_not_pristine) {
+          // Something appeared between the look above and the lockdown. The
+          // folder is restricted now, and must not stay that way with content
+          // we refused in it - the next attempt would take the restriction as
+          // proof the content is ours. Nothing was moved, so handing the
+          // folder back to %ProgramData%'s inherited permissions exposes
+          // nothing of the agent's.
+          std::list<std::string> reset_errors;
+          if (!nsclient::windows_acl::reset_to_inherited(shared_folder, reset_errors)) {
+            for (const std::string &e : reset_errors) h.logMessage("acl: " + e);
+            h.logMessage("WARNING: " + shared_folder +
+                         " holds files this installer did not put there and is now restricted to administrators; remove it before installing again, or "
+                         "those files will be used as the agent's configuration.");
+          }
+        }
         if (!report.ok()) {
           h.setError(L"ExecPrepareLayout", L"Failed to move the existing configuration to " + utf8::cvt<std::wstring>(shared_folder));
           return ERROR_INSTALL_FAILURE;
+        }
+        if (trusted_leftover && report.has(nscp::paths::migration_action::blocked)) {
+          // Typically the default nsclient.ini this package just installed:
+          // the one kept from the earlier installation is the live one.
+          h.logMessage("layout: the entries marked 'keep destination' stay in " + install_folder + " unused; the agent reads the copies in " + shared_folder);
         }
       }
     }
