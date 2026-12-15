@@ -309,7 +309,7 @@ describe("a page that is only lists", () => {
     });
     const bar = within(await screen.findByRole("region", { name: "Unsaved changes" }));
     expect(bar.getByText("No unsaved changes.")).toBeInTheDocument();
-    expect(bar.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(bar.getByRole("button", { name: "Save and reload" })).toBeDisabled();
     await userEvent.click(bar.getByRole("button", { name: "Show config" }));
     const text = within(screen.getByRole("dialog")).getByText(/\[\/modules\]/).textContent ?? "";
     expect(text).toContain("NRPEClient = enabled");

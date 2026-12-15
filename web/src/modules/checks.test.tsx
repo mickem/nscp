@@ -33,7 +33,7 @@ function render(Page: ComponentType, stored: Settings[]) {
   renderWithProviders(<Page />, { preloadedState: authenticatedState });
   return writes;
 }
-const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }));
+const save = () => userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
 const P = "/settings/disk";
 
 describe("CheckDisk", () => {
@@ -164,7 +164,7 @@ describe("CheckSecurity", () => {
   });
 });
 
-describe("a page's two steps", () => {
+describe("a page's save bar", () => {
   const files = {
     path: `${P}/files`,
     key: "",
@@ -181,7 +181,7 @@ describe("a page's two steps", () => {
     plugins: ["CheckDisk"],
     sample_usage: "",
   };
-  function serve(hasChanged: boolean) {
+  function serve(hasChanged: boolean, failWrite = false, failStore = false) {
     const calls: string[] = [];
     installFetchMock({
       "/api/v2/settings/descriptions": jsonResponse([files]),
@@ -194,13 +194,13 @@ describe("a page's two steps", () => {
         if (req.method === "PUT") {
           const body = (await req.json()) as Settings;
           calls.push(`PUT [${body.path}] ${body.key}=${body.value}`);
-          return jsonResponse("");
+          return failWrite ? jsonResponse("no", { status: 500 }) : jsonResponse("");
         }
         return jsonResponse([{ path: "/modules", key: "CheckDisk", value: "enabled" }]);
       },
       "/api/v2/settings/command": async (req: Request) => {
         calls.push(`command ${((await req.json()) as { command: string }).command}`);
-        return jsonResponse("");
+        return failStore ? jsonResponse("no", { status: 500 }) : jsonResponse("");
       },
     });
     renderWithProviders(<ModuleSettings settings={[files]} moduleId="CheckDisk" />, {
@@ -227,8 +227,8 @@ describe("a page's two steps", () => {
     expect(bar().getByText("1 unsaved change")).toBeInTheDocument();
     expect(bar().getByText(`[${P}/files] logs = /var/log`)).toBeInTheDocument();
 
-    await userEvent.click(bar().getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(calls).toEqual([`PUT [${P}/files] logs=/var/log`]));
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+    await waitFor(() => expect(calls[0]).toEqual(`PUT [${P}/files] logs=/var/log`));
   });
 
   it("drops queued rows on Discard", async () => {
@@ -241,22 +241,43 @@ describe("a page's two steps", () => {
     expect(calls).toEqual([]);
   });
 
-  it("stores and reloads as a step of its own, once the page has nothing pending", async () => {
-    const calls = serve(true);
-    expect(
-      await screen.findByText(/saved changes that are not in its configuration file/),
-    ).toBeInTheDocument();
-    expect(bar().getByRole("button", { name: "Show diff" })).toBeInTheDocument();
-
+  it("stores and reloads in the same click", async () => {
+    const calls = serve(false);
     await addPath("logs", "/var/log");
-    expect(bar().getByRole("button", { name: "Save and reload" })).toBeDisabled();
-    await userEvent.click(bar().getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(bar().getByText("Saved to the agent.")).toBeInTheDocument());
-
     await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
     await waitFor(() =>
       expect(calls).toEqual([`PUT [${P}/files] logs=/var/log`, "command save", "command reload"]),
     );
+    expect(await bar().findByText(/The agent is reloading/)).toBeInTheDocument();
+  });
+
+  it("stores what the agent already holds, with nothing of the page's own pending", async () => {
+    const calls = serve(true);
+    expect(
+      await screen.findByText(/changes that are not in its configuration file/),
+    ).toBeInTheDocument();
+    expect(bar().getByRole("button", { name: "Show diff" })).toBeInTheDocument();
+    expect(bar().getByText("No unsaved changes.")).toBeInTheDocument();
+
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+    await waitFor(() => expect(calls).toEqual(["command save", "command reload"]));
+  });
+
+  it("leaves the file and the loaded modules alone when a write fails", async () => {
+    const calls = serve(false, true);
+    await addPath("logs", "/var/log");
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+    expect(await bar().findByRole("alert")).toBeInTheDocument();
+    expect(calls).toEqual([`PUT [${P}/files] logs=/var/log`]);
+  });
+
+  it("says so when the store fails, and offers it again", async () => {
+    const calls = serve(false, false, true);
+    await addPath("logs", "/var/log");
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+    expect(await bar().findByText(/storing or reloading them failed/)).toBeInTheDocument();
+    expect(calls).toEqual([`PUT [${P}/files] logs=/var/log`, "command save"]);
+    expect(bar().queryByText(/The agent is reloading/)).not.toBeInTheDocument();
   });
 });
 

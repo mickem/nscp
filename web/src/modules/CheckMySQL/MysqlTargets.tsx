@@ -28,7 +28,7 @@ export default function MysqlTargets() {
         <RunCheckButton
           query="check_mysql"
           args={[`target=${row.key}`]}
-          note="Run by name, as the agent loaded it: a server saved since the last reload is not known yet."
+          note="Run by name, as the agent loaded it: a server that is not saved yet is not known."
         />
       )}
       problem={(_, v) => (v.trim() ? null : "Give the server.")}

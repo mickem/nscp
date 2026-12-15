@@ -46,7 +46,7 @@ describe("NRPE page", () => {
     expect(screen.getByText("Clients are not authenticated")).toBeInTheDocument();
     expect(radio(/^No arguments/)).toBeChecked();
     expect(screen.getByText("No unsaved changes.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
   });
 
   it("shows insecure as insecure", async () => {
@@ -78,7 +78,7 @@ describe("NRPE page", () => {
     // The CA is the agent's default, so it is not written.
     expect(pending.queryByText(/\] ca = /)).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
     await waitFor(() =>
       expect(writes).toEqual([
         `PUT [${NRPE_PATH}] verify mode=peer-cert`,
@@ -93,7 +93,7 @@ describe("NRPE page", () => {
     await userEvent.click(radio(/^Two-way TLS/));
     await userEvent.clear(screen.getByLabelText("Client CA"));
     expect(screen.getByText(/needs the CA/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
   });
 
   it("explains the safe way to vary checks, and flags arguments to scripts", async () => {
@@ -138,7 +138,7 @@ describe("NRPE page", () => {
 
     await userEvent.click(screen.getByText("Advanced"));
     await userEvent.click(screen.getByRole("switch", { name: "Performance data" }));
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
     await waitFor(() =>
       expect(writes).toEqual([
         `PUT [${NRPE_PATH}] timeout=20`,
@@ -190,6 +190,6 @@ describe("NRPE page", () => {
     await waitFor(() => expect(radio(/^One-way TLS/)).toBeChecked());
     await userEvent.type(screen.getByLabelText("Port"), "7");
     expect(screen.getByText(/needs two-way TLS; the agent refuses/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
   });
 });

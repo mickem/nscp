@@ -30,7 +30,7 @@ function render(Page: ComponentType, stored: Settings[]) {
   renderWithProviders(<Page />, { preloadedState: authenticatedState });
   return writes;
 }
-const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }));
+const save = () => userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
 
 describe("MSSQL", () => {
   const P = "/settings/mssql";
@@ -247,8 +247,8 @@ describe("Kubernetes", () => {
     await userEvent.click(await screen.findByRole("radio", { name: "An API server and a bearer token" }));
     await userEvent.type(screen.getByLabelText("API server"), "https://k:6443");
     expect(screen.getByText("With an API server set, the agent needs a token or a token file.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
     await userEvent.type(screen.getByLabelText("Token file"), "/etc/nscp/kube.token");
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeEnabled();
   });
 });

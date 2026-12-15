@@ -39,7 +39,7 @@ function render(Page: ComponentType<ModulePanelProps>, stored: Settings[]) {
 }
 
 const radio = (name: RegExp) => screen.getByRole("radio", { name });
-const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }));
+const save = () => userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
 const pending = () => within(screen.getByRole("list", { name: "Pending changes" }));
 
 describe("NSCA server page", () => {
@@ -241,7 +241,7 @@ describe("Icinga agent page", () => {
       screen.getByText(/parent endpoint \(the CN of the parent's certificate\) is required/),
     ).toBeInTheDocument();
     expect(screen.getByText("The first connection is not verified")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
 
     await userEvent.type(screen.getByLabelText("Parent endpoint"), "master1");
     await userEvent.type(screen.getByLabelText("Parent fingerprint"), "AB:CD");
