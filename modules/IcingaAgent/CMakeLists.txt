@@ -99,6 +99,7 @@ NSCP_CREATE_TEST(
         icinga_agent_macros_test.cpp
         icinga_agent_messages_test.cpp
         icinga_agent_netstring_test.cpp
+        icinga_agent_retry_log_test.cpp
         icinga_agent_thresholds_test.cpp
         icinga_agent_translate_test.cpp
         ${PROTOCOL_SRCS}

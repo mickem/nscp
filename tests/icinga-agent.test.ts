@@ -1165,9 +1165,11 @@ describeWithModules("IcingaAgent", "CheckHelpers")("IcingaAgent with two parents
     expect(cr.exit_status).toBe(0);
     await waitForLog(agent, `Failed to connect to 127.0.0.1:${deadPort}`);
     // Only the first failure is an error; the retries while the parent stays
-    // down are warnings.
+    // down are debug lines, with a warning reminder only after minutes.
+    expect(agent.capturedStdout()).toMatch(/^E .*Failed to connect.*\(retrying every 10s\)/m);
     await waitForLog(agent, "(still failing, retrying every 10s)");
-    expect(agent.capturedStdout()).toMatch(/^W .*still failing/m);
+    expect(agent.capturedStdout()).toMatch(/^D .*still failing, retrying every 10s/m);
+    expect(agent.capturedStdout()).not.toMatch(/^W .*still failing/m);
   });
 
   it("reconnects to both parents with the certificate one of them signed", async () => {

@@ -73,7 +73,7 @@ Each parent is verified the same way, against the Icinga CA once the agent holds
 certificate is stored once, whichever parent signs it. On the first signing both connections reconnect with it; a renewal
 reconnects only the connection it came on, and the other keeps running its checks on the certificate it has until it
 reconnects or its own parent renews it. While one parent is
-unreachable the agent keeps running the other's checks and retries the first about every ten seconds. Checks run as the
+unreachable the agent keeps running the other's checks and retries the first about every ten seconds. It logs one error when the parent goes, a warning now and then while it stays down (after 5 minutes, then with a doubling gap up to one an hour) and a line when it is reachable again. Checks run as the
 parent that sent them: a permission policy rule for `IcingaAgent` alone covers both, while
 `IcingaAgent:icinga-master-1` and `IcingaAgent:icinga-master-2` grant each one separately. An Icinga zone has at most two endpoints, so there is no third parent.
 

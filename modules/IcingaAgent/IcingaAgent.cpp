@@ -36,6 +36,7 @@
 #include "icinga_agent_json.hpp"
 #include "icinga_agent_pki.hpp"
 #include "icinga_agent_protocol.hpp"
+#include "icinga_agent_retry_log.hpp"
 
 namespace sh = nscapi::settings_helper;
 namespace asio = boost::asio;
@@ -186,9 +187,9 @@ class agent : public std::enable_shared_from_this<agent> {
     std::shared_ptr<asio::ssl::context> ssl;
     std::shared_ptr<connection> conn;
     bool refusal_logged = false;
-    // Whether the last attempt failed: while a parent is down every retry
-    // fails the same way, and only the first of them is an error.
-    bool failing = false;
+    // While a parent is down every retry fails the same way: only the first
+    // failure is an error, then a reminder now and then (retry_log).
+    icinga_agent::retry_log retries;
     // Whether the current connection presents a certificate the Icinga CA
     // signed, rather than the self-signed bootstrap one.
     bool presents_signed = false;
@@ -281,15 +282,36 @@ class agent : public std::enable_shared_from_this<agent> {
     // Both run on the connection thread, which owns the links.
     cb.attempt_failed = [weak, index](const std::string &m) {
       const auto me = weak.lock();
-      if (me && me->links_[index]->failing) {
-        NSC_LOG_WARNING("Icinga agent: " + m + " (still failing, retrying every " + str::xtos(me->config_.reconnect_seconds) + "s)");
+      if (!me) {
+        NSC_LOG_ERROR("Icinga agent: " + m);
         return;
       }
-      NSC_LOG_ERROR("Icinga agent: " + m);
-      if (me) me->links_[index]->failing = true;
+      auto &retries = me->links_[index]->retries;
+      const auto now = icinga_agent::retry_log::clock::now();
+      const std::string every = str::xtos(me->config_.reconnect_seconds) + "s";
+      switch (retries.failed(now)) {
+        case icinga_agent::retry_log::level::error:
+          NSC_LOG_ERROR("Icinga agent: " + m + " (retrying every " + every + ")");
+          break;
+        case icinga_agent::retry_log::level::reminder:
+          NSC_LOG_WARNING("Icinga agent: " + m + " (still failing after " + icinga_agent::retry_log::format(retries.down_for(now)) + ", " +
+                          str::xtos(retries.attempts()) + " attempts, retrying every " + every + ")");
+          break;
+        case icinga_agent::retry_log::level::quiet:
+          NSC_DEBUG_MSG("Icinga agent: " + m + " (still failing, retrying every " + every + ")");
+          break;
+      }
     };
     cb.established = [weak, index]() {
-      if (const auto me = weak.lock()) me->links_[index]->failing = false;
+      const auto me = weak.lock();
+      if (!me) return;
+      auto &link = *me->links_[index];
+      if (link.retries.failing()) {
+        NSC_LOG_MESSAGE("Icinga agent: " + link.config.host + ":" + link.config.port + " is reachable again, after " +
+                        icinga_agent::retry_log::format(link.retries.down_for(icinga_agent::retry_log::clock::now())) + " and " +
+                        str::xtos(link.retries.attempts()) + " failed attempts");
+      }
+      link.retries.succeeded();
     };
     cb.execute = [weak](std::shared_ptr<connection> conn, const boost::json::value &params) {
       const auto me = weak.lock();
