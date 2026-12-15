@@ -50,6 +50,14 @@ reg:simple_cmdline('lua_test_exec', test_exec, 'A command from the test script')
 reg:simple_subscription('lua_test_channel', test_submit, 'A channel from the test script')
 )";
 
+// A channel whose handler reports the fifth argument: the metadata table.
+const char *const kMetaScript = R"(
+function meta_submit(channel, command, result, msgs, meta)
+  return true, meta.alias .. '|' .. meta.command .. '|' .. tostring(meta.source)
+end
+Registry():simple_subscription('lua_meta_channel', meta_submit, 'A channel that reports its metadata')
+)";
+
 typedef PB::Commands::QueryResponseMessage::Response query_response;
 
 std::string message_of(const query_response &r) { return r.lines_size() > 0 ? r.lines(0).message() : std::string(); }
@@ -264,6 +272,41 @@ TEST_F(LuaScriptModule, ASubscribedFunctionCanRejectASubmission) {
 
   EXPECT_NE(response.result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
   EXPECT_EQ(response.result().message(), "got check_cpu critical");
+}
+
+// Several schedules can run the same command; the Scheduler names each in the
+// payload's alias, and the handler sees it in the fifth (metadata) argument.
+TEST_F(LuaScriptModule, ASubscribedFunctionSeesTheAliasInItsMetadata) {
+  write_script("meta_mod.lua", kMetaScript);
+  scripts({{"meta_mod", "meta_mod"}});
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage::Response payload;
+  payload.set_command("check_cpu");
+  payload.set_alias("cpu_every_minute");
+  payload.set_source("agent-1");
+  payload.set_result(PB::Common::ResultCode::OK);
+  PB::Commands::SubmitRequestMessage request_message;
+  PB::Commands::SubmitResponseMessage::Response response;
+  module_.handleNotification("lua_meta_channel", payload, &response, request_message);
+
+  EXPECT_EQ(response.result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
+  EXPECT_EQ(response.result().message(), "cpu_every_minute|check_cpu|agent-1");
+}
+
+TEST_F(LuaScriptModule, WithoutAnAliasTheMetadataAliasIsTheCommand) {
+  write_script("meta_mod.lua", kMetaScript);
+  scripts({{"meta_mod", "meta_mod"}});
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage::Response payload;
+  payload.set_command("check_cpu");
+  payload.set_result(PB::Common::ResultCode::OK);
+  PB::Commands::SubmitRequestMessage request_message;
+  PB::Commands::SubmitResponseMessage::Response response;
+  module_.handleNotification("lua_meta_channel", payload, &response, request_message);
+
+  EXPECT_EQ(response.result().message(), "check_cpu|check_cpu|nil") << "no source on the payload leaves the field out";
 }
 
 TEST_F(LuaScriptModule, ASubmissionOnAnUnknownChannelIsIgnored) {
