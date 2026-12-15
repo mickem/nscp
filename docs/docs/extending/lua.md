@@ -453,11 +453,13 @@ lines, and a fifth argument, a Lua table of metadata about the submission:
 
 | Field     | Value                                                                                                      |
 |-----------|------------------------------------------------------------------------------------------------------------|
-| `alias`   | The result's alias: for a scheduled check, the name of the schedule. The command name when it has none.    |
+| `alias`   | The result's alias: for a scheduled check, the schedule's alias. The command name when it has none.        |
 | `command` | The originating command name, the same as the second argument.                                             |
 | `source`  | The system the result is about, when the result itself names one. Absent (`nil`) otherwise.                |
 
-Several schedules that run the same command differ only in `alias`. A handler that does not need the
+A schedule's alias is the name of its section, unless the section sets an `alias` key of its own. Several
+schedules that run the same command therefore differ only in `alias`, as long as they are not given the
+same one. A handler that does not need the
 metadata can leave the fifth argument out: Lua ignores extra arguments.
 
 ```lua
