@@ -243,3 +243,165 @@ TEST(SmtpCaBundle, AnExplicitNoneIsNotOverriddenByTheAgentBundle) {
   // must not quietly put the agent bundle back.
   EXPECT_EQ(effective_ca({{"address", "h"}, {"ca", "none"}}, "/etc/ssl/certs/ca-certificates.crt"), "none");
 }
+
+// =============================================================================
+// Target settings: what a [/settings/SMTP/client/targets/<name>] section sets
+// =============================================================================
+
+namespace {
+
+// An in-memory settings store, the same shape as the one in
+// nscapi_targets_test.cpp: enough for the object handler to load a target
+// (and its parent) from sections the way the module does at start-up.
+class fake_settings : public nscapi::settings_helper::settings_impl_interface {
+ public:
+  std::map<std::string, std::map<std::string, std::string>> values;
+  std::vector<std::string> registered_keys;
+
+  void set(const std::string &path, const std::map<std::string, std::string> &kv) {
+    for (const auto &e : kv) values[path][e.first] = e.second;
+  }
+  bool has_registered(const std::string &key) const {
+    for (const auto &k : registered_keys)
+      if (k == key) return true;
+    return false;
+  }
+
+  void register_path(std::string, std::string, std::string, bool, bool) override {}
+  void register_key(std::string, std::string key, std::string, std::string, std::string, std::string, bool, bool, bool) override {
+    registered_keys.push_back(key);
+  }
+  void register_subkey(std::string, std::string, std::string, bool, bool) override {}
+  void register_tpl(std::string, std::string, std::string, std::string, std::string) override {}
+  std::string get_string(std::string path, std::string key, std::string def) override {
+    const auto pit = values.find(path);
+    if (pit == values.end()) return def;
+    const auto kit = pit->second.find(key);
+    return kit == pit->second.end() ? def : kit->second;
+  }
+  void set_string(std::string path, std::string key, std::string value) override { values[path][key] = value; }
+  string_list get_sections(std::string) override { return {}; }
+  string_list get_keys(std::string path) override {
+    string_list ret;
+    const auto pit = values.find(path);
+    if (pit != values.end())
+      for (const auto &e : pit->second) ret.push_back(e.first);
+    return ret;
+  }
+  std::string expand_path(std::string key) override { return key; }
+  void remove_key(std::string, std::string) override {}
+  void remove_path(std::string) override {}
+  void err(const char *, int, std::string) override {}
+  void warn(const char *, int, std::string) override {}
+  void info(const char *, int, std::string) override {}
+  void debug(const char *, int, std::string) override {}
+};
+
+const std::string kSmtpTargets = "/settings/SMTP/client/targets";
+
+class SmtpTargetSettings : public ::testing::Test {
+ protected:
+  std::shared_ptr<fake_settings> settings_ = std::make_shared<fake_settings>();
+  nscapi::settings_objects::object_handler<smtp_handler::smtp_target_object> targets_;
+
+  void SetUp() override { targets_.set_path(kSmtpTargets); }
+  void set(const std::string &name, const std::map<std::string, std::string> &kv) { settings_->set(kSmtpTargets + "/" + name, kv); }
+  std::shared_ptr<smtp_handler::smtp_target_object> load(const std::string &name) {
+    targets_.add(settings_, name, "");
+    return targets_.find_object(name);
+  }
+  // What the submit path builds from the target: the target's options are
+  // applied to a destination container, which connection_data then reads.
+  static smtp_client::connection_data connection_of(const std::shared_ptr<smtp_handler::smtp_target_object> &target) {
+    client::destination_container d;
+    d.apply(target);
+    return smtp_client::connection_data(d, client::destination_container());
+  }
+};
+
+}  // namespace
+
+TEST_F(SmtpTargetSettings, ConfiguredKeysReachTheTarget) {
+  // Regression: read() declared these keys but never registered or notified
+  // them, so the core reported each as "not used by any loaded module" and
+  // the target kept its constructor defaults - mail went to nscp@localhost
+  // from nscp@localhost, whatever the section said.
+  set("ops", {{"address", "smtp://mail.example.com:465"},
+              {"sender", "alerts@example.com"},
+              {"recipient", "oncall@example.com"},
+              {"subject", "%status%: %alias%"},
+              {"template", "Check %alias% says %message%"},
+              {"security", "tls"},
+              {"username", "alerts@example.com"},
+              {"password", "s3cret"},
+              {"ehlo-hostname", "agent.example.com"},
+              {"insecure-skip-verify", "true"},
+              {"allow recipient override", "true"}});
+
+  const auto t = load("ops");
+  ASSERT_TRUE(t);
+
+  EXPECT_EQ(t->get_property_string("sender"), "alerts@example.com");
+  EXPECT_EQ(t->get_property_string("recipient"), "oncall@example.com");
+  EXPECT_EQ(t->get_property_string("subject"), "%status%: %alias%");
+  EXPECT_EQ(t->get_property_string("template"), "Check %alias% says %message%");
+  EXPECT_EQ(t->get_property_string("security"), "tls");
+  EXPECT_EQ(t->get_property_string("username"), "alerts@example.com");
+  EXPECT_EQ(t->get_property_string("password"), "s3cret");
+  EXPECT_EQ(t->get_property_string("ehlo-hostname"), "agent.example.com");
+  EXPECT_TRUE(t->get_property_bool("insecure-skip-verify", false));
+  EXPECT_TRUE(t->get_property_bool("allow recipient override", false));
+
+  EXPECT_TRUE(settings_->has_registered("sender")) << "the SMTP keys must be registered, or the core reports them as unused";
+  EXPECT_TRUE(settings_->has_registered("allow recipient override"));
+}
+
+TEST_F(SmtpTargetSettings, ConfiguredKeysReachTheConnection) {
+  set("ops", {{"address", "smtp://mail.example.com:465"},
+              {"sender", "alerts@example.com"},
+              {"recipient", "oncall@example.com"},
+              {"subject", "%status%: %alias%"},
+              {"template", "%message%"},
+              {"security", "tls"},
+              {"username", "alerts@example.com"},
+              {"password", "s3cret"},
+              {"insecure-skip-verify", "true"}});
+
+  const smtp_client::connection_data con = connection_of(load("ops"));
+
+  EXPECT_EQ(con.sender, "alerts@example.com");
+  EXPECT_EQ(con.recipient_str, "oncall@example.com");
+  EXPECT_EQ(con.subject_template, "%status%: %alias%");
+  EXPECT_EQ(con.template_string, "%message%");
+  EXPECT_EQ(con.security, "tls");
+  EXPECT_EQ(con.username, "alerts@example.com");
+  EXPECT_EQ(con.password, "s3cret");
+  EXPECT_TRUE(con.insecure_skip_verify);
+}
+
+TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
+  const auto t = load("default");
+  ASSERT_TRUE(t);
+
+  EXPECT_EQ(t->get_property_string("sender"), "nscp@localhost");
+  EXPECT_EQ(t->get_property_string("recipient"), "nscp@localhost");
+  EXPECT_EQ(t->get_property_string("security"), "starttls");
+  EXPECT_EQ(t->get_property_string("subject"), "[NSClient++] %source%");
+  EXPECT_FALSE(t->get_property_bool("insecure-skip-verify", true));
+  EXPECT_FALSE(t->get_property_bool("allow recipient override", true));
+}
+
+TEST_F(SmtpTargetSettings, ATargetInheritsWhatItLeavesOutFromItsParent) {
+  // `default` carries the account; a target that only names a recipient must
+  // keep the account rather than be reset to the built-in defaults.
+  set("default", {{"sender", "alerts@example.com"}, {"username", "alerts@example.com"}, {"security", "tls"}});
+  set("db-team", {{"recipient", "db@example.com"}});
+
+  const auto t = load("db-team");
+  ASSERT_TRUE(t);
+
+  EXPECT_EQ(t->get_property_string("recipient"), "db@example.com");
+  EXPECT_EQ(t->get_property_string("sender"), "alerts@example.com");
+  EXPECT_EQ(t->get_property_string("username"), "alerts@example.com");
+  EXPECT_EQ(t->get_property_string("security"), "tls");
+}

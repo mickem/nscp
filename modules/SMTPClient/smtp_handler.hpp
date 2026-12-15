@@ -86,6 +86,12 @@ struct smtp_target_object : nscapi::targets::target_object {
                   "holds the mailbox credentials, so a caller able to run submit_smtp would otherwise be able to send mail of their choosing through the "
                   "operator's authenticated account. Only consulted when the target carries a password: a request that supplies its own credentials, and "
                   "one that keeps the configured addresses, are unaffected. `allow host override = true` implies this.");
+
+    // Without these the keys above are declared but never registered or read:
+    // the core reported them as "not used by any loaded module" and every
+    // target went out with the constructor defaults.
+    settings.register_all();
+    settings.notify();
   }
 };
 
