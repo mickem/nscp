@@ -229,7 +229,9 @@ NSClient++ connects to both, because each master runs its own share of the host'
 that sent them: a permission policy rule for `IcingaAgent` alone covers both, one for `IcingaAgent:<endpoint>` only
 that master.
 
-The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout.
+The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout. The account that ran the
+import keeps an entry of its own on the files it wrote (`icacls` lists it beside the two groups); it is an
+administrator already, so this gives no one access they did not have.
 
 | The import says                                        | What to do                                                                                   |
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------|
@@ -273,8 +275,8 @@ curl -k -s -u <api user> 'https://localhost:5665/v1/objects/services?filter=host
 
 ```
 disk      OK   OK All 2 drive(s) are ok      check_drivesize filter=mounted = 1 and type in ('fixed', 'remote') w=@~:20% c=@~:10%
-load      OK   OK: CPU load is ok.           check_cpu w=~:80 c=~:95
-memory    OK   OK: physical = 6.2GB          check_memory type=physical w=@~:10% c=@~:5%
+load      OK   OK: CPU load is ok.           check_cpu w=none c=none perf-config=extra(load)
+memory    OK   OK: physical: 1.722GB/3.999GB check_memory type=physical w=@~:10% c=@~:5%
 ```
 
 Check three things before you end the downtime:
@@ -294,6 +296,7 @@ measures or reports something else than the plugin did:
 |-------------------|---------------------------------------------------------------------------------------------------------------------|
 | All               | The output text and the performance data labels are NSClient++'s. A graphing backend starts new series; the old ones remain. |
 | All               | A threshold range whose ends are reversed (`[20-10]`) is refused. The plugins took it and never alerted on it (or always, with `!`); swap the ends, or remove the threshold. |
+| `load-windows`, `network-windows`, `uptime-windows`, `users-windows` | Left on their defaults, these have no thresholds: the service is always `OK`, as before, and the query adds `perf-config=extra(...)` so the performance data is still reported, without warning and critical fields. |
 | `load-windows`    | `check_load.exe` sampled the CPU for one second. `check_cpu` reads the collector's averages over 5 seconds, 1 minute and 5 minutes and alerts when any of them is over: steadier, and slower to clear. |
 | `disk-windows`    | Without `disk_win_path` the plugin walked fixed and remote volumes; so does the query, through a filter on the drive type that also keeps the query's own `mounted = 1`, so a locked or disconnected volume is left out rather than reported. Volumes without a drive letter are listed by their mount point. |
 | `procs-windows`   | With `procs_win_user` the query resolves each process's owner, which needs the agent to run as an account that may (LocalSystem does). |
