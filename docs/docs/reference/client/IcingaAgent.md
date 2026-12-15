@@ -110,7 +110,7 @@ Nothing is copied unless it would work: the certificate has to be for that endpo
 the CA beside it. The parents are read from the `Zone` objects - the zone the agent's own zone names as `parent` - so
 below a satellite the master listed beside it is not taken for a second parent. A parent zone with more than two
 endpoints, a `zones.conf` with several endpoints and no zones to tell them apart, and a first parent that connected
-to the agent are refused with the option that settles it. The key is written readable by `SYSTEM` and `Administrators` only. On Linux, where the import runs as root and the packaged service
+to the agent are refused with the option that settles it. The key is written readable by `SYSTEM` and `Administrators` only on Windows, and `0600` on Linux. On Linux, where the import runs as root and the packaged service
 as `nsclient`, the imported files are then handed to the service account (the owner of `${data-path}`); when that
 fails the command says how to repair it, exits non-zero and leaves the Icinga 2 agent running. The
 [migration scenario](../../scenarios/migrating-from-icinga-agent.md) walks through the whole move.

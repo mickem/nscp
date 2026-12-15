@@ -241,8 +241,8 @@ Icinga agent: Connected to Icinga endpoint 'icinga-master' at icinga-master.exam
     The agent keeps a connection to each. Each master runs its own share of the zone's checks and fails the rest as
     "not connected" when it has no connection to the agent, so both are needed, not one as a fallback. The same goes
     for two satellites. Issue the ticket on the master that holds the CA (`icinga2 pki ticket` on the other fails
-    with `Ticket salt (--salt) must be specified`); the agent sends it to both, either master can sign, and the agent
-    stores the certificate whichever one does. The permission policy in step 5 has to cover both masters.
+    with `Ticket salt (--salt) must be specified`). The agent sends its request to both; the CA master signs it, and
+    the agent stores the certificate whichever connection it arrives on. The permission policy in step 5 has to cover both masters.
 
     When the first master signs, the agent drops both connections and reconnects them with the new certificate, so
     the log shows one more line than above:
@@ -255,7 +255,8 @@ On Windows, install with `LAYOUT=modern` so that this directory is under `C:\Pro
 `SYSTEM` and `Administrators` only, rather than in the install folder: see [file layout](../concepts/file-layout.md).
 
 The key, the signed certificate and the Icinga CA are kept in `certificate directory` (default
-`${certificate-path}/icinga`); the key is readable by `SYSTEM` and `Administrators` only. The ticket is only needed
+`${certificate-path}/icinga`); the key is readable by `SYSTEM` and `Administrators` only on Windows, and created `0600`, owned by the account
+NSClient++ runs as, on Linux. The ticket is only needed
 for this first signing.
 
 **Without a ticket**, the request waits on the master. List and sign it there:
@@ -384,6 +385,7 @@ The host stays UP while the agent is connected (`Zone 'win-host-01' is connected
 | Stays on the self-signed certificate, nothing signed            | No ticket, or a wrong one: sign with `icinga2 ca sign`, or issue a new ticket for exactly `endpoint name`.       |
 | Services `UNKNOWN: ... has not verified this parent`           | The agent is still on its bootstrap connection; it reconnects verified once the certificate is signed.           |
 | Services `UNKNOWN: Permission denied: IcingaAgent:...`          | The permission policy is on and does not grant that check; add it to the `IcingaAgent:<parent>` rule.            |
+| `` ... (still failing, retrying every 10s) ``                   | A warning, not an error: the parent named in it has been unreachable since the error logged before it, and the agent keeps retrying. The other parent's checks keep running. A `Connected to Icinga endpoint` line ends it. |
 | Services pending forever, master logs "no connection"          | The agent is not connected: check the NSClient++ log, the firewall to port 5665, and that the Endpoint and Zone exist on the master. |
 | `` ... not the pinned `parent fingerprint` ``                   | `parent fingerprint` is not the master's current certificate. Print it again on the master; once the agent has the CA the pin no longer matters. |
 | `` `trust on first use` is off: not connecting ``                 | Copy the master's `ca.crt` into the certificate directory (picked up on the next attempt, within seconds) or set `parent fingerprint` and restart. |
