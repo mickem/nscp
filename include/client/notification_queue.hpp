@@ -20,8 +20,14 @@
 // What the recipient was told moves only when a mail went out, which is what
 // keeps a mail lost to an outage owed rather than forgotten. The queue is
 // bounded all the same: past `max_queued` aliases the oldest mail is dropped,
-// with a warning and a count, and is queued again by the next result of its
-// alias.
+// with a warning and a count. It is still owed, and is queued again by a
+// result of its alias (or its reminder timer) once the queue has room; until
+// then it stays out, so a full queue is not churned by the mails it dropped.
+//
+// Time is the wall clock, which can move: a host that was suspended, or a
+// clock stepped forward, would make every alias look silent for the time
+// nobody was running. The thread notices that it woke far later than it asked
+// to and does not count that time against the aliases (skip()).
 //
 // Reminders are due on this thread's clock, not on the next result.
 //
@@ -41,6 +47,7 @@
 #include <memory>
 #include <mutex>
 #include <random>
+#include <set>
 #include <sstream>
 #include <string>
 #include <threads/guarded_thread.hpp>
@@ -84,6 +91,35 @@ inline std::string random_incident() {
   return ss.str();
 }
 
+// The file name a target keeps its state under: `<prefix><name>.json`, with
+// the target's name as it is where that is safe - lower case letters, digits,
+// '.', '-' and '_', not starting with a '.'. Any other name has its other
+// characters replaced by '_' and a hash of the name as written appended, so
+// two targets never share a file: `ops team` and `ops_team` differ, and so do
+// `Ops` and `ops` on a file system that ignores case.
+inline std::string state_file_name(const std::string &prefix, const std::string &target) {
+  std::string safe;
+  bool as_written = !target.empty() && target[0] != '.';
+  for (const char c : target) {
+    const auto u = static_cast<unsigned char>(c);
+    const bool lower = (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9') || c == '.' || c == '-' || c == '_';
+    const bool upper = u >= 'A' && u <= 'Z';
+    if (!lower) as_written = false;
+    safe.push_back(lower || upper ? c : '_');
+  }
+  if (as_written) return prefix + safe + ".json";
+  if (!safe.empty() && safe[0] == '.') safe[0] = '_';
+  // FNV-1a, 64 bit: the same on every platform, unlike std::hash.
+  unsigned long long hash = 14695981039346656037ULL;
+  for (const char c : target) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 1099511628211ULL;
+  }
+  std::ostringstream ss;
+  ss << prefix << safe << "~" << std::hex << hash << ".json";
+  return ss.str();
+}
+
 template <class Payload>
 class notifier {
  public:
@@ -92,6 +128,8 @@ class notifier {
   typedef std::function<void(log_level, const std::string &)> log_function;
   typedef std::function<time_point()> clock_function;
   typedef std::function<std::string()> id_function;
+  // What a send is timed with: it must not move with the wall clock.
+  typedef std::function<std::chrono::steady_clock::time_point()> stopwatch_function;
 
   struct options {
     // For the log, and the thread's name.
@@ -106,13 +144,14 @@ class notifier {
   };
 
   notifier(options opts, send_function send, log_function log, std::shared_ptr<counters> stats, clock_function clock = &clock_type::now,
-           id_function make_id = &random_incident)
+           id_function make_id = &random_incident, stopwatch_function stopwatch = &std::chrono::steady_clock::now)
       : opts_(std::move(opts)),
         send_(std::move(send)),
         log_(std::move(log)),
         stats_(stats ? std::move(stats) : std::make_shared<counters>()),
         clock_(std::move(clock)),
-        make_id_(std::move(make_id)) {}
+        make_id_(std::move(make_id)),
+        stopwatch_(std::move(stopwatch)) {}
 
   notifier(const notifier &) = delete;
   notifier &operator=(const notifier &) = delete;
@@ -145,13 +184,22 @@ class notifier {
 
   // Everything that is due at `now`: forget what went stale, queue the
   // reminders, send what is queued, save. The time the next thing falls due.
+  //
+  // `now` is when the pass began and decides what is due in it, so a mail is
+  // tried at most once a pass. A send can take as long as the target's
+  // timeout, though, and several can be due: what happens after a send (the
+  // next attempt of a mail that failed, when the recipient was told) is
+  // timed from `at`, which is `now` plus the whole seconds the sends of this
+  // pass took.
   time_point run_once(const time_point now) {
     std::unique_lock<std::mutex> lock(mutex_);
+    time_point at = now;
     for (auto it = entries_.begin(); it != entries_.end();) {
       if (is_stale(it->second, now)) {
         log(log_level::debug, "forgetting " + it->first + ": no result for " + std::to_string(stale_after(it->second).count()) + "s");
         erase_item(it->first);
         payloads_.erase(it->first);
+        evicted_.erase(it->first);
         it = entries_.erase(it);
         dirty_ = true;
         continue;
@@ -179,7 +227,7 @@ class notifier {
       msg.what = due->what;
       msg.told = eit->second.current.value();
       msg.incident = due->incident;
-      msg.about = describe(eit->second, due->what, due->incident, now);
+      msg.about = describe(eit->second, due->what, due->incident, at);
       msg.payload = pit->second;
       const unsigned long long generation = due->generation;
       due->sending = true;
@@ -187,6 +235,7 @@ class notifier {
       lock.unlock();
       std::string error;
       bool ok = false;
+      const std::chrono::steady_clock::time_point began = stopwatch_();
       try {
         ok = send_(msg, error);
       } catch (const std::exception &e) {
@@ -196,6 +245,8 @@ class notifier {
         // leave the item marked as sending and end the thread.
         error = "the send threw something that is not an exception";
       }
+      const std::chrono::seconds took = std::chrono::duration_cast<std::chrono::seconds>(stopwatch_() - began);
+      if (took.count() > 0) at += took;
       lock.lock();
 
       auto item = find_item(msg.alias);
@@ -207,10 +258,10 @@ class notifier {
         ++stats_->sent;
         sent_any = true;
         const auto e = entries_.find(msg.alias);
-        if (e != entries_.end()) sent(e->second, msg.what, msg.told, msg.incident, now);
+        if (e != entries_.end()) sent(e->second, msg.what, msg.told, msg.incident, at);
         if (current) queue_.erase(item);
         dirty_ = true;
-        if (e != entries_.end()) refresh(msg.alias, now);
+        if (e != entries_.end()) refresh(msg.alias, at);
       } else {
         ++stats_->failed;
         // Whatever is queued for the alias now backs off, whether it is the
@@ -218,10 +269,13 @@ class notifier {
         // server just failed, and trying again at once would only fail again.
         if (item != queue_.end()) {
           ++item->attempts;
-          item->next_attempt = now + backoff(item->attempts);
+          // From when the attempt ended, not from when the pass began: a
+          // server that hangs until the timeout would otherwise have used
+          // the delay up before it started.
+          item->next_attempt = at + backoff(item->attempts);
           log(log_level::warning, std::string("could not send the ") + kind_name(msg.what) + " mail for " + msg.alias + " (attempt " +
                                       std::to_string(item->attempts) + ", next in " +
-                                      std::to_string(std::chrono::duration_cast<std::chrono::seconds>(item->next_attempt - now).count()) + "s): " + error);
+                                      std::to_string(std::chrono::duration_cast<std::chrono::seconds>(item->next_attempt - at).count()) + "s): " + error);
         } else {
           log(log_level::warning, std::string("could not send the ") + kind_name(msg.what) + " mail for " + msg.alias + ": " + error);
         }
@@ -285,6 +339,16 @@ class notifier {
   }
 
   bool running() const { return static_cast<bool>(thread_); }
+
+  // `gap` passed without this process running (a suspended host) or without
+  // having passed at all (a clock stepped forward): it is not counted
+  // against the aliases, which would otherwise all be stale at once and have
+  // their open incidents forgotten. The thread calls this when it wakes much
+  // later than it asked to.
+  void skip(const std::chrono::seconds gap) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    skip_locked(gap);
+  }
 
   // --- state -------------------------------------------------------------------
 
@@ -398,10 +462,17 @@ class notifier {
       if (stopping_) return;
       // Never longer than a few seconds: the clock a reminder is due on can
       // move under us, and a stale alias is only forgotten by a pass.
-      const time_point until = (std::min)(next, clock_() + std::chrono::seconds(5));
+      const time_point before = clock_();
+      // `next` can already be behind us when the pass spent a while sending.
+      const time_point until = (std::max)(before, (std::min)(next, before + std::chrono::seconds(5)));
       wake_cv_.wait_until(lock, until, [this]() { return stopping_ || wake_; });
       wake_ = false;
       if (stopping_) return;
+      // Woken far later than asked for: the host was suspended, or the clock
+      // was stepped forward. Nobody was reporting meanwhile, so that time
+      // says nothing about an alias having gone silent.
+      const time_point woke = clock_();
+      if (woke - until > overslept_after()) skip_locked(std::chrono::duration_cast<std::chrono::seconds>(woke - until));
     }
   }
 
@@ -418,18 +489,38 @@ class notifier {
     }
     return queue_.end();
   }
+  // How much later than asked the thread may wake before the time is taken
+  // as not having been lived through. A wait is at most a few seconds, and
+  // no alias goes stale in under a minute.
+  static std::chrono::seconds overslept_after() { return std::chrono::seconds(30); }
+  // Caller holds mutex_.
+  void skip_locked(const std::chrono::seconds gap) {
+    if (gap.count() <= 0) return;
+    log(log_level::warning, "the clock moved " + std::to_string(gap.count()) + "s ahead of this agent (a suspended host, or a clock that was set); " +
+                                "not counting it against the checks");
+    for (auto &kv : entries_) kv.second.last_seen += gap;
+    if (!entries_.empty()) dirty_ = true;
+  }
   void erase_item(const std::string &alias) {
     const auto it = find_item(alias);
     if (it != queue_.end()) queue_.erase(it);
     update_queued();
   }
   void push_item(const std::string &alias, const kind what, const std::string &incident, const time_point now) {
+    // A mail that was dropped for want of room stays out until there is
+    // room. Queued again at once - by the next result of its alias, or the
+    // next pass for a reminder - it would push out the next oldest, which
+    // would come back the same way: the queue would turn over for as long as
+    // it is full, with a warning and a count for every turn.
+    if (queue_.size() >= opts_.max_queued && evicted_.count(alias) != 0) return;
+    evicted_.erase(alias);
     queue_.push_back(item{alias, what, incident, 0, now, ++generation_, false});
     while (queue_.size() > opts_.max_queued) {
       const item &oldest = queue_.front();
       log(log_level::warning, std::string("dropped the ") + kind_name(oldest.what) + " mail for " + oldest.alias + ": more than " +
                                   std::to_string(opts_.max_queued) + " mails are waiting to be sent");
       ++stats_->dropped;
+      evicted_.insert(oldest.alias);
       queue_.pop_front();
     }
     update_queued();
@@ -483,6 +574,7 @@ class notifier {
   std::shared_ptr<counters> stats_;
   clock_function clock_;
   id_function make_id_;
+  stopwatch_function stopwatch_;
 
   mutable std::mutex mutex_;
   std::condition_variable wake_cv_;
@@ -491,6 +583,8 @@ class notifier {
   std::map<std::string, entry> entries_;
   std::map<std::string, Payload> payloads_;
   std::deque<item> queue_;
+  // The aliases whose mail was dropped from a full queue and is not back.
+  std::set<std::string> evicted_;
   unsigned long long generation_ = 0;
   bool dirty_ = false;
   time_point last_save_;

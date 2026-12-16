@@ -247,13 +247,13 @@ recovery name it in `In-Reply-To` and `References`.
 
 Mails are sent from a queue, one per target, on a thread of its own. A mail the
 server does not take is retried — after 5 seconds, then 10, 20, and so on up to
-every 5 minutes — until it goes out, and the check's state as the recipient
+every 5 minutes, counted from when the attempt ended — until it goes out, and the check's state as the recipient
 knows it only moves once it has. So a problem that happened while the mail
 server was down is still mailed when it comes back, once; and a problem that is
 over before its mail could go out is not mailed at all. The queue holds one mail
 per check, the one that brings the recipient up to date. Past 100 checks waiting
-at once the oldest mail is dropped, with a warning in the log; the next result
-of that check queues it again.
+at once the oldest mail is dropped, with a warning in the log. It is still
+owed: a result of that check queues it again once the queue has room.
 
 What each target knows is kept in `${cache-folder}/notifications/smtp-<target>.json`,
 so a restart does not repeat a problem that was already mailed or forget to
@@ -261,7 +261,13 @@ send its recovery. A check that stops reporting — a schedule that was removed 
 is forgotten three of its intervals after its last result (a day, when it only
 ever reported once), without a recovery mail. The same rule applies to what the
 file holds when the agent starts: a check whose last result is older than that
-starts afresh. A file that cannot be read is logged and ignored.
+starts afresh. A file that cannot be read is logged and ignored. Time the
+agent did not live through — a suspended host, a clock set forward — is not
+counted as silence, so an open incident survives it.
+
+A target whose name is not just lower-case letters, digits, `.`, `-` and `_`
+has the other characters replaced by `_` in the file name and a hash of the
+name added (`smtp-ops_team~1f3a….json`), so no two targets share a file.
 
 Only results that arrive on the module's channel — from a schedule or a
 script — are tracked. `submit_smtp` from the command line or over REST, and

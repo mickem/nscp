@@ -574,6 +574,150 @@ TEST(NotificationQueue, TheQueueIsBoundedAndDropsTheOldest) {
   EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:b", "problem:c", "problem:a"}));
 }
 
+TEST(NotificationQueue, AFullQueueIsNotChurnedByTheMailsItDropped) {
+  queue_fixture f(changes(), std::string(), 2);
+  f.server.up = false;
+  for (const char *alias : {"a", "b", "c"}) f.q->observe(alias, status::critical, "r", at(0));
+  ASSERT_EQ(f.stats->dropped, 1u);
+  ASSERT_EQ(f.q->queued_for("a"), kind::none);
+  const std::size_t warnings = f.logged.size();
+
+  // The dropped alias keeps reporting while the queue is full: it stays out
+  // rather than pushing out the next oldest, which would come back the same
+  // way with its own next result.
+  for (int i = 1; i <= 5; ++i) {
+    for (const char *alias : {"a", "b", "c"}) f.q->observe(alias, status::critical, "r", at(i * 60));
+  }
+  EXPECT_EQ(f.stats->dropped, 1u);
+  EXPECT_EQ(f.q->queued_for("a"), kind::none);
+  EXPECT_EQ(f.q->queued_for("b"), kind::problem);
+  EXPECT_EQ(f.q->queued_for("c"), kind::problem);
+  EXPECT_EQ(f.logged.size(), warnings) << "one warning for the mail that was dropped, not one a result";
+
+  // Once there is room the next result queues it again.
+  f.server.up = true;
+  f.q->run_once(at(300));
+  f.q->observe("a", status::critical, "r", at(360));
+  f.q->run_once(at(360));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:b", "problem:c", "problem:a"}));
+  EXPECT_EQ(f.stats->dropped, 1u);
+}
+
+TEST(NotificationQueue, ADroppedReminderIsNotPushedBackOnEveryPass) {
+  queue_fixture f(changes(1, 60), std::string(), 1);
+  f.q->observe("a", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:a"}));
+  f.server.up = false;
+  // The reminder for a is queued by the timer, then pushed out by b.
+  f.q->run_once(at(60));
+  ASSERT_EQ(f.q->queued_for("a"), kind::reminder);
+  f.q->observe("b", status::critical, "r", at(61));
+  ASSERT_EQ(f.q->queued_for("a"), kind::none);
+  ASSERT_EQ(f.stats->dropped, 1u);
+  for (int t = 62; t < 70; ++t) f.q->run_once(at(t));
+  EXPECT_EQ(f.q->queued_for("b"), kind::problem) << "the overdue reminder does not push it out in turn";
+  EXPECT_EQ(f.stats->dropped, 1u);
+}
+
+TEST(NotificationQueue, TheBackoffCountsFromWhenTheSendEnded) {
+  // A server that takes the whole timeout to fail: the send lasts 30s.
+  std::chrono::steady_clock::time_point watch;
+  int attempts = 0;
+  nf::notifier<std::string>::options o;
+  o.name = "default";
+  o.rules = changes();
+  nf::notifier<std::string> q(
+      o,
+      [&](const nf::message<std::string> &, std::string &error) {
+        ++attempts;
+        watch += std::chrono::seconds(30);
+        error = "timed out";
+        return false;
+      },
+      nf::notifier<std::string>::log_function(), std::make_shared<nf::counters>(), []() { return t0; }, []() { return std::string("incident"); },
+      [&watch]() { return watch; });
+  q.observe("disk", status::critical, "r", at(0));
+  // The pass began at 0 and the send ended at 30: the retry is 5s after
+  // that, not 5s after the pass began, which would be 25s ago.
+  EXPECT_EQ(q.run_once(at(0)), at(35));
+  EXPECT_EQ(q.run_once(at(30)), at(35));
+  EXPECT_EQ(attempts, 1);
+  EXPECT_EQ(q.run_once(at(35)), at(75)) << "30s for the attempt, then 10s";
+  EXPECT_EQ(attempts, 2);
+}
+
+TEST(NotificationQueue, AMailIsStampedWithWhenItWentOutNotWhenThePassBegan) {
+  std::chrono::steady_clock::time_point watch;
+  nf::notifier<std::string>::options o;
+  o.name = "default";
+  o.rules = changes(1, 300);
+  nf::notifier<std::string> q(
+      o,
+      [&](const nf::message<std::string> &, std::string &) {
+        watch += std::chrono::seconds(20);
+        return true;
+      },
+      nf::notifier<std::string>::log_function(), std::make_shared<nf::counters>(), []() { return t0; }, []() { return std::string("incident"); },
+      [&watch]() { return watch; });
+  q.observe("disk", status::critical, "r", at(0));
+  q.run_once(at(0));
+  EXPECT_EQ(q.find("disk").value().last_sent, at(20));
+}
+
+TEST(NotificationQueue, TimeNobodyWasRunningIsNotCountedAgainstTheChecks) {
+  queue_fixture f(changes());
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->observe("disk", status::critical, "r", at(300));
+  f.q->run_once(at(300));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+
+  // The host slept for an hour (or the clock was set an hour ahead). Left
+  // alone, the alias is three intervals silent and its incident forgotten.
+  f.q->skip(std::chrono::seconds(3600));
+  f.q->run_once(at(3900));
+  ASSERT_TRUE(f.q->find("disk")) << "still known: nobody was there to report";
+  EXPECT_TRUE(f.q->find("disk").value().notified);
+
+  // The next result carries on the incident rather than opening another,
+  // and the recovery is mailed in its thread.
+  f.q->observe("disk", status::critical, "r", at(3905));
+  f.q->run_once(at(3905));
+  f.q->observe("disk", status::ok, "r", at(4205));
+  f.q->run_once(at(4205));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "recovery:disk"}));
+  EXPECT_EQ(f.server.sent[1].incident, f.server.sent[0].incident);
+
+  // A check that really stopped reporting is still forgotten.
+  f.q->run_once(at(4205 + 3 * 3600));
+  EXPECT_FALSE(f.q->find("disk"));
+}
+
+TEST(NotificationQueue, EveryTargetHasAStateFileOfItsOwn) {
+  EXPECT_EQ(nf::state_file_name("smtp-", "default"), "smtp-default.json");
+  EXPECT_EQ(nf::state_file_name("smtp-", "db-team_2.eu"), "smtp-db-team_2.eu.json");
+  // A name that is not safe as written keeps what it can and gains a hash of
+  // the whole name, so it is neither another target's file ...
+  const std::string spaced = nf::state_file_name("smtp-", "ops team");
+  EXPECT_EQ(spaced.find("smtp-ops_team~"), 0u) << spaced;
+  EXPECT_NE(spaced, nf::state_file_name("smtp-", "ops_team"));
+  EXPECT_NE(spaced, nf::state_file_name("smtp-", "ops/team"));
+  EXPECT_EQ(spaced, nf::state_file_name("smtp-", "ops team")) << "the same every time";
+  // ... nor, where the file system ignores case, the same file as its
+  // lower-case twin.
+  const auto lowered = [](std::string v) {
+    for (char &c : v) c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
+    return v;
+  };
+  EXPECT_NE(lowered(nf::state_file_name("smtp-", "Ops")), lowered(nf::state_file_name("smtp-", "ops")));
+  // Nothing of a path survives.
+  for (const char *name : {"../../etc/passwd", ".hidden", "", "a\\b:c"}) {
+    const std::string file = nf::state_file_name("smtp-", name);
+    EXPECT_EQ(file.find_first_of("/\\: "), std::string::npos) << file;
+    EXPECT_EQ(file.find("smtp-"), 0u) << file;
+  }
+}
+
 TEST(NotificationQueue, StateIsSavedAndReadBackAndACorruptFileIsIgnored) {
   const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
   const std::string file = (dir / "sub" / "smtp-default.json").string();

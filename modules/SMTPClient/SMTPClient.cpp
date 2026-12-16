@@ -38,18 +38,6 @@ client::notify::policy policy_of(const client::destination_container &target, st
   return client::notify::parse_policy(target.get_string_data("notify"), target.get_string_data("confirm"), target.get_string_data("remind every"),
                                       target.get_string_data("minimum status"), problems);
 }
-
-// A target name as a file name: anything but letters, digits, '.', '-' and
-// '_' becomes '_'.
-std::string file_name_of(const std::string &target) {
-  std::string out;
-  for (const char c : target) {
-    const auto u = static_cast<unsigned char>(c);
-    const bool keep = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || c == '.' || c == '-' || c == '_';
-    out.push_back(keep && !(c == '.' && out.empty()) ? c : '_');
-  }
-  return out.empty() ? std::string("_") : out;
-}
 }  // namespace
 
 bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
@@ -204,7 +192,7 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
   notifier_type::options opts;
   opts.name = "SMTP target " + target;
   opts.rules = rules;
-  if (!state_folder_.empty()) opts.state_file = (boost::filesystem::path(state_folder_) / ("smtp-" + file_name_of(target) + ".json")).string();
+  if (!state_folder_.empty()) opts.state_file = (boost::filesystem::path(state_folder_) / client::notify::state_file_name("smtp-", target)).string();
   const std::shared_ptr<smtp_client::smtp_client_handler> handler = handler_;
   const auto n = std::make_shared<notifier_type>(
       opts,
