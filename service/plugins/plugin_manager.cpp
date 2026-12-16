@@ -423,7 +423,10 @@ void nsclient::core::plugin_manager::load_active_plugins() {
     std::string module = v.first;
     std::string alias = v.first;
     try {
-      add_plugin(v.second, v.first);
+      // add_plugin reports a module it could not find or open by logging it
+      // and returning nothing, not by throwing; one that is already loaded
+      // comes back as itself.
+      if (!add_plugin(v.second, v.first)) reload_status_->module_failed(v.first.empty() ? v.second : v.first);
     } catch (const plugin_exception &e) {
       if (e.file().find("FileLogger") != std::string::npos) {
         LOG_DEBUG_CORE_STD("Failed to load " + module + ": " + e.reason());
