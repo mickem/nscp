@@ -49,6 +49,7 @@ obligation applies wherever we actually ship the library.
 | replxx (Marcin Konarski, Salvatore Sanfilippo, Pieter Noordhuis) | `libs/replxx/`                                                                   | BSD-3-Clause               |
 | wcwidth reference implementation (Markus Kuhn), embedded in replxx | `libs/replxx/src/wcwidth.cpp`                                  | HPND-Markus-Kuhn           |
 | SimpleIni (Brodie Thiesfield)                                    | `include/simpleini/simpleini.h`                                                  | MIT                        |
+| Mustache specification test cases (Mustache Contributors), test data only | `include/mustache/spec/`                                                         | MIT                        |
 | asio ICMP/IPv4 headers (Christopher M. Kohlhoff)                 | `include/net/icmp_header.hpp`, `include/net/ipv4_header.hpp`                     | Boost Software License 1.0 |
 | WiX standard installer UI (Microsoft Corporation)                | `installers/ui/WixUI_MondoNSCP.wxs`, `installers/installer-NSCP/WixUI_en-us.wxl` | Common Public License 1.0  |
 | WiX custom action library, prebuilt (Microsoft Corporation)      | `installers/installer-NSCP/wixca.dll`                                            | Common Public License 1.0  |

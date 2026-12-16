@@ -43,6 +43,15 @@ precedence = "override"
 SPDX-FileCopyrightText = "Microsoft Corporation"
 SPDX-License-Identifier = "CPL-1.0"
 
+# The Mustache specification's conformance cases (github.com/mustache/spec),
+# vendored as test data for include/mustache/mustache.hpp. JSON cannot carry a
+# header; the upstream licence text is beside them.
+[[annotations]]
+path = "include/mustache/spec/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2010-2022 Mustache Contributors"
+SPDX-License-Identifier = "MIT"
+
 # Protobuf CMake modules; their header points at a COPYING-CMAKE-SCRIPTS file
 # (the stock BSD-3-Clause of KDE's cmake modules) that was never imported —
 # LICENSES/BSD-3-Clause.txt now provides the text.

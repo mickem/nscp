@@ -370,6 +370,39 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
 )
 
+# The Mustache engine (include/mustache/mustache.hpp): the specification's own
+# cases, vendored beside it, and the engine's own tests.
+NSCP_CREATE_TEST(
+    mustache_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/mustache/mustache_test.cpp
+        ${NSCP_INCLUDEDIR}/mustache/mustache_spec_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${Boost_JSON_LIBRARY}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+if(TARGET mustache_test)
+    target_compile_definitions(
+        mustache_test
+        PRIVATE MUSTACHE_SPEC_DIR="${NSCP_INCLUDEDIR}/mustache/spec"
+    )
+endif()
+
+# The document a notification template is rendered against, and the one-line
+# templates over it.
+NSCP_CREATE_TEST(
+    notification_test
+    SOURCES
+        ${NSCP_INCLUDEDIR}/notification/notification_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${NSCP_DEF_PLUGIN_LIB}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+)
+
 NSCP_CREATE_TEST(
     simple_expression_test
     SOURCES

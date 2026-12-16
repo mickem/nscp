@@ -49,11 +49,26 @@ struct smtp_target_object : nscapi::targets::target_object {
                     "Recipient (RCPT TO and To: header). Single recipient per submission.")
 
         .add_string("subject", sh::string_fun_key([this](auto value) { this->set_property_string("subject", value); }, "[NSClient++] %source%"), "SUBJECT",
-                    "Subject template. %source% is replaced with the originating check name, %message% with the plugin output.")
+                    "Subject template, one line. ${name} (or %(name), or the older %name%) is replaced with a field of the result: host, time, alias "
+                    "(the schedule's name, or the command), command, status (OK, WARNING, CRITICAL, UNKNOWN), output (the check's text without "
+                    "performance data), perfdata, and message (both, as the Nagios plugin string). %source% is the same as ${alias}.")
 
         .add_string("template",
                     sh::string_fun_key([this](auto value) { this->set_property_string("template", value); }, "Hello, this is %source% reporting %message%!"),
-                    "TEMPLATE", "Body template. Same %source% / %message% substitution as `subject`.")
+                    "TEMPLATE", "Body template. The same fields and syntax as `subject`; write \\n for a line break. Ignored when `template file` is set.")
+
+        // Deliberately not a submit_smtp option: a caller able to run the
+        // command would otherwise be able to have the agent read any file it
+        // can open and mail it out. Leaving the option out is not what keeps
+        // a request from setting it, though - header metadata and bare
+        // key=value tokens reach the same data map options do. The key is a
+        // settings-only one (client::is_settings_only_key), which the
+        // container keeps where a request cannot write.
+        .add_string("template file", sh::path_fun_key([this](auto value) { this->set_property_string("template file", value); }, ""), "TEMPLATE FILE",
+                    "A Mustache template file for the body, for when one line is not enough: {{name}} prints a field, {{#name}}...{{/name}} repeats "
+                    "for each item of a list (lines, and perf inside a line) or prints when the field is set, {{^name}}...{{/name}} prints when it is "
+                    "not. The fields are those of `subject`, plus is_ok, is_warning, is_critical, is_unknown, is_problem, has_perf and lines. Sent as "
+                    "plain text. When set it replaces `template`.")
 
         .add_string("username", sh::string_fun_key([this](auto value) { this->set_property_string("username", value); }, ""), "AUTH USERNAME",
                     "SMTP AUTH username. Empty disables auth (only valid for unauthenticated relays). For Gmail use the full Google account address; for "
@@ -86,6 +101,12 @@ struct smtp_target_object : nscapi::targets::target_object {
                   "holds the mailbox credentials, so a caller able to run submit_smtp would otherwise be able to send mail of their choosing through the "
                   "operator's authenticated account. Only consulted when the target carries a password: a request that supplies its own credentials, and "
                   "one that keeps the configured addresses, are unaffected. `allow host override = true` implies this.");
+
+    // Without these the keys above are declared but never registered or read:
+    // the core reported them as "not used by any loaded module" and every
+    // target went out with the constructor defaults.
+    settings.register_all();
+    settings.notify();
   }
 };
 
@@ -107,9 +128,9 @@ struct options_reader_impl : client::options_reader_interface {
       ("recipient", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("recipient", value); }),
        "Recipient address (one per submission).")
       ("subject", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("subject", value); }),
-       "Subject template; %source% / %message% are substituted.")
+       "Subject template; ${name} placeholders such as ${alias}, ${status} and ${output} are substituted.")
       ("template", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("template", value); }),
-       "Body template; %source% / %message% are substituted.")
+       "Body template; the same placeholders as the subject, and \\n for a line break.")
       ("username", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("username", value); }),
        "SMTP AUTH username.")
       ("password", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("password", value); }),

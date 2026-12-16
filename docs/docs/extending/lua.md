@@ -448,13 +448,24 @@ reg:simple_subscription(channel, function, description)
 ```
 
 Subscribe to a **channel** (think passive check submissions). Per submission, the callback receives
-the channel, the originating command name, the status code, and a Lua table of `{message = perf}`
-lines:
+the channel, the originating command name, the status code, a Lua table of `{message = perf}`
+lines, and a fifth argument, a Lua table of metadata about the submission:
+
+| Field     | Value                                                                                                      |
+|-----------|------------------------------------------------------------------------------------------------------------|
+| `alias`   | The result's alias: for a scheduled check, the schedule's alias. The command name when it has none.        |
+| `command` | The originating command name, the same as the second argument.                                             |
+| `source`  | The system the result is about, when the result itself names one. Absent (`nil`) otherwise.                |
+
+A schedule's alias is the name of its section, unless the section sets an `alias` key of its own. Several
+schedules that run the same command therefore differ only in `alias`, as long as they are not given the
+same one. A handler that does not need the
+metadata can leave the fifth argument out: Lua ignores extra arguments.
 
 ```lua
-local function on_submit(channel, command, code, lines)
+local function on_submit(channel, command, code, lines, meta)
     for msg, perf in pairs(lines) do
-        nscp.info(string.format("%s on %s [%s]: %s", command, channel, code, msg))
+        nscp.info(string.format("%s (%s) on %s [%s]: %s", meta.alias, command, channel, code, msg))
     end
     return true, "ok"
 end

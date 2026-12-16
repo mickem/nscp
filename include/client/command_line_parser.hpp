@@ -54,6 +54,12 @@ NSCP_CLIENT_EXPORT bool is_transport_key(const std::string &key);
 // ends of the message.
 NSCP_CLIENT_EXPORT bool is_recipient_key(const std::string &key);
 
+// Keys whose value names something on the agent's own machine, so that only
+// the operator's settings may supply them:
+//   template file - the agent reads the file and sends its text out
+// See destination_container::settings_only.
+inline bool is_settings_only_key(const std::string &key) { return key == "template file"; }
+
 struct destination_container {
   typedef std::map<std::string, std::string> data_map;
 
@@ -106,6 +112,13 @@ struct destination_container {
   // an operator may well want callers to choose who an alert goes to without
   // also letting them choose the server the credentials are sent to.
   bool allow_recipient_override;
+  // Values only a configured target may supply (is_settings_only_key()). They
+  // are kept out of `data` altogether: set_string_data() is how a request
+  // writes - an option, a bare key=value token, a header host entry's
+  // metadata - so a key that lived there could be set by any of them, and
+  // "no option is declared for it" would not be a guard. apply(object) is the
+  // only writer of this map.
+  data_map settings_only;
 
   destination_container()
       : timeout(10), retry(2), allow_host_override(false), address_from_request(false), allow_recipient_override(false) {}
@@ -123,6 +136,10 @@ struct destination_container {
       }
       if (k.first == "allow recipient override") {
         allow_recipient_override = to_permissive_bool(k.second);
+        continue;
+      }
+      if (is_settings_only_key(k.first)) {
+        settings_only[k.first] = k.second;
         continue;
       }
       set_string_data(k.first, k.second);
@@ -266,6 +283,9 @@ struct destination_container {
   }
   std::string get_string_data(const std::string &key, const std::string &def = std::string()) const { return lookup(data, key, def); }
   bool has_data(const std::string &key) const { return data.find(key) != data.end(); }
+  // A value the configured target supplied, for a key a request has no way to
+  // set. Never falls back to `data`.
+  std::string get_settings_only_data(const std::string &key) const { return lookup(settings_only, key, std::string()); }
 
   void set_string_data(const std::string &key, const std::string &value) {
     // Whatever the source, this value is no longer the configured target's.

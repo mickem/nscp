@@ -163,7 +163,8 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
   call_state call(information);
   lua_wrapper lua(prep_function(call.L, function));
   // cmd_args is the leading self argument (1 when the handler is a bound method,
-  // 0 otherwise); the fixed channel/command/... args are added on at each pcall.
+  // 0 otherwise); the fixed channel/command/code/lines/meta args are added on at
+  // each pcall.
   int cmd_args = 0;
   if (function.object_ref != 0) cmd_args = 1;
   if (simple) {
@@ -178,7 +179,21 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
       lua.push_string(perf);
       lua_settable(lua.L, -3);
     }
-    if (lua.pcall(cmd_args + 4, 2, 0) != 0) {
+    // Fifth argument: a table of what else is known about the submission.
+    // `command` alone cannot tell apart several schedules that run the same
+    // check: the Scheduler puts the schedule's name in the payload's alias.
+    // A table, so a field added later does not need yet another argument;
+    // handlers written for the four arguments simply never look at it.
+    lua_createtable(lua.L, 0, 3);
+    lua.push_string(request.alias().empty() ? request.command() : request.alias());
+    lua_setfield(lua.L, -2, "alias");
+    lua.push_string(request.command());
+    lua_setfield(lua.L, -2, "command");
+    if (!request.source().empty()) {
+      lua.push_string(request.source());
+      lua_setfield(lua.L, -2, "source");
+    }
+    if (lua.pcall(cmd_args + 5, 2, 0) != 0) {
       // Answered, not just logged: with no payload the caller could only
       // report an invalid response, not what went wrong.
       const std::string error = "Failed to handle channel: " + channel + ": " + lua.pop_string();

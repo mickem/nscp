@@ -70,11 +70,11 @@ Note that the record separator is `|` by default, not a comma. A malformed batch
 is not rejected — `batch=check_a|OK|first,check_b|CRITICAL|second` is read as one
 record whose message is `first,check_b`, and the rest is silently dropped.
 
-**`%message%` is the only substitution in the message template:**
+**Name the check in the record:**
 
 ```
-submit_syslog ... "message template=%source%: %message%" facility=local0
-<132>Sep  4 13:01:44 vm nscp %source%: /var is 91% full
+submit_syslog ... "message template=${alias} is ${status}: ${output}" facility=local0
+<132>Sep  4 13:01:44 vm nscp check_drivesize is WARNING: /var is 91% full
 ```
 
 **"Sent successfully" is not delivery:**

@@ -45,12 +45,19 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       label: "Subject",
       kind: "text",
       builtIn: "[NSClient++] %source%",
-      help: "%source% is the check, %message% its output.",
+      help: "${alias} is the check (the schedule's name), ${host} the host, ${status} OK, WARNING, CRITICAL or UNKNOWN, ${output} what the check said. %source% and %message% still work.",
     },
     template: {
       label: "Body",
       kind: "text",
       builtIn: "Hello, this is %source% reporting %message%!",
+      help: "The same placeholders as the subject; \\n breaks the line. Not used when a body template file is set.",
+    },
+    "template file": {
+      label: "Body template file",
+      kind: "text",
+      builtIn: "",
+      help: "A Mustache template for the body, for more than one line: {{output}}, and {{#lines}}{{#perf}}...{{/perf}}{{/lines}} for the performance data.",
     },
     "ehlo-hostname": {
       label: "EHLO host name",
@@ -68,7 +75,7 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
   sections: [
     { title: "Connection", keys: ["address", "timeout", "retries"] },
     { title: "Security", keys: ["security", "username", "password", "insecure-skip-verify"] },
-    { title: "Message", keys: ["sender", "recipient", "subject", "template"] },
+    { title: "Message", keys: ["sender", "recipient", "subject", "template", "template file"] },
   ],
   risks: (v) => {
     const out = [];
@@ -77,8 +84,7 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       out.push({
         severity: "error" as const,
         title: "Every mail is refused",
-        reason:
-          "The agent will not send a login over plain SMTP. Use starttls or tls, or no user name.",
+        reason: "The agent will not send a login over plain SMTP. Use starttls or tls, or no user name.",
       });
     else if (plain)
       out.push({
@@ -90,8 +96,7 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       out.push({
         severity: "warning" as const,
         title: "The server is not verified",
-        reason:
-          "Anyone who can intercept the connection can pose as the mail server and collect the login.",
+        reason: "Anyone who can intercept the connection can pose as the mail server and collect the login.",
       });
     return out;
   },

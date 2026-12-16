@@ -13,7 +13,9 @@
 
 #include <gtest/gtest.h>
 
+#include <boost/filesystem.hpp>
 #include <client/command_line_parser.hpp>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -242,4 +244,417 @@ TEST(SmtpCaBundle, AnExplicitNoneIsNotOverriddenByTheAgentBundle) {
   // `none` is how an operator asks for OpenSSL's own defaults; the fallback
   // must not quietly put the agent bundle back.
   EXPECT_EQ(effective_ca({{"address", "h"}, {"ca", "none"}}, "/etc/ssl/certs/ca-certificates.crt"), "none");
+}
+
+// =============================================================================
+// Target settings: what a [/settings/SMTP/client/targets/<name>] section sets
+// =============================================================================
+
+namespace {
+
+// An in-memory settings store, the same shape as the one in
+// nscapi_targets_test.cpp: enough for the object handler to load a target
+// (and its parent) from sections the way the module does at start-up.
+class fake_settings : public nscapi::settings_helper::settings_impl_interface {
+ public:
+  std::map<std::string, std::map<std::string, std::string>> values;
+  std::vector<std::string> registered_keys;
+
+  void set(const std::string &path, const std::map<std::string, std::string> &kv) {
+    for (const auto &e : kv) values[path][e.first] = e.second;
+  }
+  bool has_registered(const std::string &key) const {
+    for (const auto &k : registered_keys)
+      if (k == key) return true;
+    return false;
+  }
+
+  void register_path(std::string, std::string, std::string, bool, bool) override {}
+  void register_key(std::string, std::string key, std::string, std::string, std::string, std::string, bool, bool, bool) override {
+    registered_keys.push_back(key);
+  }
+  void register_subkey(std::string, std::string, std::string, bool, bool) override {}
+  void register_tpl(std::string, std::string, std::string, std::string, std::string) override {}
+  std::string get_string(std::string path, std::string key, std::string def) override {
+    const auto pit = values.find(path);
+    if (pit == values.end()) return def;
+    const auto kit = pit->second.find(key);
+    return kit == pit->second.end() ? def : kit->second;
+  }
+  void set_string(std::string path, std::string key, std::string value) override { values[path][key] = value; }
+  string_list get_sections(std::string) override { return {}; }
+  string_list get_keys(std::string path) override {
+    string_list ret;
+    const auto pit = values.find(path);
+    if (pit != values.end())
+      for (const auto &e : pit->second) ret.push_back(e.first);
+    return ret;
+  }
+  std::string expand_path(std::string key) override { return key; }
+  void remove_key(std::string, std::string) override {}
+  void remove_path(std::string) override {}
+  void err(const char *, int, std::string) override {}
+  void warn(const char *, int, std::string) override {}
+  void info(const char *, int, std::string) override {}
+  void debug(const char *, int, std::string) override {}
+};
+
+const std::string kSmtpTargets = "/settings/SMTP/client/targets";
+
+class SmtpTargetSettings : public ::testing::Test {
+ protected:
+  std::shared_ptr<fake_settings> settings_ = std::make_shared<fake_settings>();
+  nscapi::settings_objects::object_handler<smtp_handler::smtp_target_object> targets_;
+
+  void SetUp() override { targets_.set_path(kSmtpTargets); }
+  void set(const std::string &name, const std::map<std::string, std::string> &kv) { settings_->set(kSmtpTargets + "/" + name, kv); }
+  std::shared_ptr<smtp_handler::smtp_target_object> load(const std::string &name) {
+    targets_.add(settings_, name, "");
+    return targets_.find_object(name);
+  }
+  // What the submit path builds from the target: the target's options are
+  // applied to a destination container, which connection_data then reads.
+  static smtp_client::connection_data connection_of(const std::shared_ptr<smtp_handler::smtp_target_object> &target) {
+    client::destination_container d;
+    d.apply(target);
+    return smtp_client::connection_data(d, client::destination_container());
+  }
+};
+
+}  // namespace
+
+TEST_F(SmtpTargetSettings, ConfiguredKeysReachTheTarget) {
+  // Regression: read() declared these keys but never registered or notified
+  // them, so the core reported each as "not used by any loaded module" and
+  // the target kept its constructor defaults - mail went to nscp@localhost
+  // from nscp@localhost, whatever the section said.
+  set("ops", {{"address", "smtp://mail.example.com:465"},
+              {"sender", "alerts@example.com"},
+              {"recipient", "oncall@example.com"},
+              {"subject", "%status%: %alias%"},
+              {"template", "Check %alias% says %message%"},
+              {"security", "tls"},
+              {"username", "alerts@example.com"},
+              {"password", "s3cret"},
+              {"ehlo-hostname", "agent.example.com"},
+              {"insecure-skip-verify", "true"},
+              {"allow recipient override", "true"}});
+
+  const auto t = load("ops");
+  ASSERT_TRUE(t);
+
+  EXPECT_EQ(t->get_property_string("sender"), "alerts@example.com");
+  EXPECT_EQ(t->get_property_string("recipient"), "oncall@example.com");
+  EXPECT_EQ(t->get_property_string("subject"), "%status%: %alias%");
+  EXPECT_EQ(t->get_property_string("template"), "Check %alias% says %message%");
+  EXPECT_EQ(t->get_property_string("security"), "tls");
+  EXPECT_EQ(t->get_property_string("username"), "alerts@example.com");
+  EXPECT_EQ(t->get_property_string("password"), "s3cret");
+  EXPECT_EQ(t->get_property_string("ehlo-hostname"), "agent.example.com");
+  EXPECT_TRUE(t->get_property_bool("insecure-skip-verify", false));
+  EXPECT_TRUE(t->get_property_bool("allow recipient override", false));
+
+  EXPECT_TRUE(settings_->has_registered("sender")) << "the SMTP keys must be registered, or the core reports them as unused";
+  EXPECT_TRUE(settings_->has_registered("allow recipient override"));
+}
+
+TEST_F(SmtpTargetSettings, ConfiguredKeysReachTheConnection) {
+  set("ops", {{"address", "smtp://mail.example.com:465"},
+              {"sender", "alerts@example.com"},
+              {"recipient", "oncall@example.com"},
+              {"subject", "%status%: %alias%"},
+              {"template", "%message%"},
+              {"security", "tls"},
+              {"username", "alerts@example.com"},
+              {"password", "s3cret"},
+              {"insecure-skip-verify", "true"}});
+
+  const smtp_client::connection_data con = connection_of(load("ops"));
+
+  EXPECT_EQ(con.sender, "alerts@example.com");
+  EXPECT_EQ(con.recipient_str, "oncall@example.com");
+  EXPECT_EQ(con.subject_template, "%status%: %alias%");
+  EXPECT_EQ(con.template_string, "%message%");
+  EXPECT_EQ(con.security, "tls");
+  EXPECT_EQ(con.username, "alerts@example.com");
+  EXPECT_EQ(con.password, "s3cret");
+  EXPECT_TRUE(con.insecure_skip_verify);
+}
+
+TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
+  const auto t = load("default");
+  ASSERT_TRUE(t);
+
+  EXPECT_EQ(t->get_property_string("sender"), "nscp@localhost");
+  EXPECT_EQ(t->get_property_string("recipient"), "nscp@localhost");
+  EXPECT_EQ(t->get_property_string("security"), "starttls");
+  EXPECT_EQ(t->get_property_string("subject"), "[NSClient++] %source%");
+  EXPECT_FALSE(t->get_property_bool("insecure-skip-verify", true));
+  EXPECT_FALSE(t->get_property_bool("allow recipient override", true));
+}
+
+TEST_F(SmtpTargetSettings, ATargetInheritsWhatItLeavesOutFromItsParent) {
+  // `default` carries the account; a target that only names a recipient must
+  // keep the account rather than be reset to the built-in defaults.
+  set("default", {{"sender", "alerts@example.com"}, {"username", "alerts@example.com"}, {"security", "tls"}});
+  set("db-team", {{"recipient", "db@example.com"}});
+
+  const auto t = load("db-team");
+  ASSERT_TRUE(t);
+
+  EXPECT_EQ(t->get_property_string("recipient"), "db@example.com");
+  EXPECT_EQ(t->get_property_string("sender"), "alerts@example.com");
+  EXPECT_EQ(t->get_property_string("username"), "alerts@example.com");
+  EXPECT_EQ(t->get_property_string("security"), "tls");
+}
+
+// --- The message built for a result ------------------------------------------
+
+namespace {
+
+PB::Commands::QueryResponseMessage::Response disk_result(const std::string &message = "C: 37.4GB/39.3GB used") {
+  PB::Commands::QueryResponseMessage::Response r;
+  r.set_command("check_drivesize");
+  r.set_alias("disk_c");
+  r.set_result(PB::Common::ResultCode::CRITICAL);
+  auto *line = r.add_lines();
+  line->set_message(message);
+  auto *perf = line->add_perf();
+  perf->set_alias("C: used");
+  perf->mutable_float_value()->set_value(37.4);
+  perf->mutable_float_value()->set_unit("GB");
+  return r;
+}
+
+// Built the way the submit path builds it: the options are those of a
+// configured target, applied to the container. `template file` reaches the
+// connection only that way.
+client::destination_container configured_target(const std::map<std::string, std::string> &options) {
+  const auto target = std::make_shared<smtp_handler::smtp_target_object>("ops", "/settings/SMTP/client/targets/ops");
+  for (const auto &o : options) target->set_property_string(o.first, o.second);
+  client::destination_container d;
+  d.apply(target);
+  return d;
+}
+
+smtp::message message_for(std::map<std::string, std::string> options, const PB::Commands::QueryResponseMessage::Response &result = disk_result()) {
+  options["address"] = "h";
+  client::destination_container sender;
+  sender.set_host("web01");
+  return smtp_client::build_message(smtp_client::connection_data(configured_target(options), sender), result, "2026-12-15 10:00:00");
+}
+
+// A template file that removes itself, so a failed assertion leaves nothing
+// behind in the temp directory.
+struct temp_template {
+  boost::filesystem::path path;
+  explicit temp_template(const std::string &text) : path(boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-smtp-%%%%-%%%%.txt")) {
+    std::ofstream file(path.string(), std::ios::binary);
+    file << text;
+  }
+  ~temp_template() {
+    boost::system::error_code ignored;
+    boost::filesystem::remove(path, ignored);
+  }
+};
+
+}  // namespace
+
+TEST(SmtpMessage, TheOlderPlaceholdersStillWork) {
+  // The documented defaults, and what every template written before the
+  // document existed uses.
+  const smtp::message msg = message_for({{"subject", "[NSClient++] %source%"}, {"template", "Hello, this is %source% reporting %message%!"}});
+  EXPECT_EQ(msg.subject, "[NSClient++] disk_c");
+  EXPECT_EQ(msg.body, "Hello, this is disk_c reporting C: 37.4GB/39.3GB used|'C: used'=37.4GB!");
+}
+
+TEST(SmtpMessage, TheSubjectAndBodySeeTheWholeResult) {
+  const smtp::message msg = message_for({{"subject", "${alias} on ${host} is ${status}"}, {"template", "%(time): ${output}"}});
+  EXPECT_EQ(msg.subject, "disk_c on web01 is CRITICAL");
+  EXPECT_EQ(msg.body, "2026-12-15 10:00:00: C: 37.4GB/39.3GB used");
+}
+
+TEST(SmtpMessage, TheEnvelopeComesFromTheTarget) {
+  const smtp::message msg = message_for({{"sender", "alerts@example.com"}, {"recipient", "ops@example.com"}});
+  EXPECT_EQ(msg.from, "alerts@example.com");
+  EXPECT_EQ(msg.to, "ops@example.com");
+}
+
+TEST(SmtpMessage, ABodyTemplateCanBreakLines) {
+  const smtp::message msg = message_for({{"template", "${alias} is ${status}\\n\\n${output}"}});
+  EXPECT_EQ(msg.body, "disk_c is CRITICAL\n\nC: 37.4GB/39.3GB used");
+}
+
+TEST(SmtpMessage, CheckOutputCannotAddAHeaderThroughTheSubject) {
+  const smtp::message msg = message_for({{"subject", "${alias}: ${output}"}}, disk_result("disk full\r\nBcc: attacker@example.com"));
+  EXPECT_EQ(msg.subject.find('\r'), std::string::npos);
+  EXPECT_EQ(msg.subject.find('\n'), std::string::npos);
+  EXPECT_EQ(msg.subject, "disk_c: disk full  Bcc: attacker@example.com");
+}
+
+TEST(SmtpMessage, CheckOutputIsNotExpandedAsATemplate) {
+  const smtp::message msg = message_for({{"subject", "%message%"}, {"template", "%message% from %source%"}}, disk_result("%source% ${host}"));
+  EXPECT_EQ(msg.body, "%source% ${host}|'C: used'=37.4GB from disk_c");
+}
+
+TEST(SmtpMessage, ATemplateFileIsAMustacheBody) {
+  const temp_template file(
+      "{{alias}} on {{host}} is {{status}}\n"
+      "\n"
+      "{{output}}\n"
+      "{{#has_perf}}\n"
+      "{{#lines}}\n"
+      "{{#perf}}\n"
+      "  {{alias}} = {{value}}{{unit}}\n"
+      "{{/perf}}\n"
+      "{{/lines}}\n"
+      "{{/has_perf}}\n");
+  const smtp::message msg = message_for({{"template", "ignored"}, {"template file", file.path.string()}});
+  EXPECT_EQ(msg.body,
+            "disk_c on web01 is CRITICAL\n"
+            "\n"
+            "C: 37.4GB/39.3GB used\n"
+            "  C: used = 37.4GB\n");
+}
+
+TEST(SmtpMessage, ATemplateFileBodyIsPlainTextSoNothingIsEscaped) {
+  const temp_template file("{{output}}");
+  const smtp::message msg = message_for({{"template file", file.path.string()}}, disk_result("used > 85% & \"rising\""));
+  EXPECT_EQ(msg.body, "used > 85% & \"rising\"");
+}
+
+TEST(SmtpMessage, AMissingTemplateFileIsAnErrorThatKeepsThePathForTheLog) {
+  try {
+    message_for({{"template file", "/nonexistent/nscp/alert.txt"}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "cannot read the template file");
+    EXPECT_NE(e.detail().find("/nonexistent/nscp/alert.txt"), std::string::npos) << e.detail();
+  }
+}
+
+TEST(SmtpMessage, AnInvalidTemplateFileNamesTheLine) {
+  const temp_template file("ok\n{{#lines}}\nnever closed\n");
+  try {
+    message_for({{"template file", file.path.string()}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "the template file is not valid: line 2: section 'lines' is never closed");
+  }
+}
+
+TEST(SmtpMessage, AnOversizedTemplateFileIsRefused) {
+  const temp_template file(std::string(1024 * 1024 + 1, 'x'));
+  try {
+    message_for({{"template file", file.path.string()}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "the template file is too large");
+  }
+}
+
+TEST(SmtpMessage, ATemplateFileOfExactlyTheLimitIsRead) {
+  const temp_template file(std::string(1024 * 1024, 'x'));
+  EXPECT_EQ(message_for({{"template file", file.path.string()}}).body.size(), 1024u * 1024u);
+}
+
+TEST(SmtpMessage, ADirectoryIsNotATemplate) {
+  // It opens as a stream on unix and reads as nothing: that used to be a
+  // mail with an empty body, reported as sent.
+  try {
+    message_for({{"template file", boost::filesystem::temp_directory_path().string()}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "cannot read the template file");
+  }
+}
+
+TEST(SmtpMessage, AnEmptyTemplateFileIsRefusedRatherThanSentAsAnEmptyMail) {
+  const temp_template file("");
+  try {
+    message_for({{"template file", file.path.string()}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "the template file is empty");
+  }
+}
+
+#ifndef WIN32
+TEST(SmtpMessage, ADeviceIsNotATemplate) {
+  // No size, no end: the limit has to hold without asking for either.
+  EXPECT_THROW(message_for({{"template file", "/dev/zero"}}), smtp_client::template_exception);
+}
+#endif
+
+// --- Who may name the template file ------------------------------------------
+
+TEST(SmtpTemplateFile, ARequestCannotSetItThroughTheDataMap) {
+  // Everything a request can write lands in the container through
+  // set_string_data(): a declared option, a bare key=value token.
+  client::destination_container d = configured_target({{"address", "h"}});
+  d.set_string_data("template file", "/etc/shadow");
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).template_file, "");
+}
+
+TEST(SmtpTemplateFile, ARequestHeaderCannotSetIt) {
+  // apply_host() copies the metadata of a header host entry into the
+  // container without any option being parsed, so "no option is declared
+  // for it" does not keep a key out.
+  client::destination_container d = configured_target({{"address", "h"}});
+  PB::Common::Host host;
+  host.set_id("ops");
+  PB::Common::KeyValue *kvp = host.add_metadata();
+  kvp->set_key("template file");
+  kvp->set_value("/etc/shadow");
+  d.apply_host(host);
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).template_file, "");
+}
+
+TEST(SmtpTemplateFile, ARequestCannotReplaceTheConfiguredOne) {
+  client::destination_container d = configured_target({{"address", "h"}, {"template file", "/etc/nscp/alert.txt"}});
+  PB::Common::Host host;
+  PB::Common::KeyValue *kvp = host.add_metadata();
+  kvp->set_key("template file");
+  kvp->set_value("/etc/shadow");
+  d.apply_host(host);
+  d.set_string_data("template file", "/etc/shadow");
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).template_file, "/etc/nscp/alert.txt");
+}
+
+TEST(SmtpTemplateFile, ASelectedTargetBringsItsOwn) {
+  // target= layers a second object over the default one.
+  const auto other = std::make_shared<smtp_handler::smtp_target_object>("oncall", "/settings/SMTP/client/targets/oncall");
+  other->set_property_string("template file", "/etc/nscp/oncall.txt");
+  client::destination_container d = configured_target({{"address", "h"}, {"template file", "/etc/nscp/alert.txt"}});
+  d.apply(other);
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).template_file, "/etc/nscp/oncall.txt");
+}
+
+TEST(SmtpOptions, TheTemplateFileIsNotARequestOption) {
+  // The agent reads the file and mails it: naming it is the operator's call,
+  // not that of whoever can run submit_smtp.
+  smtp_handler::options_reader_impl reader;
+  boost::program_options::options_description desc;
+  client::destination_container source, data;
+  reader.process(desc, source, data);
+  EXPECT_EQ(desc.find_nothrow("template file", false), nullptr);
+  EXPECT_EQ(desc.find_nothrow("template-file", false), nullptr);
+  EXPECT_NE(desc.find_nothrow("template", false), nullptr);
+}
+
+TEST_F(SmtpTargetSettings, AConfiguredTemplateFileReachesTheConnection) {
+  set("ops", {{"address", "mail.example.com"}, {"template file", "/etc/nscp/alert.txt"}});
+
+  const auto t = load("ops");
+  ASSERT_TRUE(t);
+  EXPECT_TRUE(settings_->has_registered("template file"));
+  EXPECT_EQ(connection_of(t).template_file, "/etc/nscp/alert.txt");
+}
+
+TEST_F(SmtpTargetSettings, WithoutATemplateFileTheBodyIsTheTemplateSetting) {
+  set("ops", {{"address", "mail.example.com"}});
+
+  const auto t = load("ops");
+  ASSERT_TRUE(t);
+  EXPECT_EQ(connection_of(t).template_file, "");
 }
