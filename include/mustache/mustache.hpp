@@ -213,6 +213,9 @@ struct node {
   std::vector<node> children;
 };
 
+// How deep sections may nest; far past anything a template is written with.
+static const std::size_t max_section_depth = 100;
+
 inline bool is_blank(const char c) { return c == ' ' || c == '\t'; }
 
 inline std::string trim(const std::string &s) {
@@ -340,6 +343,9 @@ inline std::vector<node> parse(const std::string &text) {
       case '#':
       case '^':
         if (content.empty()) fail(text, tag_start, "section without a name");
+        // Rendering, and freeing the tree, recurse once per level: without a
+        // limit a template of nothing but nested sections overflows the stack.
+        if (stack.size() > max_section_depth) fail(text, tag_start, "sections nest deeper than " + std::to_string(max_section_depth) + " levels");
         flush();
         stack.push_back({sigil == '#' ? node_type::section : node_type::inverted, content, tag_start, {}});
         break;
