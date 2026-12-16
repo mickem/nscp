@@ -271,7 +271,7 @@ describe("Icinga agent page", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("The first connection is not verified")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
 
     await userEvent.type(screen.getByLabelText("Second parent endpoint"), "master-1");
     expect(screen.getByText(/names the first parent again/)).toBeInTheDocument();
