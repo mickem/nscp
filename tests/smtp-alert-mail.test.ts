@@ -144,12 +144,12 @@ describe("stand-alone e-mail alerts", () => {
     expect(parts[0].body).toContain("last backup is 3 days old");
     // No performance data, so no table for it and no blank lines where it
     // would have been.
-    expect(parts[0].body).toMatch(
-      new RegExp(
-        `^backup on ${HOST} is WARNING\n\nlast backup is 3 days old\n\n-- \n` +
-          `NSClient\\+\\+ on ${HOST}, check "check_warning", \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\n$`,
-      ),
-    );
+    // The host is compared as text: only the time stamp is a pattern.
+    const lead =
+      `backup on ${HOST} is WARNING\n\nlast backup is 3 days old\n\n-- \n` +
+      `NSClient++ on ${HOST}, check "check_warning", `;
+    expect(parts[0].body.startsWith(lead)).toBe(true);
+    expect(parts[0].body.slice(lead.length)).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\n$/);
     expect(parts[1].body).not.toContain("Metric");
     expect(parts[1].body).toContain("background:#ed6c02");
     expect(parts[1].body).not.toContain("background:#c62828");
