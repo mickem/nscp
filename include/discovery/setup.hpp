@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <discovery/check_recommender.hpp>
 #include <discovery/discovery_api.hpp>
 #include <discovery/target_settings.hpp>
 #include <functional>
@@ -87,56 +88,43 @@ const target &find_target(const std::string &id);
 
 // --- Check proposals --------------------------------------------------------
 
-static const char *const tier_recommended = "recommended";
-static const char *const tier_optional = "optional";
-static const char *const tier_noisy = "noisy";
-
-// A full check, not a command name. Modules answer them through discovery
-// probes of the kind `suggest` (nscapi/nscapi_discovery_helper.hpp).
-struct proposal {
-  // Stable, lower case, [a-z0-9_]: the alias or schedule entry it becomes.
-  std::string id;
-  std::string module;
-  std::string command;
-  // As they are typed after the command.
-  std::string arguments;
-  // One sentence of evidence.
-  std::string why;
-  // recommended, optional or noisy; only the first is preselected.
-  std::string tier;
-  // A suggested schedule for passive targets, e.g. 5m.
-  std::string interval;
-
-  std::string command_line() const { return arguments.empty() ? command : command + " " + arguments; }
-};
+// A full check with the evidence it is proposed on: what the check
+// recommender (discovery/check_recommender.hpp) makes of the facts the
+// presence probes report. Nothing is proposed by a module.
+using proposal = discovery_checks::check;
+using discovery_checks::tier_optional;
+using discovery_checks::tier_recommended;
+using discovery_checks::valid_id;
 
 struct proposals {
   std::vector<proposal> found;
   std::vector<std::string> notes;
 };
 
-// The probe kind a module declares its proposals under.
-static const char *const suggest_kind = "suggest";
+// The modules whose presence probes the proposals are worked out from, beside
+// the system module: host.volumes (CheckDisk) and host.tasks
+// (CheckTaskSched). A caller that can load them (the command line) does so
+// first; one that is not loaded only means its facts are not there.
+const std::vector<std::string> &fact_modules();
 
-// Whether `id` can name an alias or a schedule entry.
-bool valid_id(const std::string &id);
+// The records of one presence probe as text fields, `id` among them. A probe
+// nobody answers is no records; one that failed is a note.
+std::vector<std::map<std::string, std::string>> read_records(const discovery_api::agent &agent, const std::string &probe, std::vector<std::string> &notes);
 
-// What one suggest probe's answer proposes, or - when it could not be asked -
-// a note saying why. A record that is not a usable proposal is a note too.
-void observe_proposals(const std::string &probe, const std::string &module, const std::string &envelope, proposals &out);
-
-// Ask every suggest probe the loaded modules answer. A suggested module that
-// answers none still gets its checks proposed, by name and as optional: the
-// command names the recommender knows, which is all there is to go on.
+// Read the facts - services, software, volumes, scheduled tasks - and work
+// out the checks. The notes of `suggested` are not repeated.
 proposals gather_proposals(const discovery_api::agent &agent, const discovery_api::suggestions &suggested);
 
-// `recommended` (the top tier), `all`, `none`, or ids separated by commas.
-// Throws setup_error for an id nothing proposes.
+// `recommended` (found on this host and recommended: what is preselected),
+// `found` (everything found on this host), `all` (those and the checks every
+// host is offered), `none`, or ids separated by commas. Throws setup_error
+// for an id nothing proposes.
 std::vector<proposal> select(const proposals &all, const std::string &selector);
 
-// {"checks": [{id, module, command, arguments, why, tier, interval}], "notes": [..]}
+// {"checks": [{id, module, command, arguments, why, tier, interval, baseline}], "notes": [..]}
 std::string to_json(const proposals &all);
-// For a terminal: the proposals by module, each with its tier and reason.
+// For a terminal: what was found on this host, then what every host is
+// offered, each with its reason.
 std::string to_text(const proposals &all);
 
 // --- The plan ---------------------------------------------------------------

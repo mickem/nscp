@@ -9,6 +9,7 @@
 #include <map>
 #include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/protobuf/discovery.hpp>
+#include <nscapi/protobuf/registry.hpp>
 #include <set>
 #include <string>
 #include <vector>
@@ -380,114 +381,152 @@ TEST(SetupPlan, JsonNamesTheTargetTheChecksAndEveryChange) {
 
 // --- Proposals --------------------------------------------------------------
 
-TEST(SetupProposals, AProbeAnswerBecomesProposals) {
-  nscapi::discovery::response response;
-  response.propose("cpu", "check_cpu", "", "CPU load.", "recommended");
-  response.propose("os_updates", "check_os_updates", "", "Updates.", "optional", "6h");
-  ds::proposals out;
-  ds::observe_proposals("system.checks", "CheckSystem", probe_answer(response, "system.checks"), out);
-  ASSERT_EQ(out.found.size(), 2u);
-  EXPECT_TRUE(out.notes.empty());
-  EXPECT_EQ(out.found[0].module, "CheckSystem");
-  EXPECT_EQ(out.found[0].command_line(), "check_cpu");
-  EXPECT_EQ(out.found[0].interval, "5m");
-  EXPECT_EQ(out.found[1].interval, "6h");
-  EXPECT_EQ(out.found[1].tier, "optional");
-}
-
-TEST(SetupProposals, AnUnusableProposalIsANoteAndAnUnknownTierIsNotPreselected) {
-  nscapi::discovery::response response;
-  response.propose("Disk C", "check_drivesize", "drive=C:", "", "recommended");
-  response.propose("nothing", "", "", "", "recommended");
-  response.propose("odd", "check_ok", "", "", "essential");
-  response.propose("odd", "check_ok", "", "", "recommended");
-  ds::proposals out;
-  ds::observe_proposals("disk.checks", "CheckDisk", probe_answer(response, "disk.checks"), out);
-  ASSERT_EQ(out.found.size(), 1u);
-  EXPECT_EQ(out.found[0].id, "odd");
-  EXPECT_EQ(out.found[0].tier, "optional");
-  EXPECT_EQ(out.notes.size(), 3u);
-}
-
-TEST(SetupProposals, AFailedProbeIsANote) {
-  nscapi::discovery::response response;
-  response.failed("no volumes could be read\n");
-  ds::proposals out;
-  ds::observe_proposals("disk.checks", "CheckDisk", probe_answer(response, "disk.checks"), out);
-  EXPECT_TRUE(out.found.empty());
-  ASSERT_EQ(out.notes.size(), 1u);
-  EXPECT_EQ(out.notes[0], "disk.checks: no volumes could be read");
-}
-
-TEST(SetupProposals, GatheringAsksEverySuggestProbeAndNamesTheRestByCommand) {
-  discovery_api::agent agent;
-  agent.list = [] {
-    PB::Discovery::DiscoveryResponseMessage message;
-    PB::Discovery::DiscoveryResponseMessage::Response *payload = message.add_payload();
-    const auto add = [payload](const std::string &name, const std::string &kind, const std::string &module) {
-      PB::Discovery::Probe *probe = payload->add_probes();
-      probe->set_name(name);
-      probe->set_kind(kind);
-      probe->set_module(module);
-      probe->set_instance(module);
-    };
-    add("host.services", "presence", "CheckSystem");
-    add("system.checks", "suggest", "CheckSystem");
-    return message.SerializeAsString();
-  };
+namespace {
+// An agent whose probes answer what is put in `answers`; anything else is a
+// probe no loaded module answers. Every module is available.
+struct probe_agent {
+  std::map<std::string, std::string> answers;
   std::vector<std::string> asked;
-  agent.run = [&asked](const std::string &probe, const std::string &module) {
-    asked.push_back(probe + "@" + module);
-    nscapi::discovery::response response;
-    response.propose("cpu", "check_cpu", "", "CPU load.", "recommended");
-    return response.serialize(probe);
-  };
-  discovery_api::suggestions suggested;
-  discovery_recommender::recommendation system;
-  system.module = "CheckSystem";
-  system.commands = {"check_cpu", "check_memory"};
-  discovery_recommender::recommendation mssql;
-  mssql.module = "CheckMSSQL";
-  mssql.commands = {"check_mssql", "check_mssql_backup"};
-  mssql.evidence = "The SQL Server service is running (service MSSQLSERVER).";
-  suggested.found = {system, mssql};
 
-  const ds::proposals all = ds::gather_proposals(agent, suggested);
-  // Only the suggest probe is run, and by the instance that answers it.
-  ASSERT_EQ(asked.size(), 1u);
-  EXPECT_EQ(asked[0], "system.checks@CheckSystem");
-  ASSERT_EQ(all.found.size(), 3u);
-  EXPECT_EQ(all.found[0].id, "cpu");
-  // CheckMSSQL proposes nothing itself: its commands by name, as optional,
-  // under ids that are not the command's own name.
-  EXPECT_EQ(all.found[1].id, "mssql");
-  EXPECT_EQ(all.found[1].command, "check_mssql");
-  EXPECT_EQ(all.found[1].tier, "optional");
-  EXPECT_EQ(all.found[1].why, mssql.evidence);
-  EXPECT_EQ(all.found[2].id, "mssql_backup");
+  discovery_api::agent get() {
+    discovery_api::agent a;
+    a.list = [] { return std::string(); };
+    a.run = [this](const std::string &probe, const std::string &) {
+      asked.push_back(probe);
+      const auto it = answers.find(probe);
+      if (it != answers.end()) return it->second;
+      PB::Discovery::DiscoveryResponseMessage none;
+      PB::Discovery::DiscoveryResponseMessage::Response *payload = none.add_payload();
+      payload->set_probe(probe);
+      payload->set_found(false);
+      payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+      payload->mutable_result()->set_message("No loaded module answers the probe " + probe);
+      return none.SerializeAsString();
+    };
+    a.registry = [](const std::string &) {
+      PB::Registry::RegistryResponseMessage message;
+      PB::Registry::RegistryResponseMessage::Response *payload = message.add_payload();
+      for (const char *module : {"CheckSystem", "CheckDisk", "CheckMSSQL", "CheckTaskSched", "CheckEventLog"}) {
+        payload->add_inventory()->set_name(module);
+      }
+      return message.SerializeAsString();
+    };
+    return a;
+  }
+};
+
+const ds::proposal *proposed(const ds::proposals &all, const std::string &id) {
+  for (const ds::proposal &p : all.found) {
+    if (p.id == id) return &p;
+  }
+  return nullptr;
+}
+}  // namespace
+
+TEST(SetupProposals, TheFactsTheProbesReportBecomeTheChecks) {
+  probe_agent host;
+  nscapi::discovery::response services;
+  services.record("MSSQLSERVER").value("display_name", "SQL Server (MSSQLSERVER)").value("start_type", "auto").value("state", "running");
+  services.record("Themes").value("start_type", "auto").value("state", "running");
+  host.answers["host.services"] = probe_answer(services, "host.services");
+  nscapi::discovery::response volumes;
+  volumes.record("C:\\").value("filesystem", "NTFS").value("type", "fixed").value("size_bytes", 107374182400ll);
+  host.answers["host.volumes"] = probe_answer(volumes, "host.volumes");
+  nscapi::discovery::response tasks;
+  tasks.record("\\Backup\\Nightly").value("name", "Nightly").value("enabled", true).value("hidden", false);
+  tasks.record("\\Old").value("name", "Old").value("enabled", false);
+  host.answers["host.tasks"] = probe_answer(tasks, "host.tasks");
+
+  const ds::proposals all = ds::gather_proposals(host.get(), discovery_api::suggestions());
+  EXPECT_TRUE(all.notes.empty());
+  EXPECT_EQ(host.asked, (std::vector<std::string>{"host.services", "host.software", "host.volumes", "host.tasks"}));
+
+  const ds::proposal *service = proposed(all, "service_mssqlserver");
+  ASSERT_NE(service, nullptr);
+  EXPECT_EQ(service->command_line(), "check_service service=MSSQLSERVER");
+  EXPECT_EQ(service->tier, "recommended");
+  // A service of nothing the rules know is not proposed.
+  EXPECT_EQ(proposed(all, "service_themes"), nullptr);
+
+  const ds::proposal *disk = proposed(all, "disk_c");
+  ASSERT_NE(disk, nullptr);
+  EXPECT_EQ(disk->why, "Fixed volume C: (NTFS, 100 GB): free space.");
+
+  EXPECT_NE(proposed(all, "mssql_backup"), nullptr);
+  EXPECT_NE(proposed(all, "task_nightly"), nullptr);
+  EXPECT_EQ(proposed(all, "task_old"), nullptr);
+  EXPECT_NE(proposed(all, "events_sql_server"), nullptr);
+
+  // What every host is offered is there, apart, and not for the taking.
+  const ds::proposal *cpu = proposed(all, "cpu");
+  ASSERT_NE(cpu, nullptr);
+  EXPECT_TRUE(cpu->baseline);
+  for (const ds::proposal &p : ds::select(all, "recommended")) EXPECT_FALSE(p.baseline) << p.id;
 }
 
-TEST(SetupProposals, SelectingByTierByNameOrNotAtAll) {
+TEST(SetupProposals, AProbeNobodyAnswersIsNoFactsAndOneThatFailedIsANote) {
+  probe_agent host;
+  nscapi::discovery::response failed;
+  failed.failed("no volumes could be read\n");
+  host.answers["host.volumes"] = probe_answer(failed, "host.volumes");
+  const ds::proposals all = ds::gather_proposals(host.get(), discovery_api::suggestions());
+  // host.tasks has no module here (not Windows): nothing to say. The two the
+  // module suggestions already asked are theirs to report.
+  ASSERT_EQ(all.notes.size(), 1u);
+  EXPECT_EQ(all.notes[0], "host.volumes: no volumes could be read");
+  for (const ds::proposal &p : all.found) EXPECT_TRUE(p.baseline) << p.id;
+}
+
+TEST(SetupProposals, ReadingRecordsKeepsTextNumbersAndFlags) {
+  probe_agent host;
+  nscapi::discovery::response volumes;
+  volumes.record("/").value("type", "fixed").value("size_bytes", 42ll).value("label", "");
+  host.answers["host.volumes"] = probe_answer(volumes, "host.volumes");
+  std::vector<std::string> notes;
+  const std::vector<std::map<std::string, std::string>> records = ds::read_records(host.get(), "host.volumes", notes);
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_EQ(records[0].at("id"), "/");
+  EXPECT_EQ(records[0].at("size_bytes"), "42");
+  EXPECT_EQ(records[0].count("label"), 0u);
+  EXPECT_TRUE(ds::read_records(host.get(), "host.tasks", notes).empty());
+  EXPECT_TRUE(notes.empty());
+}
+
+TEST(SetupProposals, SelectingWhatWasFoundByNameOrNotAtAll) {
   ds::proposals all;
-  all.found = {check("cpu", "CheckSystem", "check_cpu"), check("uptime", "CheckSystem", "check_uptime", "", "optional"),
-               check("chatty", "CheckEventLog", "check_eventlog", "", "noisy")};
-  EXPECT_EQ(ds::select(all, "recommended").size(), 1u);
+  ds::proposal every = check("cpu", "CheckSystem", "check_cpu", "", "optional");
+  every.baseline = true;
+  all.found = {check("disk_c", "CheckDisk", "check_drivesize", "drive=C:"), check("disk_e", "CheckDisk", "check_drivesize", "drive=E:", "optional"), every};
+  const std::vector<ds::proposal> preselected = ds::select(all, "recommended");
+  ASSERT_EQ(preselected.size(), 1u);
+  EXPECT_EQ(preselected[0].id, "disk_c");
   EXPECT_EQ(ds::select(all, "").size(), 1u);
+  EXPECT_EQ(ds::select(all, "found").size(), 2u);
   EXPECT_EQ(ds::select(all, "all").size(), 3u);
   EXPECT_TRUE(ds::select(all, "none").empty());
-  const std::vector<ds::proposal> named = ds::select(all, "uptime, cpu,uptime");
+  // A check every host is offered is added by naming it.
+  const std::vector<ds::proposal> named = ds::select(all, "cpu, disk_c,cpu");
   ASSERT_EQ(named.size(), 2u);
-  EXPECT_EQ(named[0].id, "uptime");
+  EXPECT_EQ(named[0].id, "cpu");
   EXPECT_NE(error_of([&] { ds::select(all, "cpu,disk_z"); }).find("disk_z"), std::string::npos);
 }
 
-TEST(SetupProposals, TextGroupsByModuleWithTierAndReason) {
+TEST(SetupProposals, TextSaysWhatWasFoundApartFromWhatEveryHostIsOffered) {
   ds::proposals all;
-  all.found = {check("cpu", "CheckSystem", "check_cpu"), check("disk_c", "CheckDisk", "check_drivesize", "drive=C:", "optional")};
+  ds::proposal every = check("cpu", "CheckSystem", "check_cpu", "", "optional");
+  every.baseline = true;
+  all.found = {check("disk_c", "CheckDisk", "check_drivesize", "drive=C:"), every};
   const std::string text = ds::to_text(all);
-  EXPECT_NE(text.find("CheckSystem:\n  cpu (recommended): check_cpu\n    Because cpu."), std::string::npos);
-  EXPECT_NE(text.find("CheckDisk:\n  disk_c (optional): check_drivesize drive=C:"), std::string::npos);
-  EXPECT_EQ(json::parse(ds::to_json(all)).as_object().at("checks").as_array().size(), 2u);
+  EXPECT_EQ(text,
+            "Found on this host:\n  disk_c (recommended): check_drivesize drive=C:\n    Because disk_c.\n"
+            "For every host (not preselected):\n  cpu: check_cpu\n    Because cpu.");
+  const json::array checks = json::parse(ds::to_json(all)).as_object().at("checks").as_array();
+  ASSERT_EQ(checks.size(), 2u);
+  EXPECT_FALSE(checks[0].as_object().at("baseline").as_bool());
+  EXPECT_TRUE(checks[1].as_object().at("baseline").as_bool());
+
+  all.found = {every};
+  EXPECT_NE(ds::to_text(all).find("Found on this host:\n  Nothing on this host that a check is proposed for."), std::string::npos);
 }
 
 // --- Server-side definitions ------------------------------------------------

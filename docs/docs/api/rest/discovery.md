@@ -61,7 +61,7 @@ GET /api/v2/discovery
 | Field         | Meaning                                                                                                  |
 |---------------|----------------------------------------------------------------------------------------------------------|
 | `name`        | The probe, dotted and lower case.                                                                        |
-| `kind`        | `presence` (what is installed and running on the host), `detail` (what a loaded module sees) or `suggest` (the [checks a module proposes](#proposed-checks) for this host). |
+| `kind`        | `presence` (what is installed and running on the host) or `detail` (what a loaded module sees).         |
 | `description` | What the probe answers, from the module's `module.json`.                                                 |
 | `module`      | The module that answers it.                                                                              |
 | `instance`    | The alias that module was loaded under, or its name when it has none. A module loaded twice lists each probe once per instance. |
@@ -243,8 +243,8 @@ them and `nscp discovery --enable-suggested` enables them.
 |--------------------|--------|-------------------------------|---------------------------------------------------------------------------------------------|---------------|
 | `host.services`    | presence | CheckSystem                 | The services on this host and whether they run: the service manager on Windows, systemd on Linux, launchd on macOS | `display_name`, `start_type`, `state` |
 | `host.software`    | presence | CheckSystem                 | The installed software by name: the uninstall registry on Windows, dpkg, rpm or pacman on Linux | `version`, `publisher`, `source` |
-| `system.checks`    | suggest | CheckSystem                  | The system checks worth adding on this host: CPU, memory, the services (where there is a service manager to ask), uptime, pending updates | `command`, `arguments`, `why`, `tier`, `interval` |
-| `disk.checks`      | suggest | CheckDisk                    | A free-space check per volume worth watching: fixed volumes as `recommended`, removable and remote ones as `optional` | `command`, `arguments`, `why`, `tier`, `interval` |
+| `host.volumes`     | presence | CheckDisk                   | The volumes of this host, as the `storage` fact set lists them. The id is the `drive` of `check_drivesize`. A remote volume is listed without its size | `device`, `filesystem`, `type`, `label`, `size_bytes` |
+| `host.tasks`       | presence | CheckTaskSched (Windows)    | The scheduled tasks of this host by full path, as the `tasks` fact set lists them: no actions, arguments, accounts or run results | `name`, `folder`, `enabled`, `hidden` |
 | `pdh.counters`     | detail | CheckSystem (Windows)         | Every counter of every PDH object, as `\object\counter`, without instances                  | `object`, `counter` |
 | `mssql.instances`  | detail | CheckMSSQL (Windows)          | The SQL Server instances installed on this machine, read from the registry; no login used. The id is the server to connect to: `localhost` or `localhost\NAME` | `instance`, `instance_id`, `version`, `edition` |
 | `mssql.databases`  | detail | CheckMSSQL (Windows)          | The databases the configured login sees on the configured server                              | `recovery_model`, `collation`, `read_only`, `compatibility_level` |
@@ -278,22 +278,34 @@ the named module.
 
 ## Proposed checks
 
-A probe of the kind `suggest` answers the checks its module proposes for
-this host. Each record is a whole check, not a command name:
+The presence probes are also what the [setup wizard](../../setup/setup-wizard.md)
+works out its checks from. No module proposes a check: the modules report
+what is on the host, and one table of rules in the agent turns that into
+checks, each saying what it was proposed for.
+
+| Found on the host                                                    | Read from        | Proposed                                                              |
+|----------------------------------------------------------------------|------------------|-----------------------------------------------------------------------|
+| A service of software the rules know (SQL Server, IIS, Docker, MySQL, PostgreSQL, nginx, ...) that starts automatically | `host.services` | `check_service service=<name>` |
+| A fixed volume; a removable or remote one as `optional`              | `host.volumes`   | `check_drivesize drive=<drive>`                                       |
+| Software a module is suggested for, running or starting automatically; only installed as `optional` | `host.services`, `host.software` | That module's checks, e.g. `check_mssql_backup`, `check_docker` |
+| An enabled, visible scheduled task outside `\Microsoft\`; one that looks like a software updater as `optional` | `host.tasks` | `check_tasksched "filter=title = '<name>'"` |
+| A Windows role with events known to mean trouble (SQL Server, IIS, Active Directory, DNS server, failover cluster) | `host.services` | `check_eventlog` for those event ids over the last 24 hours |
+
+The checks every host could have (`check_cpu`, `check_memory`, ...) follow,
+flagged `baseline`: they are offered, and never preselected.
+
+`nscp discovery --suggest-checks --json` prints the list:
 
 | Field       | Meaning                                                                                   |
 |-------------|-------------------------------------------------------------------------------------------|
-| `id`        | A stable, plain name (`cpu`, `disk_c`): the alias or schedule entry the check becomes. Never the name of a command. |
+| `id`        | A stable, plain name (`service_w3svc`, `disk_c`): the alias or schedule entry the check becomes. Never the name of a command. |
+| `module`    | The module the command belongs to.                                                        |
 | `command`   | The check command.                                                                        |
 | `arguments` | What is typed after it, e.g. `drive=C:`. Empty for a check that runs on its defaults.     |
-| `why`       | One sentence of evidence.                                                                 |
-| `tier`      | `recommended`, `optional` or `noisy`. Only the first is preselected by the [setup wizard](../../setup/setup-wizard.md). |
+| `why`       | What was found on the host that the check is proposed for.                                |
+| `tier`      | `recommended` or `optional`. A recommended check that is not `baseline` is what the wizard preselects. |
 | `interval`  | A suggested schedule for a monitoring system the results are submitted to, e.g. `5m`.     |
-
-The setup wizard asks every `suggest` probe the loaded modules answer, and
-`nscp discovery --suggest-checks` prints the same list. A suggested module
-that answers no such probe yet has its checks proposed by name, as
-`optional` and without arguments.
+| `baseline`  | `true` for a check offered to every host rather than found on this one.                   |
 
 ## From the command line
 
@@ -307,7 +319,7 @@ modules the configuration enables, asks, and exits.
 | `nscp discovery --run <probe>`                      | Runs one probe and prints its records. Nothing is kept.              |
 | `nscp discovery --run <probe> --module <module>`    | The same, on the named module (its alias, or its name) when several answer the probe. |
 | `nscp discovery --suggest`                          | Shows the [suggested modules](#suggested-modules), why, and whether each is enabled. |
-| `nscp discovery --suggest-checks`                   | Shows the [checks the modules propose](#proposed-checks) for this host, with reason and tier. Writes nothing. |
+| `nscp discovery --suggest-checks`                   | Shows the [checks proposed](#proposed-checks) for what was found on this host, each with its reason. Writes nothing. |
 | `nscp discovery --enable-suggested`                 | Enables every suggested module that is not enabled yet, and saves the configuration. |
 
 `--json` prints what the REST API answers instead of text (a listed probe has

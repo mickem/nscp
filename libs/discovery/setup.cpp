@@ -351,94 +351,108 @@ const target &find_target(const std::string &id) {
 
 // --- Check proposals --------------------------------------------------------
 
-bool valid_id(const std::string &id) {
-  if (id.empty() || id.size() > 64) return false;
-  for (const char c : id) {
-    if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '_') return false;
-  }
-  return true;
+const std::vector<std::string> &fact_modules() {
+  static const std::vector<std::string> all = {"CheckDisk", "CheckTaskSched"};
+  return all;
 }
 
-void observe_proposals(const std::string &probe, const std::string &module, const std::string &envelope, proposals &out) {
+std::vector<std::map<std::string, std::string>> read_records(const discovery_api::agent &agent, const std::string &probe, std::vector<std::string> &notes) {
+  std::vector<std::map<std::string, std::string>> out;
+  std::string envelope;
+  // Busy is somebody else asking the same thing: wait, as suggest() does.
+  for (int attempt = 0; attempt < 50; ++attempt) {
+    envelope = agent.run ? agent.run(probe, "") : std::string();
+    PB::Discovery::DiscoveryResponseMessage message;
+    if (!message.ParseFromString(envelope) || message.payload_size() == 0 || !message.payload(0).busy()) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
   PB::Discovery::DiscoveryResponseMessage message;
   if (envelope.empty() || !message.ParseFromString(envelope) || message.payload_size() == 0) {
-    out.notes.push_back(probe + ": discovery is not available in this agent");
-    return;
+    notes.push_back(probe + ": discovery is not available in this agent");
+    return out;
   }
   const PB::Discovery::DiscoveryResponseMessage::Response &payload = message.payload(0);
+  // No module answers it: not this platform, or the module is not loaded.
+  if (!payload.found()) return out;
   if (payload.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
     std::string reason = payload.result().message();
     while (!reason.empty() && (reason.back() == '\n' || reason.back() == '\r' || reason.back() == ' ')) reason.pop_back();
-    out.notes.push_back(probe + ": " + (reason.empty() ? "the probe failed" : reason));
-    return;
+    notes.push_back(probe + ": " + (reason.empty() ? "the probe failed" : reason));
+    return out;
   }
   for (const PB::Facts::Value &record : payload.records().values()) {
     if (!record.has_object_value()) continue;
-    proposal p;
-    p.module = module;
+    std::map<std::string, std::string> fields;
     for (const PB::Facts::Field &f : record.object_value().fields()) {
-      if (f.value().kind_case() != PB::Facts::Value::kStringValue) continue;
-      const std::string &v = f.value().string_value();
-      if (f.key() == "id") p.id = v;
-      if (f.key() == "command") p.command = v;
-      if (f.key() == "arguments") p.arguments = v;
-      if (f.key() == "why") p.why = v;
-      if (f.key() == "tier") p.tier = v;
-      if (f.key() == "interval") p.interval = v;
+      // kind_case, not has_: older protobuf does not generate has_ for a
+      // scalar inside a oneof.
+      switch (f.value().kind_case()) {
+        case PB::Facts::Value::kStringValue:
+          fields[f.key()] = f.value().string_value();
+          break;
+        case PB::Facts::Value::kIntValue:
+          fields[f.key()] = std::to_string(f.value().int_value());
+          break;
+        case PB::Facts::Value::kUintValue:
+          fields[f.key()] = std::to_string(f.value().uint_value());
+          break;
+        case PB::Facts::Value::kBoolValue:
+          fields[f.key()] = f.value().bool_value() ? "true" : "false";
+          break;
+        default:
+          break;
+      }
     }
-    if (!valid_id(p.id) || p.command.empty()) {
-      out.notes.push_back(probe + ": a proposal without a usable id or command was left out (" + (p.id.empty() ? p.command : p.id) + ")");
-      continue;
-    }
-    // A tier nobody knows is not preselected.
-    if (p.tier != tier_recommended && p.tier != tier_noisy) p.tier = tier_optional;
-    if (p.interval.empty()) p.interval = default_interval;
-    bool seen = false;
-    for (const proposal &other : out.found) seen = seen || other.id == p.id;
-    if (seen) {
-      out.notes.push_back(probe + ": the proposal " + p.id + " was left out, another module already proposes that name");
-      continue;
-    }
-    out.found.push_back(p);
+    if (!fields["id"].empty()) out.push_back(fields);
   }
+  return out;
 }
 
 proposals gather_proposals(const discovery_api::agent &agent, const discovery_api::suggestions &suggested) {
   proposals out;
-  std::set<std::string> answered;
-  PB::Discovery::DiscoveryResponseMessage list;
-  if (agent.list && list.ParseFromString(agent.list()) && list.payload_size() > 0) {
-    for (const PB::Discovery::Probe &probe : list.payload(0).probes()) {
-      if (probe.kind() != suggest_kind) continue;
-      std::string envelope;
-      // Busy is somebody else asking the same thing: wait, as suggest() does.
-      for (int attempt = 0; attempt < 50; ++attempt) {
-        envelope = agent.run ? agent.run(probe.name(), probe.instance()) : std::string();
-        PB::Discovery::DiscoveryResponseMessage message;
-        if (!message.ParseFromString(envelope) || message.payload_size() == 0 || !message.payload(0).busy()) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  discovery_checks::host host;
+  // The two the module suggestions were made from were asked a moment ago:
+  // what went wrong with them is in `suggested`, and not said twice.
+  std::vector<std::string> said;
+  for (const std::map<std::string, std::string> &r : read_records(agent, "host.services", said)) {
+    discovery_checks::service s;
+    s.name = r.at("id");
+    for (const std::pair<const std::string, std::string> &f : r) {
+      if (f.first == "display_name") s.display_name = f.second;
+      if (f.first == "start_type") s.start_type = f.second;
+      if (f.first == "state") s.state = f.second;
+    }
+    host.services.push_back(s);
+  }
+  for (const std::map<std::string, std::string> &r : read_records(agent, "host.software", said)) host.software.insert(r.at("id"));
+  for (const std::map<std::string, std::string> &r : read_records(agent, "host.volumes", out.notes)) {
+    discovery_checks::volume v;
+    v.id = r.at("id");
+    for (const std::pair<const std::string, std::string> &f : r) {
+      if (f.first == "filesystem") v.filesystem = f.second;
+      if (f.first == "type") v.type = f.second;
+      if (f.first == "size_bytes") {
+        try {
+          v.size_bytes = std::stoull(f.second);
+        } catch (const std::exception &) {
+          v.size_bytes = 0;
+        }
       }
-      answered.insert(probe.module());
-      observe_proposals(probe.name(), probe.module(), envelope, out);
     }
+    host.volumes.push_back(v);
   }
-  // A suggested module that proposes nothing itself: its checks by name. The
-  // id drops `check_`, since an alias cannot carry the name of its command.
-  for (const discovery_recommender::recommendation &r : suggested.found) {
-    if (answered.count(r.module) > 0) continue;
-    for (const std::string &command : r.commands) {
-      proposal p;
-      p.id = lower(command.compare(0, 6, "check_") == 0 ? command.substr(6) : command + "_check");
-      p.module = r.module;
-      p.command = command;
-      p.why = r.evidence;
-      p.tier = tier_optional;
-      p.interval = default_interval;
-      bool seen = false;
-      for (const proposal &other : out.found) seen = seen || other.id == p.id;
-      if (!seen && valid_id(p.id)) out.found.push_back(p);
+  for (const std::map<std::string, std::string> &r : read_records(agent, "host.tasks", out.notes)) {
+    discovery_checks::task t;
+    t.id = r.at("id");
+    for (const std::pair<const std::string, std::string> &f : r) {
+      if (f.first == "name") t.name = f.second;
+      if (f.first == "enabled") t.enabled = f.second == "true";
+      if (f.first == "hidden") t.hidden = f.second == "true";
     }
+    host.tasks.push_back(t);
   }
+  const discovery_api::modules known = discovery_api::list_modules(agent);
+  out.found = discovery_checks::recommend(host, [&](const std::string &m) { return known.available.count(m) > 0; });
   return out;
 }
 
@@ -447,9 +461,9 @@ std::vector<proposal> select(const proposals &all, const std::string &selector) 
   std::vector<proposal> out;
   if (how == "none") return out;
   if (how == "all") return all.found;
-  if (how.empty() || how == tier_recommended) {
+  if (how.empty() || how == tier_recommended || how == "found") {
     for (const proposal &p : all.found) {
-      if (p.tier == tier_recommended) out.push_back(p);
+      if (!p.baseline && (how == "found" || p.tier == tier_recommended)) out.push_back(p);
     }
     return out;
   }
@@ -477,6 +491,7 @@ json::object proposal_to_json(const proposal &p) {
   node["why"] = p.why;
   node["tier"] = p.tier;
   node["interval"] = p.interval;
+  node["baseline"] = p.baseline;
   return node;
 }
 json::array notes_to_json(const std::vector<std::string> &notes) {
@@ -497,21 +512,19 @@ std::string to_json(const proposals &all) {
 
 std::string to_text(const proposals &all) {
   std::string out;
-  std::vector<std::string> modules;
-  for (const proposal &p : all.found) {
-    if (std::find(modules.begin(), modules.end(), p.module) == modules.end()) modules.push_back(p.module);
-  }
-  for (const std::string &module : modules) {
-    out += (out.empty() ? "" : "\n") + module + ":";
+  for (const bool baseline : {false, true}) {
+    std::string body;
     for (const proposal &p : all.found) {
-      if (p.module != module) continue;
-      out += "\n  " + p.id + " (" + p.tier + "): " + p.command_line();
-      if (!p.why.empty()) out += "\n    " + p.why;
+      if (p.baseline != baseline) continue;
+      body += "\n  " + p.id + (baseline ? "" : " (" + p.tier + ")") + ": " + p.command_line();
+      if (!p.why.empty()) body += "\n    " + p.why;
     }
+    if (baseline && body.empty()) continue;
+    out += std::string(out.empty() ? "" : "\n") + (baseline ? "For every host (not preselected):" : "Found on this host:") +
+           (body.empty() ? "\n  Nothing on this host that a check is proposed for." : body);
   }
-  if (out.empty()) out = "No checks are proposed for this host.";
   if (!all.notes.empty()) {
-    out += "\nSome proposals could not be asked for, so a check may be missing:";
+    out += "\nSome of the host could not be looked at, so a check may be missing:";
     for (const std::string &n : all.notes) out += "\n  " + n;
   }
   return out;

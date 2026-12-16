@@ -182,7 +182,7 @@ int nsclient_core::setup_client::run(setup_options options) {
     const discovery_api::suggestions suggested = discovery_api::suggest(discovery_.agent());
     for (const std::string &note : suggested.notes) std::cerr << "Could not look at all of the host: " << note << std::endl;
     const ds::proposals proposed = discovery_.proposals(suggested);
-    for (const std::string &note : proposed.notes) std::cerr << "Could not ask for every check: " << note << std::endl;
+    for (const std::string &note : proposed.notes) std::cerr << "Could not look at all of the host: " << note << std::endl;
     const discovery_api::modules known = discovery_api::list_modules(discovery_.agent());
 
     // Enabled by the configuration, under its own name or an alias: anything
@@ -213,6 +213,12 @@ int nsclient_core::setup_client::run(setup_options options) {
         usable.insert(r.module);
         if (!active(r.module)) chosen.modules.push_back(r.module);
       }
+      // And the module of a check proposed for something found here: a
+      // scheduled task is evidence for CheckTaskSched as much as for the check.
+      for (const ds::proposal &p : proposed.found) {
+        if (p.baseline || p.tier != ds::tier_recommended || !usable.insert(p.module).second) continue;
+        if (!active(p.module)) chosen.modules.push_back(p.module);
+      }
     } else if (which != "none") {
       std::string rest = which;
       while (!rest.empty()) {
@@ -237,7 +243,7 @@ int nsclient_core::setup_client::run(setup_options options) {
     if (options.interactive && to.how != ds::delivery::none && !offered.found.empty()) {
       std::cout << "Proposed checks:" << std::endl << ds::to_text(offered) << std::endl;
       std::string answer;
-      if (ask("Checks to add (recommended, all, none, or names separated by commas) [" + options.checks + "]: ", answer) && !answer.empty()) {
+      if (ask("Checks to add (recommended, found, all, none, or names separated by commas) [" + options.checks + "]: ", answer) && !answer.empty()) {
         options.checks = answer;
       }
     }

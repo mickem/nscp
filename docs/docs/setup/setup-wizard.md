@@ -1,7 +1,7 @@
 # Setup wizard
 
 **Goal:** Take a freshly installed agent to usefully monitored in one pass: tell it which monitoring system it
-reports to, enable the modules that fit the host, and add the checks those modules propose.
+reports to, enable the modules that fit the host, and add checks for what was found on it.
 
 !!! warning "Experimental"
     `nscp setup` is new. Its options, the checks it proposes and what it prints may still change.
@@ -11,7 +11,8 @@ reports to, enable the modules that fit the host, and add the checks those modul
 1. **The monitoring system** (the *target*): the settings NSClient++ needs to talk to it.
 2. **The modules**: the ones [discovery suggests](../api/rest/discovery.md#suggested-modules) for what is installed
    and running on the host.
-3. **The checks**: what those modules propose for this host, delivered the way the target takes them.
+3. **The checks**: one for each thing found on the host that is worth watching - a service of software it
+   recognises, a volume, a scheduled task - delivered the way the target takes them.
 
 It shows the complete settings change before it writes anything, and writes only when told to.
 
@@ -38,21 +39,26 @@ Modules that fit this host and are not enabled:
   CheckDisk: Free space on the drives: worth watching on every host.
 Modules to enable (suggested, none, or names separated by commas) [suggested]:
 Proposed checks:
-CheckSystem:
-  cpu (recommended): check_cpu
-    CPU load: worth watching on every host.
-  memory (recommended): check_memory
-    Free memory and swap: worth watching on every host.
-  uptime (optional): check_uptime
-    Tells a reboot nobody planned.
-CheckDisk:
+Found on this host:
+  service_nginx (recommended): check_service service=nginx
+    nginx: the service nginx starts automatically and is running.
+  service_postgresql (recommended): check_service service=postgresql
+    PostgreSQL: the service postgresql starts automatically and is running.
   disk_root (recommended): check_drivesize drive=/
     Fixed volume / (ext4, 252 GB): free space.
-Checks to add (recommended, all, none, or names separated by commas) [recommended]:
+  disk_mnt_backup (optional): check_drivesize drive=/mnt/backup
+    Remote volume /mnt/backup (nfs4): free space. Optional: the check waits on the server the volume is on.
+For every host (not preselected):
+  cpu: check_cpu
+    CPU, memory, uptime and services: worth watching on every host.
+  memory: check_memory
+    CPU, memory, uptime and services: worth watching on every host.
+  ...
+Checks to add (recommended, found, all, none, or names separated by commas) [recommended]:
 Target: NSCA, passive
 Checks:
-  cpu: check_cpu
-    CPU load: worth watching on every host.
+  service_nginx: check_service service=nginx
+    nginx: the service nginx starts automatically and is running.
   ...
 Changes:
   [/modules]
@@ -64,8 +70,8 @@ Changes:
   + address = mon.example.com
   + encryption = aes256
   + password = ***
-  [/settings/scheduler/schedules/cpu]
-  + command = check_cpu
+  [/settings/scheduler/schedules/service_nginx]
+  + command = check_service service=nginx
   + interval = 5m
   + channel = NSCA
   ...
@@ -94,7 +100,7 @@ nscp setup --target nrpe --json
 | `--target <id>`   | The monitoring system. `--list-targets` lists them.                                                    |
 | `--set key=value` | One setting of the target; repeat it for each. One left out keeps the value the configuration has, then the default. |
 | `--modules`       | `suggested` (the default), `none`, or module names separated by commas.                                |
-| `--checks`        | `recommended` (the default), `all`, `none`, or check names separated by commas.                        |
+| `--checks`        | `recommended` (the default: what was found on the host and is recommended), `found` (those and the optional ones), `all` (also the checks every host is offered), `none`, or check names separated by commas. |
 | `--dry-run`       | Shows the changes and writes nothing, whatever else is given.                                          |
 | `--yes`           | Writes the changes without asking.                                                                     |
 | `--json`          | Prints the plan as JSON instead of text.                                                               |
@@ -113,12 +119,12 @@ The JSON plan:
 {
     "target": { "id": "nrpe", "name": "NRPE (Nagios, Naemon, Icinga 1)" },
     "checks": [
-        { "id": "cpu", "module": "CheckSystem", "command": "check_cpu", "arguments": "",
-          "why": "CPU load: worth watching on every host.", "tier": "recommended", "interval": "5m" }
+        { "id": "disk_root", "module": "CheckDisk", "command": "check_drivesize", "arguments": "drive=/",
+          "why": "Fixed volume / (ext4, 252 GB): free space.", "tier": "recommended", "interval": "5m", "baseline": false }
     ],
     "changes": [
         { "path": "/modules", "key": "NRPEServer", "value": "enabled", "secret": false },
-        { "path": "/settings/check helpers/alias", "key": "cpu", "value": "check_cpu", "secret": false }
+        { "path": "/settings/check helpers/alias", "key": "disk_root", "value": "check_drivesize drive=/", "secret": false }
     ],
     "notes": [ "NRPE traffic is encrypted, but a caller is only checked against the allowed hosts. tls=certificate verifies it." ]
 }
@@ -167,28 +173,51 @@ The modules are the ones `nscp discovery --suggest` shows: what was found on the
 offered. A module the configuration disables explicitly (`CheckDisk = disabled`) is left alone, and so are the
 checks that need it; the plan says so.
 
-The checks are what the modules propose for this host. `nscp discovery --suggest-checks` lists them without writing
-anything:
+The checks come from what is on the host, the way the module suggestions do. The agent reads the services, the
+installed software, the volumes and - on Windows - the scheduled tasks, and one table of rules turns what it finds
+into checks. `nscp discovery --suggest-checks` lists them without writing anything:
 
 ```
 $ nscp discovery --suggest-checks
-CheckSystem:
-  cpu (recommended): check_cpu
-    CPU load: worth watching on every host.
+Found on this host:
+  service_mssqlserver (recommended): check_service service=MSSQLSERVER
+    SQL Server: the service MSSQLSERVER starts automatically and is running.
+  disk_c (recommended): check_drivesize drive=C:
+    Fixed volume C: (NTFS, 256 GB): free space.
+  mssql_backup (recommended): check_mssql_backup
+    SQL Server: the service MSSQLSERVER is running.
+  task_nightly (recommended): check_tasksched "filter=title = 'Nightly'"
+    Scheduled task \Backup\Nightly is enabled: the result of its last run.
+  events_sql_server (recommended): check_eventlog file=Application scan-range=-24h "filter=id in (823, 824, 825, 1105, 9002) and source like 'MSSQL'" "critical=count > 0"
+    SQL Server (service MSSQLSERVER): I/O errors, a full filegroup or a full transaction log in the Application log (event 823, 824, 825, 1105, 9002).
+For every host (not preselected):
+  cpu: check_cpu
+    CPU, memory, uptime and services: worth watching on every host.
   ...
-CheckDisk:
-  disk_root (recommended): check_drivesize drive=/
-    Fixed volume / (ext4, 252 GB): free space.
 Add them with: nscp setup --target <monitoring system>
 ```
 
-Every proposal says why it is made and has a tier: `recommended`, `optional` or `noisy`. Only the recommended ones
-are added unless `--checks` says otherwise. CheckSystem and CheckDisk propose full checks; a suggested module that
-proposes none itself yet has its checks offered by name, as optional and with their default arguments.
+| Found on the host | Proposed | Preselected |
+|-------------------|----------|-------------|
+| A service of software the rules recognise - SQL Server and its agent, IIS, Active Directory, DNS and DHCP server, failover cluster, Hyper-V, Exchange, Docker, MySQL or MariaDB, PostgreSQL, nginx, Apache, Redis, MongoDB, RabbitMQ, Elasticsearch, Proxmox VE, SSH, cron - that starts automatically | `check_service` for that service | Yes |
+| A volume | `check_drivesize` for that drive | A fixed volume; a removable or remote one is offered |
+| Software a [module is suggested](../api/rest/discovery.md#suggested-modules) for | That module's checks | When a service of it runs or starts automatically; software that is only installed is offered |
+| A scheduled task (Windows) that is enabled, not hidden and outside `\Microsoft\` | `check_tasksched` for that task's last result | Yes, unless its name says it is a software updater |
+| A Windows role with events known to mean trouble: SQL Server, IIS, Active Directory, DNS server, failover cluster | `check_eventlog` for those event ids over the last 24 hours | Yes |
+
+Every proposal names what it was made for. A service started by hand, a disabled task and software the rules do not
+know get nothing: the rules only speak for what they recognise, and they are a table that grows.
+
+**Nothing is preselected because every host could have it.** `check_cpu`, `check_memory`, `check_uptime` and the
+other general checks are listed under *For every host* and added only when asked for: by name (`--checks
+cpu,memory`), with `--checks all`, or at the prompt.
+
+`--modules suggested` also enables the module of a recommended check, so a host with scheduled tasks gets
+CheckTaskSched.
 
 A proposed check runs on the command's default thresholds. Run it before relying on it - `nscp test`, then the
 command - and adjust the alias or schedule entry it became: a check that is already critical on a healthy host has
-the wrong threshold.
+the wrong threshold. An event check looks 24 hours back, so it stays critical for a day after the event.
 
 ## What the monitoring server needs
 
@@ -201,8 +230,8 @@ $ nscp setup --export --target nrpe
 define service {
     use                     generic-service
     host_name               web01
-    service_description     cpu
-    check_command           check_nrpe!cpu
+    service_description     disk_root
+    check_command           check_nrpe!disk_root
 }
 ```
 

@@ -153,6 +153,14 @@ void nsclient_core::discovery_client::load_suggested(const discovery_api::sugges
 
 discovery_setup::proposals nsclient_core::discovery_client::proposals(const discovery_api::suggestions &all) {
   load_suggested(all);
+  // And the modules that only report facts the checks are worked out from.
+  // One this installation does not have (CheckTaskSched off Windows) is not
+  // loaded, and its facts are simply not there.
+  const discovery_api::modules known = discovery_api::list_modules(agent());
+  for (const std::string &module : discovery_setup::fact_modules()) {
+    if (known.available.count(module) == 0 || known.loaded.count(module) > 0 || loaded_for_run(module)) continue;
+    if (core_->get_plugin_manager()->load_single_plugin_unstarted(module)) loaded_for_run_.insert(module);
+  }
   return discovery_setup::gather_proposals(agent(), all);
 }
 

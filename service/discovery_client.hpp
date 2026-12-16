@@ -47,8 +47,9 @@ class discovery_client {
   // Load the suggested modules that are not loaded, so each can be asked
   // which checks it proposes. Nothing in the configuration changes.
   void load_suggested(const discovery_api::suggestions& all);
-  // The checks the modules propose for this host (their `suggest` probes),
-  // with the suggested modules loaded for the question.
+  // The checks worth adding on this host, worked out from what the presence
+  // probes report (discovery/check_recommender.hpp), with the modules that
+  // answer them loaded for the question.
   discovery_setup::proposals proposals(const discovery_api::suggestions& all);
 
   // Each answers the process exit code: 0, or 1 when the command could not
@@ -57,7 +58,7 @@ class discovery_client {
   int list(bool json);
   int run(const std::string& probe, const std::string& module, bool json);
   int suggest(bool json);
-  // The proposed checks with their reasons and tiers. Writes nothing: `nscp
+  // The proposed checks, each with what was found that it is proposed for. Writes nothing: `nscp
   // setup` is the command that adds them.
   int suggest_checks(bool json);
   // Enable every suggested module that the configuration says nothing about

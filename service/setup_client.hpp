@@ -36,7 +36,7 @@ struct setup_options {
 //
 // It runs on the agent `nscp discovery` boots (discovery_client): the modules
 // the configuration enables, the system module, and the suggested modules
-// loaded for the run so each can say which checks it proposes.
+// loaded for the run so each can report the facts the checks are worked out from.
 //
 // Nothing is written before the whole change has been shown: without --yes
 // (or a "y" at the prompt) the plan is printed and the configuration is left

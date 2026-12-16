@@ -802,7 +802,7 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
       ("module", po::value<std::string>()->default_value(""),
        "With --run: the module that answers (its alias, or its name), when several loaded modules answer the probe.")
       ("suggest", "Show the modules worth enabling on this host, from what is installed and running on it, and whether each is enabled.")
-      ("suggest-checks", "Show the checks the modules propose for this host, each with its reason and tier. Writes nothing: "
+      ("suggest-checks", "Show the checks worth adding on this host, each with what was found that it is proposed for. Writes nothing: "
                          "`nscp setup` adds them.")
       ("enable-suggested", "Enable every suggested module that is not enabled yet and save the configuration. "
                            "A running service loads them when it is restarted.")
@@ -866,7 +866,8 @@ int cli_parser::parse_setup(int argc, char *argv[]) {
       ("modules", po::value<std::string>(&options.modules)->default_value(options.modules),
        "The check modules to enable: suggested (what `nscp discovery --suggest` shows), none, or names separated by commas.")
       ("checks", po::value<std::string>(&options.checks)->default_value(options.checks),
-       "The proposed checks to add: recommended, all, none, or names separated by commas (see: nscp discovery --suggest-checks).")
+       "The proposed checks to add: recommended (what was found on this host), found (those and the optional ones), all (also the checks "
+       "every host is offered), none, or names separated by commas (see: nscp discovery --suggest-checks).")
       ("dry-run", "Show the settings changes and write nothing, whatever else is given.")
       ("yes", "Write the changes without asking. Without it the changes are shown and, away from a terminal, nothing is written.")
       ("json", "Print the plan as JSON instead of text.")
@@ -1296,7 +1297,7 @@ std::string cli_parser::get_description(const std::string &key) {
   } else if (key == "discovery") {
     return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
   } else if (key == "setup") {
-    return "Set this host up for a monitoring system in one pass: the system's settings, the modules that fit the host and the checks they propose.";
+    return "Set this host up for a monitoring system in one pass: the system's settings, the modules that fit the host and checks for what was found on it.";
   } else if (key == "nrpe") {
     return "Use a NRPE client to request information from other systems via NRPE similar to standard NRPE check_nrpe command.";
   } else if (key == "nscp") {
