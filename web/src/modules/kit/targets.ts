@@ -60,6 +60,8 @@ export interface TargetTest {
   args: (target: string) => string[];
   // What a passing probe proves, said next to the button.
   what: string;
+  // The button, when "Test" says too little about what pressing it does.
+  label?: string;
 }
 
 export interface TargetSpec {

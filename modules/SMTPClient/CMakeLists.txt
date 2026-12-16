@@ -44,6 +44,8 @@ if(WIN32)
         "${TARGET}.h"
         smtp_client.hpp
         smtp_handler.hpp
+        default_templates.hpp
+        html_to_text.hpp
         smtp.hpp
         ${NSCP_INCLUDEDIR}/net/socket/socket_helpers.hpp
         ${NSCP_DEF_PLUGIN_HPP}
@@ -91,6 +93,9 @@ NSCP_CREATE_TEST(
     smtp_client_test
     SOURCES
         smtp_client_test.cpp
+        # build_message() splits the recipient list with smtp.cpp's helper.
+        smtp.cpp
+        ${NSCP_INCLUDEDIR}/bytes/base64.c
         ${NSCP_INCLUDEDIR}/net/socket/socket_helpers.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.cpp
         # smtp_handler.hpp defines smtp_target_object::read(), which calls the

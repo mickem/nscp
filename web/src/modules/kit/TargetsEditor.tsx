@@ -223,7 +223,7 @@ function TargetRow({
           {spec.test && address && (
             <Tooltip title={spec.test.what} describeChild>
               <Button size="small" onClick={() => void test()} loading={isLoading}>
-                Test
+                {spec.test.label ?? "Test"}
               </Button>
             </Tooltip>
           )}

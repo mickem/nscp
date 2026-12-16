@@ -9,6 +9,8 @@
 #include <nscapi/nscapi_targets.hpp>
 #include <nscapi/settings/helper.hpp>
 
+#include "default_templates.hpp"
+
 namespace smtp_handler {
 namespace sh = nscapi::settings_helper;
 // The header used to borrow these aliases from whatever included it
@@ -25,8 +27,8 @@ struct smtp_target_object : nscapi::targets::target_object {
     set_property_string("security", "starttls");
     set_property_string("sender", "nscp@localhost");
     set_property_string("recipient", "nscp@localhost");
-    set_property_string("subject", "[NSClient++] %source%");
-    set_property_string("template", "Hello, this is %source% reporting %message%!");
+    set_property_string("subject", smtp_client::defaults::subject);
+    // No `template`: a target that names none sends the shipped default mail.
   }
   smtp_target_object(const nscapi::settings_objects::object_instance& other, const std::string& alias, const std::string& path) : parent(other, alias, path) {}
 
@@ -46,16 +48,23 @@ struct smtp_target_object : nscapi::targets::target_object {
                     "submissions where From: differs from the authenticated mailbox.")
 
         .add_string("recipient", sh::string_fun_key([this](auto value) { this->set_property_string("recipient", value); }, "nscp@localhost"), "RECIPIENT",
-                    "Recipient (RCPT TO and To: header). Single recipient per submission.")
+                    "Who the mail goes to: one address, or several separated by commas. Every address gets the same mail and is listed in its To: "
+                    "header. If the server refuses one of them the mail is not sent to any.")
 
-        .add_string("subject", sh::string_fun_key([this](auto value) { this->set_property_string("subject", value); }, "[NSClient++] %source%"), "SUBJECT",
+        .add_string("subject", sh::string_fun_key([this](auto value) { this->set_property_string("subject", value); }, smtp_client::defaults::subject),
+                    "SUBJECT",
                     "Subject template, one line. ${name} (or %(name), or the older %name%) is replaced with a field of the result: host, time, alias "
                     "(the schedule's name, or the command), command, status (OK, WARNING, CRITICAL, UNKNOWN), output (the check's text without "
                     "performance data), perfdata, and message (both, as the Nagios plugin string). %source% is the same as ${alias}.")
 
-        .add_string("template",
-                    sh::string_fun_key([this](auto value) { this->set_property_string("template", value); }, "Hello, this is %source% reporting %message%!"),
-                    "TEMPLATE", "Body template. The same fields and syntax as `subject`; write \\n for a line break. Ignored when `template file` is set.")
+        .add_string("template", sh::string_fun_key([this](auto value) { this->set_property_string("template", value); }, ""), "TEMPLATE",
+                    "A one-line body template, sent as plain text. The same fields and syntax as `subject`; write \\n for a line break. Empty (the "
+                    "default) sends the built-in mail: the check, its status, its output and a table of its performance data, as HTML with a "
+                    "plain-text alternative. Ignored when `template file` is set.")
+
+        .add_string("format", sh::string_fun_key([this](auto value) { this->set_property_string("format", value); }, "html"), "FORMAT",
+                    "`html` (default) sends an HTML body with a plain-text alternative, when the template is an HTML one: the built-in mail, or "
+                    "an .html `template file`. `text` sends the plain text alone.")
 
         // Deliberately not a submit_smtp option: a caller able to run the
         // command would otherwise be able to have the agent read any file it
@@ -67,8 +76,15 @@ struct smtp_target_object : nscapi::targets::target_object {
         .add_string("template file", sh::path_fun_key([this](auto value) { this->set_property_string("template file", value); }, ""), "TEMPLATE FILE",
                     "A Mustache template file for the body, for when one line is not enough: {{name}} prints a field, {{#name}}...{{/name}} repeats "
                     "for each item of a list (lines, and perf inside a line) or prints when the field is set, {{^name}}...{{/name}} prints when it is "
-                    "not. The fields are those of `subject`, plus is_ok, is_warning, is_critical, is_unknown, is_problem, has_perf and lines. Sent as "
-                    "plain text. When set it replaces `template`.")
+                    "not. The fields are those of `subject`, plus is_ok, is_warning, is_critical, is_unknown, is_problem, has_perf and lines. A file "
+                    "named .html or .htm is an HTML body: its values are escaped, and it is sent with a plain-text alternative beside it. Any other "
+                    "file is sent as plain text. When set it replaces `template`.")
+
+        // Settings-only for the same reason as `template file`.
+        .add_string("text template file", sh::path_fun_key([this](auto value) { this->set_property_string("text template file", value); }, ""),
+                    "TEXT TEMPLATE FILE",
+                    "A Mustache template file for the plain-text alternative of an HTML body. Without it the text is the HTML with its tags "
+                    "removed (or the built-in text, beside the built-in HTML).")
 
         .add_string("username", sh::string_fun_key([this](auto value) { this->set_property_string("username", value); }, ""), "AUTH USERNAME",
                     "SMTP AUTH username. Empty disables auth (only valid for unauthenticated relays). For Gmail use the full Google account address; for "
@@ -126,11 +142,13 @@ struct options_reader_impl : client::options_reader_interface {
       ("sender", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("sender", value); }),
        "Envelope sender / From: header.")
       ("recipient", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("recipient", value); }),
-       "Recipient address (one per submission).")
+       "Recipient address, or several separated by commas.")
       ("subject", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("subject", value); }),
        "Subject template; ${name} placeholders such as ${alias}, ${status} and ${output} are substituted.")
       ("template", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("template", value); }),
        "Body template; the same placeholders as the subject, and \\n for a line break.")
+      ("format", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("format", value); }),
+       "html (default) or text: whether an HTML body is sent, or its plain-text alternative alone.")
       ("username", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("username", value); }),
        "SMTP AUTH username.")
       ("password", po::value<std::string>()->notifier([&data] (auto value) { data.set_string_data("password", value); }),

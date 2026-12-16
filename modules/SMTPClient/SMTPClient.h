@@ -37,6 +37,7 @@ class SMTPClient : public nscapi::impl::simple_plugin {
                           PB::Commands::SubmitResponseMessage *response_message);
 
  private:
+  void send_test(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response);
   void add_command(std::string key, std::string args);
   void add_target(std::string key, std::string args);
 };
