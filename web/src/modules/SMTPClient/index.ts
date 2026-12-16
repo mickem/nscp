@@ -6,6 +6,7 @@ import type { ModulePage } from "../types.ts";
 import { HOSTNAME_WIDGET } from "../kit/hostnameWidget.ts";
 
 const SECURITY = ["starttls", "tls", "none"];
+const FORMAT = ["html", "text"];
 
 export const SMTP_CLIENT_TARGETS: TargetSpec = {
   moduleId: "SMTPClient",
@@ -41,24 +42,43 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       help: "Only for a test server with a self-signed certificate.",
     },
     sender: { label: "From", kind: "text", builtIn: "nscp@localhost" },
-    recipient: { label: "To", kind: "text", builtIn: "nscp@localhost" },
+    recipient: {
+      label: "To",
+      kind: "text",
+      builtIn: "nscp@localhost",
+      help: "One address, or several separated by commas. If the server refuses one of them the mail goes to none.",
+    },
     subject: {
       label: "Subject",
       kind: "text",
-      builtIn: "[NSClient++] %source%",
+      builtIn: "[NSClient++] ${alias} on ${host} is ${status}",
       help: "${alias} is the check (the schedule's name), ${host} the host, ${status} OK, WARNING, CRITICAL or UNKNOWN, ${output} what the check said. %source% and %message% still work.",
     },
     template: {
       label: "Body",
       kind: "text",
-      builtIn: "Hello, this is %source% reporting %message%!",
-      help: "The same placeholders as the subject; \\n breaks the line. Not used when a body template file is set.",
+      builtIn: "",
+      help: "Empty sends the built-in mail: the check, its status, its output and its performance data. A one-line body here is sent as plain text instead, with the same placeholders as the subject; \\n breaks the line. Not used when a body template file is set.",
+    },
+    format: {
+      label: "Format",
+      kind: (v) => ({
+        options: FORMAT.includes(v("format")) ? FORMAT : [...FORMAT, v("format")],
+      }),
+      builtIn: "html",
+      help: "html sends an HTML mail with a plain-text alternative, when the body is the built-in mail or an .html template file; text sends the plain text alone.",
     },
     "template file": {
       label: "Body template file",
       kind: "text",
       builtIn: "",
-      help: "A Mustache template for the body, for more than one line: {{output}}, and {{#lines}}{{#perf}}...{{/perf}}{{/lines}} for the performance data.",
+      help: "A Mustache template for the body, for more than one line: {{output}}, and {{#lines}}{{#perf}}...{{/perf}}{{/lines}} for the performance data. A file named .html is an HTML body; any other is plain text.",
+    },
+    "text template file": {
+      label: "Text template file",
+      kind: "text",
+      builtIn: "",
+      help: "A Mustache template for the plain-text alternative of an HTML body. Empty uses the HTML without its tags.",
     },
     "ehlo-hostname": {
       label: "EHLO host name",
@@ -76,7 +96,10 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
   sections: [
     { title: "Connection", keys: ["address", "timeout", "retries"] },
     { title: "Security", keys: ["security", "username", "password", "insecure-skip-verify"] },
-    { title: "Message", keys: ["sender", "recipient", "subject", "template", "template file"] },
+    {
+      title: "Message",
+      keys: ["sender", "recipient", "subject", "format", "template", "template file", "text template file"],
+    },
   ],
   risks: (v) => {
     const out = [];
@@ -102,6 +125,20 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
     return out;
   },
   security: (v) => (v("security") === "none" ? "Plain SMTP" : v("security").toUpperCase()),
+  test: {
+    query: "submit_smtp",
+    // The saved target, and nothing that would stand in for one of its
+    // settings: the mail goes where the target sends it, looking the way the
+    // target makes it look.
+    args: (t) => [
+      `target=${t}`,
+      "command=test alert",
+      "result=WARNING",
+      "message=This is a test alert sent from the web interface. Nothing is wrong.",
+    ],
+    label: "Send test mail",
+    what: "Sends a test mail to the target's recipients: proves the server accepts the login and the addresses, and shows what an alert looks like. Tests the saved settings.",
+  },
 };
 
 const SMTPClient: ModulePage = {

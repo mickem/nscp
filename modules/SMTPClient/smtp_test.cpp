@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <boost/asio.hpp>
 #include <chrono>
 #include <set>
@@ -233,7 +234,7 @@ std::string starttls_failure(const std::string &starttls_reply, std::chrono::mil
 
   smtp::message msg;
   msg.from = "agent@example.com";
-  msg.to = "ops@example.com";
+  msg.to = {"ops@example.com"};
   msg.subject = "hello";
   msg.body = "body";
 
@@ -347,7 +348,7 @@ std::string plain_failure(std::vector<std::string> responses) {
 
   smtp::message msg;
   msg.from = "agent@example.com";
-  msg.to = "ops@example.com";
+  msg.to = {"ops@example.com"};
   msg.body = "body";
 
   try {
@@ -407,7 +408,7 @@ TEST(SmtpAuthCredentials, ANulByteInTheCredentialsIsRefusedBeforeConnecting) {
 
   smtp::message msg;
   msg.from = "agent@example.com";
-  msg.to = "ops@example.com";
+  msg.to = {"ops@example.com"};
   msg.body = "body";
 
   try {
@@ -515,7 +516,7 @@ TEST(SmtpCaBundle, AnUnreadableBundleFailsTheSubmission) {
 
   smtp::message msg;
   msg.from = "agent@example.com";
-  msg.to = "ops@example.com";
+  msg.to = {"ops@example.com"};
   msg.body = "body";
 
   try {
@@ -546,7 +547,7 @@ TEST(SmtpCaBundle, TheBundleIsIgnoredWhenVerificationIsWaived) {
 
   smtp::message msg;
   msg.from = "agent@example.com";
-  msg.to = "ops@example.com";
+  msg.to = {"ops@example.com"};
   msg.body = "body";
 
   try {
@@ -689,7 +690,7 @@ TEST(SmtpValidateEhloName, TheSubmissionIsRefusedBeforeAnythingIsSent) {
 
   smtp::message msg;
   msg.from = "agent@example.com";
-  msg.to = "ops@example.com";
+  msg.to = {"ops@example.com"};
   msg.body = "body";
 
   try {
@@ -744,4 +745,261 @@ TEST(SmtpMessageId, CannotCarryAHeaderInjectionFromTheDomain) {
   EXPECT_EQ(id.find('\r'), std::string::npos) << id;
   EXPECT_EQ(id.find('\n'), std::string::npos) << id;
   EXPECT_EQ(id.find(' '), std::string::npos) << id;
+}
+
+// =============================================================================
+// split_recipients
+// =============================================================================
+
+using smtp::detail::split_recipients;
+
+TEST(SmtpRecipients, OneAddressIsOneRecipient) { EXPECT_EQ(split_recipients("ops@example.com"), (std::vector<std::string>{"ops@example.com"})); }
+
+TEST(SmtpRecipients, ACommaListIsSplitAndTrimmed) {
+  EXPECT_EQ(split_recipients("ops@example.com, oncall@example.com ,db@example.com"),
+            (std::vector<std::string>{"ops@example.com", "oncall@example.com", "db@example.com"}));
+}
+
+TEST(SmtpRecipients, ASemicolonSeparatesToo) {
+  // What a list pasted out of a mail client looks like.
+  EXPECT_EQ(split_recipients("ops@example.com; oncall@example.com"), (std::vector<std::string>{"ops@example.com", "oncall@example.com"}));
+}
+
+TEST(SmtpRecipients, EmptyEntriesAreDropped) {
+  EXPECT_EQ(split_recipients("ops@example.com,, ,"), (std::vector<std::string>{"ops@example.com"}));
+  EXPECT_TRUE(split_recipients("").empty());
+  EXPECT_TRUE(split_recipients(" , ").empty());
+}
+
+TEST(SmtpRecipients, AMessageWithNoRecipientIsRefusedBeforeConnecting) {
+  smtp::connection_config cfg;
+  cfg.server = "127.0.0.1";
+  cfg.port = "1";
+  cfg.security = "none";
+  smtp::message msg;
+  msg.from = "alerts@example.com";
+  try {
+    smtp::send(cfg, msg);
+    FAIL() << "expected smtp_exception";
+  } catch (const smtp_exception &e) {
+    EXPECT_STREQ(e.what(), "no recipient configured");
+  }
+}
+
+TEST(SmtpRecipients, EveryAddressOfTheListIsValidated) {
+  // The second address is where an injected command would ride in.
+  smtp::connection_config cfg;
+  cfg.server = "127.0.0.1";
+  cfg.port = "1";
+  cfg.security = "none";
+  smtp::message msg;
+  msg.from = "alerts@example.com";
+  msg.to = {"ops@example.com", "x@example.com>\r\nRCPT TO:<evil@example.com"};
+  try {
+    smtp::send(cfg, msg);
+    FAIL() << "expected smtp_exception";
+  } catch (const smtp_exception &e) {
+    EXPECT_EQ(std::string(e.what()).find("connect failed"), std::string::npos) << "must be refused before connecting: " << e.what();
+  }
+}
+
+// =============================================================================
+// quoted_printable
+// =============================================================================
+
+using smtp::detail::quoted_printable;
+
+TEST(SmtpQuotedPrintable, PlainTextIsUntouched) { EXPECT_EQ(quoted_printable("disk C: is 96% used"), "disk C: is 96% used"); }
+
+TEST(SmtpQuotedPrintable, LineEndingsBecomeCrlf) {
+  EXPECT_EQ(quoted_printable("one\ntwo\r\nthree\rfour\n"), "one\r\ntwo\r\nthree\r\nfour\r\n");
+  EXPECT_EQ(quoted_printable("one\n\ntwo"), "one\r\n\r\ntwo");
+}
+
+TEST(SmtpQuotedPrintable, TheEqualsSignIsEncoded) {
+  // Performance data is full of them, and a bare one would read as the start
+  // of an escape.
+  EXPECT_EQ(quoted_printable("'C: used'=96%"), "'C: used'=3D96%");
+}
+
+TEST(SmtpQuotedPrintable, BytesOutsideAsciiAreEncoded) { EXPECT_EQ(quoted_printable("anv\xC3\xA4nd"), "anv=C3=A4nd"); }
+
+TEST(SmtpQuotedPrintable, ControlBytesAreEncoded) { EXPECT_EQ(quoted_printable(std::string("a\0b\x1b[0m", 7)), "a=00b=1B[0m"); }
+
+TEST(SmtpQuotedPrintable, WhiteSpaceAtTheEndOfALineIsEncoded) {
+  // "-- " is the signature separator the default text mail ends with, and a
+  // relay is free to strip trailing white space it finds as is.
+  EXPECT_EQ(quoted_printable("-- \nNSClient++"), "--=20\r\nNSClient++");
+  EXPECT_EQ(quoted_printable("a\t\nb "), "a=09\r\nb=20");
+  EXPECT_EQ(quoted_printable("a b\tc"), "a b\tc");
+}
+
+TEST(SmtpQuotedPrintable, NoLineIsLongerThan76Characters) {
+  const std::string encoded = quoted_printable(std::string(1500, 'x') + " \xC3\xA4=" + std::string(300, '=') + "\nshort");
+
+  std::size_t start = 0;
+  while (start < encoded.size()) {
+    std::size_t end = encoded.find("\r\n", start);
+    if (end == std::string::npos) end = encoded.size();
+    EXPECT_LE(end - start, 76u) << encoded.substr(start, end - start);
+    start = end + 2;
+  }
+}
+
+namespace {
+// What a mail client does with a quoted-printable body.
+std::string qp_decode(const std::string &in) {
+  std::string out;
+  for (std::size_t i = 0; i < in.size(); ++i) {
+    if (in[i] != '=') {
+      out.push_back(in[i]);
+    } else if (in.compare(i, 3, "=\r\n") == 0) {
+      i += 2;
+    } else {
+      out.push_back(static_cast<char>(std::stoi(in.substr(i + 1, 2), nullptr, 16)));
+      i += 2;
+    }
+  }
+  return out;
+}
+}  // namespace
+
+TEST(SmtpQuotedPrintable, DecodesBackToWhatWasEncoded) {
+  // A soft break must never fall inside an escape, wherever the 76th
+  // character lands: every offset of a run of escapes is tried.
+  for (std::size_t pad = 0; pad < 80; ++pad) {
+    const std::string text = std::string(pad, 'a') + "\xC3\xA4\xC3\xB6=== end \t";
+    EXPECT_EQ(qp_decode(quoted_printable(text)), text) << "pad " << pad;
+  }
+}
+
+// =============================================================================
+// encode_header_text
+// =============================================================================
+
+using smtp::detail::encode_header_text;
+
+TEST(SmtpHeaderText, AsciiIsLeftAlone) { EXPECT_EQ(encode_header_text("[NSClient++] disk on web01 is CRITICAL"), "[NSClient++] disk on web01 is CRITICAL"); }
+
+TEST(SmtpHeaderText, NonAsciiBecomesAnEncodedWord) {
+  // "Diskanvändning"
+  EXPECT_EQ(encode_header_text("Diskanv\xC3\xA4ndning"), "=?utf-8?B?RGlza2FudsOkbmRuaW5n?=");
+}
+
+TEST(SmtpHeaderText, ALongValueIsFoldedBetweenCharactersNotInsideOne) {
+  // Two-byte characters throughout, so a chunk boundary at a fixed byte
+  // offset would split one.
+  std::string text;
+  for (int i = 0; i < 60; ++i) text += "\xC3\xA4";
+  const std::string encoded = encode_header_text(text);
+
+  std::vector<std::string> words;
+  std::size_t start = 0;
+  while (start < encoded.size()) {
+    std::size_t end = encoded.find("\r\n ", start);
+    if (end == std::string::npos) end = encoded.size();
+    words.push_back(encoded.substr(start, end - start));
+    start = end + 3;
+  }
+  ASSERT_GT(words.size(), 1u);
+  for (const std::string &word : words) {
+    // "Subject: " shares the first line.
+    EXPECT_LE(word.size() + 9, 76u) << word;
+    EXPECT_EQ(word.compare(0, 10, "=?utf-8?B?"), 0) << word;
+    EXPECT_EQ(word.compare(word.size() - 2, 2, "?="), 0) << word;
+    // An even number of base64 characters' worth of whole two-byte
+    // characters: 4 base64 characters carry 3 bytes, so the payload length
+    // tells whether the chunk ended on a character boundary.
+    const std::string payload = word.substr(10, word.size() - 12);
+    const std::size_t padding = static_cast<std::size_t>(std::count(payload.begin(), payload.end(), '='));
+    EXPECT_EQ((payload.size() / 4 * 3 - padding) % 2, 0u) << word;
+  }
+}
+
+// =============================================================================
+// render_data
+// =============================================================================
+
+using smtp::detail::render_data;
+
+namespace {
+smtp::message sample_message() {
+  smtp::message msg;
+  msg.from = "alerts@example.com";
+  msg.to = {"ops@example.com", "oncall@example.com"};
+  msg.subject = "disk on web01 is CRITICAL";
+  msg.body = "C: is 96% used\n";
+  return msg;
+}
+const char *const kId = "<abc@example.com>";
+const char *const kDate = "Tue, 15 Dec 2026 10:00:00 +0000";
+}  // namespace
+
+TEST(SmtpRenderData, ATextMessageIsASinglePart) {
+  EXPECT_EQ(render_data(sample_message(), kId, kDate, "BOUNDARY"),
+            "From: alerts@example.com\r\n"
+            "To: ops@example.com, oncall@example.com\r\n"
+            "Subject: disk on web01 is CRITICAL\r\n"
+            "Message-ID: <abc@example.com>\r\n"
+            "Date: Tue, 15 Dec 2026 10:00:00 +0000\r\n"
+            "Auto-Submitted: auto-generated\r\n"
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            "Content-Transfer-Encoding: quoted-printable\r\n"
+            "\r\n"
+            "C: is 96% used\r\n");
+}
+
+TEST(SmtpRenderData, AnHtmlBodyMakesItMultipartWithTheTextFirst) {
+  smtp::message msg = sample_message();
+  msg.html = "<p>C: is <b>96%</b> used</p>\n";
+
+  EXPECT_EQ(render_data(msg, kId, kDate, "BOUNDARY"),
+            "From: alerts@example.com\r\n"
+            "To: ops@example.com, oncall@example.com\r\n"
+            "Subject: disk on web01 is CRITICAL\r\n"
+            "Message-ID: <abc@example.com>\r\n"
+            "Date: Tue, 15 Dec 2026 10:00:00 +0000\r\n"
+            "Auto-Submitted: auto-generated\r\n"
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: multipart/alternative;\r\n"
+            " boundary=\"BOUNDARY\"\r\n"
+            "\r\n"
+            "--BOUNDARY\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            "Content-Transfer-Encoding: quoted-printable\r\n"
+            "\r\n"
+            "C: is 96% used\r\n"
+            "\r\n"
+            "--BOUNDARY\r\n"
+            "Content-Type: text/html; charset=utf-8\r\n"
+            "Content-Transfer-Encoding: quoted-printable\r\n"
+            "\r\n"
+            "<p>C: is <b>96%</b> used</p>\r\n"
+            "\r\n"
+            "--BOUNDARY--\r\n");
+}
+
+TEST(SmtpRenderData, TheSubjectCannotAddAHeader) {
+  smtp::message msg = sample_message();
+  msg.subject = "disk full\r\nBcc: attacker@example.com";
+
+  const std::string data = render_data(msg, kId, kDate, "BOUNDARY");
+  EXPECT_NE(data.find("Subject: disk fullBcc: attacker@example.com\r\n"), std::string::npos) << data;
+  EXPECT_EQ(data.find("\r\nBcc:"), std::string::npos) << data;
+}
+
+TEST(SmtpRenderData, ABodyLineCannotPassForTheBoundary) {
+  // A check that prints the boundary would otherwise end the text part and
+  // start a part of its own. The real boundary is random; this is what holds
+  // even for one that is somehow known: its "=" never survives the encoding.
+  smtp::message msg = sample_message();
+  msg.body = "--nscp=B\nContent-Type: text/html\n\n<b>forged</b>\n";
+  msg.html = "<p>real</p>";
+
+  const std::string data = render_data(msg, kId, kDate, "nscp=B");
+  std::size_t count = 0;
+  for (std::size_t at = data.find("\r\n--nscp=B"); at != std::string::npos; at = data.find("\r\n--nscp=B", at + 1)) ++count;
+  // Two part openings and the closing line; the forged one is "--nscp=3DB".
+  EXPECT_EQ(count, 3u) << data;
 }

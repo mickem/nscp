@@ -432,7 +432,10 @@ TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
   EXPECT_EQ(t->get_property_string("sender"), "nscp@localhost");
   EXPECT_EQ(t->get_property_string("recipient"), "nscp@localhost");
   EXPECT_EQ(t->get_property_string("security"), "starttls");
-  EXPECT_EQ(t->get_property_string("subject"), "[NSClient++] %source%");
+  EXPECT_EQ(t->get_property_string("subject"), "[NSClient++] ${alias} on ${host} is ${status}");
+  // No template of its own: the built-in mail.
+  EXPECT_EQ(t->get_property_string("template"), "");
+  EXPECT_EQ(t->get_property_string("format", "html"), "html");
   EXPECT_FALSE(t->get_property_bool("insecure-skip-verify", true));
   EXPECT_FALSE(t->get_property_bool("allow recipient override", true));
 }
@@ -492,7 +495,8 @@ smtp::message message_for(std::map<std::string, std::string> options, const PB::
 // behind in the temp directory.
 struct temp_template {
   boost::filesystem::path path;
-  explicit temp_template(const std::string &text) : path(boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-smtp-%%%%-%%%%.txt")) {
+  explicit temp_template(const std::string &text, const std::string &extension = ".txt")
+      : path(boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-smtp-%%%%-%%%%" + extension)) {
     std::ofstream file(path.string(), std::ios::binary);
     file << text;
   }
@@ -531,7 +535,7 @@ TEST(SmtpMessage, AResultWithoutAHostGetsTheAgentHostname) {
 TEST(SmtpMessage, TheEnvelopeComesFromTheTarget) {
   const smtp::message msg = message_for({{"sender", "alerts@example.com"}, {"recipient", "ops@example.com"}});
   EXPECT_EQ(msg.from, "alerts@example.com");
-  EXPECT_EQ(msg.to, "ops@example.com");
+  EXPECT_EQ(msg.to, (std::vector<std::string>{"ops@example.com"}));
 }
 
 TEST(SmtpMessage, ABodyTemplateCanBreakLines) {
@@ -711,4 +715,228 @@ TEST_F(SmtpTargetSettings, WithoutATemplateFileTheBodyIsTheTemplateSetting) {
   const auto t = load("ops");
   ASSERT_TRUE(t);
   EXPECT_EQ(connection_of(t).template_file, "");
+}
+
+// --- The built-in mail, HTML templates and the text beside them --------------
+
+TEST(SmtpDefaultMail, ATargetWithNoTemplateSendsTheBuiltInMailInBothForms) {
+  const smtp::message msg = message_for({});
+
+  EXPECT_EQ(msg.subject, "[NSClient++] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(msg.body,
+            "disk_c on web01 is CRITICAL\n"
+            "\n"
+            "C: 37.4GB/39.3GB used\n"
+            "\n"
+            "  C: used = 37.4GB\n"
+            "\n"
+            "-- \n"
+            "NSClient++ on web01, check \"check_drivesize\", 2026-12-15 10:00:00\n");
+  EXPECT_NE(msg.html.find("disk_c on web01 is CRITICAL"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("background:#c62828"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">C: used</td><td style=\"padding:2px 12px 2px 0\">37.4GB</td>"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find(">C: 37.4GB/39.3GB used</pre>"), std::string::npos) << msg.html;
+}
+
+TEST(SmtpDefaultMail, TheThresholdsAreListedWhenTheCheckHasThem) {
+  const PB::Commands::QueryResponseMessage::Response sample = smtp_client::sample_result();
+  client::destination_container sender;
+  sender.set_host("web01");
+  const smtp::message msg = smtp_client::build_message(smtp_client::connection_data(configured_target({{"address", "h"}}), sender), sample, "now");
+
+  EXPECT_NE(msg.body.find("  C: used = 91%, warn 85, crit 95\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.body.find("  C: free = 22.4GB, warn 37.5, crit 12.5\n"), std::string::npos) << msg.body;
+  // The colour of a warning, and only that one.
+  EXPECT_NE(msg.html.find("background:#ed6c02\""), std::string::npos) << msg.html;
+}
+
+TEST(SmtpDefaultMail, AResultWithoutPerformanceDataHasNoTableAndNoGap) {
+  PB::Commands::QueryResponseMessage::Response r;
+  r.set_command("check_ok");
+  r.set_alias("heartbeat");
+  r.set_result(PB::Common::ResultCode::OK);
+  r.add_lines()->set_message("Everything is fine");
+  const smtp::message msg = message_for({}, r);
+
+  EXPECT_EQ(msg.body,
+            "heartbeat on web01 is OK\n"
+            "\n"
+            "Everything is fine\n"
+            "\n"
+            "-- \n"
+            "NSClient++ on web01, check \"check_ok\", 2026-12-15 10:00:00\n");
+  EXPECT_EQ(msg.html.find("Metric"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("background:#2e7d32\""), std::string::npos) << msg.html;
+}
+
+TEST(SmtpDefaultMail, CheckOutputIsEscapedInTheHtmlAndNotInTheText) {
+  const std::string hostile = "<script>alert('x')</script> & <b>bold</b>";
+  const smtp::message msg = message_for({}, disk_result(hostile));
+
+  EXPECT_NE(msg.body.find(hostile), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.html.find("<script"), std::string::npos) << msg.html;
+  EXPECT_EQ(msg.html.find("<b>bold"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("&lt;script&gt;"), std::string::npos) << msg.html;
+}
+
+TEST(SmtpDefaultMail, FormatTextSendsTheTextAlone) {
+  const smtp::message msg = message_for({{"format", "text"}});
+
+  EXPECT_TRUE(msg.html.empty());
+  EXPECT_EQ(msg.body.compare(0, 28, "disk_c on web01 is CRITICAL\n"), 0) << msg.body;
+}
+
+TEST(SmtpDefaultMail, TheFormatIsNotCaseSensitive) { EXPECT_TRUE(message_for({{"format", "Text"}}).html.empty()); }
+
+TEST(SmtpDefaultMail, AnUnknownFormatFailsRatherThanGuessing) {
+  try {
+    message_for({{"format", "markdown"}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "invalid format (expected html or text)");
+  }
+}
+
+TEST(SmtpDefaultMail, AOneLineTemplateIsStillAPlainTextMail) {
+  // What every target configured before the built-in mail existed has.
+  const smtp::message msg = message_for({{"template", "%source%: %message%"}});
+
+  EXPECT_EQ(msg.body, "disk_c: C: 37.4GB/39.3GB used|'C: used'=37.4GB");
+  EXPECT_TRUE(msg.html.empty());
+}
+
+TEST(SmtpHtmlTemplate, AnHtmlFileIsTheHtmlBodyWithItsValuesEscaped) {
+  const temp_template file("<h1>{{alias}}</h1>\n<p>{{output}}</p>\n", ".html");
+  const smtp::message msg = message_for({{"template file", file.path.string()}}, disk_result("used > 85% & rising"));
+
+  EXPECT_EQ(msg.html, "<h1>disk_c</h1>\n<p>used &gt; 85% &amp; rising</p>\n");
+}
+
+TEST(SmtpHtmlTemplate, TheTextBesideItIsTheHtmlWithoutItsTags) {
+  const temp_template file("<h1>{{alias}}</h1>\n<p>{{output}}</p>\n", ".html");
+  const smtp::message msg = message_for({{"template file", file.path.string()}}, disk_result("used > 85% & rising"));
+
+  EXPECT_EQ(msg.body, "disk_c\n\nused > 85% & rising\n");
+}
+
+TEST(SmtpHtmlTemplate, TheExtensionDecidesWhateverItsCase) {
+  const temp_template file("<p>{{alias}}</p>", ".HTM");
+  EXPECT_EQ(message_for({{"template file", file.path.string()}}).html, "<p>disk_c</p>");
+}
+
+TEST(SmtpHtmlTemplate, ATextTemplateFileReplacesTheGeneratedText) {
+  const temp_template html("<p>{{output}}</p>", ".html");
+  const temp_template text("{{alias}}: {{output}}\n");
+  const smtp::message msg = message_for({{"template file", html.path.string()}, {"text template file", text.path.string()}}, disk_result("used > 85%"));
+
+  EXPECT_EQ(msg.html, "<p>used &gt; 85%</p>");
+  EXPECT_EQ(msg.body, "disk_c: used > 85%\n");
+}
+
+TEST(SmtpHtmlTemplate, ATextTemplateFileAlsoReplacesTheBuiltInText) {
+  const temp_template text("{{alias}} is {{status}}\n");
+  const smtp::message msg = message_for({{"text template file", text.path.string()}});
+
+  EXPECT_EQ(msg.body, "disk_c is CRITICAL\n");
+  EXPECT_NE(msg.html.find("background:#c62828"), std::string::npos);
+}
+
+TEST(SmtpHtmlTemplate, FormatTextSendsOnlyTheTextOfAnHtmlTemplate) {
+  const temp_template file("<p>{{alias}}</p>", ".html");
+  const smtp::message msg = message_for({{"template file", file.path.string()}, {"format", "text"}});
+
+  EXPECT_TRUE(msg.html.empty());
+  EXPECT_EQ(msg.body, "disk_c\n");
+}
+
+TEST(SmtpHtmlTemplate, AnUnreadableTextTemplateFileFailsTheMail) {
+  const temp_template html("<p>{{output}}</p>", ".html");
+  EXPECT_THROW(message_for({{"template file", html.path.string()}, {"text template file", "/nonexistent/nscp/alert.txt"}}), smtp_client::template_exception);
+}
+
+TEST(SmtpTextTemplateFile, ARequestCannotSetIt) {
+  // The same reasoning as `template file`: the agent reads it and mails it.
+  client::destination_container d = configured_target({{"address", "h"}});
+  d.set_string_data("text template file", "/etc/shadow");
+  PB::Common::Host host;
+  PB::Common::KeyValue *kvp = host.add_metadata();
+  kvp->set_key("text template file");
+  kvp->set_value("/etc/shadow");
+  d.apply_host(host);
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).text_template_file, "");
+
+  smtp_handler::options_reader_impl reader;
+  boost::program_options::options_description desc;
+  client::destination_container source, data;
+  reader.process(desc, source, data);
+  EXPECT_EQ(desc.find_nothrow("text template file", false), nullptr);
+}
+
+TEST(SmtpRecipientList, TheRecipientSettingMayNameSeveral) {
+  const smtp::message msg = message_for({{"recipient", "ops@example.com, oncall@example.com"}});
+  EXPECT_EQ(msg.to, (std::vector<std::string>{"ops@example.com", "oncall@example.com"}));
+}
+
+TEST(SmtpRecipientList, ARequestThatChangesTheListIsARecipientOverride) {
+  // The guard compares the key, so a list is covered as one value: adding an
+  // address to it is as much an override as replacing it.
+  client::destination_container d = configured_target({{"address", "h"}, {"password", "s3cret"}, {"recipient", "ops@example.com"}});
+  EXPECT_TRUE(d.recipient_changes().empty());
+  d.set_string_data("recipient", "ops@example.com, attacker@example.com");
+  EXPECT_EQ(d.recipient_changes().count("recipient"), 1u);
+}
+
+// --- html_to_text ------------------------------------------------------------
+
+using smtp_client::html_to_text;
+
+TEST(HtmlToText, TagsGoAndBlocksEndTheLine) { EXPECT_EQ(html_to_text("<div>one</div><div>two <b>bold</b></div>"), "one\ntwo bold\n"); }
+
+TEST(HtmlToText, AParagraphAndAHeadingLeaveABlankLine) { EXPECT_EQ(html_to_text("<h1>Title</h1><p>one</p><p>two</p>"), "Title\n\none\n\ntwo\n"); }
+
+TEST(HtmlToText, NestedBlocksClosingTogetherAreOneBreak) { EXPECT_EQ(html_to_text("<div><div><div>one</div></div></div><div>two</div>"), "one\ntwo\n"); }
+
+TEST(HtmlToText, WhiteSpaceCollapsesAsItDoesOnScreen) {
+  EXPECT_EQ(html_to_text("  <p>\n   one\n   two   three\n</p>\n\n\n  <p>four</p>  "), "one two three\n\nfour\n");
+}
+
+TEST(HtmlToText, ATableRowReadsAcross) {
+  EXPECT_EQ(html_to_text("<table><tr><th>Metric</th><th>Value</th></tr>\n<tr><td>C: used</td><td>91%</td></tr></table>"), "Metric  Value\nC: used  91%\n");
+}
+
+TEST(HtmlToText, BrIsALineBreakEachTime) { EXPECT_EQ(html_to_text("one<br>two<br/><br />three"), "one\ntwo\n\nthree\n"); }
+
+TEST(HtmlToText, PreKeepsItsLinesAndSpacing) {
+  EXPECT_EQ(html_to_text("<p>out:</p><pre>\nline 1\n  indented\n\nline 4</pre><p>end</p>"), "out:\n\nline 1\n  indented\n\nline 4\n\nend\n");
+}
+
+TEST(HtmlToText, EntitiesAreDecodedAfterTheTagsAreGone) {
+  // "&lt;b&gt;" is text that says <b>, not a tag to strip.
+  EXPECT_EQ(html_to_text("<p>&lt;b&gt; &amp; &quot;x&quot; &#39;y&#x27; a&nbsp;b &#228;</p>"), "<b> & \"x\" 'y' a b \xC3\xA4\n");
+}
+
+TEST(HtmlToText, AnUnknownEntityAndABareAmpersandStayAsWritten) { EXPECT_EQ(html_to_text("AT&T &bogus; &#xZZ; 5 < 6"), "AT&T &bogus; &#xZZ; 5 < 6\n"); }
+
+TEST(HtmlToText, HeadStyleAndScriptGoWithTheirContent) {
+  EXPECT_EQ(html_to_text("<html><head><title>t</title><style>p { color: red }</style></head><body><script>var a = '<p>';</script><p>shown</p></body></html>"),
+            "shown\n");
+}
+
+TEST(HtmlToText, CommentsGo) { EXPECT_EQ(html_to_text("one<!-- <p>hidden</p> -->two"), "onetwo\n"); }
+
+TEST(HtmlToText, MalformedMarkupDoesNotLoseTheRestOrHang) {
+  EXPECT_EQ(html_to_text("<p>one</p><style>never closed"), "one\n");
+  EXPECT_EQ(html_to_text("a <"), "a <\n");
+  EXPECT_EQ(html_to_text("<!-- never closed"), "");
+  EXPECT_EQ(html_to_text(""), "");
+}
+
+TEST(HtmlToText, TheBuiltInHtmlReadsAsAMail) {
+  const std::string text = html_to_text(message_for({}).html);
+
+  EXPECT_NE(text.find("disk_c on web01 is CRITICAL\n"), std::string::npos) << text;
+  EXPECT_NE(text.find("Host  web01\n"), std::string::npos) << text;
+  EXPECT_NE(text.find("C: 37.4GB/39.3GB used\n"), std::string::npos) << text;
+  EXPECT_NE(text.find("C: used  37.4GB\n"), std::string::npos) << text;
+  EXPECT_EQ(text.find('<'), std::string::npos) << text;
 }

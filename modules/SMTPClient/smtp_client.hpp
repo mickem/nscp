@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
 #include <client/command_line_parser.hpp>
 #include <fstream>
@@ -21,6 +22,8 @@
 #include <str/format.hpp>
 #include <str/utils.hpp>
 
+#include "default_templates.hpp"
+#include "html_to_text.hpp"
 #include "smtp.hpp"
 
 namespace smtp_client {
@@ -41,7 +44,9 @@ struct connection_data : socket_helpers::connection_info {
   std::string recipient_str;
   std::string subject_template;
   std::string template_string;
-  std::string template_file;  // a Mustache template for the body; wins over template_string
+  std::string template_file;       // a Mustache template for the body; wins over template_string
+  std::string text_template_file;  // a Mustache template for the text alternative of an HTML body
+  std::string format;              // "html" | "text": whether an HTML body may be sent at all
 
   connection_data(client::destination_container arguments, client::destination_container sender_container) {
     address = arguments.address.host;
@@ -79,6 +84,9 @@ struct connection_data : socket_helpers::connection_info {
     // option, a bare key=value token, the metadata of a header host entry),
     // and this names a file the agent reads and mails out.
     template_file = arguments.get_settings_only_data("template file");
+    text_template_file = arguments.get_settings_only_data("text template file");
+    format = arguments.get_string_data("format");
+    if (format.empty()) format = "html";
 
     // get_host(), not the data map: destination_container routes the
     // well-known "host" key into a typed field, so the map lookup never found
@@ -116,6 +124,8 @@ struct connection_data : socket_helpers::connection_info {
     ss << ", subject: " << subject_template;
     ss << ", template-len: " << template_string.size();
     if (!template_file.empty()) ss << ", template-file: " << template_file;
+    if (!text_template_file.empty()) ss << ", text-template-file: " << text_template_file;
+    ss << ", format: " << format;
     return ss.str();
   }
 };
@@ -157,35 +167,96 @@ inline std::string read_template_file(const std::string& path) {
   return text;
 }
 
+// Whether a template file is an HTML one. The extension decides, because the
+// two are rendered differently: an HTML template has its values escaped and
+// is sent as text/html with a plain-text alternative beside it.
+inline bool is_html_template(const std::string& path) {
+  const std::string ext = boost::algorithm::to_lower_copy(boost::filesystem::path(path).extension().string());
+  return ext == ".html" || ext == ".htm";
+}
+
+// A Mustache template file rendered against the document. `html` is whether
+// the values are escaped for HTML; in a text template "&lt;" would arrive as
+// four characters.
+inline std::string render_template_file(const std::string& path, const mustache::value& document, const bool html) {
+  const std::string text = read_template_file(path);
+  mustache::options opts;
+  if (!html) opts.escape = nullptr;
+  try {
+    return mustache::render(text, document, opts);
+  } catch (const mustache::error& e) {
+    throw template_exception(std::string("the template file is not valid: ") + e.what(), path);
+  }
+}
+
+inline std::string render_default_template(const char* text, const mustache::value& document, const bool html) {
+  mustache::options opts;
+  if (!html) opts.escape = nullptr;
+  return mustache::render(text, document, opts);
+}
+
 // The mail for one result. The subject and the `template` setting are
 // one-line templates (notification/line_template.hpp: ${name}, %(name) and
-// the older %name%); `template file` is a Mustache template and, when set,
-// is the body. Both are rendered against the same document, so they see the
-// same fields.
+// the older %name%); `template file` is a Mustache template. All of them are
+// rendered against the same document, so they see the same fields.
 //
-// The Mustache body is rendered without escaping: it is sent as text/plain,
-// where &lt; would arrive as four characters.
+// What the body is, in order:
+//   template file    an .html / .htm file is the HTML body, and the text
+//                    beside it is `text template file` when there is one and
+//                    the HTML without its tags when there is not; any other
+//                    file is a plain text body
+//   template         a one-line template, sent as plain text
+//   neither          the shipped default (default_templates.hpp), HTML with
+//                    its text alternative
+// `format = text` sends the text alone, whichever of these produced it.
 inline smtp::message build_message(const connection_data& con, const ::PB::Commands::QueryResponseMessage_Response& p, const std::string& time) {
   const mustache::value document = notification::build_document(p, con.sender_hostname, time);
 
+  const std::string format = boost::algorithm::to_lower_copy(con.format);
+  if (format != "html" && format != "text") throw template_exception("invalid format (expected html or text)", "format = " + con.format);
+  const bool want_html = format == "html";
+
   smtp::message msg;
   msg.from = con.sender;
-  msg.to = con.recipient_str;
+  msg.to = smtp::detail::split_recipients(con.recipient_str);
   // A header is one line, whatever the check printed.
   msg.subject = notification::single_line(notification::render_line(con.subject_template, document));
-  if (con.template_file.empty()) {
-    msg.body = notification::render_line(notification::expand_newlines(con.template_string), document);
-  } else {
-    const std::string text = read_template_file(con.template_file);
-    mustache::options plain;
-    plain.escape = nullptr;
-    try {
-      msg.body = mustache::render(text, document, plain);
-    } catch (const mustache::error& e) {
-      throw template_exception(std::string("the template file is not valid: ") + e.what(), con.template_file);
+
+  std::string html;
+  if (!con.template_file.empty()) {
+    if (!is_html_template(con.template_file)) {
+      msg.body = render_template_file(con.template_file, document, false);
+      return msg;
     }
+    html = render_template_file(con.template_file, document, true);
+  } else if (!con.template_string.empty()) {
+    msg.body = notification::render_line(notification::expand_newlines(con.template_string), document);
+    return msg;
+  } else {
+    html = render_default_template(defaults::html_template, document, true);
+    msg.body = render_default_template(defaults::text_template, document, false);
   }
+  if (!con.text_template_file.empty())
+    msg.body = render_template_file(con.text_template_file, document, false);
+  else if (msg.body.empty())
+    msg.body = html_to_text(html);
+  if (want_html) msg.html = html;
   return msg;
+}
+
+// What `nscp smtp test` sends: a result shaped like a real one - a status
+// that is not OK, a line of output, performance data with thresholds - so the
+// mail shows what an alert will look like, and worded so that nobody who
+// receives it goes looking for the disk.
+inline PB::Commands::QueryResponseMessage::Response sample_result() {
+  PB::Commands::QueryResponseMessage::Response result;
+  result.set_command("check_drivesize");
+  result.set_alias("test alert");
+  result.set_result(PB::Common::ResultCode::WARNING);
+  PB::Commands::QueryResponseMessage::Response::Line* line = result.add_lines();
+  line->set_message("This is a test alert sent with `nscp smtp test`. Nothing is wrong: the figures below are made up to show what an alert looks like.");
+  nscapi::protobuf::functions::parse_performance_data(line, "'C: used'=91%;85;95;0;100 'C: free'=22.4GB;37.5;12.5;0;250");
+  return result;
 }
 
 struct smtp_client_handler : client::handler_interface {

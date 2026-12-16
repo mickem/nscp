@@ -56,9 +56,10 @@ NSCP_CLIENT_EXPORT bool is_recipient_key(const std::string &key);
 
 // Keys whose value names something on the agent's own machine, so that only
 // the operator's settings may supply them:
-//   template file - the agent reads the file and sends its text out
+//   template file, text template file - the agent reads the file and sends
+//   its text out
 // See destination_container::settings_only.
-inline bool is_settings_only_key(const std::string &key) { return key == "template file"; }
+inline bool is_settings_only_key(const std::string &key) { return key == "template file" || key == "text template file"; }
 
 struct destination_container {
   typedef std::map<std::string, std::string> data_map;

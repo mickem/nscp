@@ -273,11 +273,28 @@ describe("other client targets", () => {
     expect(await screen.findByText("Every mail is refused")).toBeInTheDocument();
   });
 
-  it("only the active clients offer a probe", () => {
+  it("only the clients with something safe to send offer a probe", () => {
+    // The active clients ask the server a question. SMTP is the one passive
+    // client with a probe: a test mail is what its target is for, where a
+    // test result submitted to a monitoring server would land on a real host.
     expect(SPECS.filter((s) => s.test).map((s) => s.moduleId)).toEqual([
       "NRPEClient",
       "NSCPClient",
+      "SMTPClient",
     ]);
+  });
+
+  it("SMTP: the probe is a test mail through the saved target", () => {
+    const test = SMTP_CLIENT_TARGETS.test;
+    expect(test?.label).toBe("Send test mail");
+    expect(test?.query).toBe("submit_smtp");
+    const args = test?.args("oncall") ?? [];
+    expect(args[0]).toBe("target=oncall");
+    // Nothing that would stand in for a setting of the target: a request
+    // that names a recipient or a server is refused for a target with a login.
+    expect(args.filter((a) => /^(recipient|sender|host|port|address|security)=/.test(a))).toEqual(
+      [],
+    );
   });
 });
 

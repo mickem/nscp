@@ -153,3 +153,72 @@ TEST_F(SmtpModule, CommandLineExecOnlyHandlesItsOwnTargetMode) {
 
   EXPECT_FALSE(module_.commandLineExec(NSCAPI::target_any, request, response));
 }
+
+// ============================================================================
+// nscp smtp test
+// ============================================================================
+
+namespace {
+PB::Commands::ExecuteResponseMessage run_cli(SMTPClient &module, const std::string &command, const std::vector<std::string> &arguments) {
+  PB::Commands::ExecuteRequestMessage request;
+  auto *payload = request.add_payload();
+  payload->set_command(command);
+  for (const std::string &a : arguments) payload->add_arguments(a);
+  PB::Commands::ExecuteResponseMessage response;
+  EXPECT_TRUE(module.commandLineExec(NSCAPI::target_module, request, response));
+  return response;
+}
+}  // namespace
+
+TEST_F(SmtpModule, TheTestVerbRefusesATargetThatIsNotConfigured) {
+  // A submission to an unknown target falls back to the default one. For a
+  // test that would report success for a target that was never tried.
+  ASSERT_TRUE(load());
+
+  const auto response = run_cli(module_, "test", {"--target", "nosuch"});
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_NE(response.payload(0).result(), PB::Common::ResultCode::OK);
+  EXPECT_EQ(response.payload(0).message(), "There is no target called 'nosuch'");
+}
+
+TEST_F(SmtpModule, TheTestVerbIsAlsoRecognisedAsTheFirstArgument) {
+  // How `nscp smtp test` arrives when the core passes the words through
+  // without naming a command.
+  ASSERT_TRUE(load());
+
+  const auto response = run_cli(module_, "", {"test", "--target", "nosuch"});
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_EQ(response.payload(0).message(), "There is no target called 'nosuch'");
+}
+
+TEST_F(SmtpModule, TheTestVerbExplainsItself) {
+  ASSERT_TRUE(load());
+
+  const auto response = run_cli(module_, "test", {"--help"});
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_EQ(response.payload(0).result(), PB::Common::ResultCode::OK);
+  EXPECT_NE(response.payload(0).message().find("target"), std::string::npos) << response.payload(0).message();
+}
+
+TEST_F(SmtpModule, TheTestVerbRefusesOptionsItDoesNotHave) {
+  // It sends through the target as configured; a --recipient or a --host
+  // here would test something other than the target.
+  ASSERT_TRUE(load());
+
+  const auto response = run_cli(module_, "test", {"--recipient", "someone@example.com"});
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_NE(response.payload(0).result(), PB::Common::ResultCode::OK);
+  EXPECT_NE(response.payload(0).message().find("recipient"), std::string::npos) << response.payload(0).message();
+}
+
+TEST_F(SmtpModule, ASubmissionOfACheckCalledTestIsNotTheVerb) {
+  // `--command test` names the check the result is for. It reaches the
+  // module as an option of an unnamed command, never as the command.
+  ASSERT_TRUE(load());
+
+  const auto response =
+      run_cli(module_, "", {"--host", "127.0.0.1", "--port", "1", "--security", "none", "--command", "test", "--result", "0", "--message", "x"});
+  ASSERT_GE(response.payload_size(), 1);
+  EXPECT_EQ(response.payload(0).message().find("Test mail"), std::string::npos) << response.payload(0).message();
+  EXPECT_EQ(response.payload(0).message().find("no target called"), std::string::npos) << response.payload(0).message();
+}
