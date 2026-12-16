@@ -15,6 +15,7 @@
 
 #include <boost/program_options.hpp>
 #include <client/command_line_parser.hpp>
+#include <nscapi/protobuf/functions_convert.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -275,6 +276,27 @@ TEST(destination_container, booleans_only_accept_the_documented_spellings) {
   EXPECT_TRUE(client::destination_container::to_bool("", true)) << "empty falls back to the default";
 }
 
+TEST(destination_container, a_sender_host_entry_is_taken_verbatim) {
+  // The same entry applied to a sender names a host, not a server to reach:
+  // `host` wins when set, else `address`, and neither is url-parsed.
+  PB::Common::Host by_address;
+  by_address.set_id("2001:db8::7");
+  by_address.set_address("2001:db8::7");
+  client::destination_container a;
+  a.apply_sender_host(by_address);
+  EXPECT_EQ(a.get_host(), "2001:db8::7");
+  EXPECT_FALSE(a.has_protocol());
+
+  PB::Common::Host by_host;
+  by_host.set_id("src");
+  by_host.set_host("web01:5667");
+  by_host.set_address("nrpe://ignored:1234");
+  client::destination_container h;
+  h.apply_sender_host(by_host);
+  EXPECT_EQ(h.get_host(), "web01:5667");
+  EXPECT_EQ(h.address.port, 0u);
+}
+
 TEST(destination_container, a_host_from_the_request_header_is_applied) {
   PB::Common::Host host;
   host.set_id("primary");
@@ -359,12 +381,28 @@ TEST(client_configuration, get_target_without_any_configuration_is_empty) {
 
 TEST(client_configuration, get_sender_comes_from_the_configured_sender) {
   fixture f;
-  f.config.set_sender("nsca://sender.example.com:5667");
+  f.config.set_sender("sender.example.com");
 
   const client::destination_container s = f.config.get_sender();
 
   EXPECT_EQ(s.get_host(), "sender.example.com");
-  EXPECT_EQ(s.address.port, 5667u);
+  EXPECT_FALSE(s.has_protocol());
+}
+
+TEST(client_configuration, the_configured_sender_is_a_host_name_not_a_url) {
+  // A module's `hostname` setting is handed over as is. It used to be
+  // url-parsed, which cut an ${address_ipv6} expansion down to "2001" and
+  // anything else at the first colon or slash.
+  for (const std::string name : {"2001:db8::7", "2001:0db8:0000:0000:0000:0000:0000:0007", "web01:5667", "host/1", "web01"}) {
+    fixture f;
+    f.config.set_sender(name);
+
+    const client::destination_container s = f.config.get_sender();
+
+    EXPECT_EQ(s.get_host(), name);
+    EXPECT_FALSE(s.has_protocol()) << name;
+    EXPECT_EQ(s.address.port, 0u) << name;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1476,4 +1514,189 @@ TEST(client_metrics, metrics_are_sent_to_every_configured_target) {
 
   EXPECT_EQ(f.handler->metrics_calls, 1);
   EXPECT_EQ(f.handler->last_target.get_host(), "metrics.example.com");
+}
+
+// ---------------------------------------------------------------------------
+// The sender host: a module's `hostname` setting, or the host entry the
+// request header names as its sender (a schedule's `source =`). Both are
+// host names and reach the handler whole - they used to go through
+// net::parse(), which cut them at the first colon or slash.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// What the Scheduler hands a client channel: a query result turned into a
+// submission by the real make_submit_from_query(), with `source` as the
+// schedule's `source =`.
+PB::Commands::SubmitRequestMessage scheduled_submit(const std::string &source) {
+  PB::Commands::QueryResponseMessage result;
+  PB::Commands::QueryResponseMessage::Response *payload = result.add_payload();
+  payload->set_command("check_cpu");
+  payload->set_result(PB::Common::ResultCode::OK);
+  payload->add_lines()->set_message("CPU fine");
+  std::string message = result.SerializeAsString();
+  nscapi::protobuf::functions::make_submit_from_query(message, "NSCA", "cpu", "", source);
+  PB::Commands::SubmitRequestMessage request;
+  request.ParseFromString(message);
+  return request;
+}
+
+PB::Commands::SubmitRequestMessage plain_submit() {
+  PB::Commands::SubmitRequestMessage request;
+  PB::Commands::QueryResponseMessage::Response *payload = request.add_payload();
+  payload->set_command("check_cpu");
+  payload->set_result(PB::Common::ResultCode::OK);
+  return request;
+}
+
+void name_sender(PB::Common::Header *header, const std::string &id, const std::string &address, const std::string &host = "") {
+  header->set_sender_id(id);
+  PB::Common::Host *entry = header->add_hosts();
+  entry->set_id(id);
+  if (!address.empty()) entry->set_address(address);
+  if (!host.empty()) entry->set_host(host);
+}
+
+}  // namespace
+
+TEST(client_sender_host, the_configured_hostname_reaches_the_submit_handler_whole) {
+  for (const std::string name : {"2001:db8::7", "web01:5667", "host/1", "web01"}) {
+    fixture f;
+    f.config.set_sender(name);
+    PB::Commands::SubmitResponseMessage response;
+
+    f.config.do_submit(plain_submit(), response);
+
+    ASSERT_EQ(f.handler->submit_calls, 1) << name;
+    EXPECT_EQ(f.handler->last_sender.get_host(), name);
+  }
+}
+
+TEST(client_sender_host, a_scheduled_source_reaches_the_submit_handler_whole) {
+  for (const std::string source : {"2001:db8::7", "web01"}) {
+    fixture f;
+    f.config.set_sender("agent.example.com");
+    PB::Commands::SubmitResponseMessage response;
+
+    f.config.do_submit(scheduled_submit(source), response);
+
+    ASSERT_EQ(f.handler->submit_calls, 1) << source;
+    EXPECT_EQ(f.handler->last_sender.get_host(), source);
+    EXPECT_FALSE(f.handler->last_sender.has_protocol()) << source;
+  }
+}
+
+TEST(client_sender_host, a_header_entry_with_a_host_names_the_sender_by_it) {
+  fixture f;
+  f.config.set_sender("agent.example.com");
+  PB::Commands::SubmitRequestMessage request = plain_submit();
+  name_sender(request.mutable_header(), "src", "ignored-address", "2001:db8::42");
+  PB::Commands::SubmitResponseMessage response;
+
+  f.config.do_submit(request, response);
+
+  ASSERT_EQ(f.handler->submit_calls, 1);
+  EXPECT_EQ(f.handler->last_sender.get_host(), "2001:db8::42");
+}
+
+TEST(client_sender_host, no_sender_entry_leaves_the_configured_hostname) {
+  fixture f;
+  f.config.set_sender("2001:db8::7");
+  PB::Commands::SubmitRequestMessage request = plain_submit();
+  request.mutable_header()->set_sender_id("relayed");  // no hosts entry for it
+  PB::Commands::SubmitResponseMessage response;
+
+  f.config.do_submit(request, response);
+
+  ASSERT_EQ(f.handler->submit_calls, 1);
+  EXPECT_EQ(f.handler->last_sender.get_host(), "2001:db8::7");
+}
+
+TEST(client_sender_host, the_query_path_takes_the_sender_whole) {
+  fixture f;
+  f.config.set_sender("agent.example.com");
+  PB::Commands::QueryRequestMessage request = fixture::query_request("check_cpu", {"--command", "check_cpu"});
+  name_sender(request.mutable_header(), "2001:db8::7", "2001:db8::7");
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(request, response);
+
+  ASSERT_EQ(f.handler->query_calls, 1) << first_message(response);
+  EXPECT_EQ(f.handler->last_sender.get_host(), "2001:db8::7");
+}
+
+TEST(client_sender_host, the_source_host_option_still_beats_the_header) {
+  fixture f;
+  PB::Commands::QueryRequestMessage request = fixture::query_request("check_cpu", {"--command", "check_cpu", "--source-host", "web02:1"});
+  name_sender(request.mutable_header(), "src", "2001:db8::7");
+  PB::Commands::QueryResponseMessage response;
+
+  f.config.do_query(request, response);
+
+  ASSERT_EQ(f.handler->query_calls, 1) << first_message(response);
+  EXPECT_EQ(f.handler->last_sender.get_host(), "web02:1");
+}
+
+TEST(client_sender_host, the_exec_path_takes_the_sender_whole) {
+  fixture f;
+  f.config.set_sender("web01:5667");
+  PB::Commands::ExecuteRequestMessage request;
+  request.add_payload()->set_command("exec_something");
+  PB::Commands::ExecuteResponseMessage response;
+
+  EXPECT_TRUE(f.config.do_exec(request, response, ""));
+
+  ASSERT_EQ(f.handler->exec_calls, 1);
+  EXPECT_EQ(f.handler->last_sender.get_host(), "web01:5667");
+
+  fixture g;
+  PB::Commands::ExecuteRequestMessage from_header;
+  from_header.add_payload()->set_command("exec_something");
+  name_sender(from_header.mutable_header(), "src", "2001:db8::7");
+
+  EXPECT_TRUE(g.config.do_exec(from_header, response, ""));
+
+  ASSERT_EQ(g.handler->exec_calls, 1);
+  EXPECT_EQ(g.handler->last_sender.get_host(), "2001:db8::7");
+}
+
+TEST(client_sender_host, the_metrics_path_takes_the_sender_whole) {
+  fixture f;
+  f.config.set_sender("2001:db8::7");
+  PB::Metrics::MetricsMessage request;
+  request.add_payload();
+
+  f.config.do_metrics(request);
+
+  ASSERT_EQ(f.handler->metrics_calls, 1);
+  EXPECT_EQ(f.handler->last_sender.get_host(), "2001:db8::7");
+
+  fixture g;
+  PB::Metrics::MetricsMessage from_header;
+  from_header.add_payload();
+  name_sender(from_header.mutable_header(), "src", "host/1");
+
+  g.config.do_metrics(from_header);
+
+  ASSERT_EQ(g.handler->metrics_calls, 1);
+  EXPECT_EQ(g.handler->last_sender.get_host(), "host/1");
+}
+
+TEST(client_sender_host, a_target_header_entry_is_still_a_url) {
+  // apply() on the target is unchanged: there `address` names the server.
+  fixture f;
+  f.add_target("default", {{"address", "nrpe://configured.example.com:5666"}});
+  PB::Commands::SubmitRequestMessage request = plain_submit();
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *entry = request.mutable_header()->add_hosts();
+  entry->set_id("default");
+  entry->set_address("nrpe://host:5666");
+  PB::Commands::SubmitResponseMessage response;
+
+  f.config.do_submit(request, response);
+
+  ASSERT_EQ(f.handler->submit_calls, 1);
+  EXPECT_EQ(f.handler->last_target.get_protocol(), "nrpe");
+  EXPECT_EQ(f.handler->last_target.get_host(), "host");
+  EXPECT_EQ(f.handler->last_target.address.port, 5666u);
 }

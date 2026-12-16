@@ -11,7 +11,11 @@
 
 #include <gtest/gtest.h>
 
+#include <NSCAPI.h>
+#include <net/socket/socket_helpers.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/functions_convert.hpp>
+#include <nscapi/protobuf/functions_submit.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <vector>
@@ -57,6 +61,28 @@ class SimpleCacheModule : public ::testing::Test {
     return response;
   }
 
+  // Deliver every payload of a serialised SubmitRequestMessage, header and
+  // all, the way the channel hands it to the module.
+  void deliver(const std::string &buffer) {
+    PB::Commands::SubmitRequestMessage request_message;
+    ASSERT_TRUE(request_message.ParseFromString(buffer));
+    for (const PB::Commands::QueryResponseMessage::Response &payload : request_message.payload()) {
+      PB::Commands::SubmitResponseMessage::Response response;
+      module_.handleNotification("CACHE", payload, &response, request_message);
+    }
+  }
+
+  // A check_cpu result from a sender that names itself only by sender_id, as
+  // NSCAServer and core_helper::submit_simple_message do.
+  void deliver_from_sender(const std::string &sender, const std::string &message) {
+    PB::Commands::SubmitRequestMessage request_message;
+    request_message.mutable_header()->set_sender_id(sender);
+    PB::Commands::QueryResponseMessage::Response *payload = request_message.add_payload();
+    payload->set_command("check_cpu");
+    payload->add_lines()->set_message(message);
+    deliver(request_message.SerializeAsString());
+  }
+
   PB::Commands::QueryResponseMessage::Response check_cache(const std::vector<std::string> &args) {
     PB::Commands::QueryRequestMessage::Request request;
     request.set_command("check_cache");
@@ -90,6 +116,7 @@ TEST_F(SimpleCacheModule, LoadRegistersItsKeysWithTheDocumentedDefaults) {
 
   EXPECT_EQ(core().default_for("/settings/cache", "primary index"), "${alias-or-command}");
   EXPECT_EQ(core().default_for("/settings/cache", "channel"), "CACHE");
+  EXPECT_EQ(core().default_for("/settings/cache", "hostname"), "auto");
 }
 
 TEST_F(SimpleCacheModule, LoadRegistersTheDefaultChannel) {
@@ -211,6 +238,79 @@ TEST_F(SimpleCacheModule, HostIndexUsesTheSendingHost) {
   EXPECT_EQ(list_cache(), "web01/check_cpu");
   EXPECT_EQ(message_of(check_cache({"host=web01", "command=check_cpu"})), "from web01");
   EXPECT_EQ(check_cache({"host=web02", "command=check_cpu"}).result(), PB::Common::ResultCode::UNKNOWN);
+}
+
+// A schedule with `source = web01`: the Scheduler's conversion sets the hosts
+// entry's id and address but never its host, which used to give `/check_cpu`.
+TEST_F(SimpleCacheModule, HostIndexOfAScheduledResultIsItsSource) {
+  core().set_setting("primary index", "${host}/${command}");
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage query;
+  PB::Commands::QueryResponseMessage::Response *payload = query.add_payload();
+  payload->set_command("check_cpu");
+  payload->add_lines()->set_message("scheduled");
+  std::string buffer = query.SerializeAsString();
+  nscapi::protobuf::functions::make_submit_from_query(buffer, "CACHE", "", "", "web01");
+  deliver(buffer);
+
+  EXPECT_EQ(list_cache(), "web01/check_cpu");
+  EXPECT_EQ(message_of(check_cache({"host=web01", "command=check_cpu"})), "scheduled");
+}
+
+// Senders that name themselves only by sender_id used to share one key.
+TEST_F(SimpleCacheModule, DifferentSendersGetDifferentKeys) {
+  core().set_setting("primary index", "${host}/${command}");
+  ASSERT_TRUE(load());
+  deliver_from_sender("remote01", "from one");
+  deliver_from_sender("remote02", "from two");
+
+  EXPECT_EQ(list_cache(), "remote01/check_cpu, remote02/check_cpu");
+  EXPECT_EQ(message_of(check_cache({"host=remote01", "command=check_cpu"})), "from one");
+  EXPECT_EQ(message_of(check_cache({"host=remote02", "command=check_cpu"})), "from two");
+}
+
+// A hosts entry that does name the host still wins over its address.
+TEST_F(SimpleCacheModule, AnExplicitHostNameWinsOverTheAddress) {
+  core().set_setting("primary index", "${host}");
+  ASSERT_TRUE(load());
+
+  PB::Commands::SubmitRequestMessage request_message;
+  request_message.mutable_header()->set_sender_id("sender");
+  PB::Common::Host *h = request_message.mutable_header()->add_hosts();
+  h->set_id("sender");
+  h->set_host("web01.example.com");
+  h->set_address("192.0.2.10");
+  request_message.add_payload()->set_command("check_cpu");
+  deliver(request_message.SerializeAsString());
+
+  EXPECT_EQ(list_cache(), "web01.example.com");
+}
+
+// Lua's simple_submit sends no header at all: the result is about this agent,
+// and a query without host= looks it up under the same name.
+TEST_F(SimpleCacheModule, AHeaderlessResultIsKeyedOnTheConfiguredHostname) {
+  core().set_setting("primary index", "${host}/${command}");
+  core().set_setting("hostname", "agent-host");
+  ASSERT_TRUE(load());
+
+  std::string buffer;
+  nscapi::protobuf::functions::create_simple_submit_request("CACHE", "check_cpu", NSCAPI::query_return_codes::returnOK, "local", "", buffer);
+  deliver(buffer);
+
+  EXPECT_EQ(list_cache(), "agent-host/check_cpu");
+  EXPECT_EQ(message_of(check_cache({"command=check_cpu"})), "local");
+  EXPECT_EQ(message_of(check_cache({"host=agent-host", "command=check_cpu"})), "local");
+}
+
+TEST_F(SimpleCacheModule, HostnameDefaultsToTheComputerName) {
+  core().set_setting("primary index", "${host}");
+  ASSERT_TRUE(load());
+  submit("check_cpu", "local");
+
+  const std::string expected = socket_helpers::expand_hostname("auto");
+  ASSERT_FALSE(expected.empty());
+  EXPECT_EQ(list_cache(), expected);
 }
 
 TEST_F(SimpleCacheModule, ChannelAndAliasIndexes) {

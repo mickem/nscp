@@ -11,6 +11,9 @@
 
 struct config_object {
   std::string time_format;
+  // The `hostname` setting, expanded: the ${host} of a result whose header
+  // names no host.
+  std::string hostname;
 };
 
 class SimpleFileWriter : public nscapi::impl::simple_plugin {
@@ -32,6 +35,9 @@ class SimpleFileWriter : public nscapi::impl::simple_plugin {
   // The channel the last load subscribed to. Only loadModuleEx touches it,
   // and loads never overlap, so it needs no lock.
   std::string registered_channel_;
+  // The `hostname` setting as written. Only loadModuleEx touches it; the
+  // expanded value reaches the handler through config_.
+  std::string hostname_;
 
  public:
   SimpleFileWriter() {}

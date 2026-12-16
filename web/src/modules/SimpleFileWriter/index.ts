@@ -1,5 +1,6 @@
 // The file writer (modules/SimpleFileWriter): results submitted on a
 // channel, appended to a file one line each.
+import { HOSTNAME_WIDGET } from "../kit/hostnameWidget.ts";
 import { fixed, KeyTable, tableKeys } from "../kit/keys.ts";
 import { simplePage } from "../kit/SimplePage.tsx";
 import type { ModulePage } from "../types.ts";
@@ -13,6 +14,7 @@ const TABLE: KeyTable = {
     "service-syntax": { builtIn: fixed("") },
     "host-syntax": { builtIn: fixed("") },
     "time-syntax": { builtIn: fixed("%Y-%m-%d %H:%M:%S") },
+    hostname: { builtIn: fixed("auto") },
   },
 };
 
@@ -62,9 +64,17 @@ const SimpleFileWriter: ModulePage = {
         kind: "text",
         help: "strftime flags; the time the line is written: %Y-%m-%d %H:%M:%S",
       },
+      {
+        key: "hostname",
+        label: "Host name",
+        kind: "text",
+        help: "The ${host} of a result that names no host of its own (a schedule without source, a script's simple_submit). auto is the computer's name; auto-lc, auto-uc or a pattern such as ${host_lc} also work.",
+      },
     ],
   }),
   handledKeys: tableKeys(TABLE),
+  // The host name picker, for expert mode's form of the same section.
+  sections: { [PATH]: HOSTNAME_WIDGET },
 };
 
 export default SimpleFileWriter;

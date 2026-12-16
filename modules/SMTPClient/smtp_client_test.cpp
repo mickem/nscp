@@ -114,6 +114,50 @@ TEST(SmtpConnectionData, AnExplicitEhloHostnameWins) {
   EXPECT_EQ(con.sender_hostname, "agent-host") << "the sender is still recorded";
 }
 
+TEST(SmtpConnectionData, WithoutASenderHostTheAgentHostnameIsUsed) {
+  // A result from a schedule without `source =`, or from a script's
+  // simple_submit, carries no host. ${host} and the EHLO name were empty
+  // (EHLO then said "localhost"); the module's `hostname` setting fills both.
+  smtp_client::connection_data con = connection_for({{"address", "h"}});
+  ASSERT_EQ(con.sender_hostname, "");
+  EXPECT_EQ(con.ehlo_name(), "");
+
+  con.use_agent_hostname("agent-host");
+
+  EXPECT_EQ(con.sender_hostname, "agent-host");
+  EXPECT_EQ(con.ehlo_name(), "agent-host");
+}
+
+TEST(SmtpConnectionData, ASenderHostWinsOverTheAgentHostname) {
+  // The schedule's `source`, or `source-host=` on submit_smtp, names the
+  // machine the result is about.
+  client::destination_container sender;
+  sender.set_host("web01");
+  smtp_client::connection_data con = connection_for({{"address", "h"}}, sender);
+
+  con.use_agent_hostname("agent-host");
+
+  EXPECT_EQ(con.sender_hostname, "web01");
+  EXPECT_EQ(con.ehlo_name(), "web01");
+}
+
+TEST(SmtpConnectionData, AnExplicitEhloHostnameWinsOverTheAgentHostname) {
+  smtp_client::connection_data con = connection_for({{"address", "h"}, {"ehlo-hostname", "mail-gw.example.com"}});
+
+  con.use_agent_hostname("agent-host");
+
+  EXPECT_EQ(con.ehlo_name(), "mail-gw.example.com");
+  EXPECT_EQ(con.sender_hostname, "agent-host");
+}
+
+TEST(SmtpConnectionData, AnIpv6AgentHostnameIsKeptWhole) {
+  // The setting documents ${address_ipv6}; it must not be cut at the first
+  // colon the way a value run through net::parse() is.
+  smtp_client::connection_data con = connection_for({{"address", "h"}});
+  con.use_agent_hostname("2001:db8::7");
+  EXPECT_EQ(con.sender_hostname, "2001:db8::7");
+}
+
 TEST(SmtpConnectionData, DescribesItselfWithoutLeakingThePassword) {
   // to_string() is emitted on every operation at trace level.
   const std::string described = connection_for({{"address", "mail.example.com"}, {"username", "agent"}, {"password", "s3cret"}}).to_string();
@@ -472,6 +516,16 @@ TEST(SmtpMessage, TheSubjectAndBodySeeTheWholeResult) {
   const smtp::message msg = message_for({{"subject", "${alias} on ${host} is ${status}"}, {"template", "%(time): ${output}"}});
   EXPECT_EQ(msg.subject, "disk_c on web01 is CRITICAL");
   EXPECT_EQ(msg.body, "2026-12-15 10:00:00: C: 37.4GB/39.3GB used");
+}
+
+TEST(SmtpMessage, AResultWithoutAHostGetsTheAgentHostname) {
+  // The reported bug: ${host} rendered empty for a result put on the channel
+  // without a source host.
+  smtp_client::connection_data con(configured_target({{"address", "h"}, {"subject", "${alias} on ${host}"}}), client::destination_container());
+  EXPECT_EQ(smtp_client::build_message(con, disk_result(), "2026-12-15 10:00:00").subject, "disk_c on ");
+
+  con.use_agent_hostname("agent-host");
+  EXPECT_EQ(smtp_client::build_message(con, disk_result(), "2026-12-15 10:00:00").subject, "disk_c on agent-host");
 }
 
 TEST(SmtpMessage, TheEnvelopeComesFromTheTarget) {

@@ -59,6 +59,13 @@ configured on the module, which defaults to `${alias-or-command}` and can
 combine `${command}`, `${host}`, `${channel}`, `${alias}` and
 `${alias-or-command}`.
 
+`${host}` is the host the submission names: the schedule's `source`, or the
+sender of a relayed result (NSCAServer, a remote agent), by its host name when
+the submission carries one and otherwise by its address or sender id. A result
+that names no host at all - a schedule without `source`, a script's
+`simple_submit` - takes the module's `hostname` setting (default `auto`, this
+computer's name), and so does a `check_cache` query that does not pass `host=`.
+
 The setting's own description also lists `${message}` and `${result}`, but
 **neither is implemented**: they fall through to the parser's error branch,
 which logs `Invalid index: message` and contributes nothing to the key. An index
@@ -196,15 +203,15 @@ UNKNOWN: Entry not found
         
         
         
-| Option                                        | Default Value   | Description                                             |
-|-----------------------------------------------|-----------------|---------------------------------------------------------|
-| key                                           |                 | The key (will not be parsed)                            |
-| host                                          |                 | The host to look for (translates into the key)          |
-| command                                       |                 | The command to look for (translates into the key)       |
-| channel                                       |                 | The channel to look for (translates into the key)       |
-| alias                                         |                 | The alias to look for (translates into the key)         |
-| [not-found-msg](#check_cache_not-found-msg)   | Entry not found | The message to display when a message is not found      |
-| [not-found-code](#check_cache_not-found-code) | unknown         | The return status to return when a message is not found |
+| Option                                        | Default Value   | Description                                                                          |
+|-----------------------------------------------|-----------------|--------------------------------------------------------------------------------------|
+| key                                           |                 | The key (will not be parsed)                                                         |
+| host                                          |                 | The host to look for (translates into the key), the module's hostname when not given |
+| command                                       |                 | The command to look for (translates into the key)                                    |
+| channel                                       |                 | The channel to look for (translates into the key)                                    |
+| alias                                         |                 | The alias to look for (translates into the key)                                      |
+| [not-found-msg](#check_cache_not-found-msg)   | Entry not found | The message to display when a message is not found                                   |
+| [not-found-code](#check_cache_not-found-code) | unknown         | The return status to return when a message is not found                              |
 
 
 
@@ -291,8 +298,9 @@ list_cache
 UNKNOWN: srv01-nightly_backup
 ```
 
-Here the writer's `primary index` includes `${host}` while the reader asked for
-the command name alone.
+Here the writer's `primary index` includes `${host}` and the result came from
+`srv01`, while the reader asked for the command name alone - which fills in
+this agent's own `hostname`, not `srv01`. Ask with `host=srv01` instead.
 
 
 
@@ -326,6 +334,7 @@ Section for simple cache module (SimpleCache.dll).
 | Key                                   | Default Value       | Description         |
 |---------------------------------------|---------------------|---------------------|
 | [channel](#channel)                   | CACHE               | CHANNEL             |
+| [hostname](#hostname)                 | auto                | HOSTNAME            |
 | [primary index](#primary-cache-index) | ${alias-or-command} | PRIMARY CACHE INDEX |
 
 
@@ -333,6 +342,7 @@ Section for simple cache module (SimpleCache.dll).
 # Section for simple cache module (SimpleCache.dll).
 [/settings/cache]
 channel=CACHE
+hostname=auto
 primary index=${alias-or-command}
 ```
 
@@ -354,6 +364,44 @@ The channel to listen to.
 [/settings/cache]
 # CHANNEL
 channel=CACHE
+```
+
+#### HOSTNAME <a id="/settings/cache/hostname"></a>
+
+The host name of the monitored computer: the ${host} of a result that does not name a host of its own (a schedule without source, a script's simple_submit), and of a check_cache query without host.
+Set this to auto (default) to use the windows name of the computer.
+
+auto	Hostname
+${host}	Hostname
+${host_lc}	Hostname in lowercase
+${host_uc}	Hostname in uppercase
+${domain}	Domainname
+${domain_lc}	Domainname in lowercase
+${domain_uc}	Domainname in uppercase
+${address_ipv4}	IPv4 address of the computer
+${address_ipv6}	IPv6 address of the computer (lowercase, compressed)
+${address_ipv6_lc}	IPv6 address in lowercase (compressed)
+${address_ipv6_uc}	IPv6 address in uppercase (compressed)
+${address_ipv6_lc_comp}	IPv6 address in lowercase, compressed (2001:db8::7)
+${address_ipv6_lc_uncomp}	IPv6 address in lowercase, uncompressed (2001:0db8:0000:0000:0000:0000:0000:0007)
+${address_ipv6_uc_comp}	IPv6 address in uppercase, compressed
+${address_ipv6_uc_uncomp}	IPv6 address in uppercase, uncompressed
+
+
+
+| Key            | Description                         |
+|----------------|-------------------------------------|
+| Path:          | [/settings/cache](#/settings/cache) |
+| Key:           | hostname                            |
+| Default value: | `auto`                              |
+
+
+**Sample:**
+
+```
+[/settings/cache]
+# HOSTNAME
+hostname=auto
 ```
 
 #### PRIMARY CACHE INDEX <a id="/settings/cache/primary index"></a>

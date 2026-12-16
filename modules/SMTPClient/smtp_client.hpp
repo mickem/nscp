@@ -89,11 +89,26 @@ struct connection_data : socket_helpers::connection_info {
     canonical_name = arguments.get_string_data("ehlo-hostname");
   }
 
+  // The module's `hostname` setting, already expanded, for a result that
+  // names no host of its own: one a schedule without `source =` or a script's
+  // simple_submit put on the channel. A host carried by the request (the
+  // schedule's `source`, `source-host=` on submit_smtp) identifies the
+  // machine the result is about and is kept.
+  void use_agent_hostname(const std::string& hostname) {
+    if (sender_hostname.empty()) sender_hostname = hostname;
+  }
+
+  // The name announced in EHLO: `ehlo-hostname` when the target sets one,
+  // otherwise the host the mail is about. Empty leaves smtp::send() to say
+  // "localhost".
+  std::string ehlo_name() const { return canonical_name.empty() ? sender_hostname : canonical_name; }
+
   std::string to_string() const {
     std::stringstream ss;
     ss << "host: " << parent::to_string();
     ss << ", recipient: " << recipient_str;
     ss << ", sender: " << sender;
+    ss << ", sender-host: " << (sender_hostname.empty() ? "<unset>" : sender_hostname);
     ss << ", username: " << (username.empty() ? "<unset>" : username);
     ss << ", password: " << (password.empty() ? "<unset>" : "<set>");
     ss << ", security: " << security;
@@ -184,6 +199,16 @@ struct smtp_client_handler : client::handler_interface {
   // `ca` setting exists to close.
   std::string default_ca;
 
+  // The module's `hostname` setting, expanded once at module load
+  // (SMTPClient::loadModuleEx). It is the ${host} of a result that arrives
+  // without a host and, unless `ehlo-hostname` is set, the EHLO name. Held
+  // here rather than pushed through client::configuration::set_sender(), and
+  // applied only when the request names no host of its own. Kept whole: an
+  // ${address_ipv6} expansion must not come out as "2001" (see SyslogClient).
+  std::string hostname;
+
+  void set_hostname(std::string value) { hostname = std::move(value); }
+
   bool query(client::destination_container, client::destination_container, const PB::Commands::QueryRequestMessage&,
              PB::Commands::QueryResponseMessage&) override {
     return false;
@@ -199,6 +224,7 @@ struct smtp_client_handler : client::handler_interface {
     // submission will actually verify against. An explicit `ca` - including
     // `none`, which asks for OpenSSL's defaults - is left alone.
     if (con.ca_path.empty()) con.ca_path = default_ca;
+    con.use_agent_hostname(hostname);
     NSC_TRACE_ENABLED() { NSC_TRACE_MSG("SMTP target: " + con.to_string()); }
 
     smtp::connection_config cfg;
@@ -209,7 +235,7 @@ struct smtp_client_handler : client::handler_interface {
     cfg.security = con.security;
     cfg.ca_path = con.ca_path;
     cfg.insecure_skip_verify = con.insecure_skip_verify;
-    cfg.canonical_name = con.canonical_name.empty() ? con.sender_hostname : con.canonical_name;
+    cfg.canonical_name = con.ehlo_name();
     cfg.timeout_seconds = static_cast<int>(con.timeout);
 
     for (const ::PB::Commands::QueryResponseMessage_Response& p : request_message.payload()) {

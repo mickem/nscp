@@ -35,6 +35,22 @@ common:
             since unix epoch, ${time} = time using time-format.'
           sample: false
           title: HOST MESSAGE SYNTAX
+        hostname:
+          advanced: false
+          default_value: auto
+          description: "The host name of the monitored computer: the ${host} of a result that does not\
+            \ name a host of its own (a schedule without source, a script's simple_submit).\nSet this\
+            \ to auto (default) to use the windows name of the computer.\n\nauto\tHostname\n${host}\t\
+            Hostname\n${host_lc}\tHostname in lowercase\n${host_uc}\tHostname in uppercase\n${domain}\t\
+            Domainname\n${domain_lc}\tDomainname in lowercase\n${domain_uc}\tDomainname in uppercase\n\
+            ${address_ipv4}\tIPv4 address of the computer\n${address_ipv6}\tIPv6 address of the computer\
+            \ (lowercase, compressed)\n${address_ipv6_lc}\tIPv6 address in lowercase (compressed)\n${address_ipv6_uc}\t\
+            IPv6 address in uppercase (compressed)\n${address_ipv6_lc_comp}\tIPv6 address in lowercase,\
+            \ compressed (2001:db8::7)\n${address_ipv6_lc_uncomp}\tIPv6 address in lowercase, uncompressed\
+            \ (2001:0db8:0000:0000:0000:0000:0000:0007)\n${address_ipv6_uc_comp}\tIPv6 address in uppercase,\
+            \ compressed\n${address_ipv6_uc_uncomp}\tIPv6 address in uppercase, uncompressed\n"
+          sample: false
+          title: HOSTNAME
         service-syntax:
           advanced: false
           default_value: ''

@@ -44,9 +44,29 @@ bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
 
     // clang-format on
-    settings.alias().add_key_to_settings().add_string("channel", sh::string_key(&channel_, "SMTP"), "CHANNEL", "The channel to listen to.")
+    settings.alias()
+        .add_key_to_settings()
+        .add_string("hostname", sh::string_key(&hostname_, "auto"), "HOSTNAME",
+                    "The host name of the monitored computer: the ${host} of a result that does not name a host of its own "
+                    "(a schedule without source, a script's simple_submit), and the EHLO name when the target sets no ehlo-hostname.\n"
+                    "Set this to auto (default) to use the windows name of the computer.\n\n"
+                    "auto\tHostname\n"
+                    "${host}\tHostname\n"
+                    "${host_lc}\tHostname in lowercase\n"
+                    "${host_uc}\tHostname in uppercase\n"
+                    "${domain}\tDomainname\n"
+                    "${domain_lc}\tDomainname in lowercase\n"
+                    "${domain_uc}\tDomainname in uppercase\n"
+                    "${address_ipv4}\tIPv4 address of the computer\n"
+                    "${address_ipv6}\tIPv6 address of the computer (lowercase, compressed)\n"
+                    "${address_ipv6_lc}\tIPv6 address in lowercase (compressed)\n"
+                    "${address_ipv6_uc}\tIPv6 address in uppercase (compressed)\n"
+                    "${address_ipv6_lc_comp}\tIPv6 address in lowercase, compressed (2001:db8::7)\n"
+                    "${address_ipv6_lc_uncomp}\tIPv6 address in lowercase, uncompressed (2001:0db8:0000:0000:0000:0000:0000:0007)\n"
+                    "${address_ipv6_uc_comp}\tIPv6 address in uppercase, compressed\n"
+                    "${address_ipv6_uc_uncomp}\tIPv6 address in uppercase, uncompressed\n")
 
-        ;
+        .add_string("channel", sh::string_key(&channel_, "SMTP"), "CHANNEL", "The channel to listen to.");
 
     settings.register_all();
     settings.notify();
@@ -56,6 +76,12 @@ bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     // the Windows ROOT store the service exports at boot; it is what a target
     // that does not name its own `ca` verifies against.
     handler_->default_ca = get_core()->expand_path("${ca-path}");
+
+    // Expanded from what notify() just stored, so a settings reload re-reads
+    // the setting rather than expanding the previous result again. Handed to
+    // the handler directly, not through client_.set_sender(): see
+    // smtp_client_handler::hostname for why.
+    handler_->set_hostname(socket_helpers::expand_hostname(hostname_));
 
     client_.finalize(nscapi::settings_proxy::create(get_id(), get_core()));
 

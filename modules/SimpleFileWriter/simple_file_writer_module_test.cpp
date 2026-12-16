@@ -14,8 +14,12 @@
 #include <gtest/gtest.h>
 
 #include <boost/filesystem.hpp>
+#include <NSCAPI.h>
 #include <fstream>
+#include <net/socket/socket_helpers.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/functions_convert.hpp>
+#include <nscapi/protobuf/functions_submit.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <sstream>
 #include <string>
@@ -64,6 +68,28 @@ class SimpleFileWriterModule : public ::testing::Test {
     return read_output();
   }
 
+  // Deliver every payload of a serialised SubmitRequestMessage, header and
+  // all, the way the channel hands it to the module; returns the file.
+  std::string deliver(const std::string &buffer) {
+    PB::Commands::SubmitRequestMessage request_message;
+    EXPECT_TRUE(request_message.ParseFromString(buffer));
+    for (const PB::Commands::QueryResponseMessage::Response &payload : request_message.payload()) {
+      PB::Commands::SubmitResponseMessage::Response response;
+      module_.handleNotification("FILE", payload, &response, request_message);
+    }
+    return read_output();
+  }
+
+  // A submission with the given header and one check_cpu payload.
+  std::string deliver_with_header(const PB::Common::Header &header) {
+    PB::Commands::SubmitRequestMessage request_message;
+    request_message.mutable_header()->CopyFrom(header);
+    PB::Commands::QueryResponseMessage::Response *payload = request_message.add_payload();
+    payload->set_command("check_cpu");
+    payload->add_lines()->set_message("hello");
+    return deliver(request_message.SerializeAsString());
+  }
+
   std::string read_output() const {
     std::ifstream in(output_.c_str());
     std::stringstream ss;
@@ -89,6 +115,7 @@ TEST_F(SimpleFileWriterModule, LoadRegistersItsKeysWithTheDocumentedDefaults) {
   EXPECT_EQ(core().default_for("file"), "output.txt");
   EXPECT_EQ(core().default_for("channel"), "FILE");
   EXPECT_EQ(core().default_for("time-syntax"), "%Y-%m-%d %H:%M:%S");
+  EXPECT_EQ(core().default_for("hostname"), "auto");
   // Both fall back to `syntax` when unset, so they have no default of their own.
   EXPECT_EQ(core().default_for("host-syntax"), "");
   EXPECT_EQ(core().default_for("service-syntax"), "");
@@ -197,6 +224,84 @@ TEST_F(SimpleFileWriterModule, UnknownKeywordIsSkipped) {
   ASSERT_TRUE(load());
 
   EXPECT_EQ(submit("check_cpu", "hello"), "ab\n");
+}
+
+// ============================================================================
+// ${host}: what the header names, else the `hostname` setting
+// ============================================================================
+
+// A schedule with `source = web01`: the Scheduler's conversion sets the hosts
+// entry's id and address but never its host, which used to render empty.
+TEST_F(SimpleFileWriterModule, HostOfAScheduledResultIsItsSource) {
+  core().set_setting("syntax", "[${host}] ${command}");
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage query;
+  PB::Commands::QueryResponseMessage::Response *payload = query.add_payload();
+  payload->set_command("check_cpu");
+  payload->add_lines()->set_message("hello");
+  std::string buffer = query.SerializeAsString();
+  nscapi::protobuf::functions::make_submit_from_query(buffer, "FILE", "", "", "web01");
+
+  EXPECT_EQ(deliver(buffer), "[web01] check_cpu\n");
+}
+
+// NSCAServer and core_helper::submit_simple_message set only sender_id.
+TEST_F(SimpleFileWriterModule, HostOfASenderOnlyHeaderIsTheSender) {
+  core().set_setting("syntax", "[${host}]");
+  ASSERT_TRUE(load());
+
+  PB::Common::Header header;
+  header.set_sender_id("remote01");
+  EXPECT_EQ(deliver_with_header(header), "[remote01]\n");
+}
+
+// A hosts entry that does name the host still wins over its address.
+TEST_F(SimpleFileWriterModule, AnExplicitHostNameWinsOverTheAddress) {
+  core().set_setting("syntax", "[${host}]");
+  ASSERT_TRUE(load());
+
+  PB::Common::Header header;
+  header.set_sender_id("sender");
+  PB::Common::Host *other = header.add_hosts();
+  other->set_id("other");
+  other->set_host("not-this-one");
+  PB::Common::Host *h = header.add_hosts();
+  h->set_id("sender");
+  h->set_host("web01.example.com");
+  h->set_address("192.0.2.10");
+  EXPECT_EQ(deliver_with_header(header), "[web01.example.com]\n");
+}
+
+// Lua's simple_submit sends no header at all: the result is about this agent.
+TEST_F(SimpleFileWriterModule, HostOfAHeaderlessResultIsTheConfiguredHostname) {
+  core().set_setting("syntax", "[${host}]");
+  core().set_setting("hostname", "agent-host");
+  ASSERT_TRUE(load());
+
+  std::string buffer;
+  nscapi::protobuf::functions::create_simple_submit_request("FILE", "check_cpu", NSCAPI::query_return_codes::returnOK, "hello", "", buffer);
+  EXPECT_EQ(deliver(buffer), "[agent-host]\n");
+}
+
+TEST_F(SimpleFileWriterModule, HostnameDefaultsToTheComputerName) {
+  core().set_setting("syntax", "[${host}]");
+  ASSERT_TRUE(load());
+
+  const std::string expected = socket_helpers::expand_hostname("auto");
+  ASSERT_FALSE(expected.empty());
+  EXPECT_EQ(deliver_with_header(PB::Common::Header()), "[" + expected + "]\n");
+}
+
+TEST_F(SimpleFileWriterModule, ReloadAppliesAChangedHostname) {
+  core().set_setting("syntax", "[${host}]");
+  core().set_setting("hostname", "first");
+  ASSERT_TRUE(load());
+  deliver_with_header(PB::Common::Header());
+
+  core().set_setting("hostname", "second");
+  ASSERT_TRUE(load());
+  EXPECT_EQ(deliver_with_header(PB::Common::Header()), "[first]\n[second]\n");
 }
 
 // ============================================================================

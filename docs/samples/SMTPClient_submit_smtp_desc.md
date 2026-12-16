@@ -24,7 +24,7 @@ be written `${name}`, `%(name)` — the spellings `top-syntax` and
 |-------|---------------|
 | `alias` | The name the result was submitted under: the schedule's name for a scheduled check, the command when there is none. `source` is the same field, so `%source%` keeps working. |
 | `command` | The check that ran. |
-| `host` | The host the result is about. |
+| `host` | The host the result is about: the schedule's `source`, or `source-host=` on `submit_smtp`; when the result names none (a schedule without `source`, a script's `simple_submit`), the module's `hostname` setting (default `auto`, this machine's name). |
 | `time` | When the mail was rendered, local time. |
 | `status` | `OK`, `WARNING`, `CRITICAL` or `UNKNOWN`. |
 | `output` | The check's text without performance data. |
@@ -106,7 +106,9 @@ removing the password.
 disables that verification and should be reserved for bringing up a server with
 a self-signed certificate — with it on, `starttls` gives no protection against an
 active attacker. `ehlo-hostname` overrides the name announced in EHLO, which
-some servers check against forward/reverse DNS before accepting mail.
+some servers check against forward/reverse DNS before accepting mail. Without it
+the agent announces the result's `host`, as above: the source host when the
+result names one, otherwise the module's `hostname` setting.
 
 ##### Rate
 
