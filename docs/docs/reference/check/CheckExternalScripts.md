@@ -185,7 +185,7 @@ timezone=local
 
 #### Allowed hosts <a id="/settings/default/allowed hosts"></a>
 
-A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to create ranges.
+A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24) or * (10.0.0.*) to create ranges.
 
 
 | Key            | Description                             |
@@ -496,7 +496,7 @@ allow nasty characters=false
 
 #### Kill process tree <a id="/settings/external scripts/kill tree"></a>
 
-Kill all child processes (notice this might accidentally kill other processes if PIDs are reused when killing the process). On Linux the script then runs in a session of its own, and the whole process group is signalled when it times out or the module unloads, so helpers it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it already leads its session.
+Kill all child processes (notice this might accidentally kill other processes if PIDs are reused when killing the process). On Linux the script then runs in a session of its own, and the whole process group is signalled when it times out or the module unloads, so helpers it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it already leads its session. On Windows the script then runs in a job object, so a timeout or a module unload ends it and every process it started; a process the script starts with CREATE_BREAKAWAY_FROM_JOB is refused. Before Windows 8 (Server 2012) there is no job, so a timeout then ends the children it can still find and a module unload ends the script only.
 
 
 | Key            | Description                                               |

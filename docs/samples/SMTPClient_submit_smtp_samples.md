@@ -18,25 +18,50 @@ security = starttls
 username = alerts@example.com
 password = <app password>
 sender = alerts@example.com
-recipient = ops@example.com
-subject = [NSClient++] %source%
-template = %source% reports: %message%
+recipient = ops@example.com, oncall@example.com
+```
+
+That is all a target needs. The subject (`[NSClient++] ${alias} on ${host} is
+${status}`) and the mail itself — the check, its status, its output and its
+performance data, as HTML with a plain-text alternative — are built in; set
+`subject`, `template` or `template file` only to change them.
+
+**See that it works, and what an alert looks like:**
+
+```
+nscp smtp test --target mail
+Test mail sent to ops@example.com, oncall@example.com through smtp.example.com:587
 ```
 
 **Compose the mail from the command line:**
 
 ```
-submit_smtp target=mail command=check_drivesize result=CRITICAL "message=/var is full" "subject=[ALERT] %source%" "template=%source%: %message%"
+submit_smtp target=mail command=check_drivesize result=CRITICAL "message=/var is full" "subject=[ALERT] ${alias} is ${status}" "template=${alias}: ${output}"
 OK: Message submitted
 ```
 
-`%source%` is the originating check name and `%message%` the plugin output. Put
-the status in the subject if the mail is going to a phone.
+`${alias}` is the originating check name, `${status}` its state and `${output}`
+what it said; the older `%source%` and `%message%` still work. Put the status in
+the subject if the mail is going to a phone.
 
-**One recipient per submission:**
+**Several recipients:**
 
-`recipient` is both `RCPT TO` and the `To:` header, and takes a single address.
-Use a distribution list on the mail server to reach several people.
+`recipient` takes one address or a comma-separated list. Every address gets the
+same mail and is named in its `To:` header. One address the server refuses fails
+the whole mail, so nobody gets half an alert list's worth of repeats:
+
+```
+submit_smtp target=mail command=nightly_backup result=CRITICAL "message=backup failed"
+UNKNOWN: SMTP send failed: RCPT TO <gone@example.com> rejected: 550 5.1.1 No such user here
+```
+
+**Plain text only:**
+
+```ini
+[/settings/smtp/client/targets/pager]
+recipient = pager@example.com
+format = text
+```
 
 **Route results rather than calling this by hand:**
 

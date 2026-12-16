@@ -304,6 +304,41 @@ TEST_F(CheckProxmoxModule, MetricsSurviveAReloadAndStopOnUnload) {
   EXPECT_EQ(after.bundles_size(), 0);
 }
 
+// [/settings/proxmox/metrics]: a level for the module and one per section.
+TEST_F(CheckProxmoxModule, MetricsLevelsDefaultToFullWithEverySectionInheriting) {
+  ASSERT_TRUE(load());
+  EXPECT_EQ(core().default_for("/settings/proxmox/metrics", "default"), "full");
+  for (const char *section : {"cluster", "node", "guest", "storage"}) EXPECT_EQ(core().default_for("/settings/proxmox/metrics", section), "") << section;
+}
+
+// Off publishes nothing - not even `up` - while the walk goes on.
+TEST_F(CheckProxmoxModule, MetricsOffPublishesNoBundleAndAReloadTurnsThemBackOn) {
+  enable_metrics(core());
+  core().set_setting("/settings/proxmox/metrics", "default", "off");
+  ASSERT_TRUE(load());
+  for (int i = 0; i < 20; ++i) {
+    PB::Metrics::MetricsMessage::Response response;
+    module_.fetchMetrics(&response);
+    EXPECT_EQ(response.bundles_size(), 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  core().set_setting("/settings/proxmox/metrics", "default", "summary");
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  ASSERT_EQ(metrics_once_walked(module_).bundles_size(), 1);
+}
+
+// A level read while `metrics` is off still takes effect once it is on: the
+// early return for "off" does not skip it.
+TEST_F(CheckProxmoxModule, TheMetricsLevelIsReadEvenWhileMetricsAreOff) {
+  core().set_setting("/settings/proxmox/metrics", "default", "off");
+  ASSERT_TRUE(load());
+  enable_metrics(core());
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  EXPECT_EQ(response.bundles_size(), 0);
+}
+
 // --- the real transport, as far as it goes without a server -------------------
 
 namespace {
@@ -314,8 +349,9 @@ void configure_token(nscapi::test_helpers::stub_core &core) {
   core.set_setting(kRoot, "token id", "nscp@pve!monitoring");
   core.set_setting(kRoot, "token secret", "5f0c3a8e-9d1b-4c7e-a2f6-1b8d0e4c9a77");
   core.set_setting(kRoot, "timeout", "2");
-  // The stub core does not expand the ${ca-path} default; empty is OpenSSL's
-  // own trust store, which loads anywhere.
+  // The stub core does not expand the ${ca-path} default. Empty loads no CA
+  // at all (nothing would verify), which is enough here: it loads anywhere,
+  // and port 1 refuses before any certificate is seen.
   core.set_setting(kRoot, "ca", "");
 }
 

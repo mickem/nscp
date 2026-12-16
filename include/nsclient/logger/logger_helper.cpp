@@ -8,6 +8,7 @@
 #include <iostream>
 #include <mutex>
 #include <nsclient/logger/logger_helper.hpp>
+#include <sstream>
 #include <str/format.hpp>
 #include <str/utf8.hpp>
 #include <str/utils.hpp>
@@ -34,6 +35,10 @@ std::atomic<const std::string *> fatal_file_path{nullptr};
 // reports each overwritten one as a leak. The list is itself never destroyed,
 // so no static destructor can free a path under a late reader either. Only
 // the setter touches it, never the terminate handler, so a mutex is fine.
+// Whether the console is written for the systemd journal; see
+// set_journal_console(). Read by log_fatal(), so an atomic and nothing more.
+std::atomic<bool> journal_console{false};
+
 std::mutex retired_mutex;
 std::vector<const std::string *> *retired_fatal_file_paths = new std::vector<const std::string *>();
 
@@ -245,8 +250,15 @@ std::string nsclient::logging::logger_helper::set_fatal_file(const std::string &
   return current_fatal_file();
 }
 
+void nsclient::logging::logger_helper::set_journal_console(const bool journal) { journal_console.store(journal); }
+
 void nsclient::logging::logger_helper::log_fatal(std::string message) {
-  std::cout << message << "\n";
+  if (journal_console.load()) {
+    // One write, flushed: this may be the last thing the process does.
+    std::cout << "<2>" + journal_text(message) + "\n" << std::flush;
+  } else {
+    std::cout << message << "\n";
+  }
   try {
     const std::string file = current_fatal_file();
     if (append_line(file, message)) return;
@@ -337,6 +349,69 @@ std::pair<bool, std::string> nsclient::logging::logger_helper::render_console_me
     log_fatal("Failed to parse data from: " + str::format::strip_ctrl_chars(data));
   }
   return std::make_pair(true, "ERROR");
+}
+
+std::string nsclient::logging::logger_helper::render_journal_level(::PB::Log::LogEntry::Entry::Level l) {
+  if (l == ::PB::Log::LogEntry_Entry_Level_LOG_CRITICAL) {
+    return "<2>";
+  } else if (l == ::PB::Log::LogEntry_Entry_Level_LOG_ERROR) {
+    return "<3>";
+  } else if (l == ::PB::Log::LogEntry_Entry_Level_LOG_WARNING) {
+    return "<4>";
+  } else if (l == ::PB::Log::LogEntry_Entry_Level_LOG_INFO) {
+    return "<6>";
+  } else if (l == ::PB::Log::LogEntry_Entry_Level_LOG_DEBUG || l == ::PB::Log::LogEntry_Entry_Level_LOG_TRACE) {
+    return "<7>";
+  } else {
+    return "<6>";
+  }
+}
+
+std::string nsclient::logging::logger_helper::journal_text(const std::string &text) {
+  std::string::size_type end = text.size();
+  while (end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r')) --end;
+  std::string out;
+  out.reserve(end);
+  for (std::string::size_type i = 0; i < end; ++i) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    if (c == '\r' || c == '\n') {
+      // CR LF is one break, not two.
+      if (c == '\r' && i + 1 < end && text[i + 1] == '\n') ++i;
+      out += " | ";
+    } else if (c < 0x20 || c == 0x7f) {
+      out += ' ';
+    } else {
+      out += static_cast<char>(c);
+    }
+  }
+  return out;
+}
+
+std::string nsclient::logging::logger_helper::render_journal_message(const std::string &data) {
+  try {
+    std::stringstream ss;
+    PB::Log::LogEntry message;
+    if (data.empty() || !message.ParseFromString(data)) {
+      log_fatal("Failed to parse message: " + str::format::strip_ctrl_chars(data));
+      return "<3>ERROR\n";
+    }
+
+    for (int i = 0; i < message.entry_size(); i++) {
+      const ::PB::Log::LogEntry::Entry &msg = message.entry(i);
+      ss << render_journal_level(msg.level()) << str::format::lpad(render_log_level_short(msg.level()), 1) << " "
+         << str::format::rpad(journal_text(msg.sender()), 10) << " " << journal_text(msg.message());
+      if (msg.level() == ::PB::Log::LogEntry_Entry_Level_LOG_ERROR || msg.level() == ::PB::Log::LogEntry_Entry_Level_LOG_CRITICAL) {
+        ss << " (" << journal_text(msg.file()) << ":" << msg.line() << ")";
+      }
+      ss << "\n";
+    }
+    return ss.str();
+  } catch (std::exception &e) {
+    log_fatal("Failed to parse data from: " + str::format::strip_ctrl_chars(data) + ": " + e.what());
+  } catch (...) {
+    log_fatal("Failed to parse data from: " + str::format::strip_ctrl_chars(data));
+  }
+  return "<3>ERROR\n";
 }
 
 std::string nsclient::logging::logger_helper::get_formated_date(const std::string &format) {

@@ -18,7 +18,9 @@
  * event commands, heartbeats, `allow arguments = false`, the parent-name
  * pin, TLS settings, and every way into the first connection: a pinned
  * `parent fingerprint`, a ca.crt installed up front, and `trust on first
- * use = false`.
+ * use = false`. And two parents at once, as below an HA zone: a connection
+ * to each, checks answered to the parent that sent them and run as it, and a
+ * certificate signed by one parent taken to the other.
  */
 import * as crypto from "crypto";
 import * as fs from "fs";
@@ -33,6 +35,7 @@ import {
   itOnUnix,
   moduleBuiltHere,
   NscpInstance,
+  onDarwin,
   onWindows,
   type CertBundle,
 } from "@fixtures/index";
@@ -244,7 +247,12 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
 
     async function configureAgent(overrides: Record<string, string> = {}): Promise<void> {
       await nscp.configure({
-        "/modules": { IcingaAgent: "enabled", CheckHelpers: "enabled" },
+        "/modules": {
+          IcingaAgent: "enabled",
+          CheckHelpers: "enabled",
+          CheckSystem: "enabled",
+          CheckDisk: "enabled",
+        },
         "/settings/log": { level: "debug" },
         "/settings/Icinga/agent": {
           "parent host": "127.0.0.1",
@@ -266,7 +274,8 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
         "/settings/permissions": { enabled: "true" },
         "/settings/permissions/policies": {
           [`IcingaAgent:${PARENT}`]:
-            "CheckHelpers.check_ok, CheckHelpers.check_warning, CheckHelpers.users-windows",
+            "CheckHelpers.check_ok, CheckHelpers.check_warning, CheckHelpers.users-windows, " +
+            "CheckSystem.check_uptime, CheckSystem.check_memory, CheckDisk.check_drivesize",
         },
       });
     }
@@ -439,6 +448,108 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
       expect(cr.exit_status).toBe(0);
       expect(cr.output).toBe("the local users-windows");
       expect(String(cr.command)).toBe("users-windows");
+    });
+
+    describe("Icinga for Windows plugins", () => {
+      // What a master sends for a CheckCommand the plugins ship: it imports
+      // "PowerShell Base", so there is the plugin's name in ifw_api_command
+      // and the Icinga<Plugin>_<Type>_<Parameter> macros of its command line.
+      const base = { IcingaPowerShellBase_String_ExecutionPolicy: "ByPass" };
+
+      it("answers Invoke-IcingaCheckUptime with check_uptime", async () => {
+        const cr = await session.execute("ifw-uptime", "Invoke-IcingaCheckUptime", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckuptime",
+          // More than ten years up, or less than a second: neither is so.
+          IcingaCheckUptime_String_Warning: "10y",
+          IcingaCheckUptime_String_Critical: "1s:",
+          IcingaCheckUptime_Switchparameter_NoPerfData: false,
+        });
+        expect(String(cr.command)).toBe("check_uptime w=~:315360000 c=1:");
+        expect(cr.exit_status).toBe(0);
+        expect(String(cr.output)).toMatch(/uptime/i);
+      });
+
+      it("turns a plugin's units into the query's", async () => {
+        // The space in use, as a percentage and as a size: 1000PB is not in
+        // use on any disk, and 0% is on every one.
+        const cr = await session.execute("ifw-disk", "Invoke-IcingaCheckUsedPartitionSpace", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckusedpartitionspace",
+          IcingaCheckUsedPartitionSpace_Array_Include: [onWindows ? "C:" : "/"],
+          IcingaCheckUsedPartitionSpace_Object_Warning: "0%",
+          IcingaCheckUsedPartitionSpace_Object_Critical: "1000PB",
+          IcingaCheckUsedPartitionSpace_Switchparameter_CheckUsedSpace: false,
+          IcingaCheckUsedPartitionSpace_Switchparameter_IgnoreEmptyChecks: false,
+        });
+        expect(String(cr.command)).toBe(
+          `check_drivesize drive=${onWindows ? "C:" : "/"} warning=used > 0% ` +
+            "critical=used > 1000000000000000000b",
+        );
+        // CheckDisk has no drive reader on macOS yet, so the query the plugin
+        // became is not there to run; the translation is what is checked.
+        if (!onDarwin) expect(cr.exit_status).toBe(1);
+      });
+
+      it("keeps a partition check without -Include to fixed disks", async () => {
+        // The plugin only looks at fixed disks; without the filter the query
+        // would count a CD-ROM or a config drive, which is always full.
+        const cr = await session.execute("ifw-disks", "Invoke-IcingaCheckPartitionSpace", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckpartitionspace",
+          IcingaCheckPartitionSpace_Object_Critical: "0%:",
+        });
+        expect(String(cr.command)).toBe(
+          "check_drivesize filter=mounted = 1 and type = 'fixed' w=none c=0%:",
+        );
+        // No fixed disk has less than nothing free.
+        if (!onDarwin) expect(cr.exit_status).toBe(0);
+      });
+
+      it("reads the parameters of an ifw-api command by their names", async () => {
+        // The same plugin on a command that imports ifw-api: the parameters
+        // arrive in ifw_api_arguments, on macros the user named.
+        const cr = await session.execute("ifw-memory", "my-memory", {
+          ifw_api_command: "Invoke-IcingaCheckMemory",
+          ifw_api_arguments: {
+            Warning: { value: "$mem_warn$" },
+            Critical: { value: "$mem_crit$" },
+            NoPerfData: { set_if: "$mem_quiet$" },
+          },
+          mem_warn: "100%",
+          mem_crit: "1000PB",
+          mem_quiet: true,
+        });
+        expect(String(cr.command)).toBe(
+          "check_memory type=physical warning=used > 100% critical=used > 1000000000000000000b",
+        );
+        // Not more than all of the memory, and not an exabyte of it.
+        expect(cr.exit_status).toBe(0);
+      });
+
+      it("names the parameter it has no counterpart for", async () => {
+        const cr = await session.execute("ifw-refused", "Invoke-IcingaCheckMemory", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckmemory",
+          IcingaCheckMemory_Object_Warning: "80%",
+          IcingaCheckMemory_Object_PageFileCritical: "90%",
+        });
+        expect(cr.exit_status).toBe(3);
+        expect(String(cr.output)).toContain(
+          "Cannot translate the Icinga for Windows plugin 'Invoke-IcingaCheckMemory'",
+        );
+        expect(String(cr.output)).toContain("-pagefilecritical");
+      });
+
+      it("refuses a threshold it cannot read rather than dropping it", async () => {
+        const cr = await session.execute("ifw-bad", "Invoke-IcingaCheckUptime", {
+          ...base,
+          ifw_api_command: "invoke-icingacheckuptime",
+          IcingaCheckUptime_String_Warning: "5GB",
+        });
+        expect(cr.exit_status).toBe(3);
+        expect(String(cr.output)).toContain("-Warning");
+      });
     });
 
     it("answers a configured command alias with the master's macros", async () => {
@@ -718,7 +829,13 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
             ping_win_cpl: 90,
           },
         ],
-        ["network-windows", "check_network", { network_no_isatap: true, network_win_crit: "!-1" }],
+        // The plugin compared the sum of all interfaces, so this is the
+        // query's total and nothing else.
+        [
+          "network-windows",
+          "check_network total=only",
+          { network_no_isatap: true, network_win_crit: "!-1" },
+        ],
       ];
       for (const [command, query, macros] of commands) {
         let cr: Json = {};
@@ -735,6 +852,44 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
         expect(what).not.toMatch(/Cannot translate|Invalid|not valid|Failed to/i);
       }
     });
+
+    // The ITL gives these four no default thresholds. The plugins still
+    // reported perfdata, so a service on the defaults must keep its graphs.
+    itIf(moduleBuiltHere("CheckSystem") && moduleBuiltHere("CheckSecurity"))(
+      "keeps the perfdata of an ITL command run on its defaults",
+      async () => {
+        const before = master.sessions.length;
+        await freshAgent({ "parent fingerprint": masterFingerprint }, false, {
+          CheckSystem: "enabled",
+          CheckSecurity: "enabled",
+        });
+        const session = await master.waitForSession((s) => master.sessions.indexOf(s) >= before);
+        await session.waitFor("icinga::Hello");
+        const commands: Array<[string, Json, string]> = [
+          ["load-windows", {}, "total"],
+          ["uptime-windows", { uptime_win_unit: "s" }, "uptime"],
+          ["users-windows", {}, "count"],
+          ["network-windows", {}, "total"],
+        ];
+        for (const [command, macros, label] of commands) {
+          let cr: Json = {};
+          // The collector-backed checks have nothing to report for the first
+          // seconds after start.
+          for (let attempt = 0; attempt < 30; attempt++) {
+            cr = await session.execute(`perf-${command}-${attempt}`, command, macros);
+            if (!/still initializing/.test(String(cr.output))) break;
+            await sleep(1000);
+          }
+          const perf = (cr.performance_data as string[]) ?? [];
+          const what = `${command}: ${String(cr.output)} | ${perf.join(" ")}`;
+          expect(cr.exit_status).toBe(0);
+          expect(perf.length).toBeGreaterThan(0);
+          expect(perf.join(" ")).toContain(label);
+          // Values, not the empty `'x'=` a query gives a keyword without one.
+          expect(what).not.toMatch(/'=( |$)/);
+        }
+      },
+    );
 
     it("refuses a parent whose certificate does not match the pin", async () => {
       const before = master.sessions.length;
@@ -874,3 +1029,299 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
     });
   },
 );
+
+// An HA parent zone: two masters with certificates from the same CA. The
+// agent keeps a connection to each, as the Icinga agent does, because each
+// master only runs the checks it is responsible for and fails the rest as
+// "not connected" when it has no connection of its own to the agent.
+describeWithModules("IcingaAgent", "CheckHelpers")("IcingaAgent with two parents", () => {
+  const PARENT_1 = "icinga-master-1";
+  const PARENT_2 = "icinga-master-2";
+  let pki: CertBundle;
+  let master1: FakeIcingaMaster;
+  let master2: FakeIcingaMaster;
+  let port1: number;
+  let port2: number;
+  let nscp: NscpInstance | undefined;
+
+  beforeAll(async () => {
+    pki = generateCertChain({
+      outDir: fs.mkdtempSync(path.join(os.tmpdir(), "icinga-ha-pki-")),
+      caCommonName: "Icinga CA",
+      signed: {
+        master1: { commonName: PARENT_1, isServer: true },
+        master2: { commonName: PARENT_2, isServer: true },
+        agent: { commonName: AGENT },
+      },
+    });
+    master1 = new FakeIcingaMaster(pki);
+    master2 = new FakeIcingaMaster(pki);
+    port1 = await master1.listen("master1");
+    port2 = await master2.listen("master2");
+  });
+
+  afterEach(async () => {
+    await nscp?.stop();
+    nscp = undefined;
+  });
+
+  afterAll(async () => {
+    await master1?.close();
+    await master2?.close();
+  });
+
+  /** A fresh agent configured with both parents, these settings on top. */
+  async function haAgent(
+    settings: Record<string, string>,
+    preinstallCa: boolean | "signed" = false,
+    extra: Record<string, Record<string, string>> = {},
+  ): Promise<NscpInstance> {
+    const agent = new NscpInstance();
+    const certDir = path.join(agent.workDir, "icinga-certs");
+    if (preinstallCa) {
+      fs.mkdirSync(certDir, { recursive: true });
+      fs.writeFileSync(path.join(certDir, "ca.crt"), pki.ca.certPem);
+    }
+    if (preinstallCa === "signed") {
+      // An identity the CA already signed, as after an import.
+      fs.writeFileSync(path.join(certDir, `${AGENT}.crt`), pki.signed.agent.certPem);
+      fs.writeFileSync(path.join(certDir, `${AGENT}.key`), pki.signed.agent.keyPem);
+    }
+    await agent.configure({
+      "/modules": { IcingaAgent: "enabled", CheckHelpers: "enabled" },
+      "/settings/log": { level: "debug" },
+      "/settings/Icinga/agent": {
+        "parent host": "127.0.0.1",
+        "parent port": String(port1),
+        "parent endpoint": PARENT_1,
+        "second parent host": "127.0.0.1",
+        "second parent port": String(port2),
+        "second parent endpoint": PARENT_2,
+        "endpoint name": AGENT,
+        "certificate directory": certDir,
+        ...settings,
+      },
+      ...extra,
+    });
+    nscp = agent;
+    agent.start();
+    return agent;
+  }
+
+  const after = (master: FakeIcingaMaster, before: number) => (s: Session) =>
+    master.sessions.indexOf(s) >= before;
+
+  it("connects to both parents and runs the checks each of them sends", async () => {
+    const before1 = master1.sessions.length;
+    const before2 = master2.sessions.length;
+    await haAgent({}, true, {
+      "/settings/permissions": { enabled: "true" },
+      // Checks run as the parent that sent them: only the first may run
+      // check_warning.
+      "/settings/permissions/policies": {
+        [`IcingaAgent:${PARENT_1}`]: "CheckHelpers.check_ok, CheckHelpers.check_warning",
+        [`IcingaAgent:${PARENT_2}`]: "CheckHelpers.check_ok",
+      },
+    });
+    const one = await master1.waitForSession(after(master1, before1));
+    const two = await master2.waitForSession(after(master2, before2));
+    await one.waitFor("icinga::Hello");
+    await two.waitFor("icinga::Hello");
+    // Both at the same time: neither connection replaced the other.
+    expect(one.closed).toBe(false);
+    expect(two.closed).toBe(false);
+
+    const fromOne = await one.execute("ha-1", "check_ok", { ifw_api_command: "check_ok" });
+    const fromTwo = await two.execute("ha-2", "check_ok", { ifw_api_command: "check_ok" });
+    expect(fromOne.exit_status).toBe(0);
+    expect(fromTwo.exit_status).toBe(0);
+    // Each result went back to the parent that asked for it.
+    expect(one.messages.some((m) => m.params?.service === "ha-2")).toBe(false);
+    expect(two.messages.some((m) => m.params?.service === "ha-1")).toBe(false);
+
+    const warnOne = await one.execute("ha-w1", "check_warning", {
+      ifw_api_command: "check_warning",
+    });
+    const warnTwo = await two.execute("ha-w2", "check_warning", {
+      ifw_api_command: "check_warning",
+    });
+    expect(warnOne.exit_status).toBe(1);
+    expect(warnTwo.exit_status).toBe(3);
+    expect(String(warnTwo.output)).toContain(`IcingaAgent:${PARENT_2}`);
+  });
+
+  it("keeps checking through one parent while the other is down", async () => {
+    // The second parent's port has nothing listening.
+    const closed = tls.createServer();
+    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const deadPort = (closed.address() as { port: number }).port;
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+
+    const before = master1.sessions.length;
+    const agent = await haAgent({ "second parent port": String(deadPort) }, true);
+    const one = await master1.waitForSession(after(master1, before));
+    await one.waitFor("icinga::Hello");
+    const cr = await one.execute("ha-alone", "check_ok", { ifw_api_command: "check_ok" });
+    expect(cr.exit_status).toBe(0);
+    await waitForLog(agent, `Failed to connect to 127.0.0.1:${deadPort}`);
+    // Only the first failure is an error; the retries while the parent stays
+    // down are debug lines, with a warning reminder only after minutes.
+    expect(agent.capturedStdout()).toMatch(/^E .*Failed to connect.*\(retrying every 10s\)/m);
+    await waitForLog(agent, "(still failing, retrying every 10s)");
+    expect(agent.capturedStdout()).toMatch(/^D .*still failing, retrying every 10s/m);
+    expect(agent.capturedStdout()).not.toMatch(/^W .*still failing/m);
+  });
+
+  it("reconnects to both parents with the certificate one of them signed", async () => {
+    const before1 = master1.sessions.length;
+    const before2 = master2.sessions.length;
+    await haAgent({ ticket: TICKET });
+    const bootstrap1 = await master1.waitForSession(after(master1, before1));
+    const bootstrap2 = await master2.waitForSession(after(master2, before2));
+    expect(bootstrap1.authorized).toBe(false);
+    expect(bootstrap2.authorized).toBe(false);
+    // Each unverified connection asks; only the first master answers.
+    await bootstrap1.waitFor("pki::RequestCertificate");
+    await bootstrap2.waitFor("pki::RequestCertificate");
+    bootstrap1.send("pki::UpdateCertificate", {
+      cert: master1.signPeer(bootstrap1),
+      ca: pki.ca.certPem,
+    });
+
+    const verified1 = await master1.waitForSession(
+      (s) => after(master1, before1)(s) && s.authorized,
+      60_000,
+    );
+    const verified2 = await master2.waitForSession(
+      (s) => after(master2, before2)(s) && s.authorized,
+      60_000,
+    );
+    await verified1.waitFor("icinga::Hello");
+    await verified2.waitFor("icinga::Hello");
+    // The connection to the second master was dropped for the new
+    // certificate rather than left presenting the self-signed one.
+    expect(bootstrap2.closed).toBe(true);
+    const cr = await verified2.execute("ha-signed", "check_ok", { ifw_api_command: "check_ok" });
+    expect(cr.exit_status).toBe(0);
+  });
+
+  it("keeps the other parent's connection when one parent renews the certificate", async () => {
+    const before1 = master1.sessions.length;
+
+    const before2 = master2.sessions.length;
+
+    const agent = await haAgent({}, "signed");
+
+    const one = await master1.waitForSession(after(master1, before1));
+
+    const two = await master2.waitForSession(after(master2, before2));
+
+    expect(one.authorized).toBe(true);
+
+    expect(two.authorized).toBe(true);
+
+    await one.waitFor("icinga::Hello");
+
+    await two.waitFor("icinga::Hello");
+
+    // A renewal from the first master: same key, new certificate.
+
+    one.send("pki::UpdateCertificate", { cert: master1.signPeer(one), ca: pki.ca.certPem });
+
+    await waitForLog(agent, "stored the certificate signed by the Icinga CA");
+
+    const renewed = await master1.waitForSession(
+      (s) => after(master1, before1)(s) && s !== one,
+      60_000,
+    );
+
+    await renewed.waitFor("icinga::Hello");
+
+    // The second master's connection was running checks and stays up.
+
+    expect(two.closed).toBe(false);
+
+    const cr = await two.execute("ha-after-renewal", "check_ok", { ifw_api_command: "check_ok" });
+
+    expect(cr.exit_status).toBe(0);
+
+    expect(agent.capturedStdout()).not.toContain("from another parent");
+  });
+
+  it("names the second parent's pin when it does not match", async () => {
+    const agent = await haAgent({ "second parent fingerprint": "00".repeat(32) });
+
+    await waitForLog(agent, "not the pinned `second parent fingerprint`");
+  });
+
+  it("says that a second parent fingerprint without a second parent is not used", async () => {
+    const agent = await haAgent(
+      {
+        "second parent host": "",
+        "second parent endpoint": "",
+        "second parent fingerprint": "00".repeat(32),
+      },
+
+      true,
+    );
+
+    await waitForLog(agent, "`second parent fingerprint` is set but there is no second parent");
+  });
+
+  it("refuses a second parent that is the first one again", async () => {
+    const before = master1.sessions.length;
+    const agent = await haAgent({ "second parent endpoint": PARENT_1 });
+    await waitForLog(agent, "`second parent endpoint` is the same as `parent endpoint`");
+    await sleep(1_000);
+    expect(master1.sessions.length).toBe(before);
+  });
+
+  it("refuses a second parent without its endpoint", async () => {
+    const before = master1.sessions.length;
+    const agent = await haAgent({ "second parent endpoint": "" });
+    await waitForLog(agent, "`second parent endpoint` is not set");
+    await sleep(1_000);
+    expect(master1.sessions.length).toBe(before);
+  });
+
+  it("connects to both parents of the Icinga 2 agent it imported", async () => {
+    const agent = new NscpInstance();
+    const root = agent.scratch("icinga2");
+    const certs = path.join(root, "var", "lib", "icinga2", "certs");
+    const etc = path.join(root, "etc", "icinga2");
+    fs.mkdirSync(certs, { recursive: true });
+    fs.mkdirSync(etc, { recursive: true });
+    fs.writeFileSync(path.join(certs, `${AGENT}.crt`), pki.signed.agent.certPem);
+    fs.writeFileSync(path.join(certs, `${AGENT}.key`), pki.signed.agent.keyPem);
+    fs.writeFileSync(path.join(certs, "ca.crt"), pki.ca.certPem);
+    fs.writeFileSync(path.join(etc, "constants.conf"), `const NodeName = "${AGENT}"\n`);
+    // zones.conf as the node wizard writes it below an HA master zone.
+    fs.writeFileSync(
+      path.join(etc, "zones.conf"),
+      `object Endpoint "${PARENT_1}" {\n  host = "127.0.0.1"\n  port = "${port1}"\n}\n` +
+        `object Endpoint "${PARENT_2}" {\n  host = "127.0.0.1"\n  port = "${port2}"\n}\n` +
+        `object Zone "master" {\n  endpoints = [ "${PARENT_1}", "${PARENT_2}" ]\n}\n` +
+        `object Endpoint NodeName {\n}\n` +
+        `object Zone ZoneName {\n  endpoints = [ NodeName ]\n  parent = "master"\n}\n`,
+    );
+    await agent.configure({
+      "/modules": { CheckHelpers: "enabled" },
+      "/settings/log": { level: "debug" },
+    });
+    const imported = await agent.run(["icinga-agent", "import", "--from", root]);
+    expect(imported.all).toContain(`Second parent: ${PARENT_2} at 127.0.0.1:${port2}`);
+
+    const before1 = master1.sessions.length;
+    const before2 = master2.sessions.length;
+    nscp = agent;
+    agent.start();
+    const one = await master1.waitForSession(after(master1, before1));
+    const two = await master2.waitForSession(after(master2, before2));
+    expect(one.authorized).toBe(true);
+    expect(two.authorized).toBe(true);
+    const cr1 = await one.execute("imported-1", "check_ok", { ifw_api_command: "check_ok" });
+    const cr2 = await two.execute("imported-2", "check_ok", { ifw_api_command: "check_ok" });
+    expect(cr1.exit_status).toBe(0);
+    expect(cr2.exit_status).toBe(0);
+  });
+});

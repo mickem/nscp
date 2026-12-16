@@ -30,7 +30,7 @@ export default function AllowedHostsSection({
         onChange={onChange}
         scope={scope}
         onScopeChange={onScopeChange}
-        help="Comma-separated hosts, netmasks (/ syntax) or *."
+        help="Comma-separated hosts, /N prefix lengths (10.0.0.0/24) or * ranges (10.0.0.*)."
         disabled={disabled}
       />
       {isOpenToAll(value) && (

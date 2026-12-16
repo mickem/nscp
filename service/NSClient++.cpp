@@ -477,6 +477,7 @@ bool NSClientT::boot_start_plugins(bool boot) {
     scheduler_.set_threads(count);
     boot_facts();
     boot_failed_checks();
+    read_metrics_level();
     scheduler_.start();
   }
   try {
@@ -545,6 +546,20 @@ void NSClientT::register_core_settings() {
                                                  "with a fleet server (yes or no - never which server or with which identity). The one set the core produces "
                                                  "itself; it is re-read at start and on every settings reload, which is when any of it can change.",
                                                  "false", false, false);
+    }
+    {
+      const std::string path = nsclient::core::core_settings::metrics_section;
+      settings_manager::get_core()->register_path(0xffff, path, "Core metrics",
+                                                  "How much of the core's own metrics to publish. Every module that publishes metrics has a `metrics` "
+                                                  "section of its own under its settings.",
+                                                  true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "default", "string", nscapi::metrics_level::default_key_title(),
+          nscapi::metrics_level::whole_key_description(
+              "This is the core's own `workers` bundle only (jobs, submitted, errors, threads and refresh_interval of the agent's scheduler pool): "
+              "every module that publishes metrics has a section of its own. The bundle describes the pool as a whole and has no "
+              "per-instance samples, so summary publishes the same as full. Re-read on a settings reload."),
+          "full", false, false);
     }
     {
       const std::string path = "/settings/core/failed checks";
@@ -714,6 +729,25 @@ void NSClientT::read_failed_check_settings() {
     errors.push_back("Failed to read the failed-check log settings: " + utf8::utf8_from_native(e.what()));
   } catch (...) {
     errors.push_back("Failed to read the failed-check log settings");
+  }
+  log_setting_errors(log_instance_, errors);
+}
+
+// [/settings/core/metrics], read at boot and on every reload, settings-only
+// or full. The policy is swapped whole: a metrics round that already took the
+// old one finishes with it.
+void NSClientT::read_metrics_level() {
+  std::vector<std::string> errors;
+  try {
+    own_metrics_level_.set(nsclient::core::core_settings::read_metrics_level(
+        [](const std::string &key, const std::string &fallback) {
+          return settings_manager::get_settings()->get_string(nsclient::core::core_settings::metrics_section, key, fallback);
+        },
+        errors));
+  } catch (const std::exception &e) {
+    errors.push_back("Failed to read the metrics level settings: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    errors.push_back("Failed to read the metrics level settings");
   }
   log_setting_errors(log_instance_, errors);
 }
@@ -904,6 +938,10 @@ void NSClientT::reloadPlugins() {
   // the same reload, Scheduler's run-on-startup schedules - against a
   // complete agent. Modules loaded here were never started at all before.
   plugins_->post_start_plugins();
+  // A module that refused its reload was removed, and then loaded afresh by
+  // the lines above like any enabled module that is not running. Only the
+  // ones that did not come back are reported as failed.
+  plugins_->get_reload_status()->retain_failed([this](const std::string &module) { return !plugins_->get_plugin_list()->find_by_alias(module); });
   // TODO: a module *disabled* since the last load is still left running; that
   // needs unloading a live plugin, which is a different problem from this one.
   settings_manager::get_core()->set_reload(false);
@@ -913,9 +951,25 @@ void NSClientT::reloadPlugins() {
   // the next hourly round.
   process_facts("reload", true);
   read_failed_check_settings();
+  read_metrics_level();
 }
 
 bool NSClientT::do_reload(const std::string module) {
+  // Counted when it is over, however it ends and whatever it covered: a
+  // caller waiting for its reload (reload_status) has to be let go by one
+  // that threw as much as by one that worked.
+  struct finisher {
+    nsclient::core::reload_status &status;
+    const std::string &scope;
+    bool ok = false;
+    ~finisher() { status.finish(scope, ok); }
+  } done{*plugins_->get_reload_status(), module};
+  done.status.begin();
+  done.ok = run_reload(module);
+  return done.ok;
+}
+
+bool NSClientT::run_reload(const std::string &module) {
   if (module == "settings") {
     try {
       settings_manager::get_settings()->clear_cache();
@@ -938,6 +992,7 @@ bool NSClientT::do_reload(const std::string module) {
         collect_agent_facts();
       }
       read_failed_check_settings();
+      read_metrics_level();
       report_settings_problems();
       return true;
     } catch (const std::exception &e) {
@@ -981,12 +1036,21 @@ NSCAPI::errorReturn NSClientT::reload(const std::string module) {
         } else {
           LOG_DEBUG_CORE_STD("Reload of " + request.task + " requested from inside a call into a module: deferring it to the scheduler");
         }
-        scheduler_.add_task(task_scheduler::schedule_metadata::RELOAD, "", request.task);
+        // Counted before it is queued: by the time the caller looks, the
+        // worker may already have run it.
+        plugins_->get_reload_status()->request();
+        try {
+          scheduler_.add_task(task_scheduler::schedule_metadata::RELOAD, "", request.task);
+        } catch (...) {
+          plugins_->get_reload_status()->withdraw();
+          throw;
+        }
         return NSCAPI::api_return_codes::isSuccess;
       case nsclient::core::reload_request::action::run_inline:
         break;
     }
     LOG_TRACE_CORE("Instant reload");
+    plugins_->get_reload_status()->request();
     return do_reload(request.task) ? NSCAPI::api_return_codes::isSuccess : NSCAPI::api_return_codes::hasFailed;
   } catch (const std::exception &e) {
     LOG_ERROR_CORE("Reload failed: " + utf8::utf8_from_native(e.what()));
@@ -1062,7 +1126,7 @@ PB::Metrics::MetricsBundle NSClientT::ownMetricsFetcher() {
   return bundle;
 }
 void NSClientT::process_metrics() {
-  PB::Metrics::MetricsMessage snapshot = plugins_->process_metrics(ownMetricsFetcher());
+  PB::Metrics::MetricsMessage snapshot = plugins_->process_metrics(nsclient::core::core_settings::own_metrics(*own_metrics_level_.get(), ownMetricsFetcher()));
   // Kept only while something wants it: the failed-check log records the
   // latest snapshot with each failure when `capture metrics` is on, and
   // otherwise the core holds nothing between rounds.

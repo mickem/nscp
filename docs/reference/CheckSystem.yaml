@@ -117,8 +117,8 @@ unix:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         bind to:
@@ -287,8 +287,11 @@ unix:
           default_value: 'false'
           description: 'Collect the `hardware` fact set: the system manufacturer and model as the firmware
             reports them (/sys/class/dmi/id; Apple and hw.model on macOS), the number of online processors
-            and the installed memory in whole GB. A host whose kernel exposes no DMI - a container, a
-            board without SMBIOS - reports the sizes and omits the vendor and model.'
+            and the installed memory in whole GB, and on Linux the SMBIOS system UUID (`smbios_uuid`),
+            the key that joins this host to its virtual machine record on a hypervisor. The UUID is read
+            from the SMBIOS table, which only root may read, and never inside a container, which would
+            see its host''s. A host whose kernel exposes no DMI - a container, a board without SMBIOS
+            - reports the sizes and omits the vendor, model and UUID.'
           sample: false
           title: HARDWARE FACTS
         network.interfaces:
@@ -335,6 +338,97 @@ unix:
             fit the facts document.'
           sample: false
           title: INSTALLED SOFTWARE FACTS
+    /settings/system/unix/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        battery:
+          advanced: false
+          default_value: ''
+          description: Level for system.battery, the state of each battery and the mains. There is no
+            aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: BATTERY METRICS
+        cpu:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary
+            keeps the total row (system.cpu.total.*) and drops the per-core rows. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: CPU METRICS
+        cpu_frequency:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu_frequency, the clock frequency of each core. There is no aggregate
+            to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: CPU FREQUENCY METRICS
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything;
+            summary keeps each section''s totals and drops its per-instance samples (per core, per interface,
+            per disk), and is a strict subset of full - no key moves; off publishes nothing. The other
+            keys in this section override it for one section, and an empty one inherits it. Also accepted:
+            true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors
+            keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
+        mem:
+          advanced: false
+          default_value: ''
+          description: Level for system.mem, physical, cached and swap memory. It has no per-instance
+            samples, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: MEMORY METRICS
+        network:
+          advanced: false
+          default_value: ''
+          description: 'Level for system.network, traffic per interface plus system.network.total.{received,sent,total}:
+            the traffic entering and leaving the host, counted once. That is the sum over the interfaces
+            backed by a device of their own (a NIC, physical or a hypervisor''s): a bond, bridge, VLAN,
+            veth pair or tunnel carries bytes one of those has already counted, and the loopback''s never
+            leave the host. A host with no such interface (a container) sums every interface except the
+            loopback instead. The total is published at full and at summary; summary keeps only it and
+            drops the per-interface rows. It is left out when the loopback is the only interface, and
+            when an interface is itself named total. Empty (the default) inherits ''default''.'
+          sample: false
+          title: NETWORK METRICS
+        pressure:
+          advanced: false
+          default_value: ''
+          description: Level for system.pressure, pressure stall information per resource (cpu, memory,
+            io) and major page faults. The resources are different things rather than instances that add
+            up, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: PRESSURE METRICS
+        process_history:
+          advanced: false
+          default_value: ''
+          description: Level for system.process_history (published only while 'process history' is on).
+            summary keeps the count and running totals and drops the per-executable rows. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: PROCESS HISTORY METRICS
+        temperature:
+          advanced: false
+          default_value: ''
+          description: Level for system.temperature, the temperature of each thermal zone. There is no
+            aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: TEMPERATURE METRICS
+        uptime:
+          advanced: false
+          default_value: ''
+          description: Level for system.uptime, time since boot. It has no per-instance samples, so summary
+            is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: UPTIME METRICS
     /settings/system/unix/real-time/cpu:
       info:
         advanced: false
@@ -1320,6 +1414,123 @@ unix:
         short_description: 'Short form of critical: -c N is the same as critical="usage > N" and replaces
           the default critical.'
     check_hardware:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${vendor} ${model} (${chassis}), serial=${serial}, ${modules} memory module(s),
+          ${memory}
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: hardware
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: SMBIOS asset tag (chassis_asset_tag)
+        name: asset_tag
+        short_description: ''
+      - generic: false
+        long_description: Chassis type name (Desktop, Laptop, Rack Mount Chassis, ...); empty when unknown
+        name: chassis
+        short_description: ''
+      - generic: false
+        long_description: Enclosure serial number (chassis_serial; empty unless the agent runs as root)
+        name: chassis_serial
+        short_description: ''
+      - generic: false
+        long_description: Raw SMBIOS chassis type number (0 when unknown)
+        name: chassis_type
+        short_description: ''
+      - generic: false
+        long_description: 'Why a source could not be read, ''; ''-separated (e.g. ''DMI: product_uuid,
+          product_serial, chassis_serial: permission denied (root only)'' or ''SMBIOS table: permission
+          denied (root only)''); empty when everything was readable. Explains empty uuid/serial/chassis_serial
+          and ''unknown'' modules/slots/memory_speed on an unprivileged agent'
+        name: gather_errors
+        short_description: ''
+      - generic: false
+        long_description: Total installed memory (supports size units, e.g. 'memory < 64G'); renders human-readable.
+          See memory_source for where it came from
+        name: memory
+        short_description: ''
+      - generic: false
+        long_description: 'Where memory came from: ''smbios'' (sum of the memory modules), ''sysfs'' (memory
+          the kernel manages, in memory-block granularity: the SMBIOS table needs root) or ''none'''
+        name: memory_source
+        short_description: ''
+      - generic: false
+        long_description: Slowest populated module's configured clock in MHz; 'unknown' unless the SMBIOS
+          table could be read and reports a speed
+        name: memory_speed
+        short_description: ''
+      - generic: false
+        long_description: System model / product name (product_name)
+        name: model
+        short_description: ''
+      - generic: false
+        long_description: 'Semicolon-separated per-DIMM inventory (slot: size@speed, e.g. ''DIMM_A1: 32GB@4800MHz'');
+          empty unless the SMBIOS table could be read'
+        name: module_list
+        short_description: ''
+      - generic: false
+        long_description: Number of populated memory modules; 'unknown' unless the SMBIOS table could
+          be read (root), so a threshold such as modules < 8 never fires on an unprivileged agent
+        name: modules
+        short_description: ''
+      - generic: false
+        long_description: System serial number (product_serial; empty unless the agent runs as root, and
+          often blank or placeholder on VMs and OEM boards)
+        name: serial
+        short_description: ''
+      - generic: false
+        long_description: Total memory sockets on the board; 'unknown' unless the SMBIOS table could be
+          read (root)
+        name: slots
+        short_description: ''
+      - generic: false
+        long_description: SMBIOS system UUID, upper case (product_uuid; empty unless the agent runs as
+          root)
+        name: uuid
+        short_description: ''
+      - generic: false
+        long_description: System vendor/manufacturer (sys_vendor)
+        name: vendor
+        short_description: ''
       info:
         description: 'Check hardware inventory (vendor, model, serial, chassis type, memory modules) from
           DMI/SMBIOS with pinned-expectation alerting: serial changed, DIMM dropped, laptop in a server
@@ -1966,6 +2177,10 @@ unix:
         name: format_number()
         short_description: ''
       - generic: false
+        long_description: 1 on the record total=true adds (the sum of the interfaces), 0 on an interface
+        name: is_total
+        short_description: ''
+      - generic: false
         long_description: Link operational state (up/down/unknown)
         name: link_status
         short_description: ''
@@ -2053,6 +2268,20 @@ unix:
         required: false
         short_description: 'Return status to use while the background collector has not produced its first
           sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.'
+      - content_type: 2
+        default_value: 'false'
+        is_simple: false
+        long_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
+          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
+          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
+          the check then answers with its empty state.'
+        name: total
+        repeatable: false
+        required: false
+        short_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
+          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
+          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
+          the check then answers with its empty state.'
       - content_type: 2
         default_value: '10000'
         is_simple: false
@@ -3275,8 +3504,8 @@ windows:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         bind to:
@@ -3475,9 +3704,10 @@ windows:
         use pdh for cpu:
           advanced: true
           default_value: 'false'
-          description: When using PDH you might get better accuracy and hel alleviate invalid CPU values
-            on multi core systems. The drawback is that PDH counters are sometimes missing and have invalid
-            indexes so your milage may vary
+          description: Read CPU load from the PDH counters (Processor Information) instead of the native
+            reader. PDH figures are closer to Task Manager, but a counter can be missing or broken on some
+            hosts, and warmup-state is not supported. On a host with more than 64 logical CPUs (more than one
+            processor group) PDH is used whatever this key says, because the native reader only sees one group.
           sample: false
           title: Use PDH to fetch CPU load
     /settings/system/windows/counters:
@@ -3616,8 +3846,10 @@ windows:
           advanced: false
           default_value: 'false'
           description: 'Collect the `hardware` fact set: the system manufacturer and model as the firmware
-            reports them, the number of logical processors and the installed memory in whole GB. Cheap
-            - the vendor and model come from the SMBIOS strings the kernel publishes under HKLM\HARDWARE\DESCRIPTION\System\BIOS,
+            reports them, the number of logical processors and the installed memory in whole GB, and the
+            SMBIOS system UUID (`smbios_uuid`), the key that joins this host to its virtual machine record
+            on a hypervisor. Cheap - the vendor and model come from the SMBIOS strings the kernel publishes
+            under HKLM\HARDWARE\DESCRIPTION\System\BIOS and the UUID from the raw SMBIOS table (GetSystemFirmwareTable),
             not from WMI.'
           sample: false
           title: HARDWARE FACTS
@@ -3662,6 +3894,124 @@ windows:
             is truncated (with an error saying so) past the point where it would not fit the facts document.'
           sample: false
           title: INSTALLED SOFTWARE FACTS
+    /settings/system/windows/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        battery:
+          advanced: false
+          default_value: ''
+          description: Level for system.battery, the state of each battery. There is no aggregate to keep,
+            so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: BATTERY METRICS
+        cpu:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary
+            keeps the total row (system.cpu.total.*) and drops the per-core rows. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: CPU METRICS
+        cpu_frequency:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu_frequency, the clock frequency of each processor. There is
+            no aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: CPU FREQUENCY METRICS
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything;
+            summary keeps each section''s totals and drops its per-instance samples (per core, per interface,
+            per disk), and is a strict subset of full - no key moves; off publishes nothing. The other
+            keys in this section override it for one section, and an empty one inherits it. Also accepted:
+            true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors
+            keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
+        mem:
+          advanced: false
+          default_value: ''
+          description: Level for system.mem, commit charge, virtual address space, page file and physical
+            memory. It has no per-instance samples, so summary is the same as full. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: MEMORY METRICS
+        metrics:
+          advanced: false
+          default_value: ''
+          description: Level for system.metrics, the performance counters the agent samples (one sample
+            per instance of a wildcard counter) and the handle, thread and process counts. The instances
+            of a counter are whatever the counter defines, so there is no aggregate to keep and summary
+            is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: PERFORMANCE COUNTER METRICS
+        network:
+          advanced: false
+          default_value: ''
+          description: 'Level for system.network, traffic per adapter plus system.network.total.*: the
+            nine per-second rates (bytes and packets received and sent, errors, discards) added up over
+            the physical adapters that have counters, each counted once. A loopback adapter is left out,
+            and so is a NIC team''s own adapter and any counter row Windows reports under a name no physical
+            adapter has, since those repeat bytes the team''s members and the listed adapters already
+            counted. A virtual switch adapter Windows lists as physical (Hyper-V vEthernet) is still added.
+            The total is published at full and at summary; summary keeps only it and drops the per-adapter
+            rows. It is left out when no physical adapter has counters, and when an adapter is itself
+            named total. Empty (the default) inherits ''default''.'
+          sample: false
+          title: NETWORK METRICS
+        os_updates:
+          advanced: false
+          default_value: ''
+          description: Level for system.os_updates, the number of updates available by classification.
+            It has no per-instance samples, so summary is the same as full. Empty (the default) inherits
+            'default'.
+          sample: false
+          title: OS UPDATES METRICS
+        pressure:
+          advanced: false
+          default_value: ''
+          description: Level for system.pressure, the processor queue length and page faults per second.
+            It has no per-instance samples, so summary is the same as full. Empty (the default) inherits
+            'default'.
+          sample: false
+          title: PRESSURE METRICS
+        process_history:
+          advanced: false
+          default_value: ''
+          description: Level for system.process_history (published only while 'process history' is on).
+            summary keeps the count, running and unique_processes totals and drops the per-executable
+            rows. Empty (the default) inherits 'default'.
+          sample: false
+          title: PROCESS HISTORY METRICS
+        realtime:
+          advanced: false
+          default_value: ''
+          description: Level for system.realtime, how often each configured real-time filter has matched
+            or failed. There is no aggregate to keep, so summary is the same as full. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: REAL-TIME FILTER METRICS
+        temperature:
+          advanced: false
+          default_value: ''
+          description: Level for system.temperature, the temperature of each thermal zone. There is no
+            aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: TEMPERATURE METRICS
+        uptime:
+          advanced: false
+          default_value: ''
+          description: Level for system.uptime, time since boot. It has no per-instance samples, so summary
+            is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: UPTIME METRICS
     /settings/system/windows/real-time/checks:
       info:
         advanced: false
@@ -5812,6 +6162,10 @@ windows:
         name: format_number()
         short_description: ''
       - generic: false
+        long_description: 1 on the record total=true adds (the sum of the interfaces), 0 on an interface
+        name: is_total
+        short_description: ''
+      - generic: false
         long_description: Network connection status
         name: link_status
         short_description: ''
@@ -5915,6 +6269,24 @@ windows:
         short_description: 'Which WMI source to report from: ''interface'' (default; Win32_PerfRawData_Tcpip_NetworkInterface,
           physical adapters only), ''adapter'' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team
           aggregates), or ''both'' (every interface reported under both sources)'
+      - content_type: 2
+        default_value: 'false'
+        is_simple: false
+        long_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
+          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
+          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
+          the check then answers with its empty state. With mode=both the total counts an interface once,
+          whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and
+          its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''''.'
+        name: total
+        repeatable: false
+        required: false
+        short_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
+          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
+          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
+          the check then answers with its empty state. With mode=both the total counts an interface once,
+          whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC team and
+          its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''''.'
       - content_type: 2
         default_value: '10000'
         is_simple: false
@@ -7171,7 +7543,7 @@ windows:
         name: filename
         short_description: ''
       - generic: false
-        long_description: Number of handles
+        long_description: Number of GDI handles
         name: gdi_handles
         short_description: ''
       - generic: false
@@ -7189,6 +7561,12 @@ windows:
       - generic: false
         long_description: Get process status (for legacy use via check_nt only)
         name: legacy_state
+        short_description: ''
+      - generic: false
+        long_description: 'The process could only be opened with limited query rights (protected processes
+          such as csrss.exe or MsMpEng.exe, and other users'' processes when the agent is unprivileged):
+          command_line is empty and any counter Windows refused reads unknown'
+        name: limited
         short_description: ''
       - generic: false
         long_description: Process is new (can inly be used for real-time filters)
@@ -7256,7 +7634,7 @@ windows:
         name: user
         short_description: ''
       - generic: false
-        long_description: Number of handles
+        long_description: Number of USER handles
         name: user_handles
         short_description: ''
       - generic: false

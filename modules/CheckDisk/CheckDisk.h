@@ -8,6 +8,7 @@
 #include <check/path_access_policy.hpp>
 #include <memory>
 #include <nscapi/nscapi_facts_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/diagnostics.hpp>
@@ -33,6 +34,10 @@ class CheckDisk : public nscapi::impl::simple_plugin {
   // set ([/settings/disk/facts]). Read by fetchFacts on the core's scheduler
   // while a reload may be writing it.
   std::atomic<bool> facts_volumes_{false};
+  // How much of each metrics section fetchMetrics publishes
+  // ([/settings/disk/metrics]). Rebuilt and swapped whole by every load, a
+  // reload included, while the metrics thread may be reading it.
+  nscapi::metrics_level::policy_holder metrics_levels_;
   // The disk.growth_spots walker ([/settings/disk/diagnostics] growth spots),
   // null while the section is off. Replaced on a reload like the collector,
   // and published the same way: fetchDiagnostics runs on the core's thread.

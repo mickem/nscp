@@ -143,6 +143,9 @@ class pdh_thread {
  public:
   bool read_core_load;
   bool use_pdh_for_cpu;
+  // Set when use_pdh_for_cpu was turned on by the agent rather than by the
+  // setting: says why (see cpu_reader::choose).
+  std::string pdh_cpu_reason;
   bool process_history_enabled;
   // When true the collector samples per-process CPU times every tick and
   // publishes a rolling 1 second CPU% per PID (see sample_process_cpu). This is

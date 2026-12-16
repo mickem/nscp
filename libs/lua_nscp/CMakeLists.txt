@@ -8,6 +8,11 @@ if(LUA_FOUND OR LUA_SOURCE_FOUND)
         lua_cpp.cpp
         lua_script.cpp
         ${NSCP_INCLUDEDIR}/scripts/script_nscp.cpp
+        # script_nscp.cpp checks what a script stores is UTF-8. The Windows
+        # plugin_api DLL does not export utf8, and not every binary linking
+        # this library compiles its own copy; one that does simply never pulls
+        # this member out of the archive.
+        ${NSCP_INCLUDEDIR}/str/utf8.cpp
     )
 
     if(WIN32)

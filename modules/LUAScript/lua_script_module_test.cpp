@@ -50,6 +50,14 @@ reg:simple_cmdline('lua_test_exec', test_exec, 'A command from the test script')
 reg:simple_subscription('lua_test_channel', test_submit, 'A channel from the test script')
 )";
 
+// A channel whose handler reports the fifth argument: the metadata table.
+const char *const kMetaScript = R"(
+function meta_submit(channel, command, result, msgs, meta)
+  return true, meta.alias .. '|' .. meta.command .. '|' .. tostring(meta.source)
+end
+Registry():simple_subscription('lua_meta_channel', meta_submit, 'A channel that reports its metadata')
+)";
+
 typedef PB::Commands::QueryResponseMessage::Response query_response;
 
 std::string message_of(const query_response &r) { return r.lines_size() > 0 ? r.lines(0).message() : std::string(); }
@@ -210,6 +218,89 @@ TEST_F(LuaScriptModule, AQueryRunsTheScriptFunction) {
   EXPECT_EQ(r.lines(0).perf(0).alias(), "value");
 }
 
+// The binding against the stub core's in-memory store: what a script is handed
+// for a key that is not there, what is refused before the core is asked, and
+// that a write is there for the next read. The real store, a flush and a
+// restart are tests/luascript-api.test.ts.
+TEST_F(LuaScriptModule, AScriptReachesTheStorageBinding) {
+  write_script("store.lua", R"(
+function store_query(command, args)
+  local st = Storage()
+  local n = 0
+  for _ in pairs(st:get_all('ctx')) do n = n + 1 end
+  local bin_ok, bin_err = pcall(function() return st:set_string('ctx', 'key', '\xff') end)
+  local short_ok, short_err = pcall(function() return st:get_string('ctx') end)
+  return 'ok', st:get_string('ctx', 'key', 'fallback') .. '|[' .. st:get_string('ctx', 'key') .. ']|' .. n
+    .. '|' .. tostring(st:set_string('ctx', 'key', 'value', true)) .. '|' .. st:get_string('ctx', 'key', 'fallback')
+    .. '|' .. tostring(bin_ok) .. '|' .. tostring(bin_err)
+    .. '|' .. tostring(short_ok) .. '|' .. tostring(short_err)
+end
+Registry():simple_function('lua_store_query', store_query, 'Storage from the test script')
+)");
+  scripts({{"store", "store"}});
+  ASSERT_TRUE(load());
+
+  const std::string message = message_of(query("lua_store_query"));
+  EXPECT_EQ(message.rfind("fallback|[]|0|true|value|false|", 0), 0u) << message;
+  EXPECT_NE(message.find("Storage holds UTF-8 text"), std::string::npos) << message;
+  EXPECT_NE(message.find("|false|"), std::string::npos) << message;
+  EXPECT_NE(message.find("Invalid syntax: get_string(context, key[, default])"), std::string::npos) << message;
+}
+
+// A store that cannot be read is an error in the script, not the default: the
+// usual read-add-write would otherwise store its starting value over the
+// real one. A write that was not stored is a false the script can act on.
+TEST_F(LuaScriptModule, AFailingStoreIsNotTakenForAnEmptyOne) {
+  write_script("store.lua", R"(
+function store_query(command, args)
+  local st = Storage()
+  local get_ok, get_err = pcall(function() return st:get_string('ctx', 'runs', '0') end)
+  local all_ok, all_err = pcall(function() return st:get_all('ctx') end)
+  return 'ok', tostring(get_ok) .. '|' .. tostring(get_err) .. '|' .. tostring(all_ok) .. '|' .. (all_ok and type(all_err) or tostring(all_err))
+    .. '|' .. tostring(st:set_string('ctx', 'runs', '1'))
+end
+Registry():simple_function('lua_store_query', store_query, 'Storage from the test script')
+)");
+  scripts({{"store", "store"}});
+  ASSERT_TRUE(load());
+
+  // Readable, and empty: the default, and no error.
+  EXPECT_EQ(message_of(query("lua_store_query")), "true|0|true|table|true");
+
+  core().fail_storage();
+  const std::string message = message_of(query("lua_store_query"));
+  EXPECT_EQ(message.rfind("false|", 0), 0u) << message;
+  EXPECT_NE(message.find("Storage could not be read"), std::string::npos) << message;
+  EXPECT_NE(message.find("|false|"), std::string::npos) << message;
+  EXPECT_EQ(message.substr(message.size() - 6), "|false") << message;
+}
+
+// Every script the module loads shares the module's store, so the script is
+// part of what an entry is stored under: two scripts that picked the same
+// context and key each keep their own value.
+TEST_F(LuaScriptModule, TwoScriptsUsingTheSameContextDoNotShareIt) {
+  const std::string body = R"(
+local function q(command, args)
+  local st = Storage()
+  if args[1] then st:set_string('state', 'who', args[1]) end
+  return 'ok', st:get_string('state', 'who', 'unset')
+end
+Registry():simple_function('lua_store_NAME', q, 'Storage from the test script')
+)";
+  for (const std::string name : {"one", "two"}) {
+    std::string script = body;
+    script.replace(script.find("NAME"), 4, name);
+    write_script(name + ".lua", script);
+  }
+  scripts({{"one", "one"}, {"two", "two"}});
+  ASSERT_TRUE(load());
+
+  EXPECT_EQ(message_of(query("lua_store_one", {"first"})), "first");
+  EXPECT_EQ(message_of(query("lua_store_two")), "unset");
+  EXPECT_EQ(message_of(query("lua_store_two", {"second"})), "second");
+  EXPECT_EQ(message_of(query("lua_store_one")), "first");
+}
+
 // The core asks for a command's parameters with a lone help-pb; a simple
 // function cannot tell that from a real call, so it is answered without
 // running the script.
@@ -264,6 +355,41 @@ TEST_F(LuaScriptModule, ASubscribedFunctionCanRejectASubmission) {
 
   EXPECT_NE(response.result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
   EXPECT_EQ(response.result().message(), "got check_cpu critical");
+}
+
+// Several schedules can run the same command; the Scheduler names each in the
+// payload's alias, and the handler sees it in the fifth (metadata) argument.
+TEST_F(LuaScriptModule, ASubscribedFunctionSeesTheAliasInItsMetadata) {
+  write_script("meta_mod.lua", kMetaScript);
+  scripts({{"meta_mod", "meta_mod"}});
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage::Response payload;
+  payload.set_command("check_cpu");
+  payload.set_alias("cpu_every_minute");
+  payload.set_source("agent-1");
+  payload.set_result(PB::Common::ResultCode::OK);
+  PB::Commands::SubmitRequestMessage request_message;
+  PB::Commands::SubmitResponseMessage::Response response;
+  module_.handleNotification("lua_meta_channel", payload, &response, request_message);
+
+  EXPECT_EQ(response.result().code(), PB::Common::Result_StatusCodeType_STATUS_OK);
+  EXPECT_EQ(response.result().message(), "cpu_every_minute|check_cpu|agent-1");
+}
+
+TEST_F(LuaScriptModule, WithoutAnAliasTheMetadataAliasIsTheCommand) {
+  write_script("meta_mod.lua", kMetaScript);
+  scripts({{"meta_mod", "meta_mod"}});
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage::Response payload;
+  payload.set_command("check_cpu");
+  payload.set_result(PB::Common::ResultCode::OK);
+  PB::Commands::SubmitRequestMessage request_message;
+  PB::Commands::SubmitResponseMessage::Response response;
+  module_.handleNotification("lua_meta_channel", payload, &response, request_message);
+
+  EXPECT_EQ(response.result().message(), "check_cpu|check_cpu|nil") << "no source on the payload leaves the field out";
 }
 
 TEST_F(LuaScriptModule, ASubmissionOnAnUnknownChannelIsIgnored) {

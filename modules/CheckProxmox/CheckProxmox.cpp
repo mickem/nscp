@@ -12,9 +12,12 @@
 #include <net/http/client.hpp>
 #include <net/socket/socket_helpers.hpp>
 #include <nscapi/macros.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "check_proxmox.hpp"
 #include "check_proxmox_nodes.hpp"
@@ -30,6 +33,31 @@ const int kDefaultMetricsInterval = 60;
 const int kMinMetricsInterval = 10;
 // The last good walk is published for this many intervals after it.
 const int kStaleAfterIntervals = 3;
+
+// One key per child bundle of `proxmox` ([/settings/proxmox/metrics]), named
+// after the bundle. The summary rules live in pve_metrics.
+// clang-format off
+const nscapi::metrics_level::section_key metrics_sections[] = {
+  {"cluster", "CLUSTER METRICS",
+   "Level for proxmox.cluster: quorum, node counts, the version and the guest counts per type. The section is already the cluster as a whole, "
+   "so summary publishes it in full."},
+  {"node", "NODE METRICS",
+   "Level for proxmox.node, one set of rows per node in scope, plus proxmox.node.total.{cpus,cpu,memory_used,memory_total,rootfs_used,rootfs_total}: "
+   "the nodes added up, each family over the nodes that publish it (cpus over every node that reports a count, the rest over the online "
+   "nodes, which are the ones that report usage), with cpu recomputed as the busy share of those nodes' CPUs. Every node's root file system "
+   "is its own, so nothing is counted twice. No online or uptime total. The total is published at full and at summary; summary keeps only it "
+   "and drops the per-node rows. It is left out when a node is itself named total."},
+  {"guest", "GUEST METRICS",
+   "Level for proxmox.guest, one set of rows per VM and container in scope, plus proxmox.guest.total.{vcpus,memory_max,disk_max,memory_used}: "
+   "what is allocated to every guest in scope, templates excluded and those past the 2500 published one by one included, and the memory "
+   "the guests that report usage use. No state, running, cpu or uptime total. The total is published at full and at summary; summary keeps "
+   "only it and drops the per-guest rows."},
+  {"storage", "STORAGE METRICS",
+   "Level for proxmox.storage, one set of rows per storage (a shared one once, a node-local one per node). There is no total: two storages "
+   "can be the same space (a ZFS pool behind both `local` and `local-zfs` reports its free space to each, and two storage ids can point at "
+   "one export), so a sum would count it twice. Summary publishes the section in full."},
+};
+// clang-format on
 }  // namespace
 
 // The real transport: HTTPS to whichever endpoint the failover client asks
@@ -44,7 +72,8 @@ pve_checks::fetcher CheckProxmox::make_api_fetcher(const pve_checks::target &tar
     NSC_LOG_WARNING(pve_checks::redact(target, "CheckProxmox: `verify mode = " + target.verify_mode + "` under [/settings/proxmox] sends the API token '" +
                                                    target.token_id + "' to " + target.addresses() +
                                                    " without verifying the server certificate: anyone on the path can collect it. Point `ca` at the "
-                                                   "cluster CA (/etc/pve/pve-root-ca.pem) instead. This is logged once per endpoint list while the "
+                                                   "cluster CA (/etc/pve/pve-root-ca.pem), or at the system CA bundle for a publicly trusted "
+                                                   "certificate, instead. This is logged once per endpoint list while the "
                                                    "service runs."));
   }
   http::http_client_options options("https", target.tls_version, target.verify_mode, target.ca);
@@ -130,7 +159,7 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       .add_string("node", sh::string_key(&fresh.node, ""),
         "NODE", "Which nodes' guests the checks look at. Empty: this host when it is one of the cluster's nodes (an agent on a PVE node watches its own guests), otherwise every node. * for every node, or a comma separated list of node names.")
       .add_string("ca", sh::path_key(&fresh.ca, "${ca-path}"),
-        "CERTIFICATE AUTHORITY", "CA bundle (a PEM file or a hashed directory) used to verify the API certificate. Defaults to the trusted system store, which does not know a cluster's own CA: point it at /etc/pve/pve-root-ca.pem (copied from any node) unless the nodes carry a publicly trusted (ACME) certificate.")
+        "CERTIFICATE AUTHORITY", "CA bundle (a PEM file or a hashed directory) used to verify the API certificate. Left out, it is ${ca-path}: the system CA bundle (on Linux the distribution's, /etc/ssl/certs/ca-certificates.crt on Debian and Proxmox VE; on Windows the agent's export of the trusted root store), which verifies a publicly trusted (ACME) certificate but not the one Proxmox VE generates, signed by the cluster's own CA: for that, point it at /etc/pve/pve-root-ca.pem (copied from any node). An empty value trusts nothing: every connection then fails verification.")
       .add_string("verify mode", sh::string_key(&fresh.verify_mode, "peer"),
         "TLS PEER VERIFY MODE", "Comma separated list of options: none, peer (or certificate), peer-cert, fail-if-no-cert (or fail-if-no-peer-cert, client-certificate). The default verifies the certificate chain and the host name; none disables verification and sends the API token to an unverified peer.")
       .add_string("tls version", sh::string_key(&fresh.tls_version, "tlsv1.2+"),
@@ -161,10 +190,12 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
         "PROXMOX VE VM FACTS",
         "Collect the `proxmox.vms` fact set: one record per QEMU virtual machine on the nodes in scope (the `node` setting), templates included "
         "- its name (the record id, the same value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name, and to a guest named exactly like such an id, until every id is unique), "
-        "VMID, node, vCPUs, memory and disk size, tags, pool, and whether it is a template or HA-managed. Not its state, uptime, load, lock "
+        "VMID, node, vCPUs, memory and disk size, tags, pool, whether it is a template or HA-managed, and its SMBIOS UUID (`smbios_uuid`, "
+        "the key that joins the record to the agent running inside the guest). Not its state, uptime, load, lock "
         "or HA state: that is monitoring, and it lives in check_proxmox_vms. One GET /cluster/resources?type=vm per facts round (shared with "
-        "`proxmox.containers`), plus GET /cluster/status unless `node` is *. The inventory is sent to the fleet server when one is "
-        "configured. Nothing is collected while this is off.")
+        "`proxmox.containers`), plus GET /cluster/status unless `node` is *, plus GET /nodes/{node}/qemu/{vmid}/config for the UUID: at most "
+        "32 per round, each VM read once a day (and on a manual refresh), never for a template or a guest on an offline node. The inventory "
+        "is sent to the fleet server when one is configured. Nothing is collected while this is off.")
       .add_bool(pve_facts::id_containers, sh::bool_key(&facts_containers, false),
         "PROXMOX VE CONTAINER FACTS",
         "Collect the `proxmox.containers` fact set: one record per LXC container on the nodes in scope, with the same fields and record id "
@@ -172,8 +203,28 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       ;
     // clang-format on
 
+    nscapi::metrics_level::settings_values metrics_levels;
+    {
+      sh::settings_keys_easy_init keys = settings.alias().add_key_to_settings("metrics");
+      keys.add_string("default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+                      nscapi::metrics_level::default_key_description("per node, per guest") +
+                          " Applies while `metrics` under [/settings/proxmox] is on; the API is walked at every level, off included, so to stop the "
+                          "walks turn `metrics` off.");
+      for (const nscapi::metrics_level::section_key &section : metrics_sections) {
+        keys.add_string(section.key, sh::string_key(&metrics_levels.sections[section.key], ""), section.title,
+                        std::string(section.description) + " Empty (the default) inherits 'default'.");
+      }
+    }
+
     settings.register_all();
     settings.notify();
+
+    // Re-read on every load, a reload included, and swapped whole - before the
+    // early return below, so turning `metrics` off and on again never leaves
+    // an older level in force.
+    std::vector<std::string> metrics_errors;
+    metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+    for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
     try {
       fresh.local_hostname = boost::asio::ip::host_name();
     } catch (const std::exception &e) {
@@ -186,6 +237,9 @@ bool CheckProxmox::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     facts_cluster_.store(facts_cluster);
     facts_vms_.store(facts_vms);
     facts_containers_.store(facts_containers);
+    // A reload may point the module at another cluster, where the same VMIDs
+    // are other VMs.
+    uuid_cache_.clear();
     std::atomic_store(&failover_, std::make_shared<pve_checks::failover_memory>());
 
     // Off (the default) or turned off by this reload: the old refresher, if
@@ -290,8 +344,13 @@ void CheckProxmox::fetchMetrics(PB::Metrics::MetricsMessage::Response *response)
   // only `up` (0) and the age remain. The same window turns `up` to 0 when
   // walks stop finishing at all (a hung walk, a dead thread).
   const std::chrono::seconds stale_after = refresher->interval() * kStaleAfterIntervals;
-  const pve_metrics::publication what = pve_metrics_refresher::publication_of(refresher->get(), std::chrono::steady_clock::now(), stale_after);
-  if (!what.silent) pve_metrics::publish(what, response);
+  // Held until publish() is done: the publication points into the status's
+  // snapshot, and this copy is what keeps that snapshot alive when the
+  // refresher finishes its next walk and replaces its own.
+  const pve_metrics_refresher::status status = refresher->get();
+  const pve_metrics::publication what = pve_metrics_refresher::publication_of(status, std::chrono::steady_clock::now(), stale_after);
+  // The level only decides what is published: the walk above goes on at off.
+  if (!what.silent) pve_metrics::publish(what, response, *metrics_levels_.get());
 }
 
 void CheckProxmox::fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response) {
@@ -324,6 +383,9 @@ void CheckProxmox::fetchFacts(const nscapi::facts::request &request, nscapi::fac
     pve_checks::api_client client(target, make_api_fetcher(target), failover());
     pve_facts::snapshot snap;
     if (!pve_facts::gather(what, client, *defaults, snap, error)) return response.error(pve_facts::set_proxmox, error);
+    // The guest-to-VM join key: one config request per VM, bounded and
+    // cached (see pve_facts.hpp). It never fails the set.
+    if (what.vms) pve_facts::resolve_smbios_uuids(client, snap, uuid_cache_, std::time(nullptr), request.reason() == "manual");
     pve_facts::publish(what, snap, std::time(nullptr), response);
   } catch (const std::exception &e) {
     // make_api_fetcher loads the CA bundle up front and throws on a missing

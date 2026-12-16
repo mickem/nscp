@@ -8,6 +8,7 @@
 #include <mutex>
 #include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/plugin.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -16,6 +17,7 @@
 #include <string>
 
 #include "pve_client.hpp"
+#include "pve_facts.hpp"
 #include "pve_metrics_refresher.hpp"
 #include "pve_settings.hpp"
 
@@ -37,11 +39,18 @@ class CheckProxmox : public nscapi::impl::simple_plugin {
   std::atomic<bool> facts_cluster_{false};
   std::atomic<bool> facts_vms_{false};
   std::atomic<bool> facts_containers_{false};
+  // The guests' SMBIOS UUIDs read for `proxmox.vms`, so each VM's config is
+  // read once a day rather than once a round. Cleared on every load.
+  pve_facts::uuid_cache uuid_cache_;
   // The thread that walks the API for fetchMetrics, started by the first
   // fetchMetrics; null while `metrics` is off. Replaced (the old one stopped) on every load, so a reload's
   // interval, urls and scope take effect and no stale snapshot outlives it.
   std::mutex metrics_mutex_;
   std::shared_ptr<pve_metrics_refresher> metrics_;
+  // How much of each section of the `proxmox` bundle fetchMetrics publishes
+  // ([/settings/proxmox/metrics]). Rebuilt and swapped whole by every load
+  // while the core's metrics thread may be reading it.
+  nscapi::metrics_level::policy_holder metrics_levels_;
 
   // `user_agent` tells the metrics walk apart from the checks in pveproxy's
   // access log.

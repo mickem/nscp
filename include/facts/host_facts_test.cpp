@@ -232,6 +232,20 @@ TEST(host_facts_sets, the_hardware_set_carries_the_vendor_and_the_size) {
   EXPECT_FALSE(has_set(out, "os"));
 }
 
+TEST(host_facts_sets, the_hardware_set_carries_the_smbios_uuid_join_key) {
+  host_facts::facts f = sample_row();
+  f.smbios_uuid = "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d";
+  nscapi::facts::response out;
+  host_facts::publish_facts(sample_snapshot(f), true, true, out);
+  EXPECT_EQ(
+      "{\"manufacturer\":\"Dell Inc.\",\"model\":\"PowerEdge R650\",\"cpu_cores\":16,\"memory_gb\":64,"
+      "\"smbios_uuid\":\"3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d\"}",
+      json_of(out, "hardware"));
+  // A hardware identifier, so it is not in the `os` set, which an operator
+  // may enable without the hardware inventory.
+  EXPECT_EQ(std::string::npos, json_of(out, "os").find("smbios_uuid"));
+}
+
 TEST(host_facts_sets, both_sets_are_built_when_both_are_on) {
   nscapi::facts::response out;
   host_facts::publish_facts(sample_snapshot(), true, true, out);

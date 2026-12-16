@@ -228,13 +228,25 @@ inline std::string describe_http_error(const target &t, const endpoint &where, c
 }
 
 // The handshake failing on an untrusted certificate is the first thing
-// everyone meets: the PVE certificate is signed by the cluster's own CA.
-inline std::string tls_hint(const std::string &failures) {
+// everyone meets. It has two usual causes, and the error does not say which:
+// the CA in `ca` did not sign the certificate (the one Proxmox VE generates
+// is signed by the cluster's own CA, an ACME one by a public CA), or the host
+// in `url` is not a name the certificate carries (a custom certificate does
+// not carry localhost). An empty `ca` loads no CA at all
+// (socket_helpers::load_verify_location), so nothing can verify: that is
+// named on its own. Only whether `ca` is empty is said, never its value.
+inline std::string tls_hint(const std::string &failures, const std::string &ca) {
   const bool untrusted = failures.find("certificate verify failed") != std::string::npos || failures.find("self-signed") != std::string::npos ||
                          failures.find("self signed") != std::string::npos || failures.find("unable to get local issuer") != std::string::npos;
   if (!untrusted) return "";
-  return std::string(" - if the node certificate is signed by the cluster's own CA, point `ca` under ") + settings_path() +
-         " at it (/etc/pve/pve-root-ca.pem on any node)";
+  const std::string where = std::string("`ca` under ") + settings_path();
+  const std::string which = "the cluster CA (/etc/pve/pve-root-ca.pem on any node) for the certificate Proxmox VE generates, or the system CA bundle "
+                            "(/etc/ssl/certs/ca-certificates.crt on Debian) for a publicly trusted (ACME) one";
+  if (ca.empty() || ca == "none") {
+    return " - " + where + " is set empty, which trusts no certificate: point it at " + which + ", or remove the key to use the system CA bundle";
+  }
+  return " - the certificate must be signed by a CA in " + where + " and carry the host name in `url`: point `ca` at " + which +
+         ", and use a name the certificate was issued for in `url` (a custom certificate does not carry localhost)";
 }
 
 // The cap is the operator's: say which setting it is and how to lift it.
@@ -261,9 +273,9 @@ inline std::string describe_unreachable(const target &t, const pve_unreachable &
                 : "No Proxmox VE API endpoint (" + tried + ") answered in full") +
            ": " + failures;
   }
-  if (e.answered() > 0 || e.incomplete() > 0) return "No Proxmox VE API endpoint (" + tried + ") could serve the request: " + failures + tls_hint(failures);
+  if (e.answered() > 0 || e.incomplete() > 0) return "No Proxmox VE API endpoint (" + tried + ") could serve the request: " + failures + tls_hint(failures, t.ca);
   const std::string which = one ? "the Proxmox VE API at '" + t.endpoints.front().address() + "'" : "any Proxmox VE API endpoint (" + tried + ")";
-  return "Failed to connect to " + which + ": " + failures + tls_hint(failures);
+  return "Failed to connect to " + which + ": " + failures + tls_hint(failures, t.ca);
 }
 
 // Apply a check's `timeout=` to the resolved target. The HTTP client reads 0

@@ -11,6 +11,7 @@
 #include <chrono>
 #include <ctime>
 #include <file_helpers.hpp>
+#include <nscapi/protobuf/functions_convert.hpp>
 #include <nscapi/protobuf/functions_exec.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
@@ -301,9 +302,10 @@ void nsclient::core::plugin_manager::load_permissions() {
                        "strict allow-list - calls that don't match any rule are denied.",
                        "false", true, false);
     core->register_key(0xffff, section, "log denials", "bool", "Log denials", "Log every denial at warning level.", "true", true, false);
-    core->register_key(0xffff, section, "log allows", "bool", "Log allows", "Log every allowed call at trace level (noisy).", "false", true, false);
+    core->register_key(0xffff, section, "log allows", "bool", "Log allows", "Log every allowed call at info level (noisy).", "false", true, false);
     core->register_key(0xffff, section, "allow exec", "bool", "Allow exec",
-                       "Global toggle for the exec command surface (WEB scripts UI, lua/python core:simple_exec, internal CLI exec). "
+                       "Global toggle for the exec command surface (WEB scripts UI, lua/python core:simple_exec, one module calling another). "
+                       "`nscp <module> <command>` typed on the host is not covered. "
                        "Per-command rules in /settings/permissions/policies apply to QUERIES ONLY; exec is gated by this single "
                        "switch. Default true: enabling the policy system does not break existing exec callers. Set to false for a "
                        "hard exec lockdown.",
@@ -421,17 +423,23 @@ void nsclient::core::plugin_manager::load_active_plugins() {
     std::string module = v.first;
     std::string alias = v.first;
     try {
-      add_plugin(v.second, v.first);
+      // add_plugin reports a module it could not find or open by logging it
+      // and returning nothing, not by throwing; one that is already loaded
+      // comes back as itself.
+      if (!add_plugin(v.second, v.first)) reload_status_->module_failed(v.first.empty() ? v.second : v.first);
     } catch (const plugin_exception &e) {
       if (e.file().find("FileLogger") != std::string::npos) {
         LOG_DEBUG_CORE_STD("Failed to load " + module + ": " + e.reason());
       } else {
         LOG_ERROR_CORE_STD("Failed to load " + module + ": " + e.reason() + installer_feature_hint(v.second));
+        reload_status_->module_failed(module);
       }
     } catch (const std::exception &e) {
       LOG_ERROR_CORE_STD("exception loading plugin: " + module + utf8::utf8_from_native(e.what()) + installer_feature_hint(v.second));
+      reload_status_->module_failed(module);
     } catch (...) {
       LOG_ERROR_CORE_STD("Unknown exception loading plugin: " + module + installer_feature_hint(v.second));
+      reload_status_->module_failed(module);
     }
   }
 }
@@ -513,24 +521,31 @@ bool nsclient::core::plugin_manager::load_single_plugin_unstarted(const std::str
 
 void nsclient::core::plugin_manager::start_plugins(NSCAPI::moduleLoadMode mode) {
   const boost::recursive_mutex::scoped_lock lifecycle(lifecycle_mutex_);
+  // Named for the reload's outcome before the purge below takes them out of
+  // the list. Outside a reload nobody reads it (reload_status::begin).
   std::set<long> broken;
+  const auto failed = [this, &broken](const plugin_type &plugin) {
+    broken.insert(plugin->get_id());
+    reload_status_->module_failed(plugin->get_alias_or_name());
+  };
   for (const plugin_type &plugin : plugin_list_.get_plugins()) {
     LOG_DEBUG_CORE_STD("Loading plugin: " + plugin->getModule())
     try {
       if (!plugin->load_plugin(mode)) {
         LOG_ERROR_CORE_STD("Plugin refused to load: " + plugin->getModule());
-        broken.insert(plugin->get_id());
+        failed(plugin);
       } else if (plugin->reload_raced()) {
         LOG_ERROR_CORE_STD("Reloaded " + plugin->get_alias_or_name() + " while calls into it were still running: a check held it for over 5s");
+        reload_status_->module_raced(plugin->get_alias_or_name());
       }
     } catch (const plugin_exception &e) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not load plugin: " + e.reason() + ": " + e.file());
     } catch (const std::exception &e) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not load plugin: " + plugin->get_alias() + ": " + e.what());
     } catch (...) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not load plugin: " + plugin->getModule());
     }
   }
@@ -614,6 +629,7 @@ void nsclient::core::plugin_manager::purge_broken_plugin(const unsigned long plu
   if (parked) retired_plugins_.push_back(plugin);
   plugin_list_.remove(plugin_id);
   commands_.remove_plugin(plugin_id);
+  exec_registry_.remove_plugin(static_cast<unsigned int>(plugin_id));
   channels_.remove_plugin(plugin_id);
   event_subscribers_.remove_plugin(plugin_id);
   // Whatever this module contributed to the inventory goes with it: a frozen
@@ -637,6 +653,10 @@ void nsclient::core::plugin_manager::purge_broken_plugin(const unsigned long plu
 void nsclient::core::plugin_manager::post_start_plugins() {
   const boost::recursive_mutex::scoped_lock lifecycle(lifecycle_mutex_);
   std::set<long> broken;
+  const auto failed = [this, &broken](const plugin_type &plugin) {
+    broken.insert(plugin->get_id());
+    reload_status_->module_failed(plugin->get_alias_or_name());
+  };
   for (const plugin_type &plugin : plugin_list_.get_plugins()) {
     if (!plugin->has_start()) {
       continue;
@@ -645,16 +665,16 @@ void nsclient::core::plugin_manager::post_start_plugins() {
     try {
       if (!plugin->start_plugin()) {
         LOG_ERROR_CORE_STD("Plugin refused to start: " + plugin->getModule());
-        broken.insert(plugin->get_id());
+        failed(plugin);
       }
     } catch (const plugin_exception &e) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not start plugin: " + e.reason() + ": " + e.file());
     } catch (const std::exception &e) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not start plugin: " + plugin->get_alias() + ": " + e.what());
     } catch (...) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not start plugin: " + plugin->getModule());
     }
   }
@@ -729,6 +749,7 @@ void nsclient::core::plugin_manager::stop_plugins() {
     diagnostics_names_.clear();
   }
   commands_.remove_all();
+  exec_registry_.remove_all();
   channels_.remove_all();
   event_subscribers_.remove_all();
   const auto leave_in_use = [&](const plugin_type &p) {
@@ -936,15 +957,18 @@ bool nsclient::core::plugin_manager::reload_plugin(const std::string &module) {
     LOG_DEBUG_CORE_STD(std::string("Reloading: ") + plugin->get_alias_or_name());
     if (!plugin->load_plugin(NSCAPI::reloadStart)) {
       LOG_ERROR_CORE_STD("Plugin refused to reload: " + plugin->get_alias_or_name());
+      reload_status_->module_failed(plugin->get_alias_or_name());
       return false;
     }
     if (plugin->reload_raced()) {
       LOG_ERROR_CORE_STD("Reloaded " + plugin->get_alias_or_name() + " while calls into it were still running: a check held it for over 5s");
+      reload_status_->module_raced(plugin->get_alias_or_name());
     }
     // Every other module is loaded already, so the reloaded one can be
     // started straight away (see dll_plugin::load_plugin).
     if (plugin->has_start() && !plugin->start_plugin()) {
       LOG_ERROR_CORE_STD("Plugin refused to start: " + plugin->get_alias_or_name());
+      reload_status_->module_failed(plugin->get_alias_or_name());
     }
     return true;
   }
@@ -1050,6 +1074,7 @@ bool nsclient::core::plugin_manager::remove_plugin(const std::string &name) {
   for (const walk_closing &w : walks) released.push_back(w.slot.finish(true));
   plugin_list_.remove(plugin_id);
   commands_.remove_plugin(plugin_id);
+  exec_registry_.remove_plugin(static_cast<unsigned int>(plugin_id));
   channels_.remove_plugin(plugin_id);
   event_subscribers_.remove_plugin(plugin_id);
   // Whatever this module contributed to the inventory goes with it: a frozen
@@ -1452,14 +1477,122 @@ int nsclient::core::plugin_manager::load_and_run(std::string module, run_functio
   return 1;
 }
 
-int exec_helper(nsclient::core::plugin_manager::plugin_type plugin, std::string command, std::vector<std::string> arguments, std::string request,
-                std::list<std::string> *responses) {
-  std::string response;
-  if (!plugin || !plugin->has_command_line_exec()) return -1;
-  const int ret = plugin->commandLineExec(true, request, response);
-  if (ret != NSCAPI::cmd_return_codes::returnIgnored && !response.empty()) responses->push_back(response);
-  return ret;
+namespace {
+// What an exec request asks for, one name per payload, for the permission
+// log. A request may name the command in `command` or, with that empty, as
+// its first argument - the same two spellings exec_registry::resolve reads.
+std::vector<std::string> exec_command_names(const PB::Commands::ExecuteRequestMessage &request) {
+  std::vector<std::string> names;
+  for (const auto &payload : request.payload()) {
+    if (!payload.command().empty())
+      names.push_back(payload.command());
+    else if (payload.arguments_size() > 0)
+      names.push_back(payload.arguments(0));
+    else
+      names.push_back("(none)");
+  }
+  if (names.empty()) names.push_back("(unknown)");
+  return names;
 }
+}  // namespace
+
+NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_on_plugin(const plugin_type &plugin, const bool targeted, const std::string &request,
+                                                                    std::string &response) {
+  if (!plugin || !plugin->has_command_line_exec()) return NSCAPI::cmd_return_codes::returnIgnored;
+  const std::vector<exec_registry::verb> verbs = exec_registry_.list(static_cast<unsigned int>(plugin->get_id()));
+  // Nothing declared: the old contract, the module is handed the request as
+  // it arrived and works out for itself what it means.
+  std::string raw_request = request;
+  if (verbs.empty()) return plugin->commandLineExec(targeted, raw_request, response);
+
+  // A module that declared its commands is never handed bytes the core could
+  // not read: there is no old contract to fall back on for it.
+  PB::Commands::ExecuteRequestMessage message;
+  if (!message.ParseFromString(request)) {
+    if (!targeted) return NSCAPI::cmd_return_codes::returnIgnored;
+    nscapi::protobuf::functions::create_simple_exec_response_unknown("", "Failed to parse the exec request for " + plugin->get_alias_or_name(), response);
+    return NSCAPI::cmd_return_codes::isSuccess;
+  }
+
+  // One slot per payload, in the order they arrived: either the core's own
+  // answer (help, unknown verb) or a place the module's answer goes.
+  PB::Commands::ExecuteRequestMessage forward;
+  forward.mutable_header()->CopyFrom(message.header());
+  PB::Commands::ExecuteResponseMessage answer;
+  // The header a module would have returned: the request's, turned around.
+  nscapi::protobuf::functions::make_return_header(answer.mutable_header(), message.header());
+  std::vector<int> forwarded_slots;
+  const std::string module = plugin->get_alias_or_name();
+  for (int i = 0; i < message.payload_size(); i++) {
+    PB::Commands::ExecuteRequestMessage::Request payload = message.payload(i);
+    const exec_registry::route route = exec_registry::resolve(verbs, targeted, payload);
+    if (route == exec_registry::route::ignored) continue;
+    PB::Commands::ExecuteResponseMessage::Response *slot = answer.add_payload();
+    slot->set_id(payload.id());
+    slot->set_command(payload.command());
+    if (route == exec_registry::route::dispatch) {
+      forwarded_slots.push_back(answer.payload_size() - 1);
+      // Numbered for the trip, so the answer is matched to its request by
+      // id rather than by where it sits in the reply; the caller's own id
+      // stays on the slot.
+      PB::Commands::ExecuteRequestMessage::Request *forwarded = forward.add_payload();
+      forwarded->CopyFrom(payload);
+      forwarded->set_id(static_cast<int>(forwarded_slots.size()));
+    } else if (route == exec_registry::route::help) {
+      slot->set_result(PB::Common::ResultCode::OK);
+      slot->set_message(exec_registry::render(module, verbs));
+    } else {
+      slot->set_result(PB::Common::ResultCode::UNKNOWN);
+      slot->set_message("Unknown command: " + payload.command() + "\n" + exec_registry::render(module, verbs));
+    }
+  }
+  if (answer.payload_size() == 0) return NSCAPI::cmd_return_codes::returnIgnored;
+
+  if (forward.payload_size() > 0) {
+    std::string module_response;
+    std::string forward_request = forward.SerializeAsString();
+    const NSCAPI::nagiosReturn r = plugin->commandLineExec(targeted, forward_request, module_response);
+    PB::Commands::ExecuteResponseMessage parsed;
+    const bool answered = r != NSCAPI::cmd_return_codes::returnIgnored && parsed.ParseFromString(module_response);
+    if (answered && parsed.has_header()) answer.mutable_header()->CopyFrom(parsed.header());
+    // The generated glue echoes the id of the payload it answers. A module
+    // that echoes none of them (every id 0) is matched by position instead,
+    // which is only right when it answered every payload in order.
+    bool echoes_ids = false;
+    if (answered) {
+      for (const auto &p : parsed.payload()) {
+        if (p.id() != 0) echoes_ids = true;
+      }
+    }
+    for (std::size_t n = 0; n < forwarded_slots.size(); n++) {
+      PB::Commands::ExecuteResponseMessage::Response *slot = answer.mutable_payload(forwarded_slots[n]);
+      const int caller_id = slot->id();
+      const PB::Commands::ExecuteResponseMessage::Response *match = nullptr;
+      if (answered && echoes_ids) {
+        for (const auto &p : parsed.payload()) {
+          if (p.id() == static_cast<int>(n) + 1) {
+            match = &p;
+            break;
+          }
+        }
+      } else if (answered && static_cast<int>(n) < parsed.payload_size()) {
+        match = &parsed.payload(static_cast<int>(n));
+      }
+      if (match != nullptr) {
+        slot->CopyFrom(*match);
+        slot->set_id(caller_id);
+      } else {
+        // A declared verb the module did not answer is a bug in the module,
+        // not "no such command": say so rather than report nothing.
+        slot->set_result(PB::Common::ResultCode::UNKNOWN);
+        slot->set_message(module + " declares the command " + slot->command() + " but did not answer it");
+      }
+    }
+  }
+  answer.SerializeToString(&response);
+  return NSCAPI::cmd_return_codes::isSuccess;
+}
+
 
 int nsclient::core::plugin_manager::simple_exec(std::string command, std::vector<std::string> arguments, std::list<std::string> &resp) {
   std::string request;
@@ -1473,7 +1606,15 @@ int nsclient::core::plugin_manager::simple_exec(std::string command, std::vector
   }
   nscapi::protobuf::functions::create_simple_exec_request(module, command, arguments, request);
   int ret = load_and_run(
-      module, [command, arguments, request, &responses](auto plugin) { return exec_helper(plugin, command, arguments, request, &responses); }, errors);
+      module,
+      [this, request, &responses](auto plugin) {
+        std::string response;
+        if (!plugin || !plugin->has_command_line_exec()) return -1;
+        const int r = exec_on_plugin(plugin, true, request, response);
+        if (r != NSCAPI::cmd_return_codes::returnIgnored && !response.empty()) responses.push_back(response);
+        return r;
+      },
+      errors);
 
   for (std::string &r : responses) {
     try {
@@ -1555,27 +1696,29 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_command(const char *ra
     match_all = true;
 
   // Exec is gated by a single global toggle (/settings/permissions/allow exec),
-  // not by the per-command rule table. Rationale: the internal exec chain
-  // (lua/python -> core_helper::exec_simple_command, see nscapi_core_helper.cpp)
-  // does not propagate caller identity, so a per-command policy decision on
-  // exec degenerates to subject "*" and is unreliable. Per-command policy is
-  // therefore queries-only; exec gets a coarse on/off switch. The default is
-  // "on" so enabling the policy system does not silently break exec callers.
+  // not by the per-command rule table. The internal exec chain now stamps the
+  // caller (core_helper::exec_simple_command, the Lua and Python bridges, the
+  // WEB scripts API), which is what a per-command decision needs, but only a
+  // module that declares its commands ("cli" in module.json) has commands the
+  // core can name; until the modules are converted the switch stays coarse.
+  // The default is "on" so enabling the policy system does not silently break
+  // exec callers. `nscp <module> ...` on the host does not pass through here:
+  // see simple_exec.
   if (!permissions_.is_exec_allowed()) {
     if (permissions_.should_log_denials()) {
       std::string subject = "*";
-      std::string command = "(unknown)";
+      std::vector<std::string> commands;
       try {
         PB::Commands::ExecuteRequestMessage exec_request;
         if (exec_request.ParseFromString(request)) {
           subject = plugin_manager::extract_subject_from_header(exec_request.header(), &plugin_cache_);
-          if (exec_request.payload_size() > 0) command = exec_request.payload(0).command();
+          commands = exec_command_names(exec_request);
         }
       } catch (...) {
         // Best-effort logging - parse failure just means we log a less
         // informative line, never a reason to drop the denial itself.
       }
-      LOG_ERROR_CORE_STD("permissions: denied (allow exec=false) " + subject + " -> exec " + target + "." + command);
+      for (const std::string &command : commands) LOG_ERROR_CORE_STD("permissions: denied (allow exec=false) " + subject + " -> exec " + target + "." + command);
     }
     PB::Commands::ExecuteResponseMessage denied_response;
     PB::Commands::ExecuteResponseMessage::Response *r = denied_response.add_payload();
@@ -1584,6 +1727,22 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_command(const char *ra
     r->set_message("Permission denied: exec is globally disabled (/settings/permissions/allow exec = false)");
     denied_response.SerializeToString(&response);
     return NSCAPI::cmd_return_codes::isSuccess;
+  }
+
+  // The caller is stamped on the request by core_helper, the script bridges
+  // and the WEB scripts API, so an exec can be attributed even though it is
+  // not yet decided per command. An unstamped request reads as "*".
+  if (permissions_.should_log_allows()) {
+    std::string subject = "*";
+    std::vector<std::string> commands;
+    PB::Commands::ExecuteRequestMessage exec_request;
+    if (exec_request.ParseFromString(request)) {
+      subject = plugin_manager::extract_subject_from_header(exec_request.header(), &plugin_cache_);
+      commands = exec_command_names(exec_request);
+    }
+    // At info, like an allowed query: `log allows = true` is asked for on
+    // purpose and should show without turning the whole log up to trace.
+    for (const std::string &command : commands) LOG_INFO_CORE_STD("permissions: allowed " + subject + " -> exec " + target + "." + command);
   }
 
   std::list<std::string> responses;
@@ -1595,7 +1754,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::exec_command(const char *ra
         if (match_all || match_any || p->get_alias() == target || p->get_alias_or_name().find(target) != std::string::npos) {
           std::string respbuffer;
           LOG_DEBUG_CORE_STD("Executing command in: " + p->getName());
-          NSCAPI::nagiosReturn r = p->commandLineExec(!(match_all || match_any), request, respbuffer);
+          NSCAPI::nagiosReturn r = exec_on_plugin(p, !(match_all || match_any), request, respbuffer);
           if (r != NSCAPI::cmd_return_codes::returnIgnored && !respbuffer.empty()) {
             LOG_DEBUG_CORE_STD("Module handled execution request: " + p->getName());
             found = true;
@@ -1638,6 +1797,9 @@ void nsclient::core::plugin_manager::register_submission_listener(unsigned int p
 NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char *channel, std::string &request, std::string &response) {
   std::string schannel = channel;
   bool found = false;
+  // Whether anything took the message, as opposed to merely being registered
+  // for the channel.
+  bool delivered = false;
   // One reply string per handler invocation. Handing every handler the same
   // `response` string would let each one overwrite the previous handler's
   // reply, so with channel=NSCA,GRAPHITE an NSCA failure was silently masked
@@ -1647,6 +1809,7 @@ NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char
   for (std::string cur_chan : str::utils::split_lst(schannel, std::string(","))) {
     if (cur_chan == "noop") {
       found = true;
+      delivered = true;
       std::string reply;
       nscapi::protobuf::functions::create_simple_submit_response_ok(cur_chan, "TODO", "seems ok", reply);
       replies.push_back(reply);
@@ -1660,6 +1823,7 @@ NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char
                       nscapi::protobuf::functions::query_data_to_nagios_string(msg.payload(i), nscapi::protobuf::functions::no_truncation));
       }
       found = true;
+      delivered = true;
       std::string reply;
       nscapi::protobuf::functions::create_simple_submit_response_ok(cur_chan, "TODO", "seems ok", reply);
       replies.push_back(reply);
@@ -1668,13 +1832,34 @@ NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char
     try {
       for (nsclient::plugin_type p : channels_.get(cur_chan)) {
         std::string reply;
+        // A listener that throws has not taken the message. Its channel is
+        // registered from inside loadModuleEx, so a submission can reach a
+        // module the core does not count as loaded yet ("Library is not
+        // loaded"); reporting that as delivered - with no reply at all - left
+        // the sender parsing an empty answer and never retrying.
+        std::string failure;
+        bool threw = false;
         try {
           p->handleNotification(cur_chan.c_str(), request, reply);
+        } catch (const std::exception &e) {
+          threw = true;
+          failure = utf8::utf8_from_native(e.what());
         } catch (...) {
-          LOG_ERROR_CORE("Plugin throw exception: " + p->get_alias_or_name());
+          threw = true;
+          failure = "unknown exception";
         }
-        if (!reply.empty()) replies.push_back(reply);
         found = true;
+        if (threw) {
+          LOG_ERROR_CORE("Plugin throw exception: " + p->get_alias_or_name() + ": " + failure);
+          // The failure still gets its place among the replies, so a listener
+          // that answered cannot hide one that did not.
+          PB::Commands::SubmitResponseMessage failed;
+          nscapi::protobuf::functions::append_simple_submit_response_payload(failed.add_payload(), "", false, p->get_alias_or_name() + ": " + failure);
+          replies.push_back(failed.SerializeAsString());
+          continue;
+        }
+        delivered = true;
+        if (!reply.empty()) replies.push_back(reply);
       }
     } catch (nsclient::plugins_list_exception &e) {
       LOG_ERROR_CORE("No handler for channel: " + schannel + ": " + utf8::utf8_from_native(e.what()));
@@ -1689,6 +1874,13 @@ NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char
   }
   if (!found) {
     LOG_ERROR_CORE("No handler for channel: " + schannel + " active channels: " + channels_.to_string());
+    return NSCAPI::api_return_codes::hasFailed;
+  }
+  if (!delivered) {
+    // Every listener threw: nothing took the message, which the sender has to
+    // be told so it can retry (a real-time filter does, for its startup
+    // message) instead of assuming the result is on its way.
+    LOG_ERROR_CORE("No handler for channel " + schannel + " accepted the message");
     return NSCAPI::api_return_codes::hasFailed;
   }
   if (replies.size() == 1) {
@@ -1809,10 +2001,10 @@ struct metrics_fetcher {
 
 bool nsclient::core::plugin_manager::is_enabled(const std::string module) { return parse_plugin(module).enabled; }
 
-PB::Metrics::MetricsMessage nsclient::core::plugin_manager::process_metrics(PB::Metrics::MetricsBundle bundle) {
+PB::Metrics::MetricsMessage nsclient::core::plugin_manager::process_metrics(const std::vector<PB::Metrics::MetricsBundle> &own) {
   metrics_fetcher f(log_instance_);
   metrics_fetchers_.do_all([&f](auto key) { return f.fetch(key); });
-  f.get_root()->add_bundles()->CopyFrom(bundle);
+  for (const PB::Metrics::MetricsBundle &bundle : own) f.get_root()->add_bundles()->CopyFrom(bundle);
   f.render();
   metrics_submitters_.do_all([&f](auto key) { return f.digest(key); });
   return f.result;

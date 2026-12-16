@@ -333,17 +333,22 @@ describe("fleet failure-context reports", () => {
     const before = reports().length;
     await waitForSnapshot();
     await run("check_critical", "after-restart");
-    const sinceLast = Date.now() - last.at;
-    if (sinceLast < (INTERVAL_SECONDS - 3) * 1000) {
-      await settle(2);
-      expect(reports().length).toBe(before);
-    }
     await waitFor(
       "a report after the restart",
       () => reports().length > before,
       (INTERVAL_SECONDS + 20) * 1000,
     );
-    expect(reports()[before].at - last.at).toBeGreaterThanOrEqual((INTERVAL_SECONDS - 1) * 1000);
+    // Judged by when the report arrived, not by counting reports at a moment
+    // inside the window. The agent keeps the time of its last report in whole
+    // seconds, taken when the poll turn starts, before the POST, so its window
+    // can close up to a second before `last.at + interval` by this server's
+    // clock, and the next 1s poll sends the report. Checking for "still none"
+    // two polls after a failure that ran near the end of the window raced that
+    // second and failed on a slow runner. A restart that lost the time would
+    // instead report at the first poll after the failure; this tells the two
+    // apart whenever the failure ran more than a couple of seconds before the
+    // window closed - the restart takes well under the interval.
+    expect(reports()[before].at - last.at).toBeGreaterThanOrEqual((INTERVAL_SECONDS - 2) * 1000);
   });
 
   it("sends nothing to a server that stops asking", async () => {

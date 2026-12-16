@@ -4,6 +4,7 @@ import { ComponentType } from "react";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../api/api";
+import { reloadTiming } from "../api/reload";
 import { authenticatedState, installFetchMock, jsonResponse, renderWithProviders } from "../test/test-utils";
 import MssqlPage from "./CheckMSSQL/MssqlPage";
 import { connectionStringRisk } from "./CheckMSSQL/mssql";
@@ -30,7 +31,7 @@ function render(Page: ComponentType, stored: Settings[]) {
   renderWithProviders(<Page />, { preloadedState: authenticatedState });
   return writes;
 }
-const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }));
+const save = () => userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
 
 describe("MSSQL", () => {
   const P = "/settings/mssql";
@@ -99,6 +100,49 @@ describe("MSSQL", () => {
     await userEvent.keyboard("{Escape}");
     await userEvent.type(screen.getByLabelText("Database"), "x");
     expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
+  });
+
+  it("keeps Test connection off until the agent has reloaded the saved settings", async () => {
+    const stored: Settings[] = [];
+    let reloaded = true;
+    installFetchMock({
+      "/api/v2/settings": async (req: Request) => {
+        if (req.method === "PUT") stored.push((await req.json()) as Settings);
+        return jsonResponse(req.method === "PUT" ? "" : stored);
+      },
+      "/api/v2/settings/command": async (req: Request) => {
+        const { command } = (await req.json()) as { command: string };
+        if (command !== "reload") return jsonResponse("");
+        reloaded = false;
+        return jsonResponse({ status: "success", reload_generation: 1 });
+      },
+      "/api/v2/settings/status": () =>
+        jsonResponse({
+          context: "",
+          type: "ini",
+          has_changed: false,
+          reload: { generation: reloaded ? 1 : 0, requested: 1, success: true, failed: [], raced: [] },
+        }),
+    });
+    const timing = { ...reloadTiming };
+    reloadTiming.interval = 10;
+    try {
+      renderWithProviders(<MssqlPage />, { preloadedState: authenticatedState });
+      const test = () => screen.getByRole("button", { name: "Test connection" });
+      await userEvent.type(await screen.findByLabelText("Database"), "x");
+      await save();
+
+      // Stored and asked to reload, but still running the old settings.
+      expect(await screen.findByRole("status")).toHaveTextContent("Reloading");
+      expect(stored.map((s) => s.key)).toContain("database");
+      expect(test()).toBeDisabled();
+
+      reloaded = true;
+      expect(await screen.findByText("Saved and reloaded.")).toBeInTheDocument();
+      expect(test()).toBeEnabled();
+    } finally {
+      Object.assign(reloadTiming, timing);
+    }
   });
 
   it("reads a connection string as the whole connection, and flags a password in it", async () => {
@@ -247,8 +291,8 @@ describe("Kubernetes", () => {
     await userEvent.click(await screen.findByRole("radio", { name: "An API server and a bearer token" }));
     await userEvent.type(screen.getByLabelText("API server"), "https://k:6443");
     expect(screen.getByText("With an API server set, the agent needs a token or a token file.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
     await userEvent.type(screen.getByLabelText("Token file"), "/etc/nscp/kube.token");
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeEnabled();
   });
 });

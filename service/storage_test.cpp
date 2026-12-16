@@ -202,6 +202,31 @@ TEST_F(StorageTest, get_is_scoped_to_the_owner_and_the_context) {
   EXPECT_TRUE(store->get("nobody", "ctx").empty());
 }
 
+// The key is the three parts, not their text joined with a separator: joined
+// with ".", each pair below was one entry and the second put replaced the
+// first.
+TEST_F(StorageTest, a_separator_in_a_context_or_a_key_does_not_merge_two_entries) {
+  auto store = make_store();
+  EXPECT_TRUE(store->put("plugin", make_entry("app", "db.host", "first")));
+  EXPECT_TRUE(store->put("plugin", make_entry("app.db", "host", "second")));
+  EXPECT_TRUE(store->put("a.b", make_entry("c", "key", "third")));
+  EXPECT_TRUE(store->put("a", make_entry("b.c", "key", "fourth")));
+
+  EXPECT_EQ((std::map<std::string, std::string>{{"db.host", "first"}}), as_map(store->get("plugin", "app")));
+  EXPECT_EQ((std::map<std::string, std::string>{{"host", "second"}}), as_map(store->get("plugin", "app.db")));
+  EXPECT_EQ((std::map<std::string, std::string>{{"key", "third"}}), as_map(store->get("a.b", "c")));
+  EXPECT_EQ((std::map<std::string, std::string>{{"key", "fourth"}}), as_map(store->get("a", "b.c")));
+
+  // ... and all four are still apart after a round trip through the file.
+  store->save();
+  auto loaded = make_store();
+  loaded->load();
+  EXPECT_EQ((std::map<std::string, std::string>{{"db.host", "first"}}), as_map(loaded->get("plugin", "app")));
+  EXPECT_EQ((std::map<std::string, std::string>{{"host", "second"}}), as_map(loaded->get("plugin", "app.db")));
+  EXPECT_EQ((std::map<std::string, std::string>{{"key", "third"}}), as_map(loaded->get("a.b", "c")));
+  EXPECT_EQ((std::map<std::string, std::string>{{"key", "fourth"}}), as_map(loaded->get("a", "b.c")));
+}
+
 TEST_F(StorageTest, save_without_a_change_writes_no_file) {
   auto store = make_store();
   store->save();
@@ -294,8 +319,35 @@ TEST_F(StorageTest, save_into_an_unwritable_location_is_logged_not_thrown) {
   path_->set_overrides({{"data-path", (blocker / "sub").string()}});
   auto store = make_store();
   store->put("plugin", make_entry("ctx", "key", "value"));
-  EXPECT_NO_THROW(store->save());
+  bool saved = true;
+  EXPECT_NO_THROW(saved = store->save());
+  EXPECT_FALSE(saved);
   EXPECT_FALSE(logger_->errors.empty());
+}
+
+// What save() answers is whether the file holds the store: so yes for one
+// that wrote it, and yes for one with nothing to write.
+TEST_F(StorageTest, save_reports_whether_the_file_holds_the_store) {
+  auto store = make_store();
+  EXPECT_TRUE(store->save());
+  EXPECT_FALSE(boost::filesystem::exists(db_file()));
+
+  store->put("plugin", make_entry("ctx", "key", "value"));
+  EXPECT_TRUE(store->save());
+  EXPECT_TRUE(boost::filesystem::exists(db_file()));
+  EXPECT_TRUE(logger_->errors.empty());
+}
+
+TEST_F(StorageTest, try_get_tells_a_read_from_an_empty_context) {
+  auto store = make_store();
+  nsclient::core::storage_manager::entry_list entries;
+  EXPECT_TRUE(store->try_get("plugin", "ctx", entries));
+  EXPECT_TRUE(entries.empty());
+
+  store->put("plugin", make_entry("ctx", "key", "value"));
+  EXPECT_TRUE(store->try_get("plugin", "ctx", entries));
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("value", entries.front().value());
 }
 
 // ===== storage_query_handler ================================================
@@ -345,12 +397,18 @@ class StorageQueryHandlerTest : public StorageTest {
   }
 };
 
-TEST_F(StorageQueryHandlerTest, put_stores_the_entry_and_answers_nothing) {
+// A put is answered, and the answer says it was stored: a module reads its
+// success from this, and used to read it from getting no answer at all.
+TEST_F(StorageQueryHandlerTest, put_stores_the_entry_and_answers_that_it_did) {
   PB::Storage::StorageRequestMessage request;
   add_put(request, "ctx", "key", "value");
   const auto response = run(request);
 
-  EXPECT_EQ(0, response.payload_size());
+  ASSERT_EQ(1, response.payload_size());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, response.payload(0).result().code());
+  EXPECT_EQ("ctx", response.payload(0).put().context());
+  EXPECT_EQ("key", response.payload(0).put().key());
+  EXPECT_TRUE(response.payload(0).put().error().empty());
   const std::map<std::string, std::string> expected{{"key", "value"}};
   EXPECT_EQ(expected, as_map(store_->get("plugin", "ctx")));
 }
@@ -372,6 +430,34 @@ TEST_F(StorageQueryHandlerTest, put_with_flush_writes_the_store_to_disk) {
   loaded->load();
   const std::map<std::string, std::string> expected{{"key", "value"}};
   EXPECT_EQ(expected, as_map(loaded->get("plugin", "ctx")));
+}
+
+// A flush is asked for by a module that needs the entry on disk before it
+// goes on. When the file could not be written the put says so: answered OK,
+// it read as "on disk" for an entry that a kill would lose.
+TEST_F(StorageQueryHandlerTest, put_with_a_flush_that_cannot_be_written_is_answered_with_an_error) {
+  // The data path is under a regular file, so nothing can be created there.
+  const auto blocker = dir_ / "blocker";
+  {
+    std::ofstream(blocker.string()) << "x";
+  }
+  path_->set_overrides({{"data-path", (blocker / "sub").string()}});
+
+  PB::Storage::StorageRequestMessage request;
+  add_put(request, "ctx", "key", "value", true);
+  const auto response = run(request);
+
+  ASSERT_EQ(1, response.payload_size());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_ERROR, response.payload(0).result().code());
+  EXPECT_FALSE(response.payload(0).put().error().empty());
+  // Held in memory all the same, where a later save can still write it.
+  const std::map<std::string, std::string> expected{{"key", "value"}};
+  EXPECT_EQ(expected, as_map(store_->get("plugin", "ctx")));
+
+  // Without the flush the same put is fine: nothing was promised about disk.
+  PB::Storage::StorageRequestMessage unflushed;
+  add_put(unflushed, "ctx", "other", "value", false);
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, run(unflushed).payload(0).result().code());
 }
 
 TEST_F(StorageQueryHandlerTest, get_answers_one_payload_with_every_entry_in_the_context) {
@@ -406,11 +492,13 @@ TEST_F(StorageQueryHandlerTest, requests_in_one_message_run_in_order) {
   add_get(request, "ctx");
   const auto response = run(request);
 
-  // One payload per get; the put in between is seen by the second only.
-  ASSERT_EQ(2, response.payload_size());
+  // One payload per request, in order; the put in between is seen by the
+  // second get only.
+  ASSERT_EQ(3, response.payload_size());
   EXPECT_EQ(0, response.payload(0).get().entry_size());
-  ASSERT_EQ(1, response.payload(1).get().entry_size());
-  EXPECT_EQ("value", response.payload(1).get().entry(0).value());
+  EXPECT_EQ("key", response.payload(1).put().key());
+  ASSERT_EQ(1, response.payload(2).get().entry_size());
+  EXPECT_EQ("value", response.payload(2).get().entry(0).value());
 }
 
 TEST_F(StorageQueryHandlerTest, a_request_with_neither_get_nor_put_is_logged_and_skipped) {
@@ -550,6 +638,24 @@ class StorageOwnerTest : public ::testing::Test {
     payload->set_plugin_id(plugin_id);
     payload->mutable_get()->set_context(context);
     return run(request);
+  }
+
+  // What get_storage_strings sends for a caller that names its context
+  // freely (a script): its own entries, and no claim on anything else.
+  std::map<std::string, std::string> get_own(int plugin_id, const std::string &context) {
+    PB::Storage::StorageRequestMessage request;
+    auto *payload = request.add_payload();
+    payload->set_plugin_id(plugin_id);
+    payload->mutable_get()->set_context(context);
+    payload->mutable_get()->set_own_only(true);
+    std::map<std::string, std::string> ret;
+    const PB::Storage::StorageResponseMessage response = run(request);
+    EXPECT_EQ(1, response.payload_size());
+    for (const auto &p : response.payload()) {
+      EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, p.result().code()) << p.result().message();
+      for (const auto &e : p.get().entry()) ret[e.key()] = e.value();
+    }
+    return ret;
   }
 
   // key -> value, the way get_storage_strings hands it to a module.
@@ -702,6 +808,26 @@ TEST_F(StorageOwnerTest, a_legacy_file_is_claimed_by_the_first_module_to_read_ea
   EXPECT_TRUE(get(kSystem, "web.sessions").empty());
   EXPECT_EQ((std::map<std::string, std::string>{{"sessions", "old-web-state"}}), get(kWeb, "web.sessions"));
   EXPECT_EQ((std::map<std::string, std::string>{{"C:", "trend"}}), get(kSystem, "disk.trends"));
+}
+
+// A script module hands its scripts the store, and a script picks the context
+// it reads. Asking for its own entries only, it gets nothing out of what an
+// older agent left there - and leaves it for the module it belongs to.
+TEST_F(StorageOwnerTest, an_own_only_read_does_not_claim_legacy_entries) {
+  write_legacy_db({
+      {"CheckSystem", "web.sessions", "sessions", "old-web-state"},
+      {"CheckSystem", "disk.trends", "C:", "trend"},
+  });
+  reload();
+
+  EXPECT_TRUE(get_own(kSystem, "web.sessions").empty());
+  EXPECT_TRUE(get_own(kLogA, "disk.trends").empty());
+  // Still unclaimed, so the owning modules find them on their first read.
+  EXPECT_EQ((std::map<std::string, std::string>{{"sessions", "old-web-state"}}), get(kWeb, "web.sessions"));
+  EXPECT_EQ((std::map<std::string, std::string>{{"C:", "trend"}}), get(kSystem, "disk.trends"));
+  // What the caller stored itself is what an own-only read is for.
+  put(kLogA, "disk.trends", "mine", "1");
+  EXPECT_EQ((std::map<std::string, std::string>{{"mine", "1"}}), get_own(kLogA, "disk.trends"));
 }
 
 TEST_F(StorageOwnerTest, a_module_with_state_of_its_own_does_not_take_legacy_entries) {

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <functional>
+#include <list>
 #include <string>
 #include <vector>
 
@@ -60,6 +62,11 @@ enum class destination_policy {
 
 struct migration_report {
   std::vector<migration_step> steps;
+  // Set when require_pristine refused a populated destination. Nothing was
+  // moved in that case, which is what tells this refusal apart from a
+  // migration that failed half way: the destination holds only what was there
+  // before, none of it ours.
+  bool destination_not_pristine = false;
   // True when every essential entry ended up where it belongs. `blocked` counts
   // as success under adopt_existing: an existing target is the live copy and
   // must not be replaced. Under require_pristine a populated destination is a
@@ -89,6 +96,77 @@ migration_report plan_migration(const std::string &from, const std::string &to,
 // created and adopted; see destination_policy.
 migration_report apply_migration(const std::string &from, const std::string &to,
                                  destination_policy policy = destination_policy::adopt_existing);
+
+// ---------------------------------------------------------------------------
+// Getting the destination ready - the part both callers must do identically.
+//
+// The destination of a move into the modern layout is created and restricted
+// to SYSTEM and administrators before anything is written into it. The order
+// of *looking* and *restricting* is a security decision, and it used to be
+// made separately by each caller: one that restricts first and looks second
+// leaves a folder it refused looking exactly like one of the agent's own, and
+// whoever looks next takes the restriction as proof of where the content came
+// from. So the sequence lives here, once.
+
+// The ACL operations, replaceable so a unit test can put a folder in any state
+// without the privileges a real one takes. platform() is the real thing on
+// Windows and a permissive no-op elsewhere, where the folder's permissions are
+// the package's business.
+struct destination_acl {
+  // Owned by SYSTEM or Administrators, no grant to anyone else, and not a
+  // junction or link. Asked of the folder and of every entry in it.
+  std::function<bool(const std::string &, std::list<std::string> &)> is_protected;
+  std::function<bool(const std::string &, std::list<std::string> &)> protect_directory;
+  std::function<bool(const std::string &, std::list<std::string> &)> reset_to_inherited;
+  static destination_acl platform();
+};
+
+// What may be done with a destination that already holds files.
+enum class adoption {
+  // Nothing: it must be empty. The right answer whenever the source has a
+  // configuration of its own - two configurations and no way to tell which
+  // the operator means is a question for the operator.
+  never,
+  // Keep it, but only if the folder *and everything in it* is already
+  // restricted, looked at before we restrict anything ourselves. That is what
+  // an uninstall leaves behind, and only an administrator can have written it.
+  if_restricted,
+  // Keep it without looking: the installation is already on this layout and
+  // the folder is where it lives.
+  always,
+};
+
+struct prepared_destination {
+  // False when the destination was refused or could not be secured; `error`
+  // says why and nothing may be migrated into it.
+  bool ok = false;
+  // What to hand apply_migration.
+  destination_policy policy = destination_policy::require_pristine;
+  // True when existing content was accepted under adoption::if_restricted.
+  bool adopted_leftover = false;
+  std::string error;
+  // Detail for an installer log or a CLI: ACL errors, what was adopted.
+  std::vector<std::string> log;
+};
+
+// Look at `to`, refuse it if it holds content that may not be adopted, and only
+// then create it and restrict it. A refused folder is left exactly as it was
+// found - in particular, not restricted.
+prepared_destination prepare_destination(const std::string &to, adoption adopt, const destination_acl &acl = destination_acl::platform());
+
+// apply_migration with the policy prepare_destination chose. If the destination
+// turns out not to be pristine after all - a file appeared between the look and
+// the lockdown - the restriction prepare_destination applied is taken off again
+// (nothing has been moved in, so nothing of the agent's is exposed), so that
+// the refused content does not sit in a folder that vouches for it.
+migration_report apply_prepared_migration(const std::string &from, const std::string &to, const prepared_destination &prepared,
+                                          const destination_acl &acl = destination_acl::platform());
+
+// Whether `folder` holds per-machine state: a configuration, a fleet identity
+// or generated security material. Unreadable counts as yes. An installer asks
+// this of the install folder *before* it lays its own files down, to tell a
+// reinstall (nothing there) from a live legacy installation.
+bool has_state_of_its_own(const std::string &folder);
 
 }  // namespace paths
 }  // namespace nscp

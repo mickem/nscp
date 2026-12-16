@@ -10,6 +10,26 @@ windows:
     experimental: true
     title: CheckHyperV
   paths:
+    /settings/hyperv:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        vm metrics:
+          advanced: false
+          default_value: 'false'
+          description: 'Publish per-virtual-machine metrics in the `hyperv` metrics bundle: state, running,
+            heartbeat, uptime, cpu_load, memory_assigned, vcpus and snapshots for every VM, plus vms.total
+            and vms.running. They come from a background thread that walks the root\virtualization\v2
+            WMI namespace once a minute (the queries check_hyperv_vms runs), whether or not anything reads
+            the metrics, so it is off by default and no thread is started while it is off. The host counters
+            (vms.health_ok, vms.health_critical, logical_processors, virtual_processors, partitions) are
+            published either way: they are one local PDH sample per metrics interval and are not read
+            again for five minutes on a host where they do not exist.'
+          sample: false
+          title: VIRTUAL MACHINE METRICS
     /settings/hyperv/facts:
       info:
         advanced: false
@@ -23,12 +43,34 @@ windows:
           description: 'Collect the `hyperv.vms` fact set: one record per virtual machine on this host
             - its name (the record id, the same value check_hyperv_vms calls `vm`), its GUID, generation
             and configuration version, the configured processors and memory, whether dynamic memory is
-            on, how many checkpoints it has and its Hyper-V Replica role. Not its state, heartbeat, load
-            or assigned memory: that is monitoring, and it lives in check_hyperv_vms. Re-read every facts
-            round with the same WMI queries the check runs, because VMs are created, reconfigured and
-            removed while the agent runs. Nothing is collected while this is off.'
+            on, how many checkpoints it has, its Hyper-V Replica role and its BIOS GUID as `smbios_uuid`
+            (the key that joins the record to the agent running inside the guest). Not its state, heartbeat,
+            load or assigned memory: that is monitoring, and it lives in check_hyperv_vms. Re-read every
+            facts round with the same WMI queries the check runs, because VMs are created, reconfigured
+            and removed while the agent runs. Nothing is collected while this is off.'
           sample: false
           title: HYPER-V VMS FACTS
+    /settings/hyperv/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything
+            and off publishes nothing. Summary keeps the host counters (vms.health_ok, vms.health_critical,
+            logical_processors, virtual_processors, partitions) and the VM counts (vms.total, vms.running),
+            and drops the per-virtual-machine rows (labelled vm=, except a VM named total, whose label
+            reads as an aggregate); it is a strict subset of full - no key moves. The host counters are
+            read and the `vm metrics` walk goes on at every level, off included: to stop the walk turn
+            `vm metrics` off. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what
+            is published changes: collectors keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
   queries:
     check_hyperv_cpu:
       common_fields:

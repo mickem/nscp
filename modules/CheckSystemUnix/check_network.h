@@ -35,6 +35,12 @@ struct network_interface {
   // Cumulative error counters (since boot), as reported by /proc/net/dev.
   long long rx_errors;
   long long tx_errors;
+  // The record `total=true` adds: the sum of the interfaces the filter keeps,
+  // not an interface. See total_of().
+  bool is_total = false;
+  // Backed by a device of its own rather than stacked on other interfaces;
+  // see collector_source::net_sample. Decides what the metrics total sums.
+  bool physical = false;
 
   network_interface()
       : speed_bps(0),
@@ -60,6 +66,26 @@ struct network_interface {
   long long get_sent_packets() const { return tx_packets_per_sec; }
   long long get_rx_errors() const { return rx_errors; }
   long long get_tx_errors() const { return tx_errors; }
+  long long get_is_total() const { return is_total ? 1 : 0; }
+
+  // Add another interface's traffic to this one (a total). The link is up
+  // when any of them is, down when all of them are and unknown otherwise; a
+  // sum has no MAC and no link speed, so the usage_*
+  // percentages of a total read 0, as for any interface of unknown speed.
+  void add(const network_interface &other) {
+    rx_bytes_per_sec += other.rx_bytes_per_sec;
+    tx_bytes_per_sec += other.tx_bytes_per_sec;
+    rx_packets_per_sec += other.rx_packets_per_sec;
+    tx_packets_per_sec += other.tx_packets_per_sec;
+    rx_errors += other.rx_errors;
+    tx_errors += other.tx_errors;
+    if (other.status == "up") {
+      status = "up";
+    } else if (status != "up" && other.status != "down") {
+      // The loopback and most virtual links do not say: not a link that is down.
+      status = "unknown";
+    }
+  }
 
   // Best-effort percent-of-link-speed. Reads as 0 when the link speed is
   // unknown so dashboards / `<`-style alerts behave naturally; filter on
@@ -77,9 +103,40 @@ struct network_interface {
 
 typedef std::list<network_interface> nics_type;
 
+// An empty total: named "total", link down until an interface that is up is
+// added to it.
+inline network_interface make_total() {
+  network_interface total;
+  total.name = "total";
+  total.status = "down";
+  total.is_total = true;
+  return total;
+}
+
 void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::QueryRequestMessage::Request &request,
                    PB::Commands::QueryResponseMessage::Response *response);
 
+// Whether an interface is the loopback, by name: `lo` on Linux, `lo0` (or
+// another `lo<N>`) on macOS. The collector keeps no interface type, and the
+// name is what both kernels have always called it.
+bool is_loopback_name(const std::string &name);
+
+// The `total` instance of the network metrics section: the traffic entering
+// and leaving the host, counted once. That is the sum of the `physical`
+// interfaces - a bond, bridge, VLAN, veth pair or tunnel carries bytes one of
+// those has already counted (or, between two containers, bytes that never
+// leave the host), so adding them would count the same traffic once per
+// layer. A host with no physical interface at all - a container, whose eth0
+// is one end of a veth pair - falls back to every interface except the
+// loopback, which is right for the usual single interface and may count
+// stacked ones twice. Returns false, leaving `total` alone, when there is
+// nothing to add up or when an interface is itself named `total`, whose keys
+// the sum would collide with.
+bool metrics_total(const nics_type &data, network_interface &total);
+
+// The network section of the metrics snapshot: one instance per interface and
+// the `total` from metrics_total(), which is published at every level that
+// publishes the section (a summary keeps only it).
 void build_network_metrics(PB::Metrics::MetricsBundle *parent, const nics_type &data);
 
 }  // namespace network_check

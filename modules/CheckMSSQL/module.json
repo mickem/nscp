@@ -25,6 +25,7 @@
 		"check_mssql_transactions"	: "Check for old or leaked open transactions and long-running requests."
 	},
 	"facts" : true,
+	"metrics" : "produce",
 
 	"discovery" : {
 		"mssql.instances"	: { "kind": "detail", "description": "The SQL Server instances installed on this machine, with the server name to connect to; read from the registry, no login used" },

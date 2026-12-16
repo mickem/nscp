@@ -124,6 +124,62 @@ std::string submit_one(loopback_nrdp_server &server, const std::string &alias, c
   return server.body();
 }
 
+// Undo the form encoding of a POST body so an assertion can name the value
+// the server will see rather than its %XX spelling.
+std::string form_decode(const std::string &in) {
+  std::string out;
+  for (std::string::size_type i = 0; i < in.size(); ++i) {
+    if (in[i] == '+') {
+      out += ' ';
+    } else if (in[i] == '%' && i + 2 < in.size()) {
+      out += static_cast<char>(std::strtol(in.substr(i + 1, 2).c_str(), nullptr, 16));
+      i += 2;
+    } else {
+      out += in[i];
+    }
+  }
+  return out;
+}
+
+// Targets as plain settings objects, the way the client machinery holds them
+// once read; NRDP's own reader only adds the per-command options.
+struct plain_reader : client::options_reader_interface {
+  void process(boost::program_options::options_description &, client::destination_container &, client::destination_container &) override {}
+  object_instance create(std::string alias, std::string path) override {
+    return std::make_shared<nscapi::settings_objects::object_instance_interface>(alias, path);
+  }
+  object_instance clone(object_instance parent, std::string alias, std::string path) override {
+    return std::make_shared<nscapi::settings_objects::object_instance_interface>(parent, alias, path);
+  }
+};
+
+// Submit one result through a real client::configuration - the path a
+// scheduled result takes - with `hostname` as the module's setting, and
+// return the decoded POST body.
+std::string submit_through_configuration(loopback_nrdp_server &server, const std::string &hostname, const PB::Commands::SubmitRequestMessage &request) {
+  client::configuration config("NRDP", std::make_shared<nrdp_client::nrdp_client_handler>(), std::make_shared<plain_reader>());
+  config.set_path("/settings/NRDP/client/targets");
+  auto target = std::make_shared<nscapi::settings_objects::object_instance_interface>("default", "/settings/NRDP/client/targets");
+  target->set_property_string("address", "http://127.0.0.1:" + std::to_string(server.port()) + "/nrdp/server/");
+  target->set_property_string("token", "s3cret");
+  config.targets.objects["default"] = target;
+  config.set_sender(hostname);
+
+  PB::Commands::SubmitResponseMessage response;
+  config.do_submit(request, response);
+  return form_decode(server.body());
+}
+
+PB::Commands::SubmitRequestMessage one_result() {
+  PB::Commands::SubmitRequestMessage request;
+  PB::Commands::QueryResponseMessage::Response *payload = request.add_payload();
+  payload->set_command("check_something");
+  payload->set_alias("disk");
+  payload->set_result(PB::Common::ResultCode::OK);
+  payload->add_lines()->set_message("all good");
+  return request;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -533,4 +589,32 @@ TEST(NrdpUnverifiedWarning, TheRememberedSetIsBounded) {
   // Whatever was evicted, the gate still suppresses an immediate repeat.
   EXPECT_TRUE(handler.first_warning_for("stable.example.com:443|none"));
   EXPECT_FALSE(handler.first_warning_for("stable.example.com:443|none"));
+}
+
+// ---------------------------------------------------------------------------
+// The sender host on the wire: the `hostname` setting (an ${address_ipv6}
+// expansion) and a schedule's `source =` both reach <hostname> whole. Both
+// were url-parsed on the way and arrived as "2001".
+// ---------------------------------------------------------------------------
+
+TEST(NrdpSenderHost, AnIpv6HostnameSettingIsPostedWhole) {
+  loopback_nrdp_server server;
+
+  const std::string body = submit_through_configuration(server, "2001:db8::7", one_result());
+
+  EXPECT_NE(body.find("<hostname>2001:db8::7</hostname>"), std::string::npos) << body;
+}
+
+TEST(NrdpSenderHost, AnIpv6ScheduleSourceIsPostedWhole) {
+  loopback_nrdp_server server;
+  PB::Commands::SubmitRequestMessage request = one_result();
+  // What make_submit_from_query() writes for `source = 2001:db8::7`.
+  request.mutable_header()->set_sender_id("2001:db8::7");
+  PB::Common::Host *entry = request.mutable_header()->add_hosts();
+  entry->set_id("2001:db8::7");
+  entry->set_address("2001:db8::7");
+
+  const std::string body = submit_through_configuration(server, "agent.example.com", request);
+
+  EXPECT_NE(body.find("<hostname>2001:db8::7</hostname>"), std::string::npos) << body;
 }

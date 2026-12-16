@@ -37,6 +37,7 @@ See [Supported platforms](supported-platforms.md) for the Windows and Linux vers
   - [Features](#features)
   - [Silent install](#silent-install)
   - [Visual C++ runtime](#visual-c-runtime)
+  - [Windows Server Core](#windows-server-core)
   - [Debugging](#debugging)
 - [Specifying your monitoring tool](#specifying-your-monitoring-tool)
 - [Enrolling with a fleet server](#enrolling-with-a-fleet-server)
@@ -167,8 +168,9 @@ The official `.deb`/`.rpm` packages install under the standard FHS prefix
 | Check modules         | `/usr/lib/nsclient/modules`    |
 | Private libraries     | `/usr/lib/nsclient`            |
 | Scripts / web         | `/usr/lib/nsclient/{scripts,web}` |
-| Shipped certificates  | `/usr/lib/nsclient/security` (NRPE DH parameters, server TLS certificate) |
+| Shipped DH parameters | `/usr/lib/nsclient/security`   |
 | Configuration         | `/etc/nsclient`                |
+| Certificates          | `/etc/nsclient/security` (server TLS certificate, your own certificates and CA) |
 | Fleet identity        | `/var/lib/nsclient/security/agent-state.json` |
 | Fleet-managed config  | `/var/lib/nsclient/fleet`      |
 | State / cache         | `/var/lib/nsclient`            |
@@ -340,8 +342,9 @@ reserves `/usr` for the OS. The layout underneath mirrors the Linux packages:
 | Check modules        | `/usr/local/lib/nsclient/modules`                       |
 | Private libraries    | `/usr/local/lib/nsclient`                               |
 | Scripts / web        | `/usr/local/lib/nsclient/{scripts,web}`                 |
-| Shipped certificates | `/usr/local/lib/nsclient/security`                      |
+| Shipped DH parameters | `/usr/local/lib/nsclient/security`                     |
 | Configuration        | `/usr/local/etc/nsclient`                               |
+| Certificates         | `/usr/local/etc/nsclient/security`                      |
 | State / cache        | `/usr/local/var/lib/nsclient`                           |
 | Logs                 | `/usr/local/var/log/nsclient`                           |
 | launchd job          | `/Library/LaunchDaemons/com.nsclient.nscp.plist`        |
@@ -736,6 +739,19 @@ Leaving the property out keeps the layout the host already has. An upgrade
 therefore never moves an installation that did not ask to move, and never moves
 a modern one back to legacy just because the property was not repeated.
 
+An uninstall keeps `nsclient.ini` in `C:\ProgramData\NSClient++\`, as it does
+in the install folder on the legacy layout, and removes the certificates and
+the fleet identity. Installing again with `LAYOUT=modern` picks that
+configuration up, provided the folder and everything in it is still restricted
+to `SYSTEM` and `Administrators` - only an administrator can then have changed
+it. Delete the folder first for a clean configuration.
+
+The install stops instead, and names the folder in the log, when it already
+holds files and either some of them are owned by or open to another account
+(any local user could have put them there), or the install folder has a
+configuration of its own (a legacy host being switched: the installer will not
+choose between the two). Move the one you do not want aside and install again.
+
 `LAYOUT=legacy` against a host that is already on the modern layout is logged
 and ignored. The installer only ever moves files *into* the protected folder, so
 honouring it would record a layout whose files had not moved. To go back, use
@@ -936,6 +952,66 @@ process uses the Visual C++ runtime, plan for that in one of these ways:
     machine on its own; the installation then ends with exit code 3010
     ("restart required") rather than 0, which deployment tools need to accept
     as success.
+
+### Windows Server Core {#windows-server-core}
+
+The MSI installs on Server Core: the Windows Installer service is part of
+Core, and the package needs nothing from the desktop shell. Core has no
+desktop to click through a wizard on, though, so do not rely on the
+interactive installer there. Install silently and pass every choice the
+wizard would have asked for as a property.
+
+Run this from an elevated PowerShell prompt. A silent install cannot raise a
+UAC prompt, so one started without administrator rights fails instead of
+asking.
+
+```powershell
+$msiArgs = @(
+  '/qn', '/l*v', 'install.log', '/i', 'NSCP-<version>-x64.msi',
+  'CONF_CHECKS=1', 'CONF_NRPE=1', 'CONF_WEB=1',
+  'ALLOWED_HOSTS=<address of the monitoring server>',
+  'NSCLIENT_PWD=<password>',
+  'REMOVE=Shortcuts'
+)
+$p = Start-Process msiexec.exe -ArgumentList $msiArgs -Wait -PassThru
+$p.ExitCode
+```
+
+`msiexec` returns to the prompt before the install has finished and a silent
+install shows nothing, so wait for it as above and read the exit code: 0 is
+success, 3010 is success with a restart pending, and 1603 is a failure whose
+reason is in `install.log`. Then check that the service is running:
+
+```powershell
+Get-Service nscp
+```
+
+What differs from an install on a server with a desktop:
+
+* **Configuration goes through properties.** Everything in
+  [MSI Options](#msi-options) works; `CONF_SET` sets single keys and
+  `IMPORT_CONFIG` brings a prepared `nsclient.ini`. Anything left out can be
+  changed afterwards with `nscp settings`, or by editing `nsclient.ini` and
+  restarting the service (`net stop nscp`, then `net start nscp`).
+* **The web UI is opened from another machine.** Core has no browser. Put the
+  machine you browse from in `ALLOWED_HOSTS`, or the agent refuses the
+  connection. The `FirewallConfig` feature, which is installed by default,
+  adds the Windows Firewall exception.
+* **Start menu shortcuts have nowhere to appear.** `REMOVE=Shortcuts` leaves
+  them out. Installing them anyway does no harm.
+* **The Visual C++ runtime is bundled**, so no redistributable has to be
+  installed first. A silent install cannot ask before closing other programs
+  that use an older runtime; see [Visual C++ runtime](#visual-c-runtime)
+  before installing on a server where that matters.
+* **.NET plugins need a runtime you install yourself.** The
+  `DotNetPluginSupport` feature needs a .NET runtime (8.0 or later), which
+  Server Core does not include. It only matters if you load plugins written
+  for .NET.
+
+The Windows zip is the alternative where an MSI cannot be used: unpack it and
+register the service with `nscp service --install`. Nothing else is done for
+you then, so the configuration, the firewall exception and the Visual C++
+runtime are yours to set up.
 
 ### Debugging
 

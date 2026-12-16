@@ -329,6 +329,7 @@ TEST_F(LayoutMigrationTest, RequirePristineRefusesAPopulatedDestination) {
   const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), nscp::paths::destination_policy::require_pristine);
 
   EXPECT_FALSE(report.ok()) << "a pre-existing destination file must abort the first switch, not be adopted";
+  EXPECT_TRUE(report.destination_not_pristine) << "the caller must be able to tell this refusal from a half-finished move";
   EXPECT_TRUE(report.has(nscp::paths::migration_action::failed));
   // Nothing was moved: the real config stays where it is, the planted one is
   // left for the operator to see rather than silently booted.
@@ -360,8 +361,26 @@ TEST_F(LayoutMigrationTest, RequirePristineMigratesIntoAnEmptyDestination) {
   const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), nscp::paths::destination_policy::require_pristine);
 
   ASSERT_TRUE(report.ok());
+  EXPECT_FALSE(report.destination_not_pristine);
   EXPECT_EQ(read(to_ / "nsclient.ini"), "CONFIG");
   EXPECT_EQ(read(to_ / "security" / "agent-state.json"), "IDENTITY");
+}
+
+// What a reinstall looks like: the uninstall kept the operator's configuration
+// in the shared folder and removed boot.ini, and the new package laid its
+// default template into the install folder. The installer adopts the folder
+// (see ExecPrepareLayout for when it may), and the kept configuration wins.
+TEST_F(LayoutMigrationTest, AdoptingALeftoverKeepsTheConfigurationThatWasThere) {
+  write(from_ / "nsclient.ini", "DEFAULT-TEMPLATE");
+  write(to_ / "nsclient.ini", "KEPT-CONFIG");
+  write(to_ / "log" / "nsclient.log", "OLD-LOG");
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), nscp::paths::destination_policy::adopt_existing);
+
+  ASSERT_TRUE(report.ok());
+  EXPECT_FALSE(report.destination_not_pristine);
+  EXPECT_EQ(read(to_ / "nsclient.ini"), "KEPT-CONFIG");
+  EXPECT_EQ(action_for(report, "nsclient.ini"), nscp::paths::migration_action::blocked);
 }
 
 TEST_F(LayoutMigrationTest, IsIdempotent) {
@@ -590,10 +609,18 @@ TEST_F(ClientPathResolverTest, HonoursASharedPathOverrideTheServiceWouldApply) {
   // default and TLS failed.
   const nscp::paths::client_path_resolver r = resolver_with("[layout]\nmode = modern\n[paths]\nshared-path = /srv/nscp-state\n");
   EXPECT_EQ(r.get_folder("shared-path"), "/srv/nscp-state");
+#ifdef WIN32
   // ...and everything expressed relative to it follows, because expand_path
   // resolves the default ${certificate-path} = ${shared-path}/security through
   // the override.
   EXPECT_EQ(r.expand_path("${certificate-path}/certificate.pem"), "/srv/nscp-state/security/certificate.pem");
+#else
+  // On unix the certificates are configuration, not package content: they sit
+  // under ${etc} and a relocated package directory does not take them along.
+  // What does follow ${shared-path} is the shipped DH parameters.
+  EXPECT_EQ(r.expand_path("${certificate-path}/certificate.pem"), r.expand_path("${etc}/nsclient/security/certificate.pem"));
+  EXPECT_EQ(r.expand_path("${legacy-nrpe-dh}/nrpe_dh_2048.pem"), "/srv/nscp-state/security/nrpe_dh_2048.pem");
+#endif
 }
 
 TEST_F(ClientPathResolverTest, AnExplicitCertificatePathOverrideWins) {
@@ -833,6 +860,45 @@ TEST_F(PathManagerTest, FleetFolderExpandsAndIsWritableByTheService) {
   EXPECT_EQ(expanded.find(pm->expand_path("${shared-path}")), std::string::npos) << "fleet folder is inside the package directory: " << expanded;
 #endif
 }
+
+#ifndef WIN32
+// The certificates are operator material the service only reads, so on unix
+// they live with the configuration: not in the package directory (owned by the
+// package manager, possibly read-only, and not cleaned by a purge) and not in
+// the state directory (which the service account can write). #1645.
+TEST_F(PathManagerTest, CertificatesLiveWithTheConfigurationOnUnix) {
+  const std::string certificates = pm->expand_path("${certificate-path}");
+  EXPECT_EQ(certificates, pm->expand_path("${etc}/nsclient/security"));
+  for (const char *token : {"${shared-path}", "${data-path}"}) {
+    const std::string other = pm->expand_path(token);
+    EXPECT_NE(certificates.find(other + "/"), 0u) << "certificates are inside " << token << ": " << certificates;
+  }
+}
+
+// The shipped DH parameters are package content and did not move with the
+// certificates: ${nrpe-dh} tries ${certificate-path} first, for an operator's
+// own parameters, and then the folder the package installs them into.
+TEST_F(PathManagerTest, ShippedDhParametersStayInThePackageDirectoryOnUnix) {
+  EXPECT_EQ(pm->expand_path("${modern-nrpe-dh}"), pm->expand_path("${certificate-path}"));
+  EXPECT_EQ(pm->expand_path("${legacy-nrpe-dh}"), pm->expand_path("${shared-path}/security"));
+}
+
+// There are two CAs and only one of them is a certificate of ours. The CA a
+// listener verifies incoming client certificates against (mutual TLS) is
+// ${certificate-path}/ca.pem and moves with the certificates. The bundle an
+// outgoing connection verifies a server against is ${ca-path}: the
+// distribution's file, which must not follow ${certificate-path} anywhere.
+TEST_F(PathManagerTest, TheTrustBundleIsNotTheClientCertificateCa) {
+  const std::string trust_bundle = pm->expand_path("${ca-path}");
+  const std::string client_ca = pm->expand_path("${certificate-path}/ca.pem");
+  EXPECT_NE(trust_bundle, client_ca);
+  EXPECT_NE(trust_bundle.find(pm->expand_path("${certificate-path}") + "/"), 0u) << trust_bundle;
+  pm->set_overrides({{"certificate-path", "/custom/security"}});
+  EXPECT_EQ(pm->expand_path("${certificate-path}/ca.pem"), "/custom/security/ca.pem");
+  EXPECT_EQ(pm->expand_path("${ca-path}"), trust_bundle) << "the trust bundle followed ${certificate-path}";
+  pm->set_overrides({});
+}
+#endif
 
 TEST_F(PathManagerTest, CaPathExpandsToBundleFile) {
   // ca-path must expand to an absolute file path (not leave any ${...}

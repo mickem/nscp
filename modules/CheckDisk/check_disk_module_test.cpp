@@ -16,14 +16,19 @@
 // daemon has a collector and valid settings by construction), which is exactly
 // why they belong here.
 
-#include "CheckDisk.h"
-
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/test_helpers.hpp>
+#include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "CheckDisk.h"
+#include "check_disk_io.hpp"
 #include "test_support.hpp"
 
 namespace {
@@ -365,6 +370,252 @@ TEST_F(CheckDiskModule, FetchMetricsWithIdleCollectorProducesTheDiskBundle) {
   EXPECT_EQ(response.bundles(0).key(), "disk");
   // Nothing has been collected, so the bundle carries no io/free sections.
   EXPECT_EQ(response.bundles(0).children_size(), 0);
+}
+
+// ============================================================================
+// Metrics levels ([/settings/disk/metrics])
+// ============================================================================
+
+namespace {
+
+const char *const kMetrics = "/settings/disk/metrics";
+
+disk_free_check::disk_free volume(const std::string &name, const std::string &source, const long long total, const long long free) {
+  disk_free_check::disk_free d;
+  d.name = name;
+  d.source = source;
+  d.total = total;
+  d.free = free;
+  d.user_free = free / 2;
+  return d;
+}
+
+disk_io_check::disk_io disk(const std::string &name, const long long reads) {
+  disk_io_check::disk_io d;
+  d.name = name;
+  d.reads_per_sec = reads;
+  return d;
+}
+
+std::vector<std::string> keys_of(const PB::Metrics::MetricsBundle &bundle) {
+  std::vector<std::string> out;
+  for (const PB::Metrics::Metric &m : bundle.value()) out.push_back(m.key());
+  return out;
+}
+
+// The two sections the way fetchMetrics builds them, for a host with two
+// disks and two volumes.
+PB::Metrics::MetricsBundle sample_disk_bundle() {
+  PB::Metrics::MetricsBundle top;
+  top.set_key("disk");
+  PB::Metrics::MetricsBundle *io = top.add_children();
+  io->set_key("io");
+  for (const disk_io_check::disk_io &d : {disk("sda", 10), disk("sdb", 20), disk("_Total", 30)}) d.build_metrics(io);
+  PB::Metrics::MetricsBundle *free = top.add_children();
+  free->set_key("free");
+  const disk_free_check::drives_type drives = {volume("/", "/dev/sda1", 1000, 400), volume("/data", "/dev/sdb1", 3000, 1000)};
+  for (const disk_free_check::disk_free &d : drives) d.build_metrics(free);
+  disk_free_check::disk_free total;
+  if (disk_free_check::metrics_total(drives, total)) total.build_metrics(free);
+  return top;
+}
+
+const std::set<std::string> kSummarisable = {"io", "free"};
+
+}  // namespace
+
+TEST_F(CheckDiskModule, MetricsLevelsDefaultToFullWithEverySectionInheriting) {
+  ASSERT_TRUE(load());
+  EXPECT_EQ(core().default_for(kMetrics, "default"), "full");
+  EXPECT_EQ(core().default_for(kMetrics, "io"), "");
+  EXPECT_EQ(core().default_for(kMetrics, "free"), "");
+}
+
+TEST_F(CheckDiskModule, MetricsOffPublishesNoBundle) {
+  core().set_setting(kMetrics, "default", "off");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  EXPECT_EQ(response.bundles_size(), 0);
+}
+
+TEST_F(CheckDiskModule, MetricsOffWithASectionBackOnStillPublishesTheBundle) {
+  core().set_setting(kMetrics, "default", "off");
+  core().set_setting(kMetrics, "free", "summary");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  ASSERT_EQ(response.bundles_size(), 1);
+  EXPECT_EQ(response.bundles(0).key(), "disk");
+}
+
+TEST_F(CheckDiskModule, AnUnknownMetricsLevelIsLoggedAndIgnored) {
+  nscapi::test_helpers::stdout_capture out;
+  core().set_setting(kMetrics, "default", "nope");
+  ASSERT_TRUE(load());
+  EXPECT_TRUE(out.contains("'nope'")) << out.str();
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  EXPECT_EQ(response.bundles_size(), 1);
+}
+
+// Against the live collector: the disk-free section of a real host, at the
+// default level and as a summary. The collector fetches once as it starts,
+// so the first snapshot arrives without waiting for an interval.
+TEST_F(CheckDiskModule, LiveMetricsKeepEveryKeyAtFullAndOnlyTotalsInASummary) {
+  ASSERT_TRUE(load());
+  const std::shared_ptr<collector_thread> collector = collector_ptr();
+  collector->start();
+  for (int i = 0; i < 100 && (collector->get_disk_free().empty() || collector->get_disk_io().empty()); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  PB::Metrics::MetricsMessage::Response full;
+  module_.fetchMetrics(&full);
+  collector->stop();
+  ASSERT_EQ(full.bundles_size(), 1);
+
+  PB::Metrics::MetricsBundle summary = full.bundles(0);
+  nscapi::metrics_level::apply(nscapi::metrics_level::policy(nscapi::metrics_level::level::summary), &summary, kSummarisable);
+  ASSERT_EQ(summary.children_size(), full.bundles(0).children_size());
+  for (int i = 0; i < summary.children_size(); ++i) {
+    const std::vector<std::string> all = keys_of(full.bundles(0).children(i));
+    for (const std::string &k : keys_of(summary.children(i))) {
+      EXPECT_NE(std::find(all.begin(), all.end(), k), all.end()) << k;
+      EXPECT_TRUE(k.compare(0, 6, "total.") == 0 || k.compare(0, 7, "_Total.") == 0) << k;
+    }
+  }
+  // Every volume of the section is still there at full, next to the total.
+  for (const PB::Metrics::MetricsBundle &section : full.bundles(0).children()) {
+    if (section.key() != "free") continue;
+    const std::vector<std::string> keys = keys_of(section);
+    for (const disk_free_check::disk_free &d : collector->get_disk_free()) {
+      EXPECT_NE(std::find(keys.begin(), keys.end(), d.name + ".total"), keys.end()) << d.name;
+    }
+  }
+}
+
+TEST(CheckDiskMetricsTotal, AddsUpEveryVolumeAndRecomputesTheShares) {
+  disk_free_check::disk_free total;
+  ASSERT_TRUE(disk_free_check::metrics_total({volume("/", "/dev/sda1", 1000, 400), volume("/data", "/dev/sdb1", 3000, 1000)}, total));
+  EXPECT_EQ(total.name, "total");
+  EXPECT_EQ(total.total, 4000);
+  EXPECT_EQ(total.free, 1400);
+  EXPECT_EQ(total.get_used(), 2600);
+  EXPECT_EQ(total.user_free, 700);
+  EXPECT_EQ(total.get_used_pct(), 65);
+  EXPECT_EQ(total.get_free_pct(), 35);
+}
+
+// A bind mount lists the same source again: the filesystem is counted once.
+TEST(CheckDiskMetricsTotal, CountsAFilesystemMountedTwiceOnce) {
+  disk_free_check::disk_free total;
+  ASSERT_TRUE(disk_free_check::metrics_total(
+      {volume("/", "/dev/sda1", 1000, 400), volume("/srv/bind", "/dev/sda1", 1000, 400), volume("C:", "", 500, 100), volume("D:", "", 500, 100)}, total));
+  EXPECT_EQ(total.total, 2000);
+  EXPECT_EQ(total.free, 600);
+}
+
+namespace {
+disk_free_check::disk_free mounted(disk_free_check::disk_free d, const unsigned long long fs_id) {
+  d.fs_id = fs_id;
+  return d;
+}
+}  // namespace
+
+// Device-less mounts list a label for a source, and unrelated filesystems
+// share it: two s3fs buckets are two filesystems, told apart by their id.
+TEST(CheckDiskMetricsTotal, CountsEveryFilesystemBehindASharedSourceLabel) {
+  disk_free_check::disk_free total;
+  ASSERT_TRUE(disk_free_check::metrics_total({mounted(volume("/mnt/a", "s3fs", 1000, 400), 50), mounted(volume("/mnt/b", "s3fs", 3000, 1000), 51)}, total));
+  EXPECT_EQ(total.total, 4000);
+  // ... and with no id to go by, a label still does not merge them.
+  ASSERT_TRUE(disk_free_check::metrics_total({volume("/mnt/a", "s3fs", 1000, 400), volume("/mnt/b", "s3fs", 3000, 1000)}, total));
+  EXPECT_EQ(total.total, 4000);
+}
+
+// One filesystem mounted again is one filesystem: by its id (an NFS export or
+// a tmpfs bound elsewhere) or by its block device (a btrfs subvolume, which
+// has an id of its own).
+TEST(CheckDiskMetricsTotal, CountsAFilesystemOnceByIdOrByBlockDevice) {
+  disk_free_check::disk_free total;
+  ASSERT_TRUE(
+      disk_free_check::metrics_total({mounted(volume("/export", "nas:/export", 1000, 400), 60), mounted(volume("/srv/export", "nas:/export", 1000, 400), 60),
+                                      mounted(volume("/", "/dev/sda2", 500, 100), 70), mounted(volume("/home", "/dev/sda2", 500, 100), 71)},
+                                     total));
+  EXPECT_EQ(total.total, 1500);
+  EXPECT_EQ(total.free, 500);
+}
+
+// Every dataset of a ZFS pool reports the pool's free space as its own and a
+// size of what it has used plus that. Ten datasets are not ten pools: what
+// they have used adds up, the free space counts once.
+TEST(CheckDiskMetricsTotal, AddsAPoolsDatasetsAsThePoolTheyShare) {
+  auto dataset = [](const std::string &name, const std::string &source, const long long used, const long long pool_free, const unsigned long long fs_id) {
+    disk_free_check::disk_free d = mounted(volume(name, source, used + pool_free, pool_free), fs_id);
+    d.pool = source.substr(0, source.find('/'));
+    return d;
+  };
+  disk_free_check::disk_free total;
+  ASSERT_TRUE(disk_free_check::metrics_total(
+      {dataset("/", "rpool/ROOT/pve-1", 100, 700, 1), dataset("/rpool/data", "rpool/data", 200, 700, 2),
+       // A quota: this dataset sees less free space than the pool has.
+       dataset("/rpool/quota", "rpool/quota", 0, 50, 3), dataset("/tank", "tank", 40, 60, 4), mounted(volume("/boot", "/dev/sda1", 10, 5), 5)},
+      total));
+  // rpool: 300 used + 700 free; tank: 40 + 60; /boot: 10.
+  EXPECT_EQ(total.total, 1000 + 100 + 10);
+  EXPECT_EQ(total.free, 700 + 60 + 5);
+  EXPECT_EQ(total.get_used(), 300 + 40 + 5);
+}
+
+TEST(CheckDiskMetricsTotal, NoTotalOfNothingOrOverAVolumeNamedTotal) {
+  disk_free_check::disk_free total;
+  EXPECT_FALSE(disk_free_check::metrics_total({}, total));
+  EXPECT_FALSE(disk_free_check::metrics_total({volume("/empty", "x", 0, 0)}, total));
+  EXPECT_FALSE(disk_free_check::metrics_total({volume("/", "/dev/sda1", 1000, 400), volume("total", "/dev/sdb1", 1, 1)}, total));
+}
+
+TEST(CheckDiskMetricsTotal, TheTotalIsOneMoreSampleOfEachFamily) {
+  const PB::Metrics::MetricsBundle top = sample_disk_bundle();
+  const PB::Metrics::MetricsBundle &free = top.children(1);
+  const std::vector<std::string> keys = keys_of(free);
+  // After both volumes, and without the change windows a sum cannot have.
+  EXPECT_EQ(std::vector<std::string>(keys.end() - 6, keys.end()),
+            (std::vector<std::string>{"total.total", "total.free", "total.used", "total.user_free", "total.free_pct", "total.used_pct"}));
+  const PB::Metrics::Metric &m = free.value(free.value_size() - 6);
+  EXPECT_EQ(m.unit(), "bytes");
+  ASSERT_EQ(m.dims_size(), 1);
+  EXPECT_EQ(m.dims(0).key(), "drive");
+  EXPECT_EQ(m.dims(0).value(), "total");
+  EXPECT_DOUBLE_EQ(m.gauge_value().value(), 4000);
+}
+
+TEST(CheckDiskMetricsLevels, SummaryKeepsTheTotalsAndIsASubsetOfFull) {
+  const PB::Metrics::MetricsBundle full = sample_disk_bundle();
+  PB::Metrics::MetricsBundle summary = full;
+  nscapi::metrics_level::apply(nscapi::metrics_level::policy(nscapi::metrics_level::level::summary), &summary, kSummarisable);
+  ASSERT_EQ(summary.children_size(), 2);
+  const std::vector<std::string> io = keys_of(summary.children(0));
+  EXPECT_EQ(io.size(), 12u);
+  for (const std::string &k : io) EXPECT_EQ(k.compare(0, 7, "_Total."), 0) << k;
+  EXPECT_EQ(keys_of(summary.children(1)),
+            (std::vector<std::string>{"total.total", "total.free", "total.used", "total.user_free", "total.free_pct", "total.used_pct"}));
+  for (int i = 0; i < 2; ++i) {
+    const std::vector<std::string> all = keys_of(full.children(i));
+    for (const std::string &k : keys_of(summary.children(i))) EXPECT_NE(std::find(all.begin(), all.end(), k), all.end()) << k;
+  }
+}
+
+TEST(CheckDiskMetricsLevels, OffDropsOneSectionAndFullChangesNothing) {
+  const PB::Metrics::MetricsBundle full = sample_disk_bundle();
+  PB::Metrics::MetricsBundle untouched = full;
+  nscapi::metrics_level::apply(nscapi::metrics_level::policy(), &untouched, kSummarisable);
+  EXPECT_EQ(untouched.SerializeAsString(), full.SerializeAsString());
+
+  PB::Metrics::MetricsBundle no_io = full;
+  nscapi::metrics_level::apply(nscapi::metrics_level::policy(nscapi::metrics_level::level::full, {{"io", nscapi::metrics_level::level::off}}), &no_io,
+                               kSummarisable);
+  ASSERT_EQ(no_io.children_size(), 1);
+  EXPECT_EQ(no_io.children(0).key(), "free");
 }
 
 // ============================================================================

@@ -10,6 +10,7 @@
 #include <nscapi/nscapi_diagnostics_helper.hpp>
 #include <nscapi/nscapi_discovery_helper.hpp>
 #include <nscapi/nscapi_facts_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -47,6 +48,10 @@ class CheckSystem : public nscapi::impl::simple_plugin {
   // rebooting, so a scheduled round reports what this holds and says how old
   // it is; see host_facts::should_regather.
   host_facts::snapshot_cache facts_cache_;
+  // How much of each metrics section fetchMetrics publishes
+  // ([/settings/system/windows/metrics]). Rebuilt and swapped whole by every
+  // load, a reload included, while the metrics thread may be reading it.
+  nscapi::metrics_level::policy_holder metrics_levels_;
 
   //	std::map<DWORD,std::string> lookups_;
 

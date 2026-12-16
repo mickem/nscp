@@ -42,6 +42,29 @@ void functions::create_simple_exec_request(const std::string &module, const std:
   message.SerializeToString(&request);
 }
 
+void functions::stamp_exec_caller(PB::Commands::ExecuteRequestMessage &message, const unsigned int caller_plugin_id, const std::string &principal) {
+  auto *metadata = message.mutable_header()->mutable_metadata();
+  for (int i = metadata->size() - 1; i >= 0; i--) {
+    if (metadata->Get(i).key() == "nscp.caller_plugin_id" || metadata->Get(i).key() == "nscp.principal") metadata->DeleteSubrange(i, 1);
+  }
+  auto *plugin = metadata->Add();
+  plugin->set_key("nscp.caller_plugin_id");
+  plugin->set_value(std::to_string(caller_plugin_id));
+  if (!principal.empty()) {
+    auto *who = metadata->Add();
+    who->set_key("nscp.principal");
+    who->set_value(principal);
+  }
+}
+
+bool functions::stamp_exec_caller(std::string &request, const unsigned int caller_plugin_id, const std::string &principal) {
+  PB::Commands::ExecuteRequestMessage message;
+  if (!message.ParseFromString(request)) return false;
+  stamp_exec_caller(message, caller_plugin_id, principal);
+  message.SerializeToString(&request);
+  return true;
+}
+
 int functions::parse_simple_exec_response(const std::string &response, std::list<std::string> &result) {
   int ret = 0;
   PB::Commands::ExecuteResponseMessage message;

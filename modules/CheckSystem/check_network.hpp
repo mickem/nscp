@@ -10,6 +10,7 @@
 #include <nscapi/protobuf/metrics.hpp>
 #include <string>
 #include <threads/stop_signal.hpp>
+#include <vector>
 #include <win/wmi/wmi_query.hpp>
 
 namespace network_check {
@@ -62,6 +63,9 @@ struct network_interface {
   // MSFT_NetLbfoTeamMember.OperationalStatus value rendered as a string.
   std::string team;
   std::string team_status;
+  // The record `total=true` adds: the sum of the interfaces the filter keeps,
+  // not an interface. See add() and make_total().
+  bool is_total = false;
   bool has_nif;
   bool has_prd;
   long long oldBytesReceivedPersec;
@@ -128,6 +132,9 @@ struct network_interface {
   // metadata or counters as "complete enough to report".
   bool is_compleate() const { return has_nif || has_prd; }
   void build_metrics(PB::Metrics::MetricsBundle *section) const;
+  // The nine per-second rates alone, labelled with `name`: what build_metrics
+  // publishes after the adapter's strings, and all a total has to publish.
+  void build_rate_metrics(PB::Metrics::MetricsBundle *section) const;
 
   std::string get_name() const { return name; }
   std::string get_NetConnectionID() const { return NetConnectionID; }
@@ -149,6 +156,23 @@ struct network_interface {
   long long getPacketsOutboundErrors() const { return PacketsOutboundErrors; }
   long long getPacketsReceivedDiscarded() const { return PacketsReceivedDiscarded; }
   long long getPacketsOutboundDiscarded() const { return PacketsOutboundDiscarded; }
+  long long get_is_total() const { return is_total ? 1 : 0; }
+
+  // Add another interface's traffic to this one (a total). Every counter here
+  // is a per-second rate, so they add up. A sum has no adapter behind it: no
+  // connection id, MAC, status or link speed, so its usage_* read 0, as for
+  // any interface of unknown speed.
+  void add(const network_interface &other) {
+    BytesReceivedPersec += other.BytesReceivedPersec;
+    BytesSentPersec += other.BytesSentPersec;
+    BytesTotalPersec += other.BytesTotalPersec;
+    PacketsReceivedPersec += other.PacketsReceivedPersec;
+    PacketsSentPersec += other.PacketsSentPersec;
+    PacketsReceivedErrors += other.PacketsReceivedErrors;
+    PacketsOutboundErrors += other.PacketsOutboundErrors;
+    PacketsReceivedDiscarded += other.PacketsReceivedDiscarded;
+    PacketsOutboundDiscarded += other.PacketsOutboundDiscarded;
+  }
 
   // Best-effort: parsed negotiated link speed in bits/sec. Returns 0 when
   // WMI reported the Speed as Unknown/empty/zero. See the SpeedBps field
@@ -169,7 +193,37 @@ struct network_interface {
 };
 
 typedef std::list<network_interface> nics_type;
+
+// An empty total: named "total", with "total" as its source.
+inline network_interface make_total() {
+  network_interface total;
+  total.name = "total";
+  total.source = "total";
+  total.is_total = true;
+  return total;
+}
 typedef boost::unordered_map<std::string, network_interface> netmap_type;
+
+// The adapters the network metrics section publishes, one per name, in the
+// order the collector listed them. The collector reports one entry per
+// (adapter, WMI source); the first entry of a name wins, unless it has no
+// counters and a later one does.
+std::vector<const network_interface *> metrics_adapters(const nics_type &data);
+
+// Whether an adapter is a loopback, by its WMI name ("Software Loopback
+// Interface 1", "Microsoft KM-TEST Loopback Adapter"), case-insensitively.
+bool is_loopback_adapter(const std::string &name);
+
+// The `total` instance of the network metrics section: the traffic entering
+// and leaving the host, counted once. That is the sum of the adapters in
+// `adapters` (metrics_adapters()'s list, one entry per name) that
+// Win32_NetworkAdapter lists as physical and that have counters, except a
+// loopback and except a NIC team's own adapter, whose members are counted
+// instead. A row the perf class reported under a name of its own - the team
+// aggregate, or another spelling of a listed adapter - is not added. Returns false, leaving `total` alone,
+// when no adapter is left to add up or when an adapter is itself named
+// `total`, whose keys the sum would collide with.
+bool metrics_total(const std::vector<const network_interface *> &adapters, network_interface &total);
 
 class network_data {
   boost::shared_mutex mutex_;

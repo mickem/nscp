@@ -9,6 +9,7 @@
 #include <boost/program_options.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
@@ -77,6 +78,18 @@ bool PythonScript::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) 
 	      "SCRIPT", "For more configuration options add a dedicated section")
       ;
     // clang-format on
+
+    // [/settings/python/metrics]: the scripts decide what they publish, so
+    // there are no sections to name here - only the level for all of it.
+    nscapi::metrics_level::settings_values metrics_levels;
+    settings.alias().add_key_to_settings("metrics").add_string(
+        "default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+        nscapi::metrics_level::whole_key_description(
+            "Applies to every metric the loaded scripts return from their fetch_metrics callbacks, together. A script can label a metric "
+            "(the `labels` of the dict form); summary keeps the metrics that carry no label and those whose every label value is `total` "
+            "or `_Total`, and drops every other labelled one. A script that labels nothing publishes the same at summary as at full, and "
+            "one that wants a total kept at summary publishes it labelled `total`."));
+
     // The `scripts` callback only records what it finds; notify() below is
     // what runs it, and at that point there is no Python interpreter yet -
     // constructing a script takes the GIL, and `python_script::init()` cannot
@@ -86,6 +99,10 @@ bool PythonScript::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) 
 
     settings.register_all();
     settings.notify();
+
+    std::vector<std::string> metrics_errors;
+    metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+    for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
 
     // The scripts folder (`script root`, ${scripts} by default). Known only
     // now that the key has been read, which is why the provider is told
@@ -351,12 +368,19 @@ void PythonScript::submitMetrics(const PB::Metrics::MetricsMessage &response) {
   }
 }
 void PythonScript::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
+  // One copy for the whole round: a reload swapping the policy meanwhile
+  // takes effect on the next one. The scripts are called at every level, off
+  // included: a callback may keep state between calls (a rate, a counter it
+  // samples), and the level only decides what is published.
+  const std::shared_ptr<const nscapi::metrics_level::policy> levels = metrics_levels_.get();
   std::shared_ptr<script_wrapper::function_wrapper> inst = script_wrapper::function_wrapper::create(get_id());
   if (inst->has_metrics_fetcher()) {
     std::string buffer;
     PB::Metrics::MetricsMessage::Response r2;
     inst->fetch_metrics(buffer);
     r2.ParseFromString(buffer);
+    const int first = response->bundles_size();
     for (const PB::Metrics::MetricsBundle &b : r2.bundles()) response->add_bundles()->CopyFrom(b);
+    nscapi::metrics_level::apply_whole(levels->default_level(), response, first);
   }
 }

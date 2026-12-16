@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <string>
+
 // Canned Proxmox VE API answers shared by the unit tests, written to the
 // shape PVE 9 returns them in: every answer wrapped as {"data": ...}, flags
 // as 0/1 integers, cpu as a fraction of the allocated vCPUs, sizes in bytes.
@@ -10,6 +12,15 @@
 // /version, /cluster/status and /cluster/resources; the values are made up.
 
 namespace pve_payloads {
+
+// GET /nodes/{node}/qemu/{vmid}/config?current=1 for a VM whose `smbios1` is
+// the given property string (qemu-server's json_config_properties: one key
+// per setting, plus `digest`).
+inline std::string vm_config(const std::string &smbios1) {
+  return R"json({"data":{"boot":"order=scsi0","cores":4,"digest":"5b0c6e1f0d3a9b8c7d6e5f4a3b2c1d0e9f8a7b6c","memory":"8192","name":"web01",)json"
+         R"json("net0":"virtio=BC:24:11:00:00:01,bridge=vmbr0","ostype":"l26","scsi0":"local-lvm:vm-100-disk-0,size=32G","smbios1":")json" +
+         smbios1 + R"json(","vmgenid":"d9c1a2b3-4c5d-4e6f-8a7b-9c0d1e2f3a4b"}})json";
+}
 
 inline const char *version() { return R"json({"data":{"release":"9.0","repoid":"9f36c4b1ad5d8f6b","version":"9.0.3"}})json"; }
 

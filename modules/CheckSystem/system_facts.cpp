@@ -8,7 +8,9 @@
 #include <Windows.h>
 #include <intrin.h>
 
+#include <algorithm>
 #include <cstring>
+#include <facts/smbios_uuid.hpp>
 #include <str/utf8.hpp>
 #include <str/xtos.hpp>
 #include <string>
@@ -109,6 +111,37 @@ std::string cpuid_hypervisor_id(bool &hypervisor_present) {
 #endif
 }
 
+// The SMBIOS system UUID, the guest-to-VM join key (facts/smbios_uuid.hpp),
+// from the raw SMBIOS table the firmware handed Windows: no WMI, nothing that
+// can stall the module load. GetSystemFirmwareTable is looked up rather than
+// imported because 32-bit Windows XP, which the legacy build still targets,
+// does not have it; there the key is simply absent.
+//
+// The table is walked by the same code that reads Linux's copy, in the byte
+// order Win32_ComputerSystemProduct.UUID prints, so a Windows guest and a
+// Linux guest of one hypervisor agree.
+std::string read_smbios_uuid() {
+  typedef UINT(WINAPI * get_firmware_table_fn)(DWORD, DWORD, PVOID, DWORD);
+  const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+  if (kernel32 == nullptr) return "";
+  const get_firmware_table_fn get_firmware_table = reinterpret_cast<get_firmware_table_fn>(GetProcAddress(kernel32, "GetSystemFirmwareTable"));
+  if (get_firmware_table == nullptr) return "";
+  const DWORD rsmb = 0x52534D42;  // 'RSMB', the raw SMBIOS provider
+  const UINT size = get_firmware_table(rsmb, 0, nullptr, 0);
+  // RawSMBIOSData: four version bytes and a DWORD length ahead of the table.
+  // Real tables are a few KiB; the cap only stops a broken answer.
+  const UINT header = 8;
+  if (size <= header || size > 1024 * 1024) return "";
+  std::string buffer(size, '\0');
+  const UINT got = get_firmware_table(rsmb, 0, &buffer[0], size);
+  if (got <= header || got > size) return "";
+  DWORD length = 0;
+  std::memcpy(&length, buffer.data() + 4, sizeof(length));
+  const std::size_t available = static_cast<std::size_t>(got - header);
+  const std::size_t table = (std::min)(static_cast<std::size_t>(length), available);
+  return smbios_uuid::from_table(reinterpret_cast<const unsigned char *>(buffer.data()) + header, table);
+}
+
 }  // namespace
 
 host_facts::facts gather() {
@@ -129,6 +162,7 @@ host_facts::facts gather() {
 
   f.manufacturer = read_hklm_string(L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemManufacturer");
   f.model = read_hklm_string(L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemProductName");
+  f.smbios_uuid = read_smbios_uuid();
 
   bool hypervisor_present = false;
   const std::string id = cpuid_hypervisor_id(hypervisor_present);

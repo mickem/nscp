@@ -86,3 +86,24 @@ OK: No network data available yet (collector still initializing)
 check_nrpe --host 192.168.56.103 --command check_network --arguments "crit=rx_errors > 100"
 OK: eth0 >659B/s <659B/s, lo >0B/s <0B/s
 ```
+
+**The interfaces and their total:**
+
+```
+check_network total=true
+OK: eth0 >0B/s <0B/s, ifb0 >0B/s <0B/s, ifb1 >0B/s <0B/s, lo >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'ifb0'=0Bps;10000;100000 'ifb1'=0Bps;10000;100000 'lo'=0Bps;10000;100000 'total'=0Bps;10000;100000
+```
+
+**Only the total**, so that interfaces that carry nothing need no filter. Thresholds are in bytes per second:
+
+```
+check_network total=only "warning=throughput > 50000000" "critical=throughput > 100000000"
+OK: total >0B/s <0B/s|'total'=0Bps;50000000;100000000
+```
+
+**The total of some interfaces:** the filter says which ones are added up.
+
+```
+check_network total=true "filter=name like 'eth'"
+OK: eth0 >0B/s <0B/s, total >0B/s <0B/s|'eth0'=0Bps;10000;100000 'total'=0Bps;10000;100000
+```

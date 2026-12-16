@@ -23,11 +23,13 @@
 
 #include "../channels.hpp"
 #include "../commands.hpp"
+#include "../exec_registry.hpp"
 #include "../fact_repository.hpp"
 #include "../failed_check_store.hpp"
 #include "../metrics_snapshot.hpp"
 #include "../path_manager.hpp"
 #include "../permissions.hpp"
+#include "../reload_status.hpp"
 #include "../routers.hpp"
 #include "master_plugin_list.hpp"
 #include "plugin_cache.hpp"
@@ -69,6 +71,8 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   logging::logger_instance log_instance_;
   master_plugin_list plugin_list_;
   commands commands_;
+  // The module commands (`nscp <module> <verb>`) the loaded modules declared.
+  exec_registry exec_registry_;
   channels channels_;
   simple_plugins_list metrics_fetchers_;
   simple_plugins_list metrics_submitters_;
@@ -113,6 +117,10 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   plugin_cache plugin_cache_;
   event_subscribers event_subscribers_;
   permissions permissions_;
+  // The reload count and how the last one went. Lives here because this is
+  // where a module refusing its settings is seen; the core says when a
+  // reload starts and ends (NSClientT::do_reload). Never null.
+  reload_status_instance reload_status_ = std::make_shared<reload_status>();
   // Serialises whole plugin lifecycle operations - load, reload, unload,
   // purge, start and stop - against each other. The individual registries are
   // each locked, but a lifecycle operation is a sequence of steps across all
@@ -138,12 +146,14 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   // like the other registries so a test can put a mock plugin in it.
   master_plugin_list *get_plugin_list() { return &plugin_list_; }
   commands *get_commands() { return &commands_; }
+  exec_registry *get_exec_registry() { return &exec_registry_; }
   // The modules that answer discovery probes; exposed so a test can put a
   // mock plugin in it, like the registries above.
   simple_plugins_list *get_discovery_fetchers() { return &discovery_fetchers_; }
   channels *get_channels() { return &channels_; }
   event_subscribers *get_event_subscribers() { return &event_subscribers_; }
   permissions *get_permissions() { return &permissions_; }
+  reload_status_instance get_reload_status() const { return reload_status_; }
 
   // Read /settings/permissions{,/policies} into the in-memory policy
   // table. Called once at boot (from NSClient++.cpp after settings come
@@ -224,14 +234,20 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   int simple_exec(std::string command, std::vector<std::string> arguments, std::list<std::string> &resp);
   int simple_query(std::string module, std::string command, std::vector<std::string> arguments, std::list<std::string> &resp);
   NSCAPI::nagiosReturn exec_command(const char *target, std::string request, std::string &response);
+  // Run an exec request on one module. For a module that declared its
+  // commands ("cli" in module.json) the core resolves the verb first: see
+  // exec_registry. `targeted` is false for a broadcast (`any`, `all`).
+  // Returns returnIgnored when the request is not for this module.
+  NSCAPI::nagiosReturn exec_on_plugin(const plugin_type &plugin, bool targeted, const std::string &request, std::string &response);
   void register_submission_listener(unsigned int plugin_id, const char *channel);
   NSCAPI::nagiosReturn emit_event(const std::string &request);
 
   bool is_enabled(const std::string module);
-  // Fetch metrics from every fetcher, append `bundle` (the core's own) and hand
+  // Fetch metrics from every fetcher, append `own` (the core's own bundles:
+  // `workers`, or none when [/settings/core/metrics] turns it off) and hand
   // the result to every submitter. Returns the assembled message so a caller can
   // feed non-plugin consumers from the same snapshot.
-  PB::Metrics::MetricsMessage process_metrics(PB::Metrics::MetricsBundle bundle);
+  PB::Metrics::MetricsMessage process_metrics(const std::vector<PB::Metrics::MetricsBundle> &own);
 
   // Ask every diagnostics producer for the sections it holds and return them
   // together, each stamped with the module that produced it. Uncapped: the

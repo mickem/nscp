@@ -1,8 +1,4 @@
-module: CheckMSSQL
-namespace: windows
-platforms:
-- windows
-windows:
+common:
   info:
     description: 'Check Microsoft SQL Server: connectivity, databases, backups, agent jobs and custom
       queries.'
@@ -49,6 +45,30 @@ windows:
           description: 'Default SQL Server to connect to: host, host\INSTANCE or host,port.'
           sample: false
           title: SQL SERVER
+        metrics:
+          advanced: false
+          default_value: 'false'
+          description: 'Publish the `mssql` metrics - the engine counters check_mssql_counters reports
+            (buffer cache hit ratio, page life expectancy, batch, compilation, lazy write, deadlock and
+            lock wait rates, average latch wait) for the server configured here - to the agent''s metrics
+            consumers: /api/v2/metrics, /api/v2/openmetrics, the web UI and any metrics submitter. The
+            core collects every module''s metrics on every `metrics interval` under [/settings/core] whether
+            or not anything reads them, so while this is on the module logs in with the connection configured
+            here and reads sys.dm_os_performance_counters every `metrics interval` below, on a thread
+            of its own, for as long as the agent runs; a server that cannot be read is retried less and
+            less often, up to every 15 minutes. Needs VIEW SERVER STATE, as the check does. Nothing connects
+            while this is off.'
+          sample: false
+          title: PUBLISH METRICS
+        metrics interval:
+          advanced: true
+          default_value: '60'
+          description: Seconds between two reads of the engine counters for the `mssql` metrics, while
+            `metrics` is on. At least 10. A rate is the average over the interval between two reads. The
+            metrics publish the last read; when reads fail they keep publishing it for up to three intervals,
+            then only `mssql.up` (0) and `mssql.last_success_age`.
+          sample: false
+          title: METRICS INTERVAL
         password:
           advanced: false
           default_value: ''
@@ -116,6 +136,36 @@ windows:
             Nothing is collected while this is off.'
           sample: false
           title: MSSQL DATABASES FACTS
+    /settings/mssql/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        counters:
+          advanced: false
+          default_value: ''
+          description: 'Level for mssql.counters: the engine counters of the configured server (hit ratio,
+            page life expectancy, batch, compilation, lazy write, deadlock and lock wait rates, latch
+            wait). They describe the server as a whole and have no per-instance samples, so summary publishes
+            the same as full. Empty (the default) inherits ''default''.'
+          sample: false
+          title: ENGINE COUNTER METRICS
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything;
+            summary keeps each section''s totals and drops its per-instance samples (none here: the engine
+            counters describe the server as a whole, so summary publishes the same as full), and is a
+            strict subset of full - no key moves; off publishes nothing. The other keys in this section
+            override it for one section, and an empty one inherits it. Also accepted: true, on, yes, 1
+            (full) and false, no, 0 (off). Only what is published changes: collectors keep running and
+            checks see the same data. Applies while `metrics` under [/settings/mssql] is on; the server
+            is read at every level, off included, so to stop the reads turn `metrics` off.'
+          sample: false
+          title: Metrics level
     /settings/mssql/targets:
       info:
         advanced: false
@@ -2714,3 +2764,8 @@ windows:
         required: false
         short_description: 'Short form of critical: -c N is the same as critical="signal_wait_pct > N"
           and replaces the default critical.'
+module: CheckMSSQL
+namespace: windows
+platforms:
+- unix
+- windows

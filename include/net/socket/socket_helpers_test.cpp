@@ -1559,6 +1559,162 @@ TEST(GenerateSelfSigned, CarriesTheRequestedCommonNameAndAMatchingKey) {
 }
 
 // =============================================================================
+// Certificate validity and renewal (#1645)
+//
+// The generated certificate used to be valid for a year, and nothing renewed
+// it: clients that verify it refused it a year after the install. It is now
+// valid for ten years, the listeners warn in their start-up log as expiry
+// nears, and `nscp nrpe make-cert --renew-within` replaces a certificate
+// NSClient++ generated - and only such a certificate.
+// =============================================================================
+
+namespace {
+long expiry_days_of(const std::string& path) {
+  std::string error;
+  const boost::optional<socket_helpers::peer_certificate> details = socket_helpers::certificate_file_details(path, error);
+  EXPECT_TRUE(details) << error;
+  if (!details || !details.value().expiry_days) return -100000;
+  return details.value().expiry_days.value();
+}
+// A certificate valid for `days` from now (negative: already expired), written
+// the way write_certs() writes the agent's own: key and certificate in one file.
+void write_dated_certificate(const std::string& path, const std::string& common_name, const int days) {
+  const socket_helpers::generated_certificate generated = socket_helpers::generate_self_signed(common_name, 2048, days, false);
+  socket_helpers::write_private_file(path, generated.key_pem + generated.cert_pem);
+}
+}  // namespace
+
+TEST_F(WriteCertsFixture, TheDefaultValidityIsTenYears) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  // Whole days, floored: a certificate written a moment ago reads the full
+  // period, or one short once the clock has ticked past its second.
+  EXPECT_NEAR(expiry_days_of(cert), socket_helpers::default_certificate_days, 1);
+
+  const std::string ca = path_of("ca.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(ca, true));
+  EXPECT_NEAR(expiry_days_of(ca), socket_helpers::default_certificate_days, 1) << "a CA that expires takes every certificate it issued with it";
+}
+
+TEST_F(WriteCertsFixture, TheValidityCanBeChosen) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false, 90));
+  EXPECT_NEAR(expiry_days_of(cert), 90, 1);
+}
+
+TEST_F(WriteCertsFixture, AValidityOutsideTheRangeIsRefusedAndWritesNothing) {
+  const std::string cert = path_of("certificate.pem");
+  EXPECT_THROW(socket_helpers::write_certs(cert, false, 0), socket_helpers::socket_exception);
+  EXPECT_THROW(socket_helpers::write_certs(cert, false, 36501), socket_helpers::socket_exception);
+  EXPECT_FALSE(boost::filesystem::exists(cert));
+}
+
+TEST_F(WriteCertsFixture, AGeneratedCertificateIsRecognisedAsOneAndACaIsMarked) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  std::string error;
+  const boost::optional<socket_helpers::peer_certificate> details = socket_helpers::certificate_file_details(cert, error);
+  ASSERT_TRUE(details) << error;
+  EXPECT_TRUE(socket_helpers::is_generated_certificate(details.value())) << details.value().subject;
+  EXPECT_FALSE(details.value().is_ca);
+
+  const std::string ca = path_of("ca.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(ca, true));
+  const boost::optional<socket_helpers::peer_certificate> ca_details = socket_helpers::certificate_file_details(ca, error);
+  ASSERT_TRUE(ca_details) << error;
+  EXPECT_TRUE(ca_details.value().is_ca);
+}
+
+TEST_F(WriteCertsFixture, ACertificateWithAnotherNameIsNotOneNSClientGenerated) {
+  const std::string cert = path_of("operator.pem");
+  write_dated_certificate(cert, "agent.example.com", 365);
+  std::string error;
+  const boost::optional<socket_helpers::peer_certificate> details = socket_helpers::certificate_file_details(cert, error);
+  ASSERT_TRUE(details) << error;
+  EXPECT_FALSE(socket_helpers::is_generated_certificate(details.value()));
+}
+
+TEST_F(WriteCertsFixture, CertificateFileDetailsReportsWhatItCouldNotRead) {
+  std::string error;
+  EXPECT_FALSE(socket_helpers::certificate_file_details(path_of("absent.pem"), error));
+  EXPECT_NE(error.find("absent.pem"), std::string::npos) << error;
+
+  const std::string junk = path_of("junk.pem");
+  socket_helpers::write_public_file(junk, "not a certificate");
+  error.clear();
+  EXPECT_FALSE(socket_helpers::certificate_file_details(junk, error));
+  EXPECT_NE(error.find("no PEM certificate"), std::string::npos) << error;
+}
+
+TEST_F(WriteCertsFixture, NoExpiryWarningForACertificateWithTimeLeft) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  EXPECT_TRUE(list.empty()) << list.front();
+}
+
+TEST_F(WriteCertsFixture, NoExpiryWarningForAMissingOrUnreadableFile) {
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(path_of("absent.pem"), list);
+  socket_helpers::check_certificate_expiry("", list);
+  const std::string junk = path_of("junk.pem");
+  socket_helpers::write_public_file(junk, "not a certificate");
+  socket_helpers::check_certificate_expiry(junk, list);
+  EXPECT_TRUE(list.empty()) << "validate_certificate() reports a missing file; this is only about dates";
+}
+
+TEST_F(WriteCertsFixture, AGeneratedCertificateNearExpiryWarnsWithTheRenewCommand) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false, 10));
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  ASSERT_EQ(list.size(), 1u);
+  const std::string& warning = list.front();
+  EXPECT_EQ(warning.rfind("WARNING: The certificate " + cert + " expires in ", 0), 0u) << warning;
+  EXPECT_TRUE(warning.find(" expires in 9 days,") != std::string::npos || warning.find(" expires in 10 days,") != std::string::npos) << warning;
+  EXPECT_NE(warning.find("nscp nrpe make-cert --certificate \"" + cert + "\" --renew-within 30"), std::string::npos) << warning;
+  EXPECT_NE(warning.find("peer-cert"), std::string::npos) << warning;
+}
+
+TEST_F(WriteCertsFixture, AnExpiredCertificateSaysSo) {
+  const std::string cert = path_of("certificate.pem");
+  write_dated_certificate(cert, socket_helpers::generated_certificate_common_name, -3);
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_NE(list.front().find(" expired "), std::string::npos) << list.front();
+  EXPECT_NE(list.front().find(" days ago"), std::string::npos) << list.front();
+}
+
+TEST_F(WriteCertsFixture, AnOperatorCertificateNearExpiryIsNotOfferedTheRenewCommand) {
+  const std::string cert = path_of("operator.pem");
+  write_dated_certificate(cert, "agent.example.com", 5);
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_EQ(list.front().find("make-cert"), std::string::npos) << "renewing would replace the operator's certificate with a self-signed one";
+  EXPECT_NE(list.front().find("from its issuer"), std::string::npos) << list.front();
+}
+
+TEST_F(WriteCertsFixture, TheWarningWindowIsTheCallers) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false, 60));
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  EXPECT_TRUE(list.empty());
+  socket_helpers::check_certificate_expiry(cert, list, 90);
+  EXPECT_EQ(list.size(), 1u);
+}
+
+TEST(ConnectionInfoValidateExpiry, NothingWhenSslIsOff) {
+  socket_helpers::connection_info info;
+  info.ssl.enabled = false;
+  info.ssl.certificate = "/no/such/certificate.pem";
+  EXPECT_TRUE(info.validate_expiry().empty());
+}
+
+// =============================================================================
 // adopt_file_owner - a generated private key must end up readable by the
 // service account
 //
@@ -1618,6 +1774,28 @@ TEST_F(WriteCertsFixture, AdoptFileOwnerLeavesAFileAloneWhenTheReferenceIsOurs) 
   EXPECT_EQ(socket_helpers::adopt_file_owner(cert, dir_.string(), error), socket_helpers::owner_handoff::not_needed);
   EXPECT_TRUE(error.empty()) << error;
   EXPECT_EQ(owner_of(cert), before);
+}
+
+// is_private_to_caller - what make-cert uses to tell a key an earlier root run
+// left unreadable from a certificate the operator installed readable.
+TEST_F(WriteCertsFixture, IsPrivateToCallerRecognisesAGeneratedKeyOnly) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  EXPECT_TRUE(socket_helpers::is_private_to_caller(cert));
+
+  // Readable by others: installed that way on purpose, not ours to give away.
+  ASSERT_EQ(::chmod(cert.c_str(), 0644), 0);
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(cert));
+  ASSERT_EQ(::chmod(cert.c_str(), 0640), 0);
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(cert));
+
+  // Not a regular file, a link to one, or nothing at all.
+  ASSERT_EQ(::chmod(cert.c_str(), 0600), 0);
+  const std::string link = path_of("link.pem");
+  ASSERT_EQ(::symlink(cert.c_str(), link.c_str()), 0);
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(link));
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(dir_.string()));
+  EXPECT_FALSE(socket_helpers::is_private_to_caller(path_of("no-such-file.pem")));
 }
 
 TEST_F(WriteCertsFixture, AdoptFileOwnerHandsAGeneratedFileToTheReferenceOwner) {
@@ -1731,6 +1909,116 @@ TEST_F(WriteCertsFixture, ValidateCertificateCreatesATraversableFolderWhateverTh
   ASSERT_EQ(::stat(cert.c_str(), &st), 0);
   EXPECT_EQ(st.st_mode & 0777, 0600u);
   EXPECT_EQ(st.st_uid, root ? uid : ::geteuid());
+}
+
+namespace {
+// A TLS listener as the modules configure one: a certificate that is there,
+// and the default CA path in the same folder, which is not.
+socket_helpers::connection_info tls_listener(const std::string &certificate, const std::string &ca, const std::string &verify_mode) {
+  socket_helpers::connection_info info;
+  info.ssl.enabled = true;
+  info.ssl.certificate = certificate;
+  info.ssl.ca_path = ca;
+  info.ssl.verify_mode = verify_mode;
+  info.ssl.tls_version = "1.2+";
+  return info;
+}
+bool mentions(const std::list<std::string> &messages, const std::string &text) {
+  for (const std::string &m : messages)
+    if (m.find(text) != std::string::npos) return true;
+  return false;
+}
+}  // namespace
+
+// The default `verify mode = none` checks nothing against the CA, so neither
+// generating one nor its absence is worth a word: on a Linux package the
+// service cannot write the folder and logged a warning at every start.
+TEST_F(WriteCertsFixture, AListenerThatDoesNotVerifyThePeerNeedsNoCa) {
+  const std::string cert = path_of("certificate.pem");
+  const std::string ca = path_of("ca.pem");
+  socket_helpers::write_certs(cert, false);
+  for (const std::string &mode : {"", "none", "fail-if-no-cert", "client-once"}) {
+    const auto info = tls_listener(cert, ca, mode);
+    const std::list<std::string> messages = info.validate_ssl();
+    EXPECT_TRUE(messages.empty()) << "verify mode '" << mode << "': " << boost::algorithm::join(messages, "; ");
+    EXPECT_FALSE(boost::filesystem::exists(ca)) << "verify mode '" << mode << "' generated a CA nothing uses";
+
+    boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+    std::list<std::string> errors;
+    info.ssl.configure_ssl_context(context, errors);
+    EXPECT_TRUE(errors.empty()) << "verify mode '" << mode << "': " << boost::algorithm::join(errors, "; ");
+  }
+}
+
+TEST_F(WriteCertsFixture, AListenerThatVerifiesThePeerStillGetsItsCa) {
+  const std::string cert = path_of("certificate.pem");
+  const std::string ca = path_of("ca.pem");
+  socket_helpers::write_certs(cert, false);
+  const auto info = tls_listener(cert, ca, "peer-cert");
+  EXPECT_TRUE(mentions(info.validate_ssl(), "CA not found: " + ca));
+  EXPECT_TRUE(boost::filesystem::is_regular_file(ca));
+
+  boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+  std::list<std::string> errors;
+  info.ssl.configure_ssl_context(context, errors);
+  EXPECT_TRUE(errors.empty()) << boost::algorithm::join(errors, "; ");
+}
+
+TEST_F(WriteCertsFixture, AMissingCaIsStillAnErrorWhereThePeerIsVerified) {
+  const std::string cert = path_of("certificate.pem");
+  socket_helpers::write_certs(cert, false);
+  const auto info = tls_listener(cert, path_of("missing/ca.pem"), "peer");
+  boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+  std::list<std::string> errors;
+  info.ssl.configure_ssl_context(context, errors);
+  EXPECT_TRUE(mentions(errors, "Failed to load CA " + path_of("missing/ca.pem")));
+}
+
+// A CA that is there is loaded whatever the verify mode, so a broken one is
+// still reported rather than silently ignored.
+TEST_F(WriteCertsFixture, ABrokenCaIsReportedEvenWithoutPeerVerification) {
+  const std::string cert = path_of("certificate.pem");
+  const std::string ca = path_of("ca.pem");
+  socket_helpers::write_certs(cert, false);
+  std::ofstream(ca.c_str()) << "not a certificate\n";
+  const auto info = tls_listener(cert, ca, "none");
+  boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+  std::list<std::string> errors;
+  info.ssl.configure_ssl_context(context, errors);
+  EXPECT_TRUE(mentions(errors, "Failed to load CA " + ca));
+}
+
+#ifndef WIN32
+// "Not there" skips the CA; "could not look" does not. A CA in a folder this
+// process cannot traverse is one that does not load, and that is reported.
+TEST_F(WriteCertsFixture, AnUnreachableCaIsReportedEvenWithoutPeerVerification) {
+  if (::geteuid() == 0) GTEST_SKIP() << "root traverses any folder";
+  const std::string cert = path_of("certificate.pem");
+  socket_helpers::write_certs(cert, false);
+  const boost::filesystem::path locked = dir_ / "locked";
+  boost::filesystem::create_directories(locked);
+  const std::string ca = (locked / "ca.pem").string();
+  std::ofstream(ca.c_str()) << "unreachable\n";
+  ASSERT_EQ(::chmod(locked.string().c_str(), 0), 0);
+  const auto info = tls_listener(cert, ca, "none");
+  boost::asio::ssl::context context(boost::asio::ssl::context::tls_server);
+  std::list<std::string> errors;
+  info.ssl.configure_ssl_context(context, errors);
+  ::chmod(locked.string().c_str(), 0700);
+  EXPECT_TRUE(mentions(errors, "Failed to load CA " + ca)) << boost::algorithm::join(errors, "; ");
+}
+#endif
+
+// A verify mode that does not parse gets the CA checked as before; the
+// listener refuses the mode itself when it configures the context.
+TEST_F(WriteCertsFixture, AnUnparsableVerifyModeStillChecksTheCa) {
+  const std::string cert = path_of("certificate.pem");
+  const std::string ca = path_of("ca.pem");
+  socket_helpers::write_certs(cert, false);
+  const auto info = tls_listener(cert, ca, "peer,typo");
+  std::list<std::string> messages;
+  ASSERT_NO_THROW(messages = info.validate_ssl());
+  EXPECT_TRUE(mentions(messages, "CA not found: " + ca));
 }
 
 // A generated CA is handed over as its certificate only. Nothing in the server

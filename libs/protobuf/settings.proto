@@ -131,6 +131,22 @@ message SettingsResponseMessage {
 			string context = 1;
 			string type = 2;
 			bool has_changed = 3;
+			// Reloads finished since the agent started, and asked for
+			// (finished, queued or running). A reload a caller has just
+			// asked for has been applied once reload_generation has
+			// reached the reload_requested it read after asking.
+			int64 reload_generation = 4;
+			int64 reload_requested = 5;
+			// The last reload: when it finished (seconds since the epoch,
+			// 0 before the first), what it covered ("settings", "service"
+			// or a module), whether it failed as a whole, the modules that
+			// refused to load or start, and the ones reloaded while a
+			// check was still running inside them.
+			int64 reload_finished = 6;
+			string reload_scope = 7;
+			bool reload_failed = 8;
+			repeated string reload_failed_modules = 9;
+			repeated string reload_raced_modules = 10;
 		};
 		message Diff {
 			enum ChangeType {

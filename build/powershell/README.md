@@ -41,7 +41,7 @@ later).
                           │
                  connect-machine.ps1  →  RDP (Windows) / SSH (Linux) into the VM
                           │
-                 show-log.ps1         →  pull nsclient.log / install log
+                 show-log.ps1         →  pull the agent log / install log
                           │
               teardown-machine.ps1    →  delete the resource group
 ```

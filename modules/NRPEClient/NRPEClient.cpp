@@ -331,6 +331,13 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
   std::string cert, key;
   const std::string path = "/settings/NRPE/server";
   bool force = false;
+  bool if_missing = false;
+#ifdef USE_SSL
+  int days = socket_helpers::default_certificate_days;
+#else
+  int days = 3650;
+#endif
+  int renew_within = -1;
 
   pf::settings_query q(get_id());
   q.get(path, "certificate", "${certificate-path}/certificate.pem");
@@ -353,11 +360,18 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
   desc.add_options()
     ("help", "Show help.")
     ("certificate", po::value<std::string>(&cert)->default_value(cert),
-	    "Length of payload (has to be same as on the server)")
+	    "The certificate file to generate (default: the NRPE server's `certificate`).")
     ("certificate-key", po::value<std::string>(&key)->default_value(key),
-	    "Client certificate to use")
+	    "The NRPE server's separate key file, if it has one. A generated key goes into the certificate file, so nothing is generated while this file exists.")
     ("force", po::bool_switch(&force),
 	    "Overwrite existing certificates.")
+    ("if-missing", po::value<bool>(&if_missing)->implicit_value(true)->default_value(false),
+	    "Succeed, keeping it, when the certificate already exists (for install scripts).")
+    ("days", po::value<int>(&days)->default_value(days),
+	    "How many days the generated certificate is valid (1-36500).")
+    ("renew-within", po::value<int>(&renew_within),
+	    "Generate the certificate when it is missing, or replace it when it expires within this many days. Only a certificate NSClient++ "
+	    "generated is replaced. Exits 2 when it wrote a certificate (restart the service to use it), 0 when nothing needed doing.")
     ;
   // clang-format on
 
@@ -375,26 +389,152 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
       return true;
     }
 
+    const bool renew = vm.count("renew-within") > 0;
+    if (days < 1 || days > 36500) {
+      nscapi::protobuf::functions::set_response_bad(*response, "--days must be between 1 and 36500, not " + std::to_string(days));
+      return true;
+    }
+    if (renew) {
+      if (force) {
+        nscapi::protobuf::functions::set_response_bad(*response,
+                                                      "--renew-within and --force do not go together: --force replaces the certificate whatever its date");
+        return true;
+      }
+      // A window as long as the certificate's validity would replace it on
+      // every run - and a scheduled renewal restarts the service each time.
+      if (renew_within < 0 || renew_within >= days) {
+        nscapi::protobuf::functions::set_response_bad(*response, "--renew-within must be at least 0 and shorter than the validity (--days " +
+                                                                     std::to_string(days) + "), not " + std::to_string(renew_within));
+        return true;
+      }
+    }
+
     // These come from a settings query and the command line, neither of which
     // went through a path_key's per-key catch, so a mistyped token would throw
     // straight out of a CLI command. Answer the operator instead of aborting
     // with whatever the caller makes of the exception.
+    std::string owner_reference;
     try {
       cert = get_core()->expand_path(cert);
       key = get_core()->expand_path(key);
+      owner_reference = get_core()->expand_path("${data-path}");
     } catch (const std::exception &e) {
       nscapi::protobuf::functions::set_response_bad(*response, std::string("Failed to resolve the certificate path: ") + utf8::utf8_from_native(e.what()));
       return true;
     }
 
+    // What was done to a certificate that is already there, before deciding
+    // whether to keep it; prefixed to the answer either way.
+    std::string kept_note;
     if (!force && (boost::filesystem::exists(cert) || boost::filesystem::exists(key))) {
-      nscapi::protobuf::functions::set_response_bad(*response, "Certificate already exists, wont overwrite");
-      return true;
+      // A certificate an earlier `sudo nscp nrpe make-cert` generated is still
+      // root's and readable by root only, so the packaged service cannot load
+      // it - and it is what stops this command from generating a usable one.
+      // Hand that file over rather than leave the host broken. Only a file
+      // nobody but the caller can read: a certificate the operator installed
+      // readable (root:root 0644, key elsewhere) works as it is, and giving it
+      // to the service account would only let the service rewrite it.
+      if (socket_helpers::is_private_to_caller(cert)) {
+        std::string error;
+        switch (socket_helpers::adopt_file_owner(cert, owner_reference, error)) {
+          case socket_helpers::owner_handoff::handed_over:
+            kept_note = cert + " already exists, kept and handed to the owner of " + owner_reference + ".";
+            break;
+          case socket_helpers::owner_handoff::failed: {
+            const std::string hint = socket_helpers::chown_repair_hint(cert, owner_reference, false);
+            nscapi::protobuf::functions::set_response_bad(*response,
+                                                          cert + " already exists, but could not be handed over: " + error + ". Fix it with: " + hint);
+            return true;
+          }
+          case socket_helpers::owner_handoff::not_needed:
+            break;
+        }
+      }
+      if (!renew) {
+        if (!kept_note.empty()) {
+          nscapi::protobuf::functions::set_response_good(*response, kept_note);
+          return true;
+        }
+        if (if_missing) {
+          nscapi::protobuf::functions::set_response_good(*response, "Certificate already exists, kept.");
+          return true;
+        }
+        nscapi::protobuf::functions::set_response_bad(*response, "Certificate already exists, wont overwrite");
+        return true;
+      }
+#ifdef USE_SSL
+      const std::string prefix = kept_note.empty() ? "" : kept_note + " ";
+      // Renewal decides from the certificate itself, and replaces only what it
+      // could have written: one file, holding NSClient++'s own self-signed
+      // certificate and its key.
+      if (!boost::filesystem::exists(cert)) {
+        nscapi::protobuf::functions::set_response_bad(*response, "Not renewed: " + cert + " is missing but the key " + key +
+                                                                     " is there. Remove the key, or point --certificate-key elsewhere, to generate one.");
+        return true;
+      }
+      if (!key.empty() && key != cert) {
+        nscapi::protobuf::functions::set_response_good(*response, prefix + cert + " kept: it has a separate key (" + key +
+                                                                      "), so it is not a certificate NSClient++ generated. Replace it from its issuer.");
+        return true;
+      }
+      std::string error;
+      const boost::optional<socket_helpers::peer_certificate> details = socket_helpers::certificate_file_details(cert, error);
+      if (!details) {
+        nscapi::protobuf::functions::set_response_bad(*response, "Not renewed: " + error);
+        return true;
+      }
+      if (!socket_helpers::is_generated_certificate(details.value()) || details.value().is_ca) {
+        nscapi::protobuf::functions::set_response_good(
+            *response, prefix + cert + " kept: it is not a certificate NSClient++ generated (" + details.value().subject + "). Replace it from its issuer.");
+        return true;
+      }
+      if (!details.value().expiry_days) {
+        nscapi::protobuf::functions::set_response_bad(*response, "Not renewed: could not read the expiry date of " + cert);
+        return true;
+      }
+      const long left = details.value().expiry_days.value();
+      if (left > renew_within) {
+        nscapi::protobuf::functions::set_response_good(*response, prefix + cert + " kept: it expires in " + std::to_string(left) + " days.");
+        return true;
+      }
+#endif
     }
 
 #ifdef USE_SSL
-    socket_helpers::write_certs(cert, false);
-    nscapi::protobuf::functions::set_response_good(*response, cert + " generated.");
+    const bool replaced = boost::filesystem::exists(cert);
+    socket_helpers::write_certs(cert, false, days);
+    std::string message = cert + (replaced && renew ? " renewed" : " generated") + " (valid for " + std::to_string(days) + " days)";
+    // The same handoff as `nscp nrpe install`: run as root (under sudo, or by
+    // the Linux packages' install scripts) the key is written readable by root
+    // only, while the packaged service runs as `nsclient` and could not load
+    // it. Hand it to the owner of the state directory, the service account.
+    // A no-op on Windows and when not running as root.
+    std::string error;
+    switch (socket_helpers::adopt_file_owner(cert, owner_reference, error)) {
+      case socket_helpers::owner_handoff::handed_over:
+        message += " and handed to the owner of " + owner_reference + ".";
+        break;
+      case socket_helpers::owner_handoff::failed: {
+        const std::string hint = socket_helpers::chown_repair_hint(cert, owner_reference, false);
+        nscapi::protobuf::functions::set_response_bad(*response, message + ", but not handed over: " + error + ". Fix it with: " + hint);
+        return true;
+      }
+      case socket_helpers::owner_handoff::not_needed:
+        message += ".";
+        break;
+    }
+    if (!renew) {
+      nscapi::protobuf::functions::set_response_good(*response, message);
+      return true;
+    }
+    // The exit code is the result: 2 tells a scheduled renewal that a
+    // certificate was written and the service has to restart to serve it.
+    // Nothing else this command answers maps to 2 (a failure is 3).
+    message += " Restart the service to use it.";
+    if (replaced) message += " Clients that verify it (verify mode = peer-cert) need the new certificate.";
+    response->set_result(PB::Common::ResultCode::CRITICAL);
+    response->set_message(message);
+    if (response->command().empty()) response->set_command("make-cert");
 #else
     nscapi::protobuf::functions::set_response_bad(*response, "Certificate generation requires OpenSSL (not compiled in)");
 #endif

@@ -72,5 +72,10 @@ class exec_arguments {
   bool kill_tree;
 };
 void kill_all();
+// kill_all(), and every execute_process() from here on is refused with
+// UNKNOWN instead of started, until allow_launches(). For shutdown, where a
+// script started after the kill would be a call nothing ends any more.
+void shut_down();
+void allow_launches();
 int execute_process(const exec_arguments &args, std::string &output);
 }  // namespace process

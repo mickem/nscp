@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/python/docs_merge.py. Run with: python build/python/test_docs_merge.py"""
+"""Unit tests for build/python/docs_merge.py. Run with: python build/python/test_docs_merge.py"""
 
 import contextlib
 import io
@@ -11,7 +11,7 @@ import unittest
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, '..', '..', 'scripts', 'python'))
+sys.path.insert(0, HERE)
 import docs_merge  # noqa: E402
 
 

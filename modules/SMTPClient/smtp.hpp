@@ -56,10 +56,14 @@ struct connection_config {
 };
 
 struct message {
-  std::string from;     // envelope sender, also used as From: header
-  std::string to;       // single recipient (one message per submission)
-  std::string subject;  // header
-  std::string body;     // arbitrary text; CRLF normalisation done internally
+  std::string from;             // envelope sender, also used as From: header
+  std::vector<std::string> to;  // recipients: one RCPT TO each, all of them listed in To:
+  std::string subject;          // header
+  std::string body;             // the text/plain body; CRLF normalisation done internally
+  // When set, the same content as HTML. The message is then sent as
+  // multipart/alternative: `body` first, this second, so a client that shows
+  // HTML shows this and every other one shows `body`.
+  std::string html;
 };
 
 // Send one message synchronously. Throws smtp_exception on any failure
@@ -110,6 +114,27 @@ std::vector<std::string> auth_mechanisms(const std::string& ehlo_reply);
 // one reply cannot forge additional log lines, and the result is truncated so
 // a large reply cannot flood the log.
 std::string scrub_reply(const std::string& reply);
+
+// The addresses in a `recipient` value: a comma or semicolon separated list,
+// each entry trimmed, empty entries dropped. No address is validated here -
+// send() does that for each of them.
+std::vector<std::string> split_recipients(const std::string& list);
+
+// Quoted-printable (RFC 2045 6.7), with CRLF line endings. It is what lets a
+// body carry what a check printed, whatever that was: bytes outside US-ASCII,
+// and lines longer than the 998 bytes RFC 5322 allows, which strict relays
+// refuse and lenient ones break wherever they like.
+std::string quoted_printable(const std::string& text);
+
+// A header value that is not plain US-ASCII, as RFC 2047 encoded words (UTF-8,
+// base64), folded so that no line is longer than the 76 characters an encoded
+// word's line may be. US-ASCII is returned as it is.
+std::string encode_header_text(const std::string& text);
+
+// Everything sent after DATA, before dot-stuffing: the headers, a blank line
+// and the body, single part or multipart/alternative. The message id, the
+// date and the boundary are parameters so a test sees exactly what it gave.
+std::string render_data(const message& msg, const std::string& message_id, const std::string& date, const std::string& boundary);
 
 // Builds the RFC 5322 Message-ID for one submission, angle brackets included.
 // The right hand side is the sender's domain, falling back to `ehlo_name`;

@@ -41,6 +41,32 @@ scenario.
 `parent endpoint` is required, and must be the CN of the master's certificate: a parent presenting any other name is
 refused, even one the same CA signed. `endpoint name` must match the agent's `Endpoint` object on the master.
 
+#### Two parents: an HA zone
+
+When the agent's parent zone has two endpoints - two masters, or two satellites - set the other one as the second
+parent. The agent then keeps a connection to each at the same time, as the Icinga 2 agent does. That is not optional
+redundancy: in an HA zone each parent runs the checks it is responsible for, and a parent the agent is not connected to
+fails its share as "not connected".
+
+```ini
+[/settings/Icinga/agent]
+parent host = icinga-master-1.example.com
+parent endpoint = icinga-master-1
+second parent host = icinga-master-2.example.com
+second parent endpoint = icinga-master-2
+endpoint name = win-host-01
+ticket = <the ticket>
+```
+
+Each parent is verified the same way, against the Icinga CA once the agent holds it, and before that by its own pin:
+`parent fingerprint` and `second parent fingerprint`. Each result goes back to the parent that asked for it. A
+certificate is stored once, whichever parent signs it. On the first signing both connections reconnect with it; a renewal
+reconnects only the connection it came on, and the other keeps running its checks on the certificate it has until it
+reconnects or its own parent renews it. While one parent is
+unreachable the agent keeps running the other's checks and retries the first about every ten seconds. It logs one error when the parent goes, a warning now and then while it stays down (after 5 minutes, then with a doubling gap up to one an hour) and a line when it is reachable again. Checks run as the
+parent that sent them: a permission policy rule for `IcingaAgent` alone covers both, while
+`IcingaAgent:icinga-master-1` and `IcingaAgent:icinga-master-2` grant each one separately. An Icinga zone has at most two endpoints, so there is no third parent.
+
 #### Taking over from the Icinga 2 agent
 
 On a host that runs the Icinga 2 agent, `nscp icinga-agent import` does the setup above from that agent's own files:
@@ -52,7 +78,8 @@ nscp icinga-agent import
 
 It reads the endpoint name from the agent's `constants.conf` and the parent from its `zones.conf`, copies
 `<name>.crt`, `<name>.key` and `ca.crt` into the certificate directory, and writes `endpoint name`, `parent endpoint`,
-`parent host`, `parent port` and `trust on first use = false`. NSClient++ then connects as the endpoint the master
+`parent host`, `parent port` and `trust on first use = false` - and, when the agent's parent zone in `zones.conf` is an
+HA zone with two endpoints, `second parent endpoint`, `second parent host` and `second parent port` as well. NSClient++ then connects as the endpoint the master
 already knows: no ticket, nothing to sign, and the first connection is verified. Stop the Icinga 2 agent before
 NSClient++ is restarted, since both cannot be connected under one name; `--stop-icinga` does it as part of the
 import.
@@ -62,14 +89,18 @@ import.
 | `--from <directory>`                      | The Icinga 2 data directory: `%ProgramData%\icinga2` on Windows, `/` elsewhere |
 | `--certificates`, `--config`              | `<from>/var/lib/icinga2/certs` and `<from>/etc/icinga2`                  |
 | `--endpoint-name`                         | `NodeName` in `constants.conf`, else the name of the only key            |
-| `--parent-endpoint`, `--parent-host`, `--parent-port` | The one other `Endpoint` in `zones.conf`                     |
+| `--parent-endpoint`, `--parent-host`, `--parent-port` | An endpoint of the agent's parent `Zone` in `zones.conf`; the one other `Endpoint` there when it has no zones |
+| `--second-parent-endpoint`, `--second-parent-host`, `--second-parent-port` | The other endpoint of the parent zone, when it has two; left out, with a note, when it has no `host` |
+| `--single-parent`                         | Off: when set, only the first parent is configured, even in an HA zone   |
 | `--force`                                 | Off: a different key already stored under that name is not replaced      |
 | `--stop-icinga`                           | Off: when set, the `icinga2` service is stopped and disabled once the import has succeeded |
 | `--dry-run`                               | Off                                                                      |
 
 Nothing is copied unless it would work: the certificate has to be for that endpoint name and that key, and issued by
-the CA beside it. An agent with two parents, or one its parent connected to, is refused with the option that settles
-it. The key is written readable only by its owner. On Linux, where the import runs as root and the packaged service
+the CA beside it. The parents are read from the `Zone` objects - the zone the agent's own zone names as `parent` - so
+below a satellite the master listed beside it is not taken for a second parent. A parent zone with more than two
+endpoints, a `zones.conf` with several endpoints and no zones to tell them apart, and a first parent that connected
+to the agent are refused with the option that settles it. The key is written readable by `SYSTEM` and `Administrators` only on Windows, and `0600` on Linux. On Linux, where the import runs as root and the packaged service
 as `nsclient`, the imported files are then handed to the service account (the owner of `${data-path}`); when that
 fails the command says how to repair it, exits non-zero and leaves the Icinga 2 agent running. The
 [migration scenario](../../scenarios/migrating-from-icinga-agent.md) walks through the whole move.
@@ -172,7 +203,7 @@ unchanged when NSClient++ takes the Icinga agent's place:
 | `procs-windows`                            | `check_process process=*`                 | `procs_win_warn` / `_crit` on the count; `procs_win_user`         |
 | `users-windows`                            | `check_users`                             | `users_win_warn` / `_crit`                                        |
 | `uptime-windows`                           | `check_uptime`                            | `uptime_win_warn` / `_crit`, in `uptime_win_unit` (`s`, `m`, `h`) |
-| `network-windows`                          | `check_network`                           | `network_win_warn` / `_crit`, bytes per second                    |
+| `network-windows`                          | `check_network total=only`                | `network_win_warn` / `_crit`, bytes per second, the physical adapters added up |
 | `perfmon-windows`                          | `check_pdh counter=...`                   | `perfmon_win_warn` / `_crit`                                      |
 | `ping-windows`, `ping4-`, `ping6-windows`  | `check_ping host=...`                     | `ping_win_wrta` / `_wpl`, `ping_win_crta` / `_cpl`                |
 | `service-windows`                          | `check_service service=...`               | critical unless running; warning with `service_win_warn`          |
@@ -219,6 +250,77 @@ Translated or aliased, the query is what the permission policy sees (`CheckDisk.
 `disk-windows`), and the thresholds count as arguments from the parent: with `allow arguments = false` only an alias
 whose arguments are all its own still runs.
 
+#### Icinga for Windows plugins
+
+A host that ran Icinga for Windows has services on its PowerShell plugins, `Invoke-IcingaCheckCPU` and the like. A
+plugin's name is never an NSClient++ query, so the agent answers the ones below with the matching query, built from
+the plugin's own parameters, and the services stay as they are:
+
+| Plugin                                  | Runs                         | Parameters understood                                                        |
+|-----------------------------------------|------------------------------|------------------------------------------------------------------------------|
+| `Invoke-IcingaCheckCPU`                 | `check_cpu`                  | `-Warning`, `-Critical` (load in percent), `-Core`, `-OverallOnly`, `-ThresholdInterval` |
+| `Invoke-IcingaCheckMemory`              | `check_memory type=physical` | `-Warning`, `-Critical` on the memory in use, as a size or a percentage      |
+| `Invoke-IcingaCheckUsedPartitionSpace`  | `check_drivesize`            | `-Warning`, `-Critical` on the space in use, `-Include`, `-Exclude`, `-RequiredPartition`, `-IgnoreEmptyChecks` |
+| `Invoke-IcingaCheckPartitionSpace`      | `check_drivesize`            | the same on the free space; on the space in use with `-CheckUsedSpace`       |
+| `Invoke-IcingaCheckUptime`              | `check_uptime`               | `-Warning`, `-Critical`                                                      |
+| `Invoke-IcingaCheckService`             | `check_service`              | `-Service`, `-Exclude`, `-Status`, `-FilterStartupType`, `-OverrideNotOk`    |
+| `Invoke-IcingaCheckProcessCount`        | `check_process process=*`    | `-Warning`, `-Critical` on the number of processes                           |
+
+It works with the `CheckCommand` definitions the plugins ship, which import `PowerShell Base` and take each parameter
+from a macro named `Icinga<Plugin>_<Type>_<Parameter>` (`IcingaCheckCPU_Object_Warning`), and with a command that
+imports `ifw-api` and lists the parameters in `ifw_api_arguments`. Either way the parameters are found by name.
+
+The plugins' thresholds are ranges in the monitoring plugins format, with units of their own, and are converted to
+what the query reads:
+
+| Plugin threshold | Alerts when the value is         | Passed as |
+|------------------|----------------------------------|-----------|
+| `20`             | above 20                         | `~:20`    |
+| `20:`            | below 20                         | `20:`     |
+| `~:20`           | above 20                         | `~:20`    |
+| `10:20`          | outside 10 to 20                 | `10:20`   |
+| `@10:20`         | inside 10 to 20, ends included   | `@10:20`  |
+
+| Plugin unit                                   | Becomes                                             |
+|-----------------------------------------------|-----------------------------------------------------|
+| `B`, `KB`, `MB`, `GB`, `TB`, `PB` (powers of 1000) | whole bytes: `5GB` is `5000000000b`             |
+| `KiB`, `MiB`, `GiB`, `TiB`, `PiB` (powers of 1024) | whole bytes: `5GiB` is `5368709120b`            |
+| `%`                                           | stays a percentage                                  |
+| `ms`, `s`, `m`, `h`, `d`, `w`, `M`, `y`       | seconds: `20d` is `1728000`; `M` is 30 days         |
+
+Sizes are passed in bytes because the two disagree on the rest: the plugins' `GB` is 1000³ bytes and a query's `g` is
+1024³. A threshold on the space or memory in use becomes an expression on `used` (`warning=used > 80%`), since the
+`-w` / `-c` of those queries bound what is free. A side without a threshold is passed as `none`.
+
+A size without a unit is a number of bytes, as the current plugins read it: `-Warning 80` on the memory or partition
+plugins alerts above 80 bytes, not at 80%. Very old releases of Icinga for Windows took it as a percentage; write `80%`
+on a service that still relies on that.
+
+A parameter that has no counterpart is refused by name, and the service goes `UNKNOWN` instead of running as a
+check that quietly watches something else: `-SocketFilter` and `-OverallTotalAsSum` on the CPU plugin, the page file
+and pages-per-second thresholds of the memory plugin, `-Process` on the process count, `-OverrideNotFound` on the
+service plugin, a date as a threshold, a unit that does not fit the value (`5GB` of uptime). `-Verbosity` and
+`-NoPerfData` shape the plugin's output and are ignored, as are `-Limit100Percent`, `-DisableProcessList` and
+`-MitigateUnknown`.
+
+Some things come out differently, because the query is not the plugin:
+
+- **Output and performance data** are the query's. Graphs start new series under the query's labels.
+- **`Invoke-IcingaCheckCPU`** reports every core and the system unless `-OverallOnly` is set, as the plugin does, but
+  without `-ThresholdInterval` the query alerts when any of its averages (5 seconds, 1 minute, 5 minutes) is over,
+  where the plugin compares the current sample.
+- **The partition plugins** look at fixed disks only, so without `-Include` the query is filtered to mounted fixed
+  drives. With `-Include` the named drives are checked whatever their type, where the plugin would not find a drive
+  that is not a fixed disk.
+- **`Invoke-IcingaCheckMemory`** is the physical memory only; the plugin's page file part is `check_pagefile`.
+- **`Invoke-IcingaCheckService`** without `-Service` checks the automatic services with the query's own defaults,
+  which is what the plugin does there too, though the two do not exclude the same services.
+
+A plugin that is not in the table is passed on as before and answered with `Unknown command`. An entry under
+`commands` for the service's Icinga command (`Invoke-IcingaCheckEventlog = check_eventlog ...`) answers it instead,
+and takes precedence over the built-in translation, as does a query the agent already has under the plugin's name.
+`translate commands = false` turns these translations off together with the ITL's.
+
 #### Which checks the parent may run
 
 The core permission policy decides, as for every other transport: each check runs as the principal
@@ -242,6 +344,5 @@ invalid value is reported once when the module loads, and the agent does not con
 
 #### Not supported yet
 
-Listening for the master (the agent only connects out), several parents for high availability, check deadlines, and
-local scheduling while the parent is unreachable: the agent runs what the parent sends while connected and nothing
+Listening for the master (the agent only connects out), check deadlines, and local scheduling while the parent is unreachable: the agent runs what the parent sends while connected and nothing
 else, as the new Icinga for Windows does.

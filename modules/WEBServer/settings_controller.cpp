@@ -441,6 +441,26 @@ void settings_controller::del(Mongoose::Request &request, boost::smatch &what, M
   response.append(json::serialize(node));
 }
 
+namespace {
+// The settings status, which is also where the core says how many reloads it
+// has run and how the last one went.
+bool fetch_status(const nscapi::core_wrapper *core, const unsigned int plugin_id, PB::Settings::SettingsResponseMessage::Response::Status &status) {
+  PB::Settings::SettingsRequestMessage rm;
+  PB::Settings::SettingsRequestMessage::Request *payload = rm.add_payload();
+  payload->mutable_status();
+  payload->set_plugin_id(plugin_id);
+
+  std::string str_response;
+  core->settings_query(rm.SerializeAsString(), str_response);
+
+  PB::Settings::SettingsResponseMessage pb_response;
+  pb_response.ParseFromString(str_response);
+  if (pb_response.payload_size() != 1 || !pb_response.payload(0).has_status()) return false;
+  status = pb_response.payload(0).status();
+  return true;
+}
+}  // namespace
+
 void settings_controller::command(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
   if (!session->is_logged_in("settings.put", request, response)) return;
   try {
@@ -448,11 +468,23 @@ void settings_controller::command(Mongoose::Request &request, boost::smatch &wha
     json::object o = root.as_object();
     auto command = o["command"].as_string();
 
+    json::object node;
     if (command == "reload") {
       if (!session->is_logged_in("settings.put", request, response)) return;
       if (!core->reload("delayed,service")) {
         response.setCodeServerError("500 Query failed");
         return;
+      }
+      // The reload is only queued: it runs on the core's scheduler, after
+      // this request has been answered, and it reloads this module too. So
+      // the caller is told what to wait for instead of how it went: its
+      // reload has been applied once GET /status reports a reload.generation
+      // that has reached this number. Read after asking, so a reload somebody
+      // else asked for in between only makes the caller wait for that one as
+      // well.
+      PB::Settings::SettingsResponseMessage::Response::Status status;
+      if (fetch_status(core, plugin_id, status)) {
+        node["reload_generation"] = status.reload_requested();
       }
     } else {
       PB::Settings::SettingsRequestMessage srm;
@@ -470,9 +502,19 @@ void settings_controller::command(Mongoose::Request &request, boost::smatch &wha
 
       PB::Settings::SettingsResponseMessage pb_response;
       pb_response.ParseFromString(str_response);
-      // TODO: Parse status here
+      if (pb_response.payload_size() != 1) {
+        response.setCodeServerError("Failed to " + static_cast<std::string>(command.data()) + " the settings");
+        return;
+      }
+      // A store that could not be written or read reports it as a message
+      // on a result that still says OK (settings_query_handler::parse), so
+      // the message is what tells a failure from a success.
+      const PB::Common::Result &result = pb_response.payload(0).result();
+      if (result.code() != PB::Common::Result_StatusCodeType_STATUS_OK || !result.message().empty()) {
+        response.setCodeServerError(result.message().empty() ? "Failed to " + static_cast<std::string>(command.data()) + " the settings" : result.message());
+        return;
+      }
     }
-    json::object node;
     node["status"] = "success";
     response.append(json::serialize(node));
   } catch (const std::exception &e) {
@@ -483,34 +525,31 @@ void settings_controller::command(Mongoose::Request &request, boost::smatch &wha
 
 void settings_controller::status(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
   if (!session->is_logged_in("settings.get", request, response)) return;
-  PB::Settings::SettingsRequestMessage rm;
-  PB::Settings::SettingsRequestMessage::Request *payload = rm.add_payload();
-  payload->mutable_status();
-  payload->set_plugin_id(plugin_id);
 
-  std::string str_response, json_response;
-  core->settings_query(rm.SerializeAsString(), str_response);
-
-  PB::Settings::SettingsResponseMessage pb_response;
-  pb_response.ParseFromString(str_response);
-
-  if (pb_response.payload_size() != 1) {
+  PB::Settings::SettingsResponseMessage::Response::Status status;
+  if (!fetch_status(core, plugin_id, status)) {
     response.setCodeNotFound("Failed to get status");
     return;
   }
-
-  const PB::Settings::SettingsResponseMessage::Response &response_payload = pb_response.payload(0);
-  if (!response_payload.has_status()) {
-    response.setCodeNotFound("Failed to get status");
-    return;
-  }
-
-  const PB::Settings::SettingsResponseMessage::Response::Status &status = response_payload.status();
 
   json::object node;
   node["context"] = status.context();
   node["type"] = status.type();
   node["has_changed"] = status.has_changed();
+  // What a client that asked for a reload polls: `generation` counts the
+  // reloads that have finished, and the rest is how the last one went.
+  json::object reload;
+  reload["generation"] = status.reload_generation();
+  reload["requested"] = status.reload_requested();
+  reload["finished"] = status.reload_finished();
+  reload["scope"] = status.reload_scope();
+  reload["success"] = !status.reload_failed();
+  json::array failed, raced;
+  for (const std::string &module : status.reload_failed_modules()) failed.push_back(json::value(module));
+  for (const std::string &module : status.reload_raced_modules()) raced.push_back(json::value(module));
+  reload["failed"] = failed;
+  reload["raced"] = raced;
+  node["reload"] = reload;
   response.append(json::serialize(node));
 }
 

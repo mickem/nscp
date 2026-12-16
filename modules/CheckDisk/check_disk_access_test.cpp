@@ -139,6 +139,46 @@ TEST_F(DiskAccessTest, CheckFilesRefusesEveryRootWhenOneIsNotAllowed) {
   EXPECT_NE(join_lines(response).find("Refusing file"), std::string::npos) << join_lines(response);
 }
 
+// `<dir>/*` allows the directory `sub` and not what is in it, and a scan of a
+// directory lists what is in it - at any depth, 0 included.
+TEST_F(DiskAccessTest, CheckFilesRefusesToScanADirectoryOnlyAWildcardLetIn) {
+  const std::string sub = (fs::path(allowed_dir_) / "sub").string();
+  for (const char *depth : {"max-depth=0", "max-depth=5"}) {
+    PB::Commands::QueryRequestMessage::Request request = make_request("check_files", {"path=" + sub, depth, "pattern=*"});
+    PB::Commands::QueryResponseMessage::Response response;
+
+    check_files_command::check(request, &response, restricted("allowed", allowed_dir_ + "/*"));
+
+    EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << depth;
+    const std::string out = join_lines(response);
+    EXPECT_NE(out.find("Refusing to look inside"), std::string::npos) << out;
+    EXPECT_EQ(out.find("deep.log"), std::string::npos) << out;
+  }
+}
+
+TEST_F(DiskAccessTest, CheckFilesStillTakesAFileAWildcardLetIn) {
+  PB::Commands::QueryRequestMessage::Request request =
+      make_request("check_files", {"path=" + (fs::path(allowed_dir_) / "app.log").string(), "detail-syntax=%(filename)", "top-syntax=${list}", "ok-syntax=${list}"});
+  PB::Commands::QueryResponseMessage::Response response;
+
+  check_files_command::check(request, &response, restricted("allowed", allowed_dir_ + "/*"));
+
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_NE(join_lines(response).find("app.log"), std::string::npos) << join_lines(response);
+}
+
+TEST_F(DiskAccessTest, CheckFilesScansADirectoryADoubleStarLetIn) {
+  const std::string sub = (fs::path(allowed_dir_) / "sub").string();
+  PB::Commands::QueryRequestMessage::Request request =
+      make_request("check_files", {"path=" + sub, "pattern=*", "detail-syntax=%(filename)", "top-syntax=${list}", "ok-syntax=${list}"});
+  PB::Commands::QueryResponseMessage::Response response;
+
+  check_files_command::check(request, &response, restricted("allowed", allowed_dir_ + "/**"));
+
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_NE(join_lines(response).find("deep.log"), std::string::npos) << join_lines(response);
+}
+
 TEST_F(DiskAccessTest, CheckFilesPredefinedModeResolvesAName) {
   check::access::path_policy policy = restricted("predefined", "");
   policy.add_predefined("logs", allowed_dir_);
@@ -326,6 +366,24 @@ TEST_F(DiskAccessTest, CheckLargestFilesRefusesARootOutsideTheList) {
     EXPECT_NE(out.find("Refusing file"), std::string::npos) << out;
     EXPECT_EQ(out.find("credentials"), std::string::npos) << out;
   }
+}
+
+TEST_F(DiskAccessTest, CheckLargestFilesRefusesARootOnlyAWildcardLetIn) {
+  const std::string sub = (fs::path(allowed_dir_) / "sub").string();
+  PB::Commands::QueryRequestMessage::Request request = make_request("check_largest_files", {"path=" + sub, "method=walk"});
+  PB::Commands::QueryResponseMessage::Response response;
+
+  check_largest_files_command::check(request, &response, restricted("allowed", allowed_dir_ + "/*"));
+
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN);
+  const std::string out = join_lines(response);
+  EXPECT_NE(out.find("Refusing to look inside"), std::string::npos) << out;
+  EXPECT_EQ(out.find("deep.log"), std::string::npos) << out;
+
+  PB::Commands::QueryResponseMessage::Response covered;
+  check_largest_files_command::check(request, &covered, restricted("allowed", allowed_dir_ + "/**"));
+  EXPECT_EQ(covered.result(), PB::Common::ResultCode::OK) << join_lines(covered);
+  EXPECT_NE(join_lines(covered).find("deep.log"), std::string::npos) << join_lines(covered);
 }
 
 TEST_F(DiskAccessTest, CheckLargestFilesPredefinedModeResolvesAName) {

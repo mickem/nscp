@@ -30,6 +30,7 @@ import Button from "@mui/material/Button";
 import SettingsList from "../components/SettingsList.tsx";
 import SettingsProblemsDialog from "../components/atoms/SettingsProblemsDialog.tsx";
 import { useMemo, useState } from "react";
+import { apiErrorText, reloadIssue, useReloadAgent } from "../api/reload.ts";
 
 export default function Settings() {
   const dispatch = useAppDispatch();
@@ -40,6 +41,7 @@ export default function Settings() {
 
   const { data: settings } = useGetSettingsDescriptionsQuery();
   const [settingsCommand] = useSettingsCommandMutation();
+  const reloadAgent = useReloadAgent();
   const { data: settingsStatus } = useGetSettingsStatusQuery();
   const { data: settingsProblems } = useGetSettingsProblemsQuery();
   const [problemsOpen, setProblemsOpen] = useState(false);
@@ -66,7 +68,7 @@ export default function Settings() {
     try {
       await settingsCommand({ command: "save" }).unwrap();
     } catch (error) {
-      setError(`Failed to save settings: ${error instanceof Error ? error.message : String(error)}`);
+      setError(`Failed to save settings: ${apiErrorText(error)}`);
     }
     setBusy(false);
   };
@@ -75,17 +77,18 @@ export default function Settings() {
     try {
       await settingsCommand({ command: "load" }).unwrap();
     } catch (error) {
-      setError(`Failed to load settings: ${error instanceof Error ? error.message : String(error)}`);
+      setError(`Failed to load settings: ${apiErrorText(error)}`);
     }
     setBusy(false);
   };
   const reloadSettings = async () => {
     setBusy(true);
     try {
-      await settingsCommand({ command: "reload" }).unwrap();
+      // Resolves once the agent has reloaded, so the button spins until then.
+      const issue = reloadIssue(await reloadAgent());
+      if (issue) setError(issue);
     } catch (error) {
-      console.log(error);
-      setError(`Failed to reload settings: ${error instanceof Error ? error.message : String(error)}`);
+      setError(`Failed to reload settings: ${apiErrorText(error)}`);
     }
     setBusy(false);
   };

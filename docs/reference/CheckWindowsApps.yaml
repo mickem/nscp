@@ -5,8 +5,8 @@ platforms:
 windows:
   info:
     description: 'Checks for Windows applications and server roles: IIS, Remote Desktop Services, NPS
-      authentication, accounting and performance counters, and Failover Clustering groups, resources,
-      nodes and networks.'
+      authentication, accounting and performance counters, DHCP Server scope utilisation and packet statistics,
+      and Failover Clustering groups, resources, nodes and networks.'
     experimental: true
     title: CheckWindowsApps
   queries:
@@ -346,6 +346,284 @@ windows:
         required: false
         short_description: Require one exact object name (case insensitive). Missing objects return UNKNOWN
           regardless of empty-state.
+    check_dhcp_scopes:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: used_pct > 95
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${scope} (${name}): ${usage}'
+        empty-state: unknown
+        empty-syntax: No DHCP scopes matched the filter (%(total) on the server)
+        escape-html: 'false'
+        filter: enabled = 1
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): all %(count) scopes are below their thresholds'
+        perf-config: ''
+        perf-syntax: ${scope}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: used_pct > 80 or stats_known = 0
+      fields:
+      - generic: false
+        long_description: 'Addresses the scope can lease: in_use plus free (the range minus its exclusions)'
+        name: addresses
+        short_description: ''
+      - generic: false
+        long_description: The description of the scope
+        name: comment
+        short_description: ''
+      - generic: false
+        long_description: True when the scope hands out addresses (state enabled or enabled_switched)
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: Addresses of the scope that are still free to lease
+        name: free
+        short_description: ''
+      - generic: false
+        long_description: Free addresses as a percentage of the addresses the scope can lease
+        name: free_pct
+        short_description: ''
+      - generic: false
+        long_description: Addresses of the scope that are leased (reservations in use included)
+        name: in_use
+        short_description: ''
+      - generic: false
+        long_description: The subnet mask of the scope, for instance 255.255.255.0
+        name: mask
+        short_description: ''
+      - generic: false
+        long_description: The name of the scope as set in the DHCP console
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Addresses offered to a client that has not yet requested them
+        name: pending_offers
+        short_description: ''
+      - generic: false
+        long_description: The prefix length of the subnet mask (24 for 255.255.255.0)
+        name: prefix
+        short_description: ''
+      - generic: false
+        long_description: The scope as network/prefix, for instance 192.168.1.0/24
+        name: scope
+        short_description: ''
+      - generic: false
+        long_description: 'The scope state: enabled, disabled, enabled_switched, disabled_switched or
+          invalid'
+        name: state
+        short_description: ''
+      - generic: false
+        long_description: 'False when the server returned no statistics for the scope (it was created
+          while the check ran): the counts and percentages then have no value, and the default warning
+          fires'
+        name: stats_known
+        short_description: ''
+      - generic: false
+        long_description: The network address of the scope, for instance 192.168.1.0
+        name: subnet
+        short_description: ''
+      - generic: false
+        long_description: 'The utilisation as the default detail line shows it: "85% used, 30 of 200 free",
+          or "no statistics"'
+        name: usage
+        short_description: ''
+      - generic: false
+        long_description: Addresses in use as a percentage of the addresses the scope can lease
+        name: used_pct
+        short_description: ''
+      info:
+        description: Check the address utilisation of the IPv4 scopes on the local DHCP server (addresses
+          in use, free and offered, percent used).
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="used_pct > N or stats_known
+          = 0": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="used_pct > N or stats_known
+          = 0": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: '95'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="used_pct > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="used_pct > N" and replaces
+          the default critical.'
+    check_dhcp_server:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: active_queue > 200
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${discovers} discovers/s, ${offers} offers/s, ${requests} requests/s, ${acks} acks/s,
+          ${nacks} nacks/s, ${declines} declines/s, ${active_queue} queued
+        empty-state: unknown
+        empty-syntax: No DHCP server counters found
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: dhcp
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: active_queue > 50 or declines > 0 or nacks > 10
+      fields:
+      - generic: false
+        long_description: DHCPACK messages sent per second
+        name: acks
+        short_description: ''
+      - generic: false
+        long_description: Packets waiting in the server's processing queue
+        name: active_queue
+        short_description: ''
+      - generic: false
+        long_description: Packets waiting for conflict detection (a ping of the address before it is offered)
+        name: conflict_queue
+        short_description: ''
+      - generic: false
+        long_description: DHCPDECLINE messages received per second (a client found the offered address
+          already in use on the network)
+        name: declines
+        short_description: ''
+      - generic: false
+        long_description: DHCPDISCOVER messages received per second
+        name: discovers
+        short_description: ''
+      - generic: false
+        long_description: Duplicate packets dropped per second (a client retransmitting before the server
+          answered)
+        name: duplicates_dropped
+        short_description: ''
+      - generic: false
+        long_description: DHCPINFORM messages received per second
+        name: informs
+        short_description: ''
+      - generic: false
+        long_description: DHCPNAK messages sent per second (requests the server refused)
+        name: nacks
+        short_description: ''
+      - generic: false
+        long_description: DHCPOFFER messages sent per second
+        name: offers
+        short_description: ''
+      - generic: false
+        long_description: Packets per second that expired in the queue before the server got to them (the
+          server is overloaded)
+        name: packets_expired
+        short_description: ''
+      - generic: false
+        long_description: Packets received per second
+        name: packets_received
+        short_description: ''
+      - generic: false
+        long_description: DHCPRELEASE messages received per second
+        name: releases
+        short_description: ''
+      - generic: false
+        long_description: DHCPREQUEST messages received per second
+        name: requests
+        short_description: ''
+      info:
+        description: Check the DHCP server's packet statistics (discovers, offers, requests, acks, nacks,
+          declines per second and queue lengths).
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: '50'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="active_queue > N or declines
+          > 0 or nacks > 10": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="active_queue > N or declines
+          > 0 or nacks > 10": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: '200'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="active_queue > N" and
+          replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="active_queue > N" and
+          replaces the default critical.'
     check_iis_app_pools:
       common_fields:
       - count

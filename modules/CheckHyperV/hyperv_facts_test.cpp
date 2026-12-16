@@ -95,3 +95,27 @@ TEST(HyperVFacts, StampsWhenTheValuesWereRead) {
   hyperv_facts::publish({}, 1790000000, out);
   EXPECT_EQ(gathered_of(out, "hyperv"), nscapi::facts::format_time(1790000000));
 }
+
+TEST(HyperVFacts, TheSmbiosUuidIsTheJoinKeyUnlessTwoVmsShareIt) {
+  vm_record a = web();
+  a.smbios_uuid = "3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d";
+  {
+    nscapi::facts::response out;
+    hyperv_facts::publish({a}, 0, out);
+    EXPECT_NE(hyperv_json(out).find("\"smbios_uuid\":\"3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d\""), std::string::npos) << hyperv_json(out);
+  }
+  // A copy imported without new ids: an agent reporting the UUID could be
+  // either VM, so neither claims it.
+  vm_record b = a;
+  b.id = "9a8b7c6d-5e4f-4321-8765-0fedcba98765";
+  b.name = "web-01-copy";
+  vm_record c = web();
+  c.id = "0b1c2d3e-0f7c-4a51-9c2e-6f8a0b1c2d3e";
+  c.name = "other";
+  c.smbios_uuid = "108c2b3f-4e5d-6a4b-9c1d-2e3f4a5b6c7d";
+  nscapi::facts::response out;
+  hyperv_facts::publish({a, b, c}, 0, out);
+  const std::string json = hyperv_json(out);
+  EXPECT_EQ(json.find("3f2b8c10-5d4e-4b6a-9c1d-2e3f4a5b6c7d"), std::string::npos) << json;
+  EXPECT_NE(json.find("108c2b3f-4e5d-6a4b-9c1d-2e3f4a5b6c7d"), std::string::npos) << json;
+}

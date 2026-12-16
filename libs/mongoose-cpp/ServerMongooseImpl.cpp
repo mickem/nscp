@@ -435,6 +435,8 @@ const char *reason_phrase(const int code) {
   switch (code) {
     case HTTP_OK:
       return REASON_OK;
+    case HTTP_NOT_MODIFIED:
+      return REASON_NOT_MODIFIED;
     case HTTP_BAD_REQUEST:
       return REASON_BAD_REQUEST;
     case HTTP_FORBIDDEN:

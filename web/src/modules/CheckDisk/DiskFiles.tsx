@@ -29,7 +29,7 @@ export default function DiskFiles() {
         <RunCheckButton
           query="check_single_file"
           args={[`file=${row.key}`]}
-          note="Run by name, as the agent loaded it: a path saved since the last reload is not known yet."
+          note="Run by name, as the agent loaded it: a path that is not saved yet is not known."
         />
       )}
       problem={(_, v) => (v.trim() ? null : "Give the path.")}

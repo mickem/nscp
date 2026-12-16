@@ -150,3 +150,87 @@ to scope a check to teamed adapters.
 The counters, hardware address and link speed come from the kernel's interface
 list (the `NET_RT_IFLIST2` sysctl, the source `netstat` uses) with 64-bit
 counters, and `status` from the interface's media state. The loopback is `lo0`.
+
+#### Adding the interfaces up (`total`)
+
+`total` adds one more record, named `total`, that is the sum of the interfaces
+the check reports. It answers "how much traffic is this host moving" without
+naming interfaces: one that carries nothing adds nothing, so a host with a
+dozen unused adapters needs no filter to leave them out.
+
+| `total=`          | Reports                                             |
+|-------------------|-----------------------------------------------------|
+| `false` (default) | The interfaces, as before                           |
+| `true`            | The interfaces, and the total after them            |
+| `only`            | The total alone                                     |
+
+The filter still says which interfaces the check is about, so it also says
+which ones are added up. It is not applied to the total itself:
+`total=only "filter=name != 'lo'"` reports a total of every interface but the
+loopback.
+
+A total needs at least one interface to add up. When the filter keeps none, or
+the collector has no interfaces to offer, there is no `total` record and the
+check answers with its empty state (`empty-state`, critical by default), as it
+does without `total`: a monitored interface that goes away must not turn into a
+healthy zero. A filter that cannot be evaluated on an interface makes the check
+UNKNOWN, with `total=only` as well.
+
+On the total, the byte and packet rates and the error counters are sums.
+A sum has no adapter behind it, so `MAC` is empty and there is no link speed:
+`usage_in`, `usage_out` and `usage_total` read 0, as for any interface whose
+speed is unknown. On Linux and macOS its `link_status` is `up` when at least
+one of the interfaces is, `down` when all of them are and `unknown` otherwise.
+The `is_total` keyword is 1 on the total and 0 on an interface, for a threshold
+that should treat the two differently. On Linux and macOS:
+
+```
+check_network total=true "critical=(is_total = 1 and throughput > 100000000) or rx_errors > 0"
+```
+
+On Windows, where the error keywords are `errors_in` and `errors_out`:
+
+```
+check_network total=true "critical=(is_total = 1 and throughput > 100000000) or errors_in > 0"
+```
+
+A total hides which interface the traffic is on, and a single failed or
+saturated link behind the others. Keep per-interface thresholds for that.
+
+On Windows:
+
+* with `mode=both`, where an interface is listed under both sources, the total
+  counts it once, from whichever of its two records the filter keeps;
+* with `mode=adapter` or `mode=both`, a NIC team and its members are separate
+  records and are all counted. Leave one of them out with the filter, for
+  instance `filter=team = ''` to count the team and not its members.
+
+#### Performance data labels for Graphite
+
+On Windows each perfdata label is the adapter's name, the driver's description
+of the card: `Realtek PCIe 2.5GbE Family Controller`, `Intel(R) Ethernet
+Connection #2`. That is valid perfdata, but Graphite (for example behind
+Icinga Web 2) builds its metric paths from the label, and parentheses, `#` and
+similar characters in a path make its render requests fail.
+
+`perf-syntax` sets the label. `net_connection_id` is the connection name shown
+in *Network Connections* (`Ethernet`, `Ethernet 2`, `Wi-Fi`), which is short
+and usually plain. With the default labels:
+
+```
+check_network "filter=name like 'Realtek'" "warning=total > 10000000" "critical=total > 100000000"
+OK: Realtek USB GbE Family Controller >0B/s <0B/s, Realtek PCIe 2.5GbE Family Controller >0B/s <0B/s|'Realtek USB GbE Family Controller'=0Bps;10000000;100000000 'Realtek PCIe 2.5GbE Family Controller'=0Bps;10000000;100000000
+```
+
+With `perf-syntax=%(net_connection_id)`:
+
+```
+check_network "filter=name like 'Realtek'" "warning=total > 10000000" "critical=total > 100000000" "perf-syntax=%(net_connection_id)"
+OK: Realtek USB GbE Family Controller >0B/s <0B/s, Realtek PCIe 2.5GbE Family Controller >0B/s <0B/s|'Ethernet 2'=0Bps;10000000;100000000 'Ethernet'=0Bps;10000000;100000000
+```
+
+Only the labels change; the message still names the adapters. A connection
+name can be renamed in Windows, and on a non-English install it is localised
+(a Bluetooth connection on a Swedish host is `Bluetooth-nätverksanslutning`),
+so rename any connection whose name Graphite would still reject. `%(MAC)` is
+another stable choice, if a hardware address is an acceptable metric name.

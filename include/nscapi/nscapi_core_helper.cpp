@@ -27,8 +27,7 @@ inline void add_entry(const ::PB::Storage::StorageResponseMessage::Response::Get
   }
 }
 
-nscapi::core_helper::storage_map nscapi::core_helper::get_storage_strings(std::string context) {
-  storage_map ret;
+bool nscapi::core_helper::read_storage(const std::string &context, storage_map &entries, bool own_only) {
   PB::Storage::StorageRequestMessage rrm;
   PB::Storage::StorageRequestMessage::Request *payload = rrm.add_payload();
 
@@ -36,18 +35,35 @@ nscapi::core_helper::storage_map nscapi::core_helper::get_storage_strings(std::s
   // to say who is asking just as a put does.
   payload->set_plugin_id(plugin_id_);
   payload->mutable_get()->set_context(context);
+  payload->mutable_get()->set_own_only(own_only);
   std::string buffer;
-  get_core()->storage_query(rrm.SerializeAsString(), buffer);
+  if (!get_core()->storage_query(rrm.SerializeAsString(), buffer)) {
+    CORE_LOG_ERROR("Failed to read stored data " + context + ": the core refused the request");
+    return false;
+  }
 
+  // A get is always answered, with the entries or with why not. So no answer
+  // is a request the core could not read, not an empty context.
   PB::Storage::StorageResponseMessage resp_msg;
-  resp_msg.ParseFromString(buffer);
+  if (!resp_msg.ParseFromString(buffer) || resp_msg.payload_size() == 0) {
+    CORE_LOG_ERROR("Failed to read stored data " + context + ": the core did not answer the request");
+    return false;
+  }
+  bool ret = true;
   for (const ::PB::Storage::StorageResponseMessage::Response &response_payload : resp_msg.payload()) {
     if (response_payload.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
       CORE_LOG_ERROR("Failed to read stored data " + context + ": " + response_payload.result().message());
+      ret = false;
     } else {
-      add_entry(response_payload.get(), ret);
+      add_entry(response_payload.get(), entries);
     }
   }
+  return ret;
+}
+
+nscapi::core_helper::storage_map nscapi::core_helper::get_storage_strings(std::string context, bool own_only) {
+  storage_map ret;
+  read_storage(context, ret, own_only);
   return ret;
 }
 
@@ -63,10 +79,19 @@ bool nscapi::core_helper::put_storage(std::string context, std::string key, std:
   payload->mutable_put()->mutable_entry()->set_binary_data(binary_data);
   payload->mutable_put()->set_flush(flush);
   std::string buffer;
-  get_core()->storage_query(rrm.SerializeAsString(), buffer);
+  if (!get_core()->storage_query(rrm.SerializeAsString(), buffer)) {
+    CORE_LOG_ERROR("Failed to store data " + context + ": the core refused the request");
+    return false;
+  }
 
+  // Stored means the core said so. It answers every put it was handed, so no
+  // answer is a request it could not read (one holding a string that is not
+  // UTF-8 serializes here and does not parse there) and nothing was stored.
   PB::Storage::StorageResponseMessage resp_msg;
-  resp_msg.ParseFromString(buffer);
+  if (!resp_msg.ParseFromString(buffer) || resp_msg.payload_size() == 0) {
+    CORE_LOG_ERROR("Failed to store data " + context + ": the core did not answer the request");
+    return false;
+  }
   bool ret = true;
   for (const ::PB::Storage::StorageResponseMessage::Response &response_payload : resp_msg.payload()) {
     if (response_payload.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
@@ -147,7 +172,11 @@ bool nscapi::core_helper::submit_simple_message(const std::string channel, const
     response = "Failed to submit message: " + channel;
     return false;
   }
-  protobuf::functions::parse_simple_submit_response(buffer, response);
+  // The multi parser, since a channel can have several listeners (or be a
+  // comma list) and answer with one payload each - and since it reports an
+  // answer with no payload as text. parse_simple_submit_response throws on
+  // both, out of a helper whose callers are mostly background threads.
+  protobuf::functions::parse_multi_submit_response(buffer, response);
   return true;
 }
 
@@ -430,6 +459,9 @@ NSCAPI::nagiosReturn nscapi::core_helper::exec_simple_command(const std::string 
                                                               std::list<std::string> &result) {
   std::string request, response;
   protobuf::functions::create_simple_exec_request(target, command, argument, request);
+  // Who is asking, as simple_query_as says it for a query: the core resolves
+  // the id against its own plugin list, so a module cannot name another.
+  protobuf::functions::stamp_exec_caller(request, static_cast<unsigned int>(plugin_id_), "");
   get_core()->exec_command(target, request, response);
   return protobuf::functions::parse_simple_exec_response(response, result);
 }
@@ -454,6 +486,24 @@ void nscapi::core_helper::register_command(std::string command, std::string desc
   for (int i = 0; i < response.payload_size(); i++) {
     if (response.payload(i).result().code() != PB::Common::Result_StatusCodeType_STATUS_OK)
       get_core()->log(NSCAPI::log_level::error, __FILE__, __LINE__, "Failed to register " + command + ": " + response.payload(i).result().message());
+  }
+}
+
+void nscapi::core_helper::register_exec_command(const std::string &verb, const std::string &description) {
+  PB::Registry::RegistryRequestMessage request;
+  PB::Registry::RegistryRequestMessage::Request::Registration *regitem = request.add_payload()->mutable_registration();
+  regitem->set_plugin_id(plugin_id_);
+  regitem->set_type(PB::Registry::ItemType::EXEC);
+  regitem->set_name(verb);
+  regitem->mutable_info()->set_title(verb);
+  regitem->mutable_info()->set_description(description);
+  std::string response_string;
+  get_core()->registry_query(request.SerializeAsString(), response_string);
+  PB::Registry::RegistryResponseMessage response;
+  response.ParseFromString(response_string);
+  for (int i = 0; i < response.payload_size(); i++) {
+    if (response.payload(i).result().code() != PB::Common::Result_StatusCodeType_STATUS_OK)
+      get_core()->log(NSCAPI::log_level::error, __FILE__, __LINE__, "Failed to register " + verb + ": " + response.payload(i).result().message());
   }
 }
 

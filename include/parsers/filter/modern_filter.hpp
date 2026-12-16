@@ -691,6 +691,19 @@ struct modern_filters {
     return match_result(matched_filter, false);
   }
 
+  // Whether `engine` keeps `record`: an engine built over this filter's
+  // context, beside its own (total_row's filter as it was written). Nothing is
+  // reported or counted for the record, but an error raised here is an
+  // evaluation error like any other, so the check answers UNKNOWN instead of
+  // on a record that was silently left out. An expression that reads no
+  // keyword of the record (`1 = 1`) is evaluated too: it says the same for
+  // every record.
+  bool keeps(const filter_engine &engine, object_type record) {
+    const evaluation_scope scope(*this);
+    context->set_object(record);
+    return evaluate(engine, true) == verdict::yes || evaluate(engine, false) == verdict::yes;
+  }
+
   // Evaluate the warn/crit/ok engines against the deferred records. At this
   // point summary variables (count, total, ok_count, ...) have their final
   // post-iteration values, so per-row evaluations of mixed expressions see a

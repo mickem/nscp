@@ -91,6 +91,8 @@ class pve_metrics_refresher {
   // For the same reason a first walk that has not finished `stale_after`
   // after the thread started publishes `up` 0. Otherwise, before any walk
   // has finished, `silent` is set and nothing is published.
+  // The result's `data` points into `s.good` and owns nothing: `s` must
+  // outlive every use of it, so never pass a temporary.
   static pve_metrics::publication publication_of(const status &s, std::chrono::steady_clock::time_point now, std::chrono::seconds stale_after);
 
  private:

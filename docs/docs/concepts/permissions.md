@@ -67,7 +67,7 @@ modules that have one supply it; modules that don't leave it empty.
 |--------------------------------------|------------------------|---------------------------------------------------------------------|
 | **WEBServer**                        | `WEBServer`            | The authenticated web user from the session cookie (`uid`)          |
 | **NRPEServer**                       | `NRPEServer`           | Verified client cert CN value when `client identity source = cn`    |
-| **IcingaAgent** (experimental)       | `IcingaAgent`          | The verified Icinga parent's endpoint name (`parent endpoint`)      |
+| **IcingaAgent** (experimental)       | `IcingaAgent`          | The verified Icinga parent's endpoint name (`parent endpoint`, or `second parent endpoint` for checks the second parent sends) |
 | **NSClientServer** (legacy check_nt) | `NSClientServer`       | None today                                                          |
 | **NSCAServer**                       | `NSCAServer`           | None today — sender id from the NSCA header is a natural future fit |
 | **Scheduler**                        | `Scheduler`            | None today — schedule alias is a natural future fit                 |
@@ -137,6 +137,24 @@ other than the configured `parent endpoint`, and it runs no checks on the one co
 ```ini
 [/settings/permissions/policies]
 IcingaAgent:icinga-master = CheckSystem.*, CheckDisk.check_drivesize
+```
+
+With two parents (an HA zone, `second parent endpoint` set) a check runs as the parent that sent it. A rule for the
+bare module covers both, since a subject without a principal matches every principal of that module (see
+[pattern syntax](#pattern-syntax)):
+
+```ini
+[/settings/permissions/policies]
+IcingaAgent = CheckSystem.*, CheckDisk.check_drivesize
+```
+
+That grants no more than the two named rules would: the agent runs checks only for the parents it is configured with,
+and only once it has verified each one's certificate. Name the parents when they should be granted different checks:
+
+```ini
+[/settings/permissions/policies]
+IcingaAgent:icinga-master-1 = CheckSystem.*, CheckDisk.check_drivesize
+IcingaAgent:icinga-master-2 = CheckSystem.check_cpu
 ```
 
 The module has no allow-list of its own. Its only command-related switch is `allow arguments` (default `true`, since
@@ -359,7 +377,8 @@ Restart service:
 nscp service --restart
 ```
 
-In `nsclient.log` you'll see entries like:
+In the agent log (`nsclient.log`, or `journalctl -u nsclient` under systemd)
+you'll see entries like:
 
 ```
 INFO  permissions: allowed WEBServer:admin -> CheckSystem.check_cpu
@@ -440,11 +459,16 @@ permissions = /etc/nsclient/permissions.ini
 The per-command rule table (`/settings/permissions/policies`) gates **queries** — the dispatch path that NRPE, NSCA,
 the scheduler, and WEB query endpoints all funnel through. The **exec** surface is different:
 
-- It's reached from the WEB scripts UI, from `core:simple_exec(...)` in Lua/Python, and from the CLI.
-- The internal exec chain does not currently propagate caller identity — `core_helper::exec_simple_command` builds an
-  exec request without stamping `nscp.caller_plugin_id`, so a per-command exec policy decision would degenerate to
-  subject `*` and the rule writer would have no reliable way to grant exec to "the WEB user" vs "any caller."
-- Per-command rules give an illusion of granularity that the runtime cannot honour for exec.
+- It's reached from the WEB scripts UI, from `core:simple_exec(...)` in Lua/Python, and from one module calling
+  another.
+- An exec request now says who is asking: `core_helper::exec_simple_command`, the Lua and Python bridges and the WEB
+  scripts API stamp `nscp.caller_plugin_id` (and the web user as the principal) the way a query does, and a script
+  or .NET plugin cannot put a subject of its own choosing there: the module hosting it restamps the request. With
+  `log allows = true` each command in an exec is logged, at info level, with that subject.
+- What is still missing is a name for the thing being run. Most modules work out for themselves which command an
+  exec request means, so the core cannot say what a rule would be granting. A module that declares its commands
+  (`"cli"` in its `module.json`, WEBServer so far) has commands the core resolves and can name; per-command exec
+  rules follow once the modules are converted.
 
 So exec gets a coarse on/off:
 
@@ -459,7 +483,10 @@ When `allow exec = false` is combined with `enabled = true`, every exec call ret
 Permission denied: exec is globally disabled (/settings/permissions/allow exec = false)
 ```
 
-The WEB scripts UI, Lua/Python script bridges, and CLI exec all go through the same gate.
+The WEB scripts UI, the Lua/Python script bridges and module-to-module exec all go through this gate.
+
+`nscp <module> <command>` typed on the host does not: the command line loads the module and calls it directly, and a
+shell that can run `nscp` as the service account can already edit the configuration the switch lives in.
 
 If your operational need is "viewer-vs-admin distinction inside the WEB UI for exec," that's a WEB-layer
 authentication concern (web roles), not a core-policy concern. The core toggle is the back-stop for "I never want

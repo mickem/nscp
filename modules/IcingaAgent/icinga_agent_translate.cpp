@@ -47,12 +47,15 @@ struct bound {
   bool keep_percent = false;  // the keyword compares against a percentage of its total
   std::string keyword;        // set: write an expression on this keyword, not -w / -c
   bool ignore_negation = false;
+  // The keyword -w / -c compare. Set where a service may leave both sides
+  // empty (the ITL has no default for them): the query then still reports
+  // this keyword's perfdata, as the plugin did, rather than none at all.
+  std::string perf_keyword;
 };
 
 // One side. Without a threshold the plugin never alerts on that side, so the
 // query's own default must not apply either.
-void add_side(std::list<std::string> &arguments, const char *short_key, const char *long_key, const json::object &macros, const char *macro,
-              const bound &b) {
+void add_side(std::list<std::string> &arguments, const char *short_key, const char *long_key, const json::object &macros, const char *macro, const bound &b) {
   if (!has_value(macros, macro)) {
     arguments.push_back(std::string(short_key) + "=none");
     return;
@@ -69,6 +72,11 @@ void add_side(std::list<std::string> &arguments, const char *short_key, const ch
 void add_sides(std::list<std::string> &arguments, const json::object &macros, const char *warn, const char *crit, const bound &b) {
   add_side(arguments, "w", "warning", macros, warn, b);
   add_side(arguments, "c", "critical", macros, crit, b);
+  // A query derives its perfdata from the keywords its thresholds use, so
+  // with none it reports none.
+  if (!b.perf_keyword.empty() && !has_value(macros, warn) && !has_value(macros, crit)) {
+    arguments.push_back("perf-config=extra(" + b.perf_keyword + ")");
+  }
 }
 
 // B, kB, MB, GB, TB (any case) as the size suffix of a filter value. The
@@ -152,7 +160,9 @@ translated_command load_windows(const json::object &macros) {
     const std::string value = macro_text(macros, name);
     first[name] = value.substr(0, value.find(','));
   }
-  add_sides(out.arguments, first, "load_win_warn", "load_win_crit", bound());
+  bound b;
+  b.perf_keyword = "load";
+  add_sides(out.arguments, first, "load_win_warn", "load_win_crit", b);
   return out;
 }
 
@@ -178,7 +188,9 @@ translated_command procs_windows(const json::object &macros) {
 translated_command users_windows(const json::object &macros) {
   translated_command out;
   out.query = "check_users";
-  add_sides(out.arguments, macros, "users_win_warn", "users_win_crit", bound());
+  bound b;
+  b.perf_keyword = "count";
+  add_sides(out.arguments, macros, "users_win_warn", "users_win_crit", b);
   return out;
 }
 
@@ -194,15 +206,25 @@ translated_command uptime_windows(const json::object &macros) {
   }
   bound b;
   b.suffix = unit;
+  b.perf_keyword = "uptime";
   add_sides(out.arguments, macros, "uptime_win_warn", "uptime_win_crit", b);
   return out;
 }
 
-// check_network.exe: bytes per second, in and out.
+// check_network.exe: bytes per second, in and out, of all interfaces added
+// up - the plugin compares the one sum, so the query reports its total alone.
+// Not over the same interfaces, though: the plugin added up every instance of
+// the Network Interface performance object, tunnel adapters (ISATAP, Teredo)
+// included, and check_network only knows the adapters Windows reports as
+// physical. -n (network_no_isatap) only kept ISATAP interfaces out of the
+// plugin's performance data, so there is nothing for it to translate to.
 translated_command network_windows(const json::object &macros) {
   translated_command out;
   out.query = "check_network";
-  add_sides(out.arguments, macros, "network_win_warn", "network_win_crit", bound());
+  out.arguments.push_back("total=only");
+  bound b;
+  b.perf_keyword = "throughput";
+  add_sides(out.arguments, macros, "network_win_warn", "network_win_crit", b);
   return out;
 }
 

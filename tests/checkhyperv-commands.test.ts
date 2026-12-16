@@ -10,6 +10,7 @@
  * if the suite ever runs on a Hyper-V host. Client-query output is the raw
  * Nagios message with no status-word prefix.
  */
+import * as fs from "fs";
 import { NscpInstance, describeOnWindows } from "@fixtures/index";
 
 jest.setTimeout(120_000);
@@ -194,5 +195,23 @@ describeOnWindows("CheckHyperV commands", () => {
       /information not available|no switches matched|virtual switch\(es\) ok|'\S+_ports'=\d+/,
     );
     expect(out).not.toMatch(/(^|\s)(WARNING|CRITICAL)\b/);
+  });
+
+  // --- settings -------------------------------------------------------------
+
+  it("registers the per-VM metrics walk as opt-in (vm metrics = false)", async () => {
+    // The walk is a background thread over WMI that the core's metrics round
+    // would start on every Hyper-V host, so it is off unless configured. The
+    // runners are not Hyper-V hosts, where it never starts either way; what
+    // they can pin is that the key is registered and defaults to off. A
+    // throwaway instance, so the activation does not leak into the queries.
+    const own = new NscpInstance();
+    await own.run(["settings", "--activate-module", "CheckHyperV"]);
+    const r = await own.run(["settings", "--update", "--add-defaults"]);
+    expect(r.exitCode).toBe(0);
+    const ini = fs.readFileSync(own.settingsFile, "utf8");
+    const section = ini.split(/^\[/m).find((s) => s.startsWith("/settings/hyperv]"));
+    expect(section).toBeDefined();
+    expect(section).toMatch(/^vm metrics\s*=\s*false\s*$/m);
   });
 });

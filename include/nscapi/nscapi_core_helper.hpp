@@ -39,6 +39,9 @@ class NSCAPI_EXPORT core_helper {
  public:
   core_helper(const nscapi::core_wrapper *core, int plugin_id) : core_(core), plugin_id_(plugin_id) {}
   void register_command(std::string command, std::string description, std::list<std::string> aliases = std::list<std::string>());
+  // Declare a module command: a verb behind `nscp <module> <verb>`. The
+  // generated glue calls this for every entry under "cli" in module.json.
+  void register_exec_command(const std::string &verb, const std::string &description);
   void unregister_command(std::string command);
   void register_alias(std::string command, std::string description, std::list<std::string> aliases = std::list<std::string>());
   void unregister_alias(std::string alias);
@@ -107,8 +110,19 @@ class NSCAPI_EXPORT core_helper {
   // instead of waiting for the shutdown save. Use it for state that must not
   // be lost if the process is killed; it rewrites nsclient.db, so it is for
   // rare events (a session being revoked), not for every put.
+  // True only when the core answered that the entry was stored.
   bool put_storage(std::string context, std::string key, std::string value, bool private_data, bool binary_data, bool flush = false);
-  storage_map get_storage_strings(std::string context);
+  // With `own_only` the answer never includes entries left in the context by
+  // an agent older than per-module owners, which a module otherwise takes
+  // over on its first read. For a caller whose context is not its own choice
+  // of a fixed name: a script.
+  storage_map get_storage_strings(std::string context, bool own_only = false);
+  // The same read, for a caller that has to tell a context nothing is stored
+  // in from a store that could not be read: false is the latter (and is
+  // logged), and `entries` is then not to be taken for the context's content.
+  // A caller that reads, changes and writes back needs this one, or a failed
+  // read has it write its starting value over what was stored.
+  bool read_storage(const std::string &context, storage_map &entries, bool own_only = false);
 
   bool load_module(std::string name, std::string alias = "");
   bool unload_module(std::string name);

@@ -248,6 +248,22 @@ struct disk_free {
   // Left empty on Windows, where disk_io and disk_free already share the same
   // logical-disk key (e.g. "C:") and join directly by name.
   std::string device;
+  // What is mounted (/dev/sda1, server:/export), on Unix. A filesystem mounted
+  // at several places - a bind mount, a btrfs subvolume - lists the same
+  // source each time. Empty on
+  // Windows, where every drive letter is a volume of its own.
+  std::string source;
+  // The filesystem's device id (stat's st_dev), on Unix; 0 when unknown and on
+  // Windows. Two mounts of one filesystem share it whatever their source
+  // string says, and two filesystems never do - which a source string cannot
+  // promise: every s3fs or tmpfs mount may list the same one.
+  unsigned long long fs_id = 0;
+  // The storage pool this filesystem draws its space from, where filesystems
+  // share one: the pool name of a ZFS dataset (`rpool` for `rpool/data`).
+  // Every dataset of a pool reports the whole pool's free space as its own,
+  // so the metrics total counts that once per pool. Empty for a filesystem
+  // with space of its own.
+  std::string pool;
   long long total;
   long long free;
   long long user_free;
@@ -273,6 +289,19 @@ struct disk_free {
 };
 
 typedef std::list<disk_free> drives_type;
+
+// The `total` instance of the disk-free metrics section: the size, free, used
+// and user-free space of every volume in `drives` added up, with the shares
+// recomputed from the sums. A filesystem already counted (mounted again: the
+// same `fs_id`, or the same block device as `source`, which is what a btrfs
+// subvolume shares with its siblings) is skipped, and so is one that reports
+// no size. Filesystems of one `pool` are added as the pool they share: what
+// each has used, plus the pool's free space once. That is the space the
+// mounted datasets account for - snapshots and datasets that are not mounted
+// are not in it - rather than the pool's size once per dataset. Returns false, leaving `total` alone, when no volume is left to add up
+// or when a volume is itself named `total`, whose keys the sum would collide
+// with.
+bool metrics_total(const drives_type &drives, disk_free &total);
 
 class disk_free_data {
   boost::shared_mutex mutex_;

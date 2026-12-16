@@ -5,6 +5,8 @@
 
 #include <boost/asio.hpp>
 #include <net/socket/socket_helpers.hpp>
+#include <notification/document.hpp>
+#include <notification/line_template.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/protobuf/functions_convert.hpp>
@@ -120,12 +122,12 @@ struct g_data {
 };
 
 struct syslog_client_handler : public client::handler_interface {
-  // The module's configured `hostname`, already expanded. Held here rather
-  // than pushed through client::configuration::set_sender() because that
-  // stores the value as a url and get_sender() runs it through net::parse(),
-  // which splits on the first colon - an IPv6 literal from ${address_ipv6}
-  // would reach the wire as "2001". Nothing else in this module reads the
-  // sender container, so there is nothing to keep in sync.
+  // The module's configured `hostname`, already expanded, held here rather
+  // than pushed through client::configuration::set_sender(): submit() uses it
+  // only when the request names no sender host of its own. Kept whole - an
+  // IPv6 literal from ${address_ipv6} must not reach the wire as "2001".
+  // Nothing else in this module reads the sender container, so there is
+  // nothing to keep in sync.
   std::string hostname;
 
   void set_hostname(std::string value) { hostname = std::move(value); }
@@ -153,7 +155,9 @@ struct syslog_client_handler : public client::handler_interface {
     //
     // A source host named on the submission itself (--source-host, or a host
     // carried in the request header) identifies the machine the result is
-    // about, so it wins; it arrives via set_host() and is not url-parsed.
+    // about, so it wins. Neither path url-parses it: --source-host goes
+    // through set_host() and a header host entry through
+    // destination_container::apply_sender(), so an IPv6 literal stays whole.
     // Otherwise this agent speaks for itself and the configured `hostname`
     // applies. "-" (the RFC 5424 nil value) holds the position when neither
     // is known, rather than shifting the remaining fields left.
@@ -168,9 +172,12 @@ struct syslog_client_handler : public client::handler_interface {
       std::string date = str::format::format_date(now, "%b %e %H:%M:%S");
       std::string tag = con.tag_syntax;
       std::string message = con.message_syntax;
-      std::string nagios_msg = nscapi::protobuf::functions::query_data_to_nagios_string(p, nscapi::protobuf::functions::no_truncation);
-      str::utils::replace(message, "%message%", nagios_msg);
-      str::utils::replace(tag, "%message%", nagios_msg);
+      // Both templates see the whole result (notification/document.hpp), not
+      // only %message%: ${alias}, ${status}, ${output}, ... - in one pass, so
+      // check output that contains a placeholder is sent, not expanded.
+      const mustache::value document = notification::build_document(p, host_field, str::format::format_date(now));
+      message = notification::render_line(message, document);
+      tag = notification::render_line(tag, document);
 
       std::string severity = con.severity;
       if (p.result() == PB::Common::ResultCode::OK) severity = con.ok_severity;

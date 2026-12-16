@@ -485,7 +485,12 @@ client::destination_container client::configuration::get_target(const std::strin
 
 client::destination_container client::configuration::get_sender() const {
   destination_container s;
-  s.set_address(default_sender);
+  // A host name, not a url: set_address() ran it through net::parse(), which
+  // turned `2001:db8::7` into host `2001` and `web01:5667` into `web01`. No
+  // caller passes a url here - every module hands over its expanded
+  // `hostname` setting - and no handler reads a port or protocol back from
+  // the sender.
+  s.set_host(default_sender);
   return s;
 }
 
@@ -504,7 +509,7 @@ void client::configuration::do_query(const PB::Commands::QueryRequestMessage &re
 
     // Next apply the header object
     d.apply(t, request.header());
-    s.apply(request.header().sender_id(), request.header());
+    s.apply_sender(request.header().sender_id(), request.header());
     std::string command = request.header().command();
 
     if (!command.empty()) {
@@ -689,7 +694,7 @@ bool client::configuration::do_exec(const PB::Commands::ExecuteRequestMessage &r
 
     // Next apply the header object
     d.apply(t, request.header());
-    s.apply(request.header().sender_id(), request.header());
+    s.apply_sender(request.header().sender_id(), request.header());
 
     if (d.has_data("command")) {
       std::string command = d.get_string_data("command");
@@ -876,7 +881,7 @@ void client::configuration::do_submit(const PB::Commands::SubmitRequestMessage &
 
     // Next apply the header object
     d.apply(t, request.header());
-    s.apply(request.header().sender_id(), request.header());
+    s.apply_sender(request.header().sender_id(), request.header());
 
     if (d.has_data("command")) {
       std::string command = d.get_string_data("command");
@@ -921,7 +926,7 @@ void client::configuration::do_metrics(const PB::Metrics::MetricsMessage &reques
 
     // Next apply the header object
     d.apply(t, request.header());
-    s.apply(request.header().sender_id(), request.header());
+    s.apply_sender(request.header().sender_id(), request.header());
 
     handler->metrics(s, d, request);
   }

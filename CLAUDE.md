@@ -170,11 +170,27 @@ the helper goes in its `ALLOWED` set with the reason.
   `"module"` object): `check`, `database`, `container`, `server`, `client`,
   `script`, `scheduling` or `tool`. It groups the module in the web UI's
   module list, decides its heading in the reference navigation and the folder
-  its reference page lives in (`scripts/python/docs_namespace.py`, which pins
+  its reference page lives in (`build/python/docs_namespace.py`, which pins
   the folders of modules older than their category); the build refuses an
   unknown value. After adding a module (or changing a category)
-  run `python3 scripts/python/docs_nav.py --write` to update
+  run `python3 build/python/docs_nav.py --write` to update
   `docs/mkdocs.yml`; CI runs `--check`.
+- **Commands behind `nscp <module> <verb>` are declared under `"cli"` in
+  `module.json`**, verb to description (`"add-user": "Add a web user"`), not
+  with `"command line exec"`. The build generates the dispatch: each verb maps
+  to a method `cli_<verb>` on the module class (dashes become underscores, so
+  `add-user` is `cli_add_user`), taking the request and a response to fill in.
+  The glue registers the verbs with the core when the module loads (registry
+  type `EXEC`, `service/exec_registry.hpp`), and the core then does what every
+  module used to do for itself: it works out which verb a request names -
+  whether it arrived in `command` or as the first argument - answers `help`
+  and an unknown verb from the declarations, and calls the module with the
+  verb in `request.command()` and only the verb's own arguments. So a `cli_`
+  method parses its options and nothing else; do not look for the verb in
+  `arguments(0)`, strip a module prefix or handle `help`. `"command line
+  exec"` (`true`, `raw`, `legacy`, `pass-through`) still works for a module
+  not converted yet, and for one that forwards arbitrary commands rather than
+  owning a set of verbs; a module declares one or the other. See `WEBServer`.
 - **A new module or command is marked experimental in `module.json`.** Add
   `"experimental": true` inside the `"module"` object for a whole module, or on
   a single command entry (converting the `"name": "description"` shorthand to
@@ -345,7 +361,7 @@ Every new check command needs, under `docs/samples/`:
   Derive every entry from the code, not from what the check ought to need, and
   **leave `privilege` out rather than guess** — a missing key renders as "not
   determined", which is honest; a wrong `none` is not. Validate with
-  `python3 scripts/python/docs_sources.py --check` (schema, plus a file name
+  `python3 build/python/docs_sources.py --check` (schema, plus a file name
   that names no known command); the schema lives in that file. List only the
   platforms the check has a data source on: one that is compiled there but
   always answers "not supported" gets no entry, or the overview shows it as a

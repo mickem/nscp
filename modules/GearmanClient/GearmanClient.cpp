@@ -15,6 +15,7 @@
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_metrics_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
@@ -427,6 +428,10 @@ bool GearmanClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode)
   if (!pool_.stop()) NSC_LOG_MESSAGE("gearman: a check was still running when the workers were stopped; it will finish on its own.");
   client_.clear();
 
+  // First, so neither a broken submit channel nor an unusable worker section
+  // leaves the previous level in force.
+  read_metrics_levels(alias);
+
   try {
     build_client(alias);
   } catch (const std::exception &e) {
@@ -469,6 +474,22 @@ bool GearmanClient::commandLineExec(const int target_mode, const PB::Commands::E
   return false;
 }
 
+void GearmanClient::read_metrics_levels(const std::string &alias) {
+  sh::settings_registry settings(nscapi::settings_proxy::create(get_id(), get_core()));
+  settings.set_alias("gearman", alias, "worker");
+  nscapi::metrics_level::settings_values levels;
+  settings.alias().add_key_to_settings("metrics").add_string(
+      "default", sh::string_key(&levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+      nscapi::metrics_level::whole_key_description(
+          "The `gearman` bundle (worker.jobs, worker.errors, worker.connected, worker.last_job_age) describes the worker pool as a "
+          "whole and has no per-connection or per-queue samples, so summary publishes the same as full."));
+  settings.register_all();
+  settings.notify();
+  std::vector<std::string> errors;
+  metrics_levels_.set(nscapi::metrics_level::make_policy(levels, settings.alias().get_settings_path("metrics"), errors));
+  for (const std::string &e : errors) NSC_LOG_ERROR(e);
+}
+
 void GearmanClient::query_fallback(const PB::Commands::QueryRequestMessage &request_message, PB::Commands::QueryResponseMessage &response_message) {
   client_.do_query(request_message, response_message);
 }
@@ -476,6 +497,10 @@ void GearmanClient::query_fallback(const PB::Commands::QueryRequestMessage &requ
 void GearmanClient::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
   using nscapi::metrics::describe;
   using nscapi::metrics::metric;
+
+  // Only off changes anything: the bundle has no per-instance samples for a
+  // summary to drop.
+  if (!metrics_levels_.get()->publishes_anything()) return;
 
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("gearman");

@@ -663,7 +663,7 @@ function(NSCP_ADD_LUA_TEST _NAME _SCRIPT)
             --path-override scripts=${BUILD_TARGET_ROOT_PATH}/scripts
             # Keep everything a module writes inside the build tree. Without
             # this ${certificate-path} is the install location
-            # (/usr/local/lib/nsclient/security), which a developer running
+            # (/usr/local/etc/nsclient/security), which a developer running
             # ctest cannot create: NRPEServer generates or validates a
             # certificate as it loads - even with insecure=true, because the
             # certificate setting still has its default value - so the whole

@@ -93,6 +93,7 @@ if(WIN32)
         path_manager.hpp
         storage_manager.hpp
         commands.hpp
+        exec_registry.hpp
         channels.hpp
         routers.hpp
         ${NSCP_ERROR_CPP}
@@ -284,6 +285,8 @@ NSCP_CREATE_TEST(
         shared_folder_test.cpp
         shared_folder.hpp
         ${NSCP_INCLUDEDIR}/nscp/layout_migration.cpp
+        # Looking at the migration's destination before restricting it.
+        layout_destination_test.cpp
         permissions_test.cpp
         permissions.hpp
         tag_repository_test.cpp
@@ -303,6 +306,8 @@ NSCP_CREATE_TEST(
         metrics_prune.hpp
         reload_request_test.cpp
         reload_request.hpp
+        reload_status_test.cpp
+        reload_status.hpp
         core_settings_test.cpp
         core_settings.hpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/diagnostics_json_test.cpp
@@ -427,6 +432,7 @@ NSCP_CREATE_TEST(
         plugins/zip_bundle_test.cpp
         plugins/plugin_manager_dispatch_test.cpp
         plugins/plugin_manager_discovery_test.cpp
+        plugins/plugin_manager_exec_test.cpp
         plugins/zip_test_writer.hpp
         commands_test.cpp
         commands.hpp

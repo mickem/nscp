@@ -28,6 +28,8 @@ foo = foo.ini
 You can include any number of files registry or other stores. and they will be instantiated in a tree structure with a
 parent child relationship.
 Important to note here is that the first found key will be used. So parents will override children.
+Siblings are searched in the order they are listed: when two files included from the same section set
+the same key, the one written first wins.
 
 An included file may be named with a [host name placeholder](#host-name-placeholders), which is how
 one configuration rolled out to many machines pulls in a per-host file:
@@ -446,6 +448,28 @@ a command, and somebody may: a denied caller is told so. A disabled check
 does not exist on this agent for anybody, including a caller whose role grants
 `*`. The two combine - a rule granting a disabled check grants nothing.
 
+## Writing out the defaults
+
+A configuration file only needs the keys you change; everything else takes its
+default. To see those defaults in the file - as a starting point to edit, or to
+ship a fully spelled-out file to many hosts - let the agent write them:
+
+```bash
+nscp settings --update --add-missing
+```
+
+| Option | What it does |
+|--------|--------------|
+| `--update` | Rewrites the active settings store, adding a comment above each key. Adds no keys by itself. `--generate` is the older, deprecated name. |
+| `--add-missing` | Also writes every key the loaded modules read that the file does not set yet, with its default value. `--add-defaults` is the same option. |
+| `--load-all` | Loads every installed module first, so their keys are written too, not just those of the modules enabled in `[/modules]`. |
+| `--use-samples` | Also writes the sample objects some sections provide (schedules, targets, real-time filters) as something to edit. |
+| `--remove-defaults` | The reverse: removes every key that holds its default value, and the sections left empty. |
+
+Keys marked *advanced* in the reference (TLS ciphers, certificate paths,
+payload sizes and the like) are not written: they keep working at their
+default without appearing in the file. Set one explicitly when you need it.
+
 ## Checking the configuration
 
 Every section name is an absolute path: `[/settings/external scripts]`, never
@@ -525,8 +549,8 @@ and a relocated installation — without any of them spelling out where they are
 ### How a path is resolved
 
 1. **Tokens are substituted**, and the result is substituted again, because a token's value may
-   itself contain tokens. `${certificate-path}` is `${shared-path}/security`, which on the modern
-   Windows layout is `${common-appdata}/NSClient++/security`. This is why moving one folder moves
+   itself contain tokens. On Windows `${certificate-path}` is `${shared-path}/security`, which on the
+   modern layout is `${common-appdata}/NSClient++/security`. This is why moving one folder moves
    everything defined relative to it.
 2. **Each token is looked up in this order**, first match wins:
 
@@ -566,7 +590,7 @@ actually on disk.
 | base-path        | runtime | Folder holding `nscp.exe`  | Folder holding `nscp`      | Synonym for `exe-path`.                                                |
 | shared-path      | mixed   | `${exe-path}` (legacy), `${common-appdata}/NSClient++` (modern) | /usr/lib/nsclient | Moves with `[layout] mode` on Windows. The package directory on Linux: root-owned, not written at runtime. |
 | data-path        | runtime | The user's profile folder  | /var/lib/nsclient          | Writable per-machine state on Linux; the same as `${appdata}` on Windows. |
-| certificate-path | static  | ${shared-path}/security    | ${shared-path}/security    | Shipped and admin-supplied certificates. Read-only at runtime on Linux. |
+| certificate-path | static  | ${shared-path}/security    | ${etc}/nsclient/security   | Certificates and keys, and the CA client certificates are verified against. On Linux written by root and only read by the service — see [File layout](file-layout.md#certificates). |
 | module-path      | static  | ${exe-path}/modules        | ${shared-path}/modules     |                                                                        |
 | web-path         | static  | ${shared-path}/web         | ${shared-path}/web         | Stays with the program, never in the writable state — see [File layout](file-layout.md#the-web-root-stays-with-the-program). |
 | scripts          | static  | ${exe-path}/scripts        | ${shared-path}/scripts     |                                                                        |
@@ -582,7 +606,7 @@ actually on disk.
 | boot-conf        | special | ${exe-path}/boot.ini       | ${etc}/nsclient/boot.ini   | See [Special tokens](#special-tokens).                                 |
 | nrpe-dh          | probe   | whichever candidate holds the files | same               | See [Special tokens](#special-tokens).                                 |
 | modern-nrpe-dh   | static  | ${certificate-path}        | ${certificate-path}        | Candidate behind `${nrpe-dh}`.                                         |
-| legacy-nrpe-dh   | static  | ${exe-path}/security       | ${certificate-path}        | Candidate behind `${nrpe-dh}`; the two candidates coincide on Linux.   |
+| legacy-nrpe-dh   | static  | ${exe-path}/security       | ${shared-path}/security    | Candidate behind `${nrpe-dh}`: where the package installs the parameters. |
 
 The Linux values above are for a default `--prefix=/usr` package build; a build
 with another prefix moves them together (see the packaging variables in

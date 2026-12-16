@@ -43,6 +43,9 @@ Pick the protocol that matches your setup:
 - [Passive Monitoring (Icinga 2)](scenarios/passive-monitoring-icinga.md) — submit results to the Icinga 2 REST API
 - [Prometheus Scraping](scenarios/prometheus.md) — let Prometheus pull raw metrics from the agent's OpenMetrics endpoint
 
+### ⚖️ I want to know how NSClient++ compares with other agents
+[Comparisons](comparisons/index.md) — NSClient++ side by side with other monitoring agents, starting with the [Icinga 2 agent and Icinga for Windows](comparisons/icinga.md): protocols, checks, security and management.
+
 ### 🔒 I want to harden the agent
 [Securing NSClient++](setup/securing.md) — TLS configuration, two-way authentication with client certificates, and protocol-specific hardening guidance.
 

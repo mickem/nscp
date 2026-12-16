@@ -105,7 +105,7 @@ function ExtScriptTest:run()
 	result:add(self:do_one_test('tes_script_ok', 'ok', 'OK: Everything is going to be fine'))
 	result:add(self:do_one_test('tes_script_test', 'ok', 'Test arguments are: (  )'))
 	result:add(self:do_one_test('tes_sa_test', 'ok', 'Test arguments are: ("ARG1" "ARG 2" "A R G 3")'))
-	result:add(self:do_one_test('tes_script_test', 'unknown', 'Arguments not allowed see nsclient.log for details', {'NOT ALLOWED'}))
+	result:add(self:do_one_test('tes_script_test', 'unknown', 'Arguments not allowed see the agent log for details', {'NOT ALLOWED'}))
 	ret:add(result)
 
 	conf:set_string('/settings/test_external_scripts', 'allow arguments', 'true')

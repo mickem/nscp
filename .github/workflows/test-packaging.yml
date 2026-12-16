@@ -9,11 +9,17 @@ on:
     paths:
       - 'packaging/**'
       - 'files/nsclient.service.in'
+      - 'files/nsclient-cert-renew.*'
+      - 'files/deb/**'
+      - 'files/rpm/**'
       - '.github/workflows/test-packaging.yml'
   pull_request:
     paths:
       - 'packaging/**'
       - 'files/nsclient.service.in'
+      - 'files/nsclient-cert-renew.*'
+      - 'files/deb/**'
+      - 'files/rpm/**'
       - '.github/workflows/test-packaging.yml'
 
 # A new push supersedes this run; do not let it finish.
@@ -47,3 +53,8 @@ jobs:
 
       - name: Start the service unit's sandbox and check what it allows
         run: sudo ./packaging/scripts/test_service_unit.sh files/nsclient.service.in
+
+      # No root and no systemd as PID 1 needed: it renders the units, verifies
+      # them, and runs the ExecStart restart logic against stand-ins.
+      - name: Check the certificate renewal units
+        run: ./packaging/scripts/test_cert_renew_units.sh

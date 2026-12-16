@@ -36,11 +36,14 @@ for application use.
 from the `message_syntax` setting (`message template` on the command line),
 default `%message%`.
 
-**`%message%` is the only substitution either template performs.** `%source%`
-and the other placeholders used elsewhere in NSClient++ are passed through
-literally here, so a template of `%source%: %message%` emits the text
-`%source%: ` followed by the check output. Put the check identity in the tag, or
-in the check's own message, rather than in the template.
+Both templates take placeholders, written `${name}`, `%(name)` or the older
+`%name%`: `alias` (the name the result was submitted under — the schedule's
+name, or the command), `command`, `host`, `status` (`OK`, `WARNING`, `CRITICAL`,
+`UNKNOWN`), `output` (the check's text without performance data), `perfdata`,
+and `message` (both, as the Nagios plugin string). So a template of
+`${alias}: ${output}` puts the check's identity in the record. A placeholder
+that names no field is left as written, and what the check printed is never
+read as a template.
 
 Keep the tag short and stable — many syslog daemons and downstream parsers key
 on it. Note that the default tag is `NSCA`, which is misleading in a log that

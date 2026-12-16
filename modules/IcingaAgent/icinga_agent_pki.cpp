@@ -136,7 +136,10 @@ class staged_file {
 }  // namespace
 
 pki_paths pki_paths::for_endpoint(const std::string &directory, const std::string &cn) {
-  const boost::filesystem::path dir(directory);
+  boost::filesystem::path dir(directory);
+  // `${certificate-path}/icinga` expands with a forward slash on Windows too:
+  // spell the whole path the platform's way, as it is shown to the user.
+  dir.make_preferred();
   return pki_paths{(dir / (cn + ".crt")).string(), (dir / (cn + ".key")).string(), (dir / "ca.crt").string()};
 }
 
@@ -176,8 +179,7 @@ void store_signed_certificate(const pki_paths &paths, const std::string &cn, con
   }
   // Issued by the CA that came with it - the one the agent trusts from here
   // on - or, when the parent sent none, by the one already stored.
-  const std::vector<ossl::x509_ptr> authorities =
-      ca_pem.empty() ? load_certificates(paths.ca) : parse_certificates(ca_pem, "The CA in pki::UpdateCertificate");
+  const std::vector<ossl::x509_ptr> authorities = ca_pem.empty() ? load_certificates(paths.ca) : parse_certificates(ca_pem, "The CA in pki::UpdateCertificate");
   if (authorities.empty()) throw std::runtime_error("pki::UpdateCertificate carried no CA and none is stored at " + paths.ca);
   verify_issuer(cert, authorities);
 

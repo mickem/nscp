@@ -363,8 +363,8 @@ unix:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         bind to:
@@ -458,8 +458,8 @@ windows:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         bind to:

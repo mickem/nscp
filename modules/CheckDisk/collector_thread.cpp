@@ -139,7 +139,16 @@ void collector_thread::load_trends() {
     nscapi::core_helper core(core_, plugin_id_);
     const long long now = static_cast<long long>(std::time(nullptr));
     trend_map loaded;
-    for (const nscapi::core_helper::storage_map::value_type &e : core.get_storage_strings("disk.trends")) {
+    nscapi::core_helper::storage_map stored;
+    if (!core.read_storage("disk.trends", stored)) {
+      // Not the same as nothing stored. This run starts without history, and
+      // must not write what it gathers over the history it could not read:
+      // save_trends() leaves the stored rows alone until a load has worked.
+      NSC_LOG_ERROR("Failed to load drive trends: the stored history could not be read, and is left as it is. Trends start empty for this run.");
+      return;
+    }
+    trends_loaded_ = true;
+    for (const nscapi::core_helper::storage_map::value_type &e : stored) {
       // Remember every key we saw, including the ones that decode to nothing:
       // save_trends() clears the rows that no longer back a live drive.
       saved_keys_.insert(e.first);
@@ -159,6 +168,9 @@ void collector_thread::load_trends() {
 
 void collector_thread::save_trends() {
   try {
+    // A history that could not be read is still in the store: replacing it
+    // with the few samples of this run would lose it (see load_trends()).
+    if (!trends_loaded_) return;
     const trend_snapshot snapshot = get_drive_trends();
     if (!snapshot) return;
     nscapi::core_helper core(core_, plugin_id_);

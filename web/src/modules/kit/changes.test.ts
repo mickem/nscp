@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyToStored,
-  describeChange,
+  describeChangeFrom,
   isEnabledValue,
   pendingChanges,
   readStored,
@@ -45,9 +45,19 @@ describe("setting changes", () => {
     ]);
   });
 
-  it("describes a change", () => {
-    expect(describeChange({ path: "/a", key: "k", value: "v" })).toBe("[/a] k = v");
-    expect(describeChange({ path: "/a", key: "k", value: null })).toBe("[/a] k: reset to default");
+  it("describes a change with what it replaces", () => {
+    const stored = [s("/a", "k", "old"), s("/a", "e", "")];
+    const d = (c: Parameters<typeof describeChangeFrom>[1]) => describeChangeFrom(stored, c);
+    expect(d({ path: "/a", key: "k", value: "v" })).toBe("[/a] k: old \u2192 v");
+    expect(d({ path: "/a", key: "e", value: "v" })).toBe("[/a] e: (empty) \u2192 v");
+    expect(d({ path: "/a", key: "n", value: "v" })).toBe("[/a] n: (not set) \u2192 v");
+    expect(d({ path: "/a", key: "n", value: "v", defaultValue: "5" })).toBe(
+      "[/a] n: default (5) \u2192 v",
+    );
+    expect(d({ path: "/a", key: "k", value: null, defaultValue: "5" })).toBe(
+      "[/a] k: old \u2192 default (5)",
+    );
+    expect(d({ path: "/a", key: "k", value: null })).toBe("[/a] k: old \u2192 default");
   });
 
   it("reads a module as enabled in every spelling the core writes", () => {

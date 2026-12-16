@@ -377,6 +377,10 @@ class INISettings : public settings_interface_impl {
     get_core()->register_path(999, "/includes", "INCLUDED FILES", "Files to be included in the configuration", false, false);
     CSimpleIni::TNamesDepend lst;
     ini.GetAllKeys(L"/includes", lst);
+    // GetAllKeys hands the keys back sorted by name, but the first include
+    // that sets a key wins, so they must be attached in the order the file
+    // lists them (#565).
+    lst.sort(CSimpleIni::Entry::LoadOrder());
     for (const auto &cit : lst) {
       const std::string alias = utf8::cvt<std::string>(cit.pItem);
       const std::string child = utf8::cvt<std::string>(ini.GetValue(L"/includes", cit.pItem));

@@ -464,8 +464,11 @@ if(NOT CHECK_NSCLIENT_MISSING)
         ${CHECK_NSCLIENT_LOCATION}/${CHECK_NSCLIENT_FILENAME}
         ${PROJECT_BINARY_DIR}
     )
+    # PROGRAMS, not FILES: install(FILES) writes 0644 whatever the mode of the
+    # source, which left /usr/bin/check_nsclient non-executable in the Linux
+    # packages.
     install(
-        FILES
+        PROGRAMS
             "${CHECK_NSCLIENT_LOCATION}/${CHECK_NSCLIENT_FILENAME}"
         DESTINATION ${BIN_TARGET_FOLDER}
     )
@@ -1202,25 +1205,38 @@ else()
         CACHE STRING
         "script folder"
     )
+    # Certificates and keys are operator material, like the ssh host keys: root
+    # puts them there (the package scripts, `nscp nrpe install`, an admin with
+    # their own) and the service only reads them. That is configuration, so the
+    # folder sits beside nsclient.ini rather than in the package directory -
+    # which the package manager owns, a purge does not clean and a read-only
+    # /usr cannot take a generated key at all (#1645) - and rather than in
+    # ${data-path}, which the service account can write.
+    #
+    # Two different CAs are in play and only one of them lives here.
+    # ${certificate-path}/ca.pem is the CA a listener verifies *incoming* client
+    # certificates against (mutual TLS, `verify mode = peer-cert`). The trust
+    # bundle *outgoing* connections verify a server against is ${ca-path},
+    # below: the distribution's own file, which does not move.
     set(CONFIG_CERT_FOLDER
-        "\${shared-path}/security"
+        "\${etc}/nsclient/security"
         CACHE STRING
         "security (certificates) folder"
     )
 
-    # Unix has no install-folder/state-folder split for shipped material: the
-    # DH parameters are installed into the package directory that
-    # ${certificate-path} already names, and nothing moves them. Both tokens
-    # therefore answer the same thing, and ${nrpe-dh} degenerates to a single
-    # candidate - kept defined so the option defaults are one string on every
-    # platform.
+    # The shipped DH parameters are package content and stay in the package
+    # directory, so the two candidates differ here as they do on Windows:
+    # ${certificate-path} first, for an operator who keeps their own parameters
+    # with the rest of their TLS material, then the folder the package installs
+    # them into. ${nrpe-dh} resolves to whichever holds them (see
+    # path_manager::resolve_nrpe_dh).
     set(CONFIG_MODERN_NRPE_DH_FOLDER
         "\${certificate-path}"
         CACHE STRING
-        "DH parameter folder that follows the writable state"
+        "DH parameter folder that follows the certificates"
     )
     set(CONFIG_LEGACY_NRPE_DH_FOLDER
-        "\${certificate-path}"
+        "\${shared-path}/security"
         CACHE STRING
         "DH parameter folder as shipped by the package"
     )
@@ -1229,10 +1245,8 @@ else()
     # and rewritten at runtime by a service that does not run as root, so they
     # belong under the state directory (${data-path}, i.e. NSCP_PKGSTATEDIR) -
     # which packaging already creates and chowns - and not under the read-only
-    # package directory that ${shared-path} and ${certificate-path} point at.
-    # ${certificate-path} keeps holding shipped read-only material (the NRPE DH
-    # parameters, an admin supplied CA), which is why only the generated
-    # identity moves. See docs/design/linux-writable-state.md.
+    # package directory that ${shared-path} points at, nor under
+    # ${certificate-path}, which the service can read but not write.
     set(CONFIG_FLEET_STATE_LOCATION
         "\${data-path}/security/agent-state.json"
         CACHE STRING
@@ -1568,6 +1582,7 @@ set(NSCP_DEF_PLUGIN_HPP
     ${NSCP_INCLUDEDIR}/nscapi/settings/object.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_common_options.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_helper.hpp
+    ${NSCP_INCLUDEDIR}/nscapi/nscapi_metrics_level.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_plugin_impl.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_plugin_wrapper.hpp
     ${NSCP_INCLUDEDIR}/nscapi/nscapi_program_options.hpp
@@ -1779,6 +1794,17 @@ elseif(APPLE)
         ${PROJECT_BINARY_DIR}/files/macos/scripts/preinstall
         @ONLY
     )
+    # The certificate migration is one fragment pasted into every install
+    # script. Two passes, because configure_file() substitutes once: the
+    # fragment's own @paths@ first, then the result into the script.
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/files/unix/migrate-certificates.sh.in
+        ${PROJECT_BINARY_DIR}/files/unix/migrate-certificates.sh
+        @ONLY
+    )
+    file(READ ${PROJECT_BINARY_DIR}/files/unix/migrate-certificates.sh
+         NSCP_MIGRATE_CERTIFICATES
+    )
     configure_file(
         ${CMAKE_CURRENT_SOURCE_DIR}/files/macos/postinstall.sh.in
         ${PROJECT_BINARY_DIR}/files/macos/scripts/postinstall
@@ -1886,6 +1912,17 @@ else()
     # The maintainer scripts and conffiles reference install paths, so they are
     # templated through configure_file with the NSCP_* values rather than baked
     # to /usr. (prerm touches no paths, so it ships verbatim.)
+    # The certificate migration is one fragment pasted into every install
+    # script. Two passes, because configure_file() substitutes once: the
+    # fragment's own @paths@ first, then the result into the script.
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/files/unix/migrate-certificates.sh.in
+        ${PROJECT_BINARY_DIR}/files/unix/migrate-certificates.sh
+        @ONLY
+    )
+    file(READ ${PROJECT_BINARY_DIR}/files/unix/migrate-certificates.sh
+         NSCP_MIGRATE_CERTIFICATES
+    )
     configure_file(
         ${CMAKE_CURRENT_SOURCE_DIR}/files/deb/postinst.in
         ${PROJECT_BINARY_DIR}/files/deb/postinst

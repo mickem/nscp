@@ -234,6 +234,42 @@ local function lua_settings_save(command, args)
 	return 'ok', 'saved', ''
 end
 
+-- --- Storage -------------------------------------------------------------------------
+
+-- set=<key>:<value> (with flush=true to have it written at once), then what
+-- the context holds: one key through get_string, all of them through get_all.
+local function lua_storage(command, args)
+	local st = Storage()
+	local o = kv(args)
+	local ctx = o.context or 'luaapi'
+	local wrote = ''
+	if o.set then
+		local k, v = string.match(o.set, '^([^:]*):(.*)$')
+		wrote = 'wrote=' .. tostring(st:set_string(ctx, k, v, o.flush == 'true')) .. ' '
+	end
+	local all = st:get_all(ctx)
+	local keys = {}
+	for k in pairs(all) do table.insert(keys, k) end
+	table.sort(keys)
+	local parts = {}
+	for _, k in ipairs(keys) do table.insert(parts, k .. '=' .. all[k]) end
+	return 'ok', wrote .. 'get=' .. st:get_string(ctx, o.get or 'no such key', 'unset')
+		.. ' all=' .. table.concat(parts, ','), ''
+end
+
+-- What the store refuses, and what it keeps whole.
+local function lua_storage_edge(command, args)
+	local st = Storage()
+	local bin_ok, bin_err = pcall(function() return st:set_string('luaapi-edge', 'bin', '\xff\xfe') end)
+	local short_ok, short_err = pcall(function() return st:set_string('luaapi-edge', 'key') end)
+	st:set_string('luaapi-edge', 'nul', 'a\0b')
+	st:set_string('luaapi-edge', 'utf8', 'r\xc3\xa4ksm\xc3\xb6rg\xc3\xa5s')
+	return 'ok', string.format('binary: ok=%s err=%s | short: ok=%s err=%s | nul=%d | utf8=%s | no default=[%s]',
+		tostring(bin_ok), tostring(bin_err), tostring(short_ok), tostring(short_err),
+		#st:get_string('luaapi-edge', 'nul', ''), st:get_string('luaapi-edge', 'utf8', ''),
+		st:get_string('luaapi-edge', 'no such key')), ''
+end
+
 -- --- command line -----------------------------------------------------------------------
 
 local function lua_cli_echo(command, args)
@@ -293,6 +329,8 @@ reg:simple_query('lua_seen', lua_seen, 'What the subscription handlers recorded'
 reg:simple_query('lua_settings', lua_settings, 'Settings get/set/get_section')
 reg:simple_query('lua_settings_bad', lua_settings_bad, 'Typed reads of the wrong type')
 reg:simple_query('lua_settings_save', lua_settings_save, 'Settings:save')
+reg:simple_query('lua_storage', lua_storage, 'Storage set_string/get_string/get_all')
+reg:simple_query('lua_storage_edge', lua_storage_edge, 'What Storage refuses and what it keeps whole')
 
 reg:simple_cmdline('lua_cli_echo', lua_cli_echo, 'Echo the arguments back')
 reg:simple_cmdline('lua_cli_fail', lua_cli_fail, 'Raise from a command-line handler')

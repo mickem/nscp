@@ -39,7 +39,7 @@ function render(Page: ComponentType<ModulePanelProps>, stored: Settings[]) {
 }
 
 const radio = (name: RegExp) => screen.getByRole("radio", { name });
-const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }));
+const save = () => userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
 const pending = () => within(screen.getByRole("list", { name: "Pending changes" }));
 
 describe("NSCA server page", () => {
@@ -157,7 +157,7 @@ describe("check_mk server page", () => {
     await waitFor(() => expect(radio(/^No TLS/)).toBeChecked());
     expect(screen.getByText("The agent output travels in clear")).toBeInTheDocument();
     await userEvent.click(radio(/^Two-way TLS/));
-    expect(pending().getByText(`[${P}] verify mode = peer-cert`)).toBeInTheDocument();
+    expect(pending().getByText((t) => t.startsWith(`[${P}] verify mode: `) && t.endsWith(` \u2192 peer-cert`))).toBeInTheDocument();
     await save();
     await waitFor(() =>
       expect(writes).toEqual([
@@ -241,7 +241,7 @@ describe("Icinga agent page", () => {
       screen.getByText(/parent endpoint \(the CN of the parent's certificate\) is required/),
     ).toBeInTheDocument();
     expect(screen.getByText("The first connection is not verified")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
 
     await userEvent.type(screen.getByLabelText("Parent endpoint"), "master1");
     await userEvent.type(screen.getByLabelText("Parent fingerprint"), "AB:CD");
@@ -252,6 +252,39 @@ describe("Icinga agent page", () => {
         `[${P}] parent host=icinga.example`,
         `[${P}] parent endpoint=master1`,
         `[${P}] parent fingerprint=AB:CD`,
+        "[/modules] IcingaAgent=enabled",
+      ]),
+    );
+  });
+
+  it("connects to a second parent only with its endpoint, and asks for its pin too", async () => {
+    const writes = render(IcingaPage, [
+      { path: P, key: "parent host", value: "master-1.example" },
+      { path: P, key: "parent endpoint", value: "master-1" },
+      { path: P, key: "parent fingerprint", value: "AB:CD" },
+    ]);
+    expect(screen.queryByLabelText("Second parent fingerprint")).not.toBeInTheDocument();
+    await userEvent.type(await screen.findByLabelText("Second parent host"), "master-2.example");
+    expect(
+      screen.getByText(
+        /second parent endpoint \(the CN of the second parent's certificate\) is required/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("The first connection is not verified")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText("Second parent endpoint"), "master-1");
+    expect(screen.getByText(/names the first parent again/)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText("Second parent endpoint"));
+    await userEvent.type(screen.getByLabelText("Second parent endpoint"), "master-2");
+    await userEvent.type(screen.getByLabelText("Second parent fingerprint"), "EF:01");
+    expect(screen.queryByText("The first connection is not verified")).not.toBeInTheDocument();
+    await save();
+    await waitFor(() =>
+      expect(writes).toEqual([
+        `[${P}] second parent host=master-2.example`,
+        `[${P}] second parent endpoint=master-2`,
+        `[${P}] second parent fingerprint=EF:01`,
         "[/modules] IcingaAgent=enabled",
       ]),
     );

@@ -10,6 +10,7 @@
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
 #include <parsers/helpers.hpp>
+#include <str/utf8.hpp>
 
 #include "file_finder.hpp"
 #include "filter.hpp"
@@ -22,7 +23,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
            const check::access::path_policy &access) {
   modern_filter::data_container data;
   modern_filter::cli_helper<file_filter::filter> filter_helper(request, response, data);
-  std::vector<std::string> file_list;
+  std::vector<std::string> file_list, file_aliases;
   std::string files_string;
   std::string mode;
   file_finder::scanner_context context;
@@ -38,7 +39,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   filter_helper.get_desc().add_options()
     ("path", po::value<std::vector<std::string> >(&file_list), "The path to search for files under.\nNotice that specifying multiple path will create an aggregate set you will not check each path individually."
         "In other words if one path contains an error the entire check will result in error.")
-    ("file", po::value<std::vector<std::string> >(&file_list), "Alias for path.")
+    ("file", po::value<std::vector<std::string> >(&file_aliases), "Alias for path.")
     ("paths", po::value<std::string>(&files_string), "A comma separated list of paths to scan")
     ("pattern", po::value<std::string>(&context.pattern)->default_value("*.*"), "The pattern of files to search for (works like a filter but is faster and can be combined with a filter).\n"
         "This is a file mask, not a path: while 'file access' in [/settings/disk] is restricted it may not contain a path separator or '..', since the "
@@ -66,7 +67,16 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   if (ignore_missing && data.empty_state == "unknown") data.empty_state = "ok";
   context.ignore_missing = ignore_missing;
 
-  if (!files_string.empty()) boost::split(file_list, files_string, boost::is_any_of(","));
+  // path=, file= and paths= add up. Each has storage of its own: two options
+  // storing into one vector would have the second replace the first, and
+  // boost::split clears what it is handed, so a root the caller named would
+  // go unscanned without a word.
+  file_list.insert(file_list.end(), file_aliases.begin(), file_aliases.end());
+  if (!files_string.empty()) {
+    std::vector<std::string> listed;
+    boost::split(listed, files_string, boost::is_any_of(","));
+    file_list.insert(file_list.end(), listed.begin(), listed.end());
+  }
 
   if (file_list.empty()) return nscapi::protobuf::functions::set_response_bad(*response, "No path specified");
 
@@ -75,9 +85,24 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   // links - directories and files alike, on both platforms - so everything it
   // yields is genuinely beneath a root which passed, and the inner loop stays
   // free of policy work.
+  //
+  // That holds when the list allows the root as a directory. A wildcard entry
+  // allows what it matches and nothing inside it, so a directory which got in
+  // that way is refused rather than scanned: even max-depth=0 lists its files.
   for (std::string &path : file_list) {
     const check::access::decision decision = access.resolve(path);
     if (!decision.allowed) return nscapi::protobuf::functions::set_response_bad(*response, decision.error);
+    if (!decision.whole_tree) {
+      // Converted the way the scan converts it (file_finder_win.cpp), or the
+      // two disagree about which directory a non-ASCII name is.
+#ifdef WIN32
+      const boost::filesystem::path root(utf8::cvt<std::wstring>(decision.value));
+#else
+      const boost::filesystem::path root(decision.value);
+#endif
+      if (!check::access::path_policy::known_not_a_directory(root))
+        return nscapi::protobuf::functions::set_response_bad(*response, access.tree_refusal(path));
+    }
     path = decision.value;
   }
 

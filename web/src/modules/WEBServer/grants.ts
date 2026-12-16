@@ -183,6 +183,8 @@ export function powerfulHeld(role: string[]): string[] {
 }
 
 // The built-in roles (docs/docs/setup/web-interface.md), as starting points.
+// Each is the grant string WEBServer.cpp seeds the role with; grants.test.ts
+// reads that file and fails when one of the two moves without the other.
 export const ROLE_PRESETS: Array<{ name: string; label: string; grants: string }> = [
   { name: "full", label: "Full access", grants: "*" },
   {
@@ -193,8 +195,8 @@ export const ROLE_PRESETS: Array<{ name: string; label: string; grants: string }
   },
   {
     name: "monitoring",
-    label: "Checks with arguments, and metrics",
-    grants: "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list",
+    label: "Checks with arguments, metrics and facts",
+    grants: "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get",
   },
   {
     name: "restricted",

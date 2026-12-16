@@ -1,0 +1,56 @@
+# Renews the TLS certificate NSClient++ generated for itself, before it
+# expires. Started by nsclient-cert-renew.timer, which the packages install but
+# do not enable:
+#
+#   systemctl enable --now nsclient-cert-renew.timer
+#
+# Why it is off by default: a client that checks the agent's certificate
+# (`verify mode = peer-cert`) trusts that exact, self-signed certificate, so a
+# renewed one is refused until it has been copied to every such client. Turned
+# on for every install, the timer would move that outage from the day the
+# certificate expires to a night some weeks earlier, unattended. Enable it
+# where the clients do not pin the certificate - the default, `verify mode =
+# none` - or where whatever distributes the configuration also distributes the
+# certificate. The generated certificate is valid for ten years, so with the
+# defaults below this renews once a decade; for a shorter cycle, change both
+# numbers with a drop-in (`systemctl edit nsclient-cert-renew.service`):
+#
+#   [Service]
+#   ExecStart=
+#   ExecStart=/bin/sh -c '@NSCP_SBINDIR@/nscp nrpe make-cert --days 365 --renew-within 60; rc=$$?; ...'
+#
+# (copy the rest of the line from below). The window has to be shorter than the
+# validity, or make-cert refuses it.
+#
+# What it touches: `make-cert --renew-within` reads the certificate the NRPE
+# server is configured with (`certificate` under /settings/NRPE/server, which
+# the web server shares by default) and replaces it only when NSClient++
+# generated it - self-signed, CN=generated-certificate, key in the same file -
+# and it expires within the window. A certificate an operator installed is
+# kept, whatever its date. It exits 2 when it wrote a certificate, and only
+# then is the service restarted, so it picks the new one up; 0 means nothing
+# needed doing, anything else is a failure and leaves this unit failed.
+
+[Unit]
+Description=Renew the NSClient++ TLS certificate before it expires
+Documentation=https://nsclient.org/docs/
+
+[Service]
+Type=oneshot
+# As root, deliberately - no User=. The certificate lives in
+# @NSCP_PKGSYSCONFDIR@/security, which the service account can read but not
+# write, and make-cert hands what it writes to the service account, as the
+# install scripts' run does.
+ExecStart=/bin/sh -c '@NSCP_SBINDIR@/nscp nrpe make-cert --renew-within 60; rc=$$?; if [ "$$rc" -eq 2 ]; then systemctl try-restart nsclient.service; exit $$?; fi; exit "$$rc"'
+
+# Hardening that changes nothing the command needs. No mount-namespace
+# directives: the certificate path is configurable, and a ReadWritePaths= that
+# missed it would make every renewal fail. Nor a private network: the
+# generated certificate names the host's addresses.
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

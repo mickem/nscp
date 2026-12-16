@@ -387,6 +387,196 @@ TEST(PveMetricsPublish, GuestsBeyondTheLimitAreCountedButGetNoSeries) {
   EXPECT_EQ(p.at("guest", std::to_string(100 + pve_metrics::max_guests) + ".running"), nullptr);
 }
 
+// --- totals and levels ([/settings/proxmox/metrics]) -------------------------------
+
+namespace {
+
+using nscapi::metrics_level::level;
+using nscapi::metrics_level::policy;
+
+published publish_at(const pve_metrics::snapshot *data, const policy &levels) {
+  pve_metrics::publication p;
+  p.data = data;
+  p.up = true;
+  p.last_success_age = 5;
+  published out;
+  pve_metrics::publish(p, &out.response, levels);
+  return out;
+}
+
+std::vector<std::string> keys_of(const PB::Metrics::MetricsBundle *b) {
+  std::vector<std::string> out;
+  if (b == nullptr) return out;
+  for (const PB::Metrics::Metric &m : b->value()) out.push_back(m.key());
+  return out;
+}
+
+pve_checks::node_resource node(const std::string &name, const std::string &state, long long cpus, double cpu, long long mem, long long mem_max, long long disk,
+                               long long disk_max) {
+  pve_checks::node_resource n;
+  n.name = name;
+  n.state = state;
+  n.cpus = cpus;
+  n.cpu = cpu;
+  n.memory = mem;
+  n.memory_max = mem_max;
+  n.disk = disk;
+  n.disk_max = disk_max;
+  return n;
+}
+
+}  // namespace
+
+TEST(PveMetricsTotals, TheNodesAddUpAndTheCpuShareIsRecomputedFromTheSums) {
+  const pve_metrics::snapshot snap = walked();
+  const published p = publish_snapshot(&snap);
+  // pve1 and pve2 are online with 16 CPUs each; the offline pve3 counts its
+  // 8 CPUs and nothing it is doing.
+  EXPECT_EQ(p.gauge("node", "total.cpus"), 16 + 16 + 8);
+  EXPECT_NEAR(p.gauge("node", "total.cpu"), (0.0412 * 16 + 0.3518 * 16) / 32 * 100, 0.001);
+  EXPECT_EQ(p.gauge("node", "total.memory_used"), 21474836480.0 + 63350767616.0);
+  EXPECT_EQ(p.gauge("node", "total.memory_total"), 2 * 68719476736.0);
+  EXPECT_EQ(p.gauge("node", "total.rootfs_used"), 12000000000.0 + 30000000000.0);
+  EXPECT_EQ(p.gauge("node", "total.rootfs_total"), 2 * 100000000000.0);
+  EXPECT_EQ(p.at("node", "total.online"), nullptr) << "a sum of 1/0 flags is a count, not the family it would join";
+  EXPECT_EQ(p.at("node", "total.uptime"), nullptr);
+  // One more sample of each family, labelled like the CPU section's total.
+  const PB::Metrics::Metric *m = p.at("node", "total.memory_used");
+  EXPECT_EQ(published::labels(m), (std::map<std::string, std::string>{{"node", "total"}}));
+  EXPECT_EQ(m->alias(), "memory_used");
+  EXPECT_EQ(m->unit(), p.at("node", "pve1.memory_used")->unit());
+  EXPECT_EQ(m->desc(), p.at("node", "pve1.memory_used")->desc());
+  EXPECT_EQ(p.at("node", "total.cpu")->unit(), "percent");
+}
+
+// A CPU share is not added up: 50% of 4 CPUs and 0% of 12 is 12.5%, not 50%.
+TEST(PveMetricsTotals, TheCpuShareIsWeightedByEachNodesCpus) {
+  pve_metrics::node_total t;
+  ASSERT_TRUE(pve_metrics::node_totals({node("a", "online", 4, 0.5, 1, 2, 3, 4), node("b", "online", 12, 0.0, 10, 20, 30, 40)}, t));
+  EXPECT_DOUBLE_EQ(t.cpu_pct, 12.5);
+  EXPECT_EQ(t.cpus, 16);
+  EXPECT_EQ(t.memory_used, 11);
+  EXPECT_EQ(t.memory_total, 22);
+  EXPECT_EQ(t.rootfs_used, 33);
+  EXPECT_EQ(t.rootfs_total, 44);
+}
+
+TEST(PveMetricsTotals, NoNodeTotalOfNothingOrOverANodeNamedTotal) {
+  pve_metrics::node_total t;
+  EXPECT_FALSE(pve_metrics::node_totals({}, t));
+  EXPECT_FALSE(pve_metrics::node_totals({node("a", "online", 4, 0.5, 1, 2, 3, 4), node("total", "online", 4, 0.5, 1, 2, 3, 4)}, t));
+  // Only offline nodes without a CPU count: nothing they publish to add up.
+  EXPECT_FALSE(pve_metrics::node_totals({node("a", "offline", 0, 0, 0, 0, 0, 0)}, t));
+  // Offline with a count: the CPUs, and no usage.
+  ASSERT_TRUE(pve_metrics::node_totals({node("a", "offline", 8, 0, 0, 0, 0, 0)}, t));
+  EXPECT_EQ(t.cpus, 8);
+  EXPECT_FALSE(t.has_usage);
+  EXPECT_FALSE(t.has_cpu);
+
+  pve_metrics::snapshot snap;
+  snap.nodes = {node("pve1", "online", 4, 0.5, 1, 2, 3, 4), node("total", "online", 4, 0.5, 1, 2, 3, 4)};
+  const published p = publish_snapshot(&snap);
+  // The node named total keeps its own rows, and nothing is added under them.
+  EXPECT_EQ(p.gauge("node", "total.cpus"), 4);
+}
+
+TEST(PveMetricsTotals, TheGuestsAddUpWhatTheyAreGivenAndWhatTheyUse) {
+  const pve_metrics::snapshot snap = walked();
+  const published p = publish_snapshot(&snap);
+  // Templates excluded: 100, 101, 102, 200, 201 report what they are given;
+  // 300 (its node offline) reports nothing.
+  EXPECT_EQ(p.gauge("guest", "total.vcpus"), 4 + 8 + 2 + 2 + 1);
+  EXPECT_EQ(p.gauge("guest", "total.memory_max"), 8589934592.0 + 17179869184.0 + 4294967296.0 + 2147483648.0 + 1073741824.0);
+  EXPECT_EQ(p.gauge("guest", "total.disk_max"), 34359738368.0 + 107374182400.0 + 53687091200.0 + 8589934592.0 + 8589934592.0);
+  // Stopped guests use nothing; 300 is not known to use anything.
+  EXPECT_EQ(p.gauge("guest", "total.memory_used"), 4294967296.0 + 1073741824.0 + 104857600.0);
+  for (const char *name : {"state", "running", "cpu", "uptime"}) EXPECT_EQ(p.at("guest", std::string("total.") + name), nullptr) << name;
+  const PB::Metrics::Metric *m = p.at("guest", "total.vcpus");
+  EXPECT_EQ(published::labels(m), (std::map<std::string, std::string>{{"vmid", "total"}}));
+  EXPECT_EQ(m->alias(), "vcpus");
+  EXPECT_EQ(m->desc(), p.at("guest", "100.vcpus")->desc());
+}
+
+TEST(PveMetricsTotals, GuestsPastThePublishingLimitAreInTheTotal) {
+  pve_metrics::snapshot snap;
+  for (std::size_t i = 0; i < pve_metrics::max_guests + 3; ++i) {
+    pve_checks::guest g;
+    g.vmid = static_cast<long long>(100 + i);
+    g.type = "qemu";
+    g.node = "pve1";
+    g.state = "running";
+    g.vcpus = 2;
+    snap.guests.push_back(g);
+  }
+  const published p = publish_snapshot(&snap);
+  EXPECT_EQ(p.gauge("guest", "total.vcpus"), 2.0 * static_cast<double>(pve_metrics::max_guests + 3));
+}
+
+TEST(PveMetricsTotals, TheTotalsComeAfterEveryInstanceSoNoKeyMoves) {
+  const pve_metrics::snapshot snap = walked();
+  const published p = publish_snapshot(&snap);
+  for (const char *section : {"node", "guest"}) {
+    const std::vector<std::string> keys = keys_of(p.child(section));
+    bool in_total = false;
+    for (const std::string &k : keys) {
+      const bool total = k.rfind("total.", 0) == 0;
+      EXPECT_TRUE(total || !in_total) << section << ": " << k << " after the total";
+      in_total = in_total || total;
+    }
+    EXPECT_TRUE(in_total) << section;
+  }
+  // Storage and the cluster get none.
+  for (const char *section : {"storage", "cluster"}) {
+    for (const std::string &k : keys_of(p.child(section))) EXPECT_NE(k.rfind("total.", 0), 0u) << section << ": " << k;
+  }
+}
+
+TEST(PveMetricsLevels, TheDefaultPolicyIsFull) {
+  const pve_metrics::snapshot snap = walked();
+  EXPECT_EQ(publish_at(&snap, policy()).response.SerializeAsString(), publish_snapshot(&snap).response.SerializeAsString());
+}
+
+TEST(PveMetricsLevels, SummaryKeepsTheTotalsTheClusterAndTheStorageAndIsASubsetOfFull) {
+  const pve_metrics::snapshot snap = walked();
+  const published full = publish_snapshot(&snap);
+  const published summary = publish_at(&snap, policy(level::summary));
+  EXPECT_EQ(keys_of(&summary.root()), keys_of(&full.root())) << "up and the age stay";
+  EXPECT_EQ(keys_of(summary.child("node")),
+            (std::vector<std::string>{"total.cpus", "total.cpu", "total.memory_used", "total.memory_total", "total.rootfs_used", "total.rootfs_total"}));
+  EXPECT_EQ(keys_of(summary.child("guest")), (std::vector<std::string>{"total.vcpus", "total.memory_max", "total.disk_max", "total.memory_used"}));
+  // No safe total: published in full.
+  EXPECT_EQ(keys_of(summary.child("storage")), keys_of(full.child("storage")));
+  EXPECT_EQ(keys_of(summary.child("cluster")), keys_of(full.child("cluster")));
+  for (const char *section : {"cluster", "node", "guest", "storage"}) {
+    for (const std::string &k : keys_of(summary.child(section))) {
+      const PB::Metrics::Metric *in_full = full.at(section, k);
+      ASSERT_NE(in_full, nullptr) << section << ": " << k;
+      EXPECT_EQ(summary.at(section, k)->SerializeAsString(), in_full->SerializeAsString()) << section << ": " << k;
+    }
+  }
+}
+
+TEST(PveMetricsLevels, OffDropsASectionAndAllOffPublishesNothing) {
+  const pve_metrics::snapshot snap = walked();
+  const published no_guests = publish_at(&snap, policy(level::full, {{"guest", level::off}}));
+  EXPECT_EQ(no_guests.child("guest"), nullptr);
+  ASSERT_NE(no_guests.child("node"), nullptr);
+  EXPECT_NE(no_guests.at("node", "pve1.cpu"), nullptr);
+
+  pve_metrics::publication p;
+  p.data = &snap;
+  p.up = true;
+  PB::Metrics::MetricsMessage::Response none;
+  pve_metrics::publish(p, &none, policy(level::off));
+  EXPECT_EQ(none.bundles_size(), 0);
+
+  // Off with one section back on: that section, and the loose up/age.
+  const published only_cluster = publish_at(&snap, policy(level::off, {{"cluster", level::full}}));
+  ASSERT_EQ(only_cluster.root().children_size(), 1);
+  EXPECT_EQ(only_cluster.root().children(0).key(), "cluster");
+  EXPECT_EQ(only_cluster.gauge("", "up"), 1);
+}
+
 // --- staleness ---------------------------------------------------------------------
 
 TEST(PveMetricsStaleness, NothingIsUpBeforeAWalkHasSucceeded) {
@@ -562,9 +752,13 @@ TEST(PveMetricsRefresher, AFailedWalkKeepsTheLastGoodOneAndIsLoggedOncePerOutage
   EXPECT_FALSE(s.last_ok);
   ASSERT_TRUE(s.good);
   EXPECT_EQ(s.good->version.version, "9.0.3");
+  // The refresher publishes a walk's status before it logs about it, so the
+  // log line is waited for rather than read the moment the status shows.
+  EXPECT_TRUE(eventually([&]() { return r.problems.load() == 1; }));
   EXPECT_EQ(r.problems.load(), 1);
   fail = false;
   ASSERT_TRUE(eventually([&]() { return refresher->get().last_ok; }));
+  EXPECT_TRUE(eventually([&]() { return r.recoveries.load() == 1; }));
   EXPECT_EQ(r.recoveries.load(), 1);
   refresher->stop();
 }

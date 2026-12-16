@@ -6,6 +6,8 @@
 #include <exception>
 #include <functional>
 #include <limits>
+#include <memory>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <settings/settings_interface.hpp>
 #include <str/utf8.hpp>
 #include <str/xtos.hpp>
@@ -36,6 +38,9 @@ namespace core_settings {
 typedef std::function<std::string(const std::string &key, const std::string &fallback)> reader;
 
 constexpr const char *const failed_checks_section = "/settings/core/failed checks";
+// The level the core publishes its own `workers` bundle at; every module has a
+// `metrics` section of its own.
+constexpr const char *const metrics_section = "/settings/core/metrics";
 
 // Hand an interval to the scheduler, and the default instead when the
 // scheduler will not have it. `add` is called with the interval and throws for
@@ -161,6 +166,24 @@ inline failed_check_store::options read_failed_checks(const reader &get, failed_
                      "': " + statuses_error);
   }
   return options;
+}
+
+// [/settings/core/metrics] default: off, summary or full (see
+// nscapi_metrics_level.hpp). The `workers` bundle is a handful of pool-wide
+// values with no per-instance samples, so only off changes anything. A value
+// that is not a level is reported and read as full.
+inline std::shared_ptr<const nscapi::metrics_level::policy> read_metrics_level(const reader &get, std::vector<std::string> &errors) {
+  nscapi::metrics_level::settings_values values;
+  values.default_value = get("default", "full");
+  return nscapi::metrics_level::make_policy(values, metrics_section, errors);
+}
+
+// The bundles the core adds to a metrics round of its own: `workers`, unless
+// its level is off.
+inline std::vector<PB::Metrics::MetricsBundle> own_metrics(const nscapi::metrics_level::policy &levels, PB::Metrics::MetricsBundle workers) {
+  std::vector<PB::Metrics::MetricsBundle> out;
+  if (levels.publishes_anything()) out.push_back(std::move(workers));
+  return out;
 }
 
 }  // namespace core_settings

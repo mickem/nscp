@@ -281,10 +281,26 @@ export interface QueryExecutionResult {
 
 interface Script {}
 
+// The agent's reload count and how its last reload went (see reload.ts).
+export interface ReloadStatus {
+  // Reloads finished since the agent started.
+  generation: number;
+  // Reloads asked for: finished, queued or running.
+  requested: number;
+  // When the last one finished, in seconds since the epoch; 0 before the first.
+  finished: number;
+  scope: string;
+  success: boolean;
+  failed: string[];
+  raced: string[];
+}
+
 export interface SettingsStatus {
   context: string;
   type: string;
   has_changed: boolean;
+  // Absent from an agent that does not count its reloads.
+  reload?: ReloadStatus;
 }
 
 export interface Settings {
@@ -295,6 +311,13 @@ export interface Settings {
 
 export interface SettingsCommand {
   command: "load" | "save" | "reload";
+}
+
+export interface SettingsCommandResult {
+  status?: string;
+  // Only for `reload`: the reload generation that says this reload has
+  // been applied (ReloadStatus.generation).
+  reload_generation?: number;
 }
 
 export type SettingsDiffChangeType =
@@ -939,7 +962,7 @@ export const nsclientApi = createApi({
         { type: "SettingsDescriptions" },
       ],
     }),
-    settingsCommand: builder.mutation<string, SettingsCommand>({
+    settingsCommand: builder.mutation<SettingsCommandResult | null, SettingsCommand>({
       query: (settings) => ({
         url: `/v2/settings/command`,
         method: "POST",
@@ -947,13 +970,20 @@ export const nsclientApi = createApi({
           ...settings,
         },
       }),
-      invalidatesTags: () => [
-        { type: "Settings" },
-        { type: "SettingsStatus" },
-        { type: "SettingsDescriptions" },
-        { type: "Queries" },
-        { type: "Modules" },
-      ],
+      // Not for `reload`: it is only queued when this is answered, so a
+      // refetch now would read the agent as it was. useReloadAgent()
+      // (reload.ts) invalidates once the reload has finished - use that
+      // rather than sending `reload` through here.
+      invalidatesTags: (_result, _error, { command }) =>
+        command === "reload"
+          ? []
+          : [
+              { type: "Settings" },
+              { type: "SettingsStatus" },
+              { type: "SettingsDescriptions" },
+              { type: "Queries" },
+              { type: "Modules" },
+            ],
     }),
     login: builder.mutation<string, { username: string; password: string }>({
       query: ({ username, password }) => ({

@@ -80,10 +80,9 @@ bool SyslogClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     hostname_ = socket_helpers::expand_hostname(hostname_);
     // Hand the expanded name straight to the handler, which fills the RFC 3164
     // HOSTNAME field with it. Without this the `hostname` setting was read and
-    // expanded but never used. It deliberately does not go through
-    // client::configuration::set_sender(): that keeps the value as a url and
-    // get_sender() parses it with net::parse(), which cuts at the first colon -
-    // an ${address_ipv6} expansion would be sent as "2001".
+    // expanded but never used. It does not go through
+    // client::configuration::set_sender(): the handler applies it only when
+    // the request names no sender host (see syslog_client_handler::hostname).
     handler_->set_hostname(hostname_);
   } catch (nsclient::nsclient_exception &e) {
     NSC_LOG_ERROR_EXR("NSClient API exception: ", e);

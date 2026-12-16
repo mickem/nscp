@@ -65,12 +65,7 @@ foreach(file ${scripts_PYT})
     endif()
 
     # MESSAGE(STATUS " + python - ${filename} - ${relpath} - ${alias}")
-    if(filename MATCHES "^test_"
-       OR ${filename} STREQUAL "docs_extract.py"
-       OR ${filename} STREQUAL "docs_generate.py"
-       OR ${filename} STREQUAL "docs_merge.py"
-       OR ${filename} STREQUAL "docs_namespace.py"
-       OR ${filename} STREQUAL "docs_sources.py")
+    if(filename MATCHES "^test_")
         copy_single_test_file(
             ALL_FILES
             ${relpath}/${filename}

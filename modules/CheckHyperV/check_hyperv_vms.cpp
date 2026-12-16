@@ -176,7 +176,7 @@ raw_rows fetch_vm_rows(HANDLE abort_event) {
     rows.processors.push_back(p);
   });
 
-  for_each_row(service, abort_event, "SELECT VirtualSystemIdentifier, VirtualSystemType, VirtualSystemSubType, Version, CreationTime FROM Msvm_VirtualSystemSettingData",
+  for_each_row(service, abort_event, "SELECT VirtualSystemIdentifier, VirtualSystemType, VirtualSystemSubType, Version, CreationTime, BIOSGUID FROM Msvm_VirtualSystemSettingData",
                [&rows](const wmi_impl::row &row) {
                  const std::string type = row.get_string_or_empty("VirtualSystemType");
                  raw_settings s;
@@ -185,6 +185,7 @@ raw_rows fetch_vm_rows(HANDLE abort_event) {
                    s.snapshot = false;
                    s.sub_type = row.get_string_or_empty("VirtualSystemSubType");
                    s.version = row.get_string_or_empty("Version");
+                   s.bios_guid = row.get_string_or_empty("BIOSGUID");
                  } else if (is_checkpoint_type(type)) {
                    s.snapshot = true;
                    s.creation_epoch = str::format::parse_cim_datetime(row.get_string_or_empty("CreationTime"));

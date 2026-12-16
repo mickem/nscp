@@ -130,11 +130,11 @@ with `-DNSCP_CMAKE_CONFIG=<file>`).
 
 The reference documentation (`docs/docs/reference/`) is generated, in three
 steps, from the modules themselves: `extract_doc_sources` runs
-`scripts/python/docs_extract.py` inside the freshly built `nscp` and rewrites
+`build/python/docs_extract.py` inside the freshly built `nscp` and rewrites
 the current platform's slice of `docs/reference/*.yaml` (Windows, Linux and
 macOS each have one, and only the platform that built the modules can refresh
-its own); `scripts/python/docs_merge.py` folds the slices of several such runs
-into one tree; and `generate_doc_sources` runs `scripts/python/docs_generate.py`
+its own); `build/python/docs_merge.py` folds the slices of several such runs
+into one tree; and `generate_doc_sources` runs `build/python/docs_generate.py`
 to render the Markdown from the YAML, which needs no `nscp` at all. Neither
 target is part of the default build. The *Update reference docs* workflow
 (`.github/workflows/update-docs.yml`, run it from the Actions tab) does all of
@@ -1378,7 +1378,7 @@ First, get a running server with the WEB (REST) API enabled on 8443. Any of:
 
 **Dev build — keep everything in the build dir (no root).** A source build
 defaults its settings and cert paths to the *install* locations
-(`/etc/nsclient/nsclient.ini`, `/usr/lib/nsclient/security/`), which need root
+(`/etc/nsclient/nsclient.ini`, `/etc/nsclient/security/`), which need root
 to write and are easy to get out of sync between install and run. Do what the
 test harness does instead: point both `web install` and `test` at a writable
 settings file and cert dir in your build tree with `--settings` /

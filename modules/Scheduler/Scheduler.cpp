@@ -7,6 +7,7 @@
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_metrics_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/functions_convert.hpp>
@@ -17,6 +18,8 @@
 #include <str/format.hpp>
 #include <str/utf8.hpp>
 #include <str/xtos.hpp>
+#include <string>
+#include <vector>
 
 namespace sh = nscapi::settings_helper;
 namespace po = boost::program_options;
@@ -63,8 +66,24 @@ bool Scheduler::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
 	    "SCHEDULE", "For more configuration options add a dedicated section")
     ;
   // clang-format on
+
+  // [/settings/scheduler/metrics]: the bundle is a handful of pool-wide
+  // values, so there is only the module-wide level.
+  nscapi::metrics_level::settings_values metrics_levels;
+  settings.alias().add_key_to_settings("metrics").add_string(
+      "default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+      nscapi::metrics_level::whole_key_description(
+          "The `scheduler` bundle (jobs, submitted, errors, threads, queue, avgtime, rate) describes the pool as a whole and has no "
+          "per-schedule samples, so summary publishes the same as full."));
+
   settings.register_all();
   settings.notify();
+
+  // Re-read on every load, a reload included, and swapped whole: the metrics
+  // thread keeps whichever policy it took for the rest of its round.
+  std::vector<std::string> metrics_errors;
+  metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+  for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
 
   schedules_.ensure_default(nscapi::settings_proxy::create(get_id(), get_core()));
   schedules_.add_samples(nscapi::settings_proxy::create(get_id(), get_core()));
@@ -342,6 +361,10 @@ void Scheduler::run_schedules(const PB::Commands::QueryRequestMessage::Request &
 void Scheduler::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
   using nscapi::metrics::describe;
   using nscapi::metrics::metric;
+
+  // Only off changes anything: the bundle has no per-instance samples for a
+  // summary to drop.
+  if (!metrics_levels_.get()->publishes_anything()) return;
 
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("scheduler");

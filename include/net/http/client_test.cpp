@@ -1228,6 +1228,106 @@ TEST(simple_client, download_success_for_loopback_http_server) {
   EXPECT_EQ(os.str(), "content");
 }
 
+#ifdef USE_SSL
+namespace {
+
+// Live OpenSSL objects, counted through ex_data callbacks: OpenSSL calls an
+// index's new/free callback for every SSL (SSL_CTX) it creates and frees,
+// whether or not the index is ever set on it.
+std::atomic<int> live_ssl{0};
+std::atomic<int> live_ssl_ctx{0};
+void count_new(void *, void *, CRYPTO_EX_DATA *, int, long argl, void *) { ++(argl == 0 ? live_ssl : live_ssl_ctx); }
+void count_free(void *, void *, CRYPTO_EX_DATA *, int, long argl, void *) { --(argl == 0 ? live_ssl : live_ssl_ctx); }
+void start_counting_ssl_objects() {
+  static const bool registered = [] {
+    SSL_get_ex_new_index(0, nullptr, count_new, nullptr, count_free);
+    SSL_CTX_get_ex_new_index(1, nullptr, count_new, nullptr, count_free);
+    return true;
+  }();
+  (void)registered;
+}
+
+// A TLS server on 127.0.0.1 answering `requests` connections, one request
+// each, with a complete response.
+class loopback_https_server {
+ public:
+  loopback_https_server(const int requests, std::string response) : response_(std::move(response)) {
+    const socket_helpers::generated_certificate identity = socket_helpers::generate_self_signed("localhost", 2048, 1, false);
+    std::promise<unsigned short> port_promise;
+    std::future<unsigned short> port_future = port_promise.get_future();
+    thread_ = std::thread([this, requests, identity, p = std::move(port_promise)]() mutable {
+      try {
+        boost::asio::io_context io;
+        boost::asio::ssl::context ctx(boost::asio::ssl::context::tls_server);
+        ctx.use_certificate_chain(boost::asio::buffer(identity.cert_pem));
+        ctx.use_private_key(boost::asio::buffer(identity.key_pem), boost::asio::ssl::context::pem);
+        boost::asio::ip::tcp::acceptor acceptor(io, {boost::asio::ip::address_v4::loopback(), 0});
+        p.set_value(acceptor.local_endpoint().port());
+        for (int i = 0; i < requests; ++i) {
+          boost::asio::ssl::stream<boost::asio::ip::tcp::socket> stream(io, ctx);
+          acceptor.accept(stream.lowest_layer());
+          stream.handshake(boost::asio::ssl::stream_base::server);
+          boost::asio::streambuf request;
+          boost::asio::read_until(stream, request, "\r\n\r\n");
+          boost::asio::write(stream, boost::asio::buffer(response_));
+          ++served_;
+        }
+      } catch (...) {
+        try {
+          p.set_exception(std::current_exception());
+        } catch (...) {
+        }
+      }
+    });
+    port_ = std::to_string(port_future.get());
+  }
+  ~loopback_https_server() {
+    if (thread_.joinable()) thread_.join();
+  }
+  // Waits for the server to finish, so every SSL object it made is freed.
+  int join() {
+    if (thread_.joinable()) thread_.join();
+    return served_;
+  }
+  const std::string &port() const { return port_; }
+
+ private:
+  std::string response_;
+  std::string port_;
+  int served_ = 0;
+  std::thread thread_;
+};
+
+}  // namespace
+
+// A client reused for a second request (CheckProxmox makes two per check)
+// replaces its TLS stream. Move-assigning the new stream over the old one
+// leaked the old SSL object on Boost before 1.87, and with it the context it
+// references - the whole parsed CA bundle - once per client.
+TEST(simple_client, a_reused_tls_client_frees_every_ssl_object_it_made) {
+  start_counting_ssl_objects();
+  const int ssl_before = live_ssl.load();
+  const int ctx_before = live_ssl_ctx.load();
+  {
+    loopback_https_server server(3, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    {
+      http::http_client_options opts("https", "1.2+", "none", "");
+      opts.timeout_seconds_ = 10;
+      http::simple_client client(opts);
+      for (int i = 0; i < 3; ++i) {
+        http::request request("GET", "localhost:" + server.port(), "/api2/json/version");
+        const http::response resp = client.fetch_strict("127.0.0.1", server.port(), request);
+        EXPECT_EQ(resp.status_code_, 200u) << "request " << i;
+        EXPECT_EQ(resp.payload_, "ok") << "request " << i;
+      }
+    }
+    EXPECT_EQ(server.join(), 3);
+  }
+  EXPECT_EQ(live_ssl.load(), ssl_before) << "SSL objects leaked by a reused TLS client";
+  EXPECT_EQ(live_ssl_ctx.load(), ctx_before) << "SSL contexts leaked by a reused TLS client";
+}
+#endif  // USE_SSL
+
 // =============================================================================
 // http_packet parsing edge cases
 // =============================================================================
@@ -1330,6 +1430,23 @@ TEST(simple_client, strict_fetch_says_how_far_a_stalled_answer_got) {
   EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{\"data\":{\"release\":\"", hold),
             "HTTP response read timed out after 1s, 20 of 1000 body bytes received");
   EXPECT_EQ(incomplete_message_of("HTTP/1.1 200 OK\r\n", hold), "HTTP response read timed out after 1s before the response headers were complete");
+}
+
+// A complete answer whose body arrives in the same read as its header, from a
+// peer that then keeps the connection open, is done as soon as it is read:
+// the body bytes already buffered behind the header must reach the parser
+// before the client waits on the socket again, or a finished response waits
+// out the whole timeout and is reported as incomplete.
+TEST(simple_client, strict_fetch_finishes_a_body_read_with_its_header) {
+  loopback_http_server server("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", std::chrono::milliseconds(2500));
+  http::http_client_options options("http", "", "none", "");
+  options.timeout_seconds_ = 1;
+  http::simple_client client(options);
+  const auto started = std::chrono::steady_clock::now();
+  const http::response r = client.fetch_strict("127.0.0.1", std::to_string(server.port()), http::request("GET", "localhost", "/"));
+  EXPECT_EQ(200, r.status_code_);
+  EXPECT_EQ("hello", r.payload_);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::milliseconds(900));
 }
 
 // An answer over max_response_bytes_ is a response_too_large from both

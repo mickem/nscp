@@ -278,6 +278,11 @@ describeOnWindows("CheckTaskSched check_tasksched", () => {
     const path = (name: string) => `${folder}\\${name}`;
     let startedAt = 0;
 
+    /** Text escaped for an XML element body (every &, < and >). */
+    function xmlText(text: string): string {
+      return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
     function taskXml(name: string, t: Spec): string {
       return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -292,7 +297,7 @@ describeOnWindows("CheckTaskSched check_tasksched", () => {
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
   </Settings>
-  <Actions Context="Author"><Exec><Command>${t.command ?? "cmd.exe"}</Command><Arguments>${t.args.replace(">", "&gt;")}</Arguments></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>${xmlText(t.command ?? "cmd.exe")}</Command><Arguments>${xmlText(t.args)}</Arguments></Exec></Actions>
 </Task>`;
     }
 
@@ -798,13 +803,15 @@ describeOnLinux("CheckTaskSched check_tasksched (systemd timers)", () => {
   );
 
   itWithSystemd(
-    "the default filter keeps the enabled timers, and the default thresholds follow their exit codes",
+    "the default filter keeps the enabled timers, and the default thresholds follow their exit codes and failed state",
     async () => {
       const before = expectedRows();
       const q = await executeQuery(key, "check_tasksched", {});
       const after = expectedRows();
       const enabled = Object.values(after).filter((r) => r.enabled === "1");
-      const failing = enabled.filter((r) => Number(r.exit_code) !== 0);
+      const failing = enabled.filter(
+        (r) => Number(r.exit_code) !== 0 || r.task_status === "failed",
+      );
       if (failing.length === 0) {
         expect({ result: q.result, message: messageOf(q) }).toEqual({
           result: OK,
@@ -813,7 +820,9 @@ describeOnLinux("CheckTaskSched check_tasksched (systemd timers)", () => {
       } else {
         expect(q.result).toBe(failing.some((r) => Number(r.exit_code) < 0) ? CRITICAL : WARNING);
         for (const r of failing)
-          expect(messageOf(q)).toContain(`system/${r.title}: ${r.exit_code} != 0`);
+          expect(messageOf(q)).toContain(
+            `system/${r.title}: ${r.task_status} (${r.result}, exit_code ${r.exit_code})`,
+          );
       }
       // task_status rides the default perfdata, one series per enabled timer:
       // 1 disabled, 3 ready, 4 running, 5 failed.
@@ -926,10 +935,18 @@ describeOnLinux("CheckTaskSched check_tasksched (systemd timers)", () => {
       run("fail", ["--on-active=1s", "--on-unit-active=1h", "/bin/sh", "-c", "exit 3"]);
       // systemd expands $$ in ExecStart to "$": $$$$ reaches the shell as $$.
       run("killed", ["--on-active=1s", "--on-unit-active=1h", "/bin/sh", "-c", "kill -KILL $$$$"]);
+      // Fails before its main process runs, so its exit status stays 0.
+      run("prefail", [
+        "--on-active=1s",
+        "--on-unit-active=1h",
+        "--property=ExecStartPre=/bin/false",
+        "/bin/true",
+      ]);
       run("busy", ["--on-active=1s", "--on-unit-active=1h", "/bin/sleep", "600"]);
       await waitFor("ok", (r) => r?.has_run === "1" && r.result === "success", "ran");
       await waitFor("fail", (r) => r?.exit_code === "3", "exited 3");
       await waitFor("killed", (r) => r?.result === "signal", "was killed");
+      await waitFor("prefail", (r) => r?.task_status === "failed", "failed");
       await waitFor("busy", (r) => r?.task_status === "running", "started running");
     });
 
@@ -983,6 +1000,7 @@ describeOnLinux("CheckTaskSched check_tasksched (systemd timers)", () => {
       ["ok", "0", "success", "ready"],
       ["fail", "3", "exit-code", "failed"],
       ["killed", "-9", "signal", "failed"],
+      ["prefail", "0", "exit-code", "failed"],
     ])(
       "the %s timer ran: exit_code %s, result %s, task_status %s",
       async (name, code, result, status) => {
@@ -997,14 +1015,16 @@ describeOnLinux("CheckTaskSched check_tasksched (systemd timers)", () => {
       },
     );
 
-    it("default thresholds: the failed run warns, the killed one is critical", async () => {
+    it("default thresholds: the failed runs warn, the killed one is critical", async () => {
       const q = await executeQuery(key, "check_tasksched", {
         hidden: "true",
         filter: `title like '${tag}'`,
       });
       expect(q.result).toBe(CRITICAL);
-      expect(messageOf(q)).toContain(`system/${unit("fail")}: 3 != 0`);
-      expect(messageOf(q)).toContain(`system/${unit("killed")}: -9 != 0`);
+      expect(messageOf(q)).toContain(`system/${unit("fail")}: failed (exit-code, exit_code 3)`);
+      expect(messageOf(q)).toContain(`system/${unit("killed")}: failed (signal, exit_code -9)`);
+      // exit_code 0, but the service failed: warned on all the same.
+      expect(messageOf(q)).toContain(`system/${unit("prefail")}: failed (exit-code, exit_code 0)`);
       expect(messageOf(q)).not.toContain(unit("ok"));
     });
 

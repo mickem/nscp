@@ -550,16 +550,37 @@ TEST(PveFailover, AnAnswerOverTheCapDoesNotFailOverAndNamesTheSetting) {
   EXPECT_EQ(memory->preferred.load(), 1u);
 }
 
-TEST(PveFailover, AnUntrustedCertificateSaysWhereTheClusterCaIs) {
+TEST(PveFailover, AnUntrustedCertificateSaysWhichCaAndWhichName) {
   pve_checks::target t;
   t.endpoints.resize(1);
   t.endpoints[0].host = "pve1";
+  t.ca = "/etc/nsclient/pve-root-ca.pem";
   const pve_checks::pve_unreachable e("https://pve1:8006: Failed to connect to pve1:8006: certificate verify failed (SSL routines)");
   const std::string msg = pve_checks::describe_unreachable(t, e);
   EXPECT_EQ(msg,
             "Failed to connect to the Proxmox VE API at 'https://pve1:8006': https://pve1:8006: Failed to connect to pve1:8006: certificate verify failed "
-            "(SSL routines) - if the node certificate is signed by the cluster's own CA, point `ca` under [/settings/proxmox] at it "
-            "(/etc/pve/pve-root-ca.pem on any node)");
+            "(SSL routines) - the certificate must be signed by a CA in `ca` under [/settings/proxmox] and carry the host name in `url`: point `ca` at "
+            "the cluster CA (/etc/pve/pve-root-ca.pem on any node) for the certificate Proxmox VE generates, or the system CA bundle "
+            "(/etc/ssl/certs/ca-certificates.crt on Debian) for a publicly trusted (ACME) one, and use a name the certificate was issued for in "
+            "`url` (a custom certificate does not carry localhost)");
+  // The path in `ca` is configuration, not something a check caller is told.
+  EXPECT_EQ(msg.find(t.ca), std::string::npos);
+}
+
+TEST(PveFailover, AnEmptyCaIsNamedAsTrustingNothing) {
+  pve_checks::target t;
+  t.endpoints.resize(1);
+  t.endpoints[0].host = "pve1";
+  const pve_checks::pve_unreachable e("https://pve1:8006: Failed to connect to pve1:8006: certificate verify failed (SSL routines)");
+  for (const char *ca : {"", "none"}) {
+    t.ca = ca;
+    EXPECT_EQ(pve_checks::describe_unreachable(t, e),
+              "Failed to connect to the Proxmox VE API at 'https://pve1:8006': https://pve1:8006: Failed to connect to pve1:8006: certificate verify "
+              "failed (SSL routines) - `ca` under [/settings/proxmox] is set empty, which trusts no certificate: point it at the cluster CA "
+              "(/etc/pve/pve-root-ca.pem on any node) for the certificate Proxmox VE generates, or the system CA bundle "
+              "(/etc/ssl/certs/ca-certificates.crt on Debian) for a publicly trusted (ACME) one, or remove the key to use the system CA bundle")
+        << ca;
+  }
 }
 
 TEST(PveFailover, AClientThatCannotBeBuiltIsUnknown) {
@@ -1330,9 +1351,11 @@ TEST(PveClient, RedactionReplacesEveryCopyButNeverATooShortSecret) {
 TEST(PveClient, EveryUntrustedCertificateWordingGetsTheCaHint) {
   for (const char *reason : {"certificate verify failed", "self-signed certificate in certificate chain", "self signed certificate",
                              "unable to get local issuer certificate"}) {
-    EXPECT_NE(pve_checks::tls_hint(reason).find("/etc/pve/pve-root-ca.pem"), std::string::npos) << reason;
+    EXPECT_NE(pve_checks::tls_hint(reason, "/etc/nsclient/pve-root-ca.pem").find("/etc/pve/pve-root-ca.pem"), std::string::npos) << reason;
+    EXPECT_NE(pve_checks::tls_hint(reason, "").find("trusts no certificate"), std::string::npos) << reason;
   }
-  EXPECT_EQ(pve_checks::tls_hint("Connection refused"), "");
+  EXPECT_EQ(pve_checks::tls_hint("Connection refused", "/etc/nsclient/pve-root-ca.pem"), "");
+  EXPECT_EQ(pve_checks::tls_hint("Connection refused", ""), "");
 }
 
 TEST(PveClient, AnAnswerThatIsNotAnObjectHasNoDataEnvelope) {

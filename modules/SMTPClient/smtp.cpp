@@ -530,6 +530,119 @@ std::string make_message_id(const std::string& from, const std::string& ehlo_nam
   return "<" + unique + "@" + safe_domain + ">";
 }
 
+std::vector<std::string> split_recipients(const std::string& list) {
+  std::vector<std::string> parts, out;
+  boost::algorithm::split(parts, list, boost::algorithm::is_any_of(",;"));
+  for (std::string& part : parts) {
+    boost::algorithm::trim(part);
+    if (!part.empty()) out.push_back(part);
+  }
+  return out;
+}
+
+std::string quoted_printable(const std::string& text) {
+  static const char* kHex = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(text.size() + text.size() / 8);
+  std::size_t line_length = 0;
+  const auto is_break = [&text](const std::size_t i) { return i >= text.size() || text[i] == '\r' || text[i] == '\n'; };
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i];
+    if (c == '\r' || c == '\n') {
+      if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+      out += "\r\n";
+      line_length = 0;
+      continue;
+    }
+    const auto u = static_cast<unsigned char>(c);
+    // Whitespace at the end of a line is encoded: a relay may strip it, and
+    // a soft line break has to be the only thing a line can end in "=" for.
+    const bool literal = (u >= 33 && u <= 126 && c != '=') || ((c == ' ' || c == '\t') && !is_break(i + 1));
+    std::string token;
+    if (literal) {
+      token.push_back(c);
+    } else {
+      token.push_back('=');
+      token.push_back(kHex[u >> 4]);
+      token.push_back(kHex[u & 0x0f]);
+    }
+    // 76 characters a line, the "=" of a soft break included.
+    if (line_length + token.size() > 75) {
+      out += "=\r\n";
+      line_length = 0;
+    }
+    out += token;
+    line_length += token.size();
+  }
+  return out;
+}
+
+std::string encode_header_text(const std::string& text) {
+  bool ascii = true;
+  for (const char c : text) {
+    if (static_cast<unsigned char>(c) >= 0x80) ascii = false;
+  }
+  if (ascii) return text;
+  // 39 bytes are 52 base64 characters, 64 with the "=?utf-8?B?" and "?="
+  // around them, which leaves the first line room for "Subject: " inside the
+  // 76 characters a line holding an encoded word may be. A chunk never ends inside a UTF-8 sequence: RFC 2047 5
+  // requires each encoded word to be decodable on its own.
+  std::string out;
+  std::size_t pos = 0;
+  while (pos < text.size()) {
+    std::size_t end = std::min(text.size(), pos + 39);
+    while (end > pos && end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+    if (end == pos) end = std::min(text.size(), pos + 39);
+    if (!out.empty()) out += "\r\n ";
+    out += "=?utf-8?B?" + bytes::base64_encode(text.substr(pos, end - pos)) + "?=";
+    pos = end;
+  }
+  return out;
+}
+
+std::string render_data(const message& msg, const std::string& message_id, const std::string& date, const std::string& boundary) {
+  std::ostringstream data;
+  data << "From: " << msg.from << "\r\n";
+  data << "To: " << boost::algorithm::join(msg.to, ", ") << "\r\n";
+  // Sanitised here as well as in send(): this is the function that writes
+  // the header, so it is the one that must not be able to write two.
+  const std::string subject = sanitise_header(msg.subject);
+  if (!subject.empty()) data << "Subject: " << encode_header_text(subject) << "\r\n";
+  data << "Message-ID: " << message_id << "\r\n";
+  // Date header is RFC-required for many strict relays (Outlook, Gmail).
+  data << "Date: " << date << "\r\n";
+  // RFC 3834: this was sent by a program. It is what keeps a vacation
+  // responder or a ticket system's auto-acknowledgement from answering an
+  // alert, and the mailbox the alerts come from is rarely read.
+  data << "Auto-Submitted: auto-generated\r\n";
+  data << "MIME-Version: 1.0\r\n";
+  if (msg.html.empty()) {
+    data << "Content-Type: text/plain; charset=utf-8\r\n";
+    data << "Content-Transfer-Encoding: quoted-printable\r\n";
+    data << "\r\n";
+    data << quoted_printable(msg.body);
+    return data.str();
+  }
+  // Folded: with the boundary on the same line it is longer than the 78
+  // characters RFC 5322 asks a header line to stay within.
+  data << "Content-Type: multipart/alternative;\r\n boundary=\"" << boundary << "\"\r\n";
+  data << "\r\n";
+  // The plainest form first: RFC 2046 5.1.4 has a client show the last part
+  // it understands.
+  data << "--" << boundary << "\r\n";
+  data << "Content-Type: text/plain; charset=utf-8\r\n";
+  data << "Content-Transfer-Encoding: quoted-printable\r\n";
+  data << "\r\n";
+  data << quoted_printable(msg.body) << "\r\n";
+  data << "--" << boundary << "\r\n";
+  data << "Content-Type: text/html; charset=utf-8\r\n";
+  data << "Content-Transfer-Encoding: quoted-printable\r\n";
+  data << "\r\n";
+  data << quoted_printable(msg.html) << "\r\n";
+  data << "--" << boundary << "--\r\n";
+  return data.str();
+}
+
 std::vector<std::string> auth_mechanisms(const std::string& ehlo_reply) {
   for (const std::string& line : reply_lines(ehlo_reply)) {
     if (capability_of(line) == "AUTH") return capability_params(line);
@@ -542,6 +655,33 @@ std::vector<std::string> auth_mechanisms(const std::string& ehlo_reply) {
 namespace {  // re-open anon namespace for the rest of the helpers
 
 std::string b64(const std::string& s) { return bytes::base64_encode(s); }
+
+// RFC 5322 date. boost's date_facet is locale-dependent; the string is built
+// by hand for predictability.
+std::string rfc5322_date() {
+  const auto now = boost::posix_time::second_clock::universal_time();
+  static const char* months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  static const char* dows[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  char buf[64];
+  std::snprintf(buf, sizeof(buf), "%s, %02d %s %04d %02d:%02d:%02d +0000", dows[now.date().day_of_week()], static_cast<int>(now.date().day().as_number()),
+                months[now.date().month().as_number() - 1], static_cast<int>(now.date().year()), static_cast<int>(now.time_of_day().hours()),
+                static_cast<int>(now.time_of_day().minutes()), static_cast<int>(now.time_of_day().seconds()));
+  return buf;
+}
+
+// The line between the parts of a multipart message. Random, so that nothing
+// a check printed can be one: quoted-printable leaves a body line free to
+// start with "--", and a guessable boundary would let output end a part and
+// start its own.
+std::string make_boundary() {
+  const std::string id = detail::make_message_id("", "");
+  std::string out = "nscp-";
+  for (const char c : id) {
+    if (c == '@') break;
+    if (c != '<') out.push_back(c);
+  }
+  return out;
+}
 
 void do_auth(sync_io& io, const std::string& user, const std::string& pass, const std::string& ehlo_response) {
   // Prefer AUTH PLAIN when the server advertises it (most servers do).
@@ -592,8 +732,8 @@ void send(const connection_config& cfg, const message& msg) {
   if (cfg.server.empty()) throw smtp_exception("smtp server hostname not configured");
 
   detail::validate_address(msg.from, "from");
-  detail::validate_address(msg.to, "to");
-  const std::string subject = detail::sanitise_header(msg.subject);
+  if (msg.to.empty()) throw smtp_exception("no recipient configured");
+  for (const std::string& rcpt : msg.to) detail::validate_address(rcpt, "to");
 
   // RFC 4616 frames AUTH PLAIN as NUL-separated fields, so a NUL inside the
   // username would shift the authcid/password boundary and authenticate as
@@ -719,40 +859,22 @@ void send(const connection_config& cfg, const message& msg) {
   r = conn.read_reply();
   expect_status(r, '2', "MAIL FROM");
 
-  // RCPT TO
-  conn.write("RCPT TO:<" + msg.to + ">\r\n");
-  r = conn.read_reply();
-  expect_status(r, '2', "RCPT TO");
+  // RCPT TO, once per recipient. All or nothing: a recipient the server
+  // refuses fails the submission before DATA, so nothing is delivered to the
+  // others. A notification that reached half its list would be reported as a
+  // failure and sent again to the half that already has it.
+  for (const std::string& rcpt : msg.to) {
+    conn.write("RCPT TO:<" + rcpt + ">\r\n");
+    r = conn.read_reply();
+    if (r.empty() || r[0] != '2') throw smtp_exception("RCPT TO <" + rcpt + "> rejected: " + detail::scrub_reply(r));
+  }
 
   // DATA
   conn.write("DATA\r\n");
   r = conn.read_reply();
   if (!reply_starts_with(r, "354")) throw smtp_exception("DATA rejected: " + detail::scrub_reply(r));
 
-  // Construct headers + body. The body is dot-stuffed / CRLF-normalised.
-  std::ostringstream headers;
-  headers << "From: " << msg.from << "\r\n";
-  headers << "To: " << msg.to << "\r\n";
-  if (!subject.empty()) headers << "Subject: " << subject << "\r\n";
-  headers << "MIME-Version: 1.0\r\n";
-  headers << "Content-Type: text/plain; charset=utf-8\r\n";
-  headers << "Message-ID: " << detail::make_message_id(msg.from, ehlo_name) << "\r\n";
-  // Date header is RFC-required for many strict relays (Outlook, Gmail).
-  {
-    const auto now = boost::posix_time::second_clock::universal_time();
-    // RFC 5322 date format. boost's date_facet is locale-dependent; we
-    // build the string manually for predictability.
-    static const char* months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    static const char* dows[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%s, %02d %s %04d %02d:%02d:%02d +0000", dows[now.date().day_of_week()], static_cast<int>(now.date().day().as_number()),
-                  months[now.date().month().as_number() - 1], static_cast<int>(now.date().year()), static_cast<int>(now.time_of_day().hours()),
-                  static_cast<int>(now.time_of_day().minutes()), static_cast<int>(now.time_of_day().seconds()));
-    headers << "Date: " << buf << "\r\n";
-  }
-  headers << "\r\n";
-
-  conn.write(headers.str() + detail::dot_stuff_and_crlf(msg.body) + ".\r\n");
+  conn.write(detail::dot_stuff_and_crlf(detail::render_data(msg, detail::make_message_id(msg.from, ehlo_name), rfc5322_date(), make_boundary())) + ".\r\n");
   r = conn.read_reply();
   expect_status(r, '2', "end of DATA");
 

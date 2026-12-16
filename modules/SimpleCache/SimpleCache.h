@@ -28,6 +28,9 @@ class SimpleCache : public nscapi::impl::simple_plugin {
   typedef std::map<std::string, std::string> cache_type;
   cache_type cache_;
   boost::shared_mutex cache_mutex_;
+  // The `hostname` setting as written. Only loadModuleEx touches it; the
+  // expanded value reaches the handlers bound into the ${host} functors.
+  std::string hostname_;
 
  public:
   SimpleCache() {}

@@ -233,10 +233,177 @@ TEST_F(NetworkDataTest, FetchedDataHasNames) {
   }
 }
 
+// total=true: one more record that adds up the interfaces.
+TEST(NetworkInterface, ATotalAddsUpInterfaces) {
+  network_check::network_interface total = network_check::make_total();
+  EXPECT_EQ("total", total.get_name());
+  EXPECT_EQ("total", total.get_source());
+  EXPECT_EQ(1, total.get_is_total());
+  EXPECT_EQ(0, total.getBytesTotalPersec());
+
+  network_check::network_interface nic;
+  nic.name = "Ethernet";
+  nic.SpeedBps = 1000LL * 1000 * 1000;
+  nic.BytesReceivedPersec = 1000;
+  nic.BytesSentPersec = 500;
+  nic.BytesTotalPersec = 1500;
+  nic.PacketsReceivedPersec = 10;
+  nic.PacketsSentPersec = 5;
+  nic.PacketsReceivedErrors = 2;
+  nic.PacketsOutboundErrors = 1;
+  nic.PacketsReceivedDiscarded = 4;
+  nic.PacketsOutboundDiscarded = 3;
+  EXPECT_EQ(0, nic.get_is_total());
+
+  total.add(network_check::network_interface());  // an interface that carries nothing
+  EXPECT_EQ(0, total.getBytesTotalPersec());
+  total.add(nic);
+  total.add(nic);
+  EXPECT_EQ(2000, total.getBytesReceivedPersec());
+  EXPECT_EQ(1000, total.getBytesSentPersec());
+  EXPECT_EQ(3000, total.getBytesTotalPersec());
+  EXPECT_EQ(20, total.getPacketsReceivedPersec());
+  EXPECT_EQ(10, total.getPacketsSentPersec());
+  EXPECT_EQ(4, total.getPacketsReceivedErrors());
+  EXPECT_EQ(2, total.getPacketsOutboundErrors());
+  EXPECT_EQ(8, total.getPacketsReceivedDiscarded());
+  EXPECT_EQ(6, total.getPacketsOutboundDiscarded());
+  // A sum has no link speed: usage reads 0, as for any interface whose speed
+  // is unknown.
+  EXPECT_EQ(0, total.getSpeedBps());
+  EXPECT_EQ(0, total.getUsageTotalPct());
+  EXPECT_EQ("total", total.get_name());
+}
+
 TEST_F(NetworkDataTest, FetchedInterfacesAreComplete) {
   network_check::network_data data;
   data.fetch();
   for (const auto &n : data.get()) {
     EXPECT_TRUE(n.is_compleate());
   }
+}
+
+// --- the network metrics section and its total ------------------------------
+
+namespace {
+network_check::network_interface adapter_with(const std::string &name, const std::string &source, bool has_prd, long long received) {
+  network_check::network_interface n;
+  n.name = name;
+  n.source = source;
+  n.has_nif = true;
+  n.has_prd = has_prd;
+  n.BytesReceivedPersec = received;
+  n.BytesSentPersec = received / 2;
+  n.BytesTotalPersec = received + received / 2;
+  n.PacketsReceivedPersec = 1;
+  return n;
+}
+
+const PB::Metrics::Metric *find_metric(const PB::Metrics::MetricsBundle &section, const std::string &key) {
+  for (const PB::Metrics::Metric &m : section.value()) {
+    if (m.key() == key) return &m;
+  }
+  return nullptr;
+}
+}  // namespace
+
+// Both WMI classes report an adapter; the section publishes it once, and
+// prefers the copy that has counters.
+TEST(NetworkMetrics, AdaptersAreDeDuplicatedPreferringTheOneWithCounters) {
+  const network_check::nics_type data = {adapter_with("Intel", "interface", false, 0), adapter_with("Realtek", "interface", true, 10),
+                                         adapter_with("Intel", "adapter", true, 100), adapter_with("Realtek", "adapter", true, 99)};
+  const std::vector<const network_check::network_interface *> adapters = network_check::metrics_adapters(data);
+  ASSERT_EQ(2u, adapters.size());
+  EXPECT_EQ("Intel", adapters[0]->get_name());
+  EXPECT_EQ("adapter", adapters[0]->get_source());
+  EXPECT_EQ("Realtek", adapters[1]->get_name());
+  EXPECT_EQ("interface", adapters[1]->get_source());
+}
+
+TEST(NetworkMetrics, TheLoopbackIsRecognisedByName) {
+  EXPECT_TRUE(network_check::is_loopback_adapter("Software Loopback Interface 1"));
+  EXPECT_TRUE(network_check::is_loopback_adapter("Microsoft KM-TEST Loopback Adapter"));
+  EXPECT_FALSE(network_check::is_loopback_adapter("Intel(R) Ethernet Connection I219-LM"));
+}
+
+// The total adds up the de-duplicated adapters - an adapter both classes
+// report counts once - leaving out the loopback and the adapters with no
+// counters.
+TEST(NetworkMetrics, TheTotalAddsUpEachAdapterOnceAndSkipsTheLoopback) {
+  const network_check::nics_type data = {adapter_with("Intel", "interface", true, 100), adapter_with("Intel", "adapter", true, 100),
+                                         adapter_with("Realtek", "interface", true, 10), adapter_with("Software Loopback Interface 1", "interface", true, 5000),
+                                         adapter_with("Metadata only", "interface", false, 0)};
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total(network_check::metrics_adapters(data), total));
+  EXPECT_EQ("total", total.get_name());
+  EXPECT_EQ(110, total.getBytesReceivedPersec());
+  EXPECT_EQ(55, total.getBytesSentPersec());
+  EXPECT_EQ(165, total.getBytesTotalPersec());
+  EXPECT_EQ(2, total.getPacketsReceivedPersec());
+
+  // Rates only: none of the five strings an adapter carries adds up.
+  PB::Metrics::MetricsBundle section;
+  total.build_rate_metrics(&section);
+  EXPECT_EQ(9, section.value_size());
+  const PB::Metrics::Metric *received = find_metric(section, "total.BytesReceivedPersec");
+  ASSERT_NE(nullptr, received);
+  EXPECT_DOUBLE_EQ(110, received->gauge_value().value());
+  ASSERT_EQ(1, received->dims_size());
+  EXPECT_EQ("nic", received->dims(0).key());
+  EXPECT_EQ("total", received->dims(0).value());
+  EXPECT_EQ(nullptr, find_metric(section, "total.MACAddress"));
+}
+
+// A row the perf class reported under a name Win32_NetworkAdapter does not
+// have - the team aggregate, or a second spelling of an adapter in the list -
+// carries bytes the listed adapters already counted.
+TEST(NetworkMetrics, TheTotalLeavesOutRowsThePerfClassNamedOnItsOwn) {
+  network_check::network_interface perf_only = adapter_with("Intel(R) I350 _2", "adapter", true, 100);
+  perf_only.has_nif = false;
+  const network_check::nics_type data = {adapter_with("Intel(R) I350 #2", "interface", true, 100), perf_only};
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total(network_check::metrics_adapters(data), total));
+  EXPECT_EQ(100, total.getBytesReceivedPersec());
+
+  const network_check::nics_type nothing_listed = {perf_only};
+  EXPECT_FALSE(network_check::metrics_total(network_check::metrics_adapters(nothing_listed), total));
+}
+
+// A NIC team: the members are counted, the team's own adapter is not -
+// whether the perf class alone reports it or Windows lists it as physical.
+TEST(NetworkMetrics, TheTotalCountsATeamsMembersAndNotTheTeam) {
+  network_check::network_interface a = adapter_with("Intel(R) I350", "interface", true, 100);
+  a.NetConnectionID = "NIC1";
+  a.team = "Team0";
+  network_check::network_interface b = adapter_with("Intel(R) I350 _2", "interface", true, 40);
+  b.NetConnectionID = "NIC2";
+  b.team = "Team0";
+  network_check::network_interface listed_team = adapter_with("Microsoft Network Adapter Multiplexor Driver", "interface", true, 140);
+  listed_team.NetConnectionID = "Team0";
+  network_check::network_interface perf_team = adapter_with("Team0", "adapter", true, 140);
+  perf_team.has_nif = false;
+  const network_check::nics_type data = {a, b, listed_team, perf_team};
+  network_check::network_interface total;
+  ASSERT_TRUE(network_check::metrics_total(network_check::metrics_adapters(data), total));
+  EXPECT_EQ(140, total.getBytesReceivedPersec());
+}
+
+TEST(NetworkMetrics, NoTotalOfNothingOrOverAnAdapterNamedTotal) {
+  network_check::network_interface total;
+  EXPECT_FALSE(network_check::metrics_total({}, total));
+  const network_check::nics_type loopback_only = {adapter_with("Software Loopback Interface 1", "interface", true, 5)};
+  EXPECT_FALSE(network_check::metrics_total(network_check::metrics_adapters(loopback_only), total));
+  const network_check::nics_type named_total = {adapter_with("Intel", "interface", true, 5), adapter_with("total", "interface", true, 5)};
+  EXPECT_FALSE(network_check::metrics_total(network_check::metrics_adapters(named_total), total));
+}
+
+// Splitting the rates out of build_metrics left an adapter's own metrics
+// exactly as they were: five strings, then the nine rates.
+TEST(NetworkMetrics, AnAdapterStillPublishesItsStringsThenItsRates) {
+  PB::Metrics::MetricsBundle section;
+  adapter_with("Intel", "interface", true, 100).build_metrics(&section);
+  ASSERT_EQ(14, section.value_size());
+  EXPECT_EQ("Intel.Speed", section.value(4).key());
+  EXPECT_EQ("Intel.BytesReceivedPersec", section.value(5).key());
+  EXPECT_EQ("Intel.PacketsOutboundDiscarded", section.value(13).key());
 }

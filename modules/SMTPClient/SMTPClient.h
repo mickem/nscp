@@ -17,6 +17,8 @@ struct smtp_client_handler;
 
 class SMTPClient : public nscapi::impl::simple_plugin {
   std::string channel_;
+  // The `hostname` setting as written; expanded into the handler at load.
+  std::string hostname_;
   // Held so loadModuleEx can hand it the resolved ${ca-path}; client_ owns it
   // as a handler_interface and cannot give it back.
   std::shared_ptr<smtp_client::smtp_client_handler> handler_;
@@ -35,6 +37,7 @@ class SMTPClient : public nscapi::impl::simple_plugin {
                           PB::Commands::SubmitResponseMessage *response_message);
 
  private:
+  void send_test(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response);
   void add_command(std::string key, std::string args);
   void add_target(std::string key, std::string args);
 };

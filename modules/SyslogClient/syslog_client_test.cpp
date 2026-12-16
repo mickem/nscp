@@ -292,6 +292,27 @@ TEST(SyslogSubmit, ExpandsTheTagAndMessageTemplates) {
   EXPECT_NE(sent[0].find("msg=the output"), std::string::npos) << sent[0];
 }
 
+TEST(SyslogSubmit, TheTemplatesSeeTheWholeResult) {
+  syslog_sink sink;
+
+  const std::vector<std::string> sent =
+      submit_to(sink, PB::Common::ResultCode::WARNING, "the output",
+                {{"tag template", "nscp-${status}"}, {"message template", "${alias} on ${host}: %(output)"}}, "", "agent01.example.com");
+
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_NE(sent[0].find(" agent01.example.com nscp-WARNING check_test on agent01.example.com: the output"), std::string::npos) << sent[0];
+}
+
+TEST(SyslogSubmit, CheckOutputIsNotExpandedAsATemplate) {
+  // The output is the monitored system's text, not the operator's template.
+  syslog_sink sink;
+
+  const std::vector<std::string> sent = submit_to(sink, PB::Common::ResultCode::OK, "%message% ${host} %(status)");
+
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_NE(sent[0].find("nscp %message% ${host} %(status)"), std::string::npos) << sent[0];
+}
+
 TEST(SyslogSubmit, TheDatagramCarriesTheConfiguredHostname) {
   // RFC 3164: <PRI>TIMESTAMP HOSTNAME TAG MESSAGE. Without the HOSTNAME field
   // the receiver promotes the next token - the tag - to origin host, and a
@@ -308,9 +329,9 @@ TEST(SyslogSubmit, TheDatagramCarriesTheConfiguredHostname) {
 
 TEST(SyslogSubmit, AnIPv6HostnameSurvivesIntact) {
   // The `hostname` setting documents ${address_ipv6}, so the value can be an
-  // IPv6 literal. Handing it to the client machinery's set_sender() would
-  // store it as a url and get_sender() would run net::parse() over it, which
-  // cuts at the first colon - the record would claim to come from "2001".
+  // IPv6 literal. Run through net::parse() - as the client machinery once did
+  // with set_sender() - it was cut at the first colon and the record claimed
+  // to come from "2001".
   syslog_sink sink;
 
   const std::vector<std::string> sent = submit_to(sink, PB::Common::ResultCode::OK, "all good", {}, "", "2001:db8::7");

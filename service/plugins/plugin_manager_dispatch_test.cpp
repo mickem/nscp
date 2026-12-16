@@ -234,8 +234,32 @@ TEST_F(DispatchTest, a_listener_that_throws_is_logged_and_the_others_still_answe
   std::string response;
   EXPECT_EQ(NSCAPI::api_return_codes::isSuccess, plugins_->send_notification("NSCA", request, response));
 
-  EXPECT_TRUE(logger_->logged(logger_->errors, "Plugin throw exception: NSCAClient"));
-  EXPECT_EQ(std::vector<std::string>{"GraphiteClient took it"}, messages(response));
+  EXPECT_TRUE(logger_->logged(logger_->errors, "Plugin throw exception: NSCAClient: boom"));
+  // The listener that threw is reported beside the one that answered, so the
+  // sender can see the submission was only partly taken.
+  EXPECT_EQ((std::vector<std::string>{"NSCAClient: boom", "GraphiteClient took it"}), messages(response));
+  std::string summary;
+  EXPECT_FALSE(nscapi::protobuf::functions::parse_multi_submit_response(response, summary));
+  EXPECT_EQ("NSCAClient: boom", summary);
+}
+
+TEST_F(DispatchTest, a_submission_only_a_throwing_listener_was_offered_fails) {
+  // What a module does while it is still loading: its channel is registered
+  // but a call into it throws. Nothing took the message, so the sender must
+  // not be told it was delivered - it is what makes it try again.
+  nsca_->throw_on_notification = true;
+  std::string request = submit_request();
+  std::string response;
+  EXPECT_EQ(NSCAPI::api_return_codes::hasFailed, plugins_->send_notification("NSCA", request, response));
+
+  EXPECT_TRUE(logger_->logged(logger_->errors, "Plugin throw exception: NSCAClient: boom"));
+  EXPECT_TRUE(logger_->logged(logger_->errors, "No handler for channel NSCA accepted the message"));
+  EXPECT_TRUE(nsca_->notifications.empty());
+
+  // Once it is up, the retry goes through.
+  nsca_->throw_on_notification = false;
+  EXPECT_EQ(NSCAPI::api_return_codes::isSuccess, plugins_->send_notification("NSCA", request, response));
+  EXPECT_EQ(std::vector<std::string>{"NSCAClient took it"}, messages(response));
 }
 
 // ===== simple_query =========================================================
@@ -332,11 +356,20 @@ TEST_F(DispatchTest, exec_command_with_no_module_able_to_run_it_is_ignored) {
 TEST_F(DispatchTest, a_metrics_round_without_fetchers_carries_the_core_bundle) {
   PB::Metrics::MetricsBundle core;
   core.set_key("core");
-  const auto message = plugins_->process_metrics(core);
+  const auto message = plugins_->process_metrics({core});
   ASSERT_EQ(1, message.payload_size());
   EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, message.payload(0).result().code());
   ASSERT_EQ(1, message.payload(0).bundles_size());
   EXPECT_EQ("core", message.payload(0).bundles(0).key());
+}
+
+// [/settings/core/metrics] default = off: the core hands over no bundle of
+// its own, and the round is still a good, empty one.
+TEST_F(DispatchTest, a_metrics_round_with_the_core_bundle_off_carries_nothing) {
+  const auto message = plugins_->process_metrics({});
+  ASSERT_EQ(1, message.payload_size());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, message.payload(0).result().code());
+  EXPECT_EQ(0, message.payload(0).bundles_size());
 }
 
 TEST_F(DispatchTest, a_diagnostics_round_without_producers_is_empty) {

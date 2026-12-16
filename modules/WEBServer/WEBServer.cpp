@@ -322,7 +322,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
       .add_parent("/settings/default")
       .add_key_to_settings()
       .add_string("allowed hosts", nscapi::settings_helper::string_fun_key([this](auto value) { this->session->set_allowed_hosts(value); }, "127.0.0.1"),
-                  "Allowed hosts", "A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to create ranges.")
+                  "Allowed hosts", "A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24) or * (10.0.0.*) to create ranges.")
       .add_bool(
           "cache allowed hosts", nscapi::settings_helper::bool_fun_key([this](auto value) { this->session->set_allowed_hosts_cache(value); }, true),
           "Cache list of allowed hosts",
@@ -401,8 +401,11 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   // dot-separated segment (grant_store::validate_grants), so `metrics.get`
   // matched neither. A monitoring server is expected to scrape, so the role
   // now carries the two grants that actually do it.
-  ensure_role(roles, settings, role_path, "monitoring", "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list",
-              "checks, queries and metrics");
+  // `facts.get` reads the inventory a monitoring server builds its checks from
+  // (which volumes, interfaces and services the host has). It does not carry
+  // `facts.refresh`, which makes every producer collect at once.
+  ensure_role(roles, settings, role_path, "monitoring", "public,queries.execute,aliases.list,login.get,metrics.list,openmetrics.list,facts.get",
+              "checks, queries, metrics and facts");
   // `queries.execute.noargs` runs a query only when the request carries no
   // arguments at all - the REST twin of the NRPE server's
   // `allow arguments = false`. The caller can run the checks the agent
@@ -450,6 +453,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     });
 
     socket_helpers::validate_certificate(certificate, errors);
+    socket_helpers::check_certificate_expiry(certificate, errors);
     NSC_LOG_ERROR_LISTS(errors);
     std::string path = get_core()->expand_path("${web-path}");
     if (!boost::filesystem::is_directory(path)) {
@@ -517,10 +521,21 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     if (persist_sessions_) {
       try {
         nscapi::core_helper core(get_core(), get_id());
-        const nscapi::core_helper::storage_map stored = core.get_storage_strings(kSessionStorageContext);
-        const auto row = stored.find(kSessionStorageKey);
-        if (row != stored.end()) {
-          session->import_sessions(session_persistence::parse_sessions(row->second));
+        nscapi::core_helper::storage_map stored;
+        if (core.read_storage(kSessionStorageContext, stored)) {
+          const auto row = stored.find(kSessionStorageKey);
+          if (row != stored.end()) {
+            session->import_sessions(session_persistence::parse_sessions(row->second));
+          }
+        } else {
+          // Not the same as no stored sessions. The table was not taken over,
+          // so it is not this run's to hand back: written at the next logout
+          // or shutdown, the empty table of this run would replace the one
+          // that could not be read. Users log in again for now, and the
+          // stored sessions are there for the next start.
+          sessions_loaded_ = false;
+          NSC_LOG_ERROR(
+              "Failed to restore web sessions: the stored sessions could not be read. They are left as they are, and sessions of this run are not kept.");
         }
       } catch (const std::exception &e) {
         NSC_LOG_ERROR("Failed to restore web sessions: " + utf8::utf8_from_native(e.what()));
@@ -867,29 +882,6 @@ void WEBServer::handleNotification(const std::string &channel, const PB::Command
   nscapi::protobuf::functions::append_simple_submit_response_payload(response, request.command(), true, "Result has been cached");
 }
 
-bool WEBServer::commandLineExec(const int target_mode, const PB::Commands::ExecuteRequestMessage::Request &request,
-                                PB::Commands::ExecuteResponseMessage::Response *response, const PB::Commands::ExecuteRequestMessage &_request_message) {
-  std::string command = request.command();
-  if (command == "web" && request.arguments_size() > 0)
-    command = request.arguments(0);
-  else if (target_mode == NSCAPI::target_module && request.arguments_size() > 0)
-    command = request.arguments(0);
-  else if (command.empty() && target_mode == NSCAPI::target_module)
-    command = "help";
-  if (command == "install") return install_server(request, response);
-  if (command == "add-user") return cli_add_user(request, response);
-  if (command == "add-role") return cli_add_role(request, response);
-  if (command == "password") return password(request, response);
-  if (command == "install-ui") return cli_install_ui(request, response);
-  if (command == "uninstall-ui") return cli_uninstall_ui(request, response);
-  if (command == "ui-status") return cli_ui_status(request, response);
-  if (target_mode == NSCAPI::target_module) {
-    nscapi::protobuf::functions::set_response_bad(*response, "Usage: nscp web [install|password|add-user|add-role|install-ui|uninstall-ui|ui-status] --help");
-    return true;
-  }
-  return false;
-}
-
 bool WEBServer::cli_add_user(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
   namespace po = boost::program_options;
   namespace pf = nscapi::protobuf::functions;
@@ -1100,7 +1092,7 @@ bool WEBServer::cli_add_role(const PB::Commands::ExecuteRequestMessage::Request 
   }
 }
 
-bool WEBServer::install_server(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
+bool WEBServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
   namespace po = boost::program_options;
   namespace pf = nscapi::protobuf::functions;
   po::options_description desc;
@@ -1424,7 +1416,7 @@ bool WEBServer::install_server(const PB::Commands::ExecuteRequestMessage::Reques
   }
 }
 
-bool WEBServer::password(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
+bool WEBServer::cli_password(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
   namespace po = boost::program_options;
   namespace pf = nscapi::protobuf::functions;
   po::variables_map vm;

@@ -37,4 +37,10 @@ void visit(const options &opts, const visitor &consume);
 // here.
 std::string default_perf_config();
 
+// The default warning, and the detail line that explains it. Windows: a
+// non-zero LastTaskResult. Linux also warns on a failed service, which can
+// fail with exit status 0 (an ExecStartPre= that failed, a start limit hit).
+std::string default_warning();
+std::string default_detail_syntax();
+
 }  // namespace task_source

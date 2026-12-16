@@ -46,7 +46,7 @@ describe("NRPE page", () => {
     expect(screen.getByText("Clients are not authenticated")).toBeInTheDocument();
     expect(radio(/^No arguments/)).toBeChecked();
     expect(screen.getByText("No unsaved changes.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
   });
 
   it("shows insecure as insecure", async () => {
@@ -73,12 +73,12 @@ describe("NRPE page", () => {
     await userEvent.click(radio(/^Two-way TLS/));
     expect(screen.queryByText("Clients are not authenticated")).not.toBeInTheDocument();
     const pending = within(screen.getByRole("list", { name: "Pending changes" }));
-    expect(pending.getByText(`[${NRPE_PATH}] verify mode = peer-cert`)).toBeInTheDocument();
-    expect(pending.getByText("[/modules] NRPEServer = enabled")).toBeInTheDocument();
+    expect(pending.getByText((t) => t.startsWith(`[${NRPE_PATH}] verify mode: `) && t.endsWith(` \u2192 peer-cert`))).toBeInTheDocument();
+    expect(pending.getByText("[/modules] NRPEServer: (not set) \u2192 enabled")).toBeInTheDocument();
     // The CA is the agent's default, so it is not written.
-    expect(pending.queryByText(/\] ca = /)).not.toBeInTheDocument();
+    expect(pending.queryByText(/\] ca: /)).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
     await waitFor(() =>
       expect(writes).toEqual([
         `PUT [${NRPE_PATH}] verify mode=peer-cert`,
@@ -93,7 +93,7 @@ describe("NRPE page", () => {
     await userEvent.click(radio(/^Two-way TLS/));
     await userEvent.clear(screen.getByLabelText("Client CA"));
     expect(screen.getByText(/needs the CA/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
   });
 
   it("explains the safe way to vary checks, and flags arguments to scripts", async () => {
@@ -106,9 +106,9 @@ describe("NRPE page", () => {
     await userEvent.click(radio(/^Arguments for built-in checks and external scripts/));
     expect(screen.getByText("Requests can pass arguments to your scripts")).toBeInTheDocument();
     const pending = within(screen.getByRole("list", { name: "Pending changes" }));
-    expect(pending.getByText(`[${NRPE_PATH}] allow arguments = true`)).toBeInTheDocument();
+    expect(pending.getByText((t) => t.startsWith(`[${NRPE_PATH}] allow arguments: `) && t.endsWith(` \u2192 true`))).toBeInTheDocument();
     expect(
-      pending.getByText("[/settings/external scripts] allow arguments = true"),
+      pending.getByText((t) => t.startsWith("[/settings/external scripts] allow arguments: ") && t.endsWith(" \u2192 true")),
     ).toBeInTheDocument();
   });
 
@@ -127,18 +127,18 @@ describe("NRPE page", () => {
     await userEvent.clear(timeout);
     await userEvent.type(timeout, "15");
     const pending = () => within(screen.getByRole("list", { name: "Pending changes" }));
-    expect(pending().getByText("[/settings/default] timeout = 15")).toBeInTheDocument();
+    expect(pending().getByText((t) => t.startsWith("[/settings/default] timeout: ") && t.endsWith(" \u2192 15"))).toBeInTheDocument();
 
     // Switched to local: NRPE gets its own value and the shared one is left alone.
     await userEvent.click(within(scope).getByRole("button", { name: "Local" }));
     await userEvent.clear(timeout);
     await userEvent.type(timeout, "20");
-    expect(pending().getByText(`[${NRPE_PATH}] timeout = 20`)).toBeInTheDocument();
+    expect(pending().getByText((t) => t.startsWith(`[${NRPE_PATH}] timeout: `) && t.endsWith(` \u2192 20`))).toBeInTheDocument();
     expect(pending().queryByText(/\[\/settings\/default\] timeout/)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByText("Advanced"));
     await userEvent.click(screen.getByRole("switch", { name: "Performance data" }));
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
     await waitFor(() =>
       expect(writes).toEqual([
         `PUT [${NRPE_PATH}] timeout=20`,
@@ -190,6 +190,6 @@ describe("NRPE page", () => {
     await waitFor(() => expect(radio(/^One-way TLS/)).toBeChecked());
     await userEvent.type(screen.getByLabelText("Port"), "7");
     expect(screen.getByText(/needs two-way TLS; the agent refuses/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
   });
 });

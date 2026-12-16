@@ -127,7 +127,7 @@ READS = {
 }
 
 # Not read by the module: what the token may do, to check against the
-# privileges the module needs (from the PVE documentation, not verified).
+# privileges the module needs.
 PERMISSIONS = "/access/permissions"
 NEEDED_PRIVILEGES = {
     "Sys.Audit": "/cluster/status and the node entries of /cluster/resources",

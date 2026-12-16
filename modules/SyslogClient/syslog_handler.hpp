@@ -42,8 +42,13 @@ struct syslog_target_object : public nscapi::targets::target_object {
     root_path.add_key()
         .add_string("severity", sh::string_fun_key([this](auto value) { this->set_property_string("severity", value); }, "error"), "TODO", "")
         .add_string("facility", sh::string_fun_key([this](auto value) { this->set_property_string("facility", value); }, "kernel"), "TODO", "")
-        .add_string("tag_syntax", sh::string_fun_key([this](auto value) { this->set_property_string("tag template", value); }, "NSCA"), "TODO", "")
-        .add_string("message_syntax", sh::string_fun_key([this](auto value) { this->set_property_string("message template", value); }, "%message%"), "TODO", "")
+        .add_string("tag_syntax", sh::string_fun_key([this](auto value) { this->set_property_string("tag template", value); }, "NSCA"), "TAG TEMPLATE",
+                    "The TAG field of the record, normally a fixed program name. Takes the same ${name} placeholders as `message_syntax`.")
+        .add_string("message_syntax", sh::string_fun_key([this](auto value) { this->set_property_string("message template", value); }, "%message%"),
+                    "MESSAGE TEMPLATE",
+                    "The text of the record. ${name} (or %(name), or the older %name%) is replaced with a field of the result: host, alias (the "
+                    "schedule's name, or the command), command, status (OK, WARNING, CRITICAL, UNKNOWN), output (the check's text without performance "
+                    "data), perfdata, and message (both, as the Nagios plugin string).")
         .add_string("ok severity", sh::string_fun_key([this](auto value) { this->set_property_string("ok severity", value); }, "informational"), "TODO", "")
         .add_string("warning severity", sh::string_fun_key([this](auto value) { this->set_property_string("warning severity", value); }, "warning"), "TODO", "")
         .add_string("critical severity", sh::string_fun_key([this](auto value) { this->set_property_string("critical severity", value); }, "critical"), "TODO",

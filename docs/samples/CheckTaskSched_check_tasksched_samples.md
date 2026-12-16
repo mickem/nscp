@@ -54,14 +54,14 @@ timer:
 
 ```
 check_tasksched
-OK: All tasks are ok|'apport-autoreport_exit_code'=0;0;0 'apport-autoreport_task_status'=1 'apt-daily-upgrade_exit_code'=0;0;0 'apt-daily-upgrade_task_status'=3 ...
+OK: All tasks are ok|'apport-autoreport_exit_code'=0;0;0 'apport-autoreport_task_status'=1;5 'apt-daily-upgrade_exit_code'=0;0;0 'apt-daily-upgrade_task_status'=3;5 ...
 ```
 
 When a job last ran, how it ended and when it runs next:
 
 ```
 check_tasksched "filter=title = 'logrotate'" show-all "detail-syntax=${title}: ran ${most_recent_run_time} (${result}, ${duration}s), next ${next_run_time}"
-OK: logrotate: ran 2026-12-05 23:00:12 (success, 0s), next 2026-12-06 23:00:00|'logrotate_exit_code'=0;0;0 'logrotate_task_status'=3
+OK: logrotate: ran 2026-12-05 23:00:12 (success, 0s), next 2026-12-06 23:00:00|'logrotate_exit_code'=0;0;0 'logrotate_task_status'=3;5
 ```
 
 Timers that are enabled but stopped, so they will not fire:
@@ -75,7 +75,7 @@ What a timer runs:
 
 ```
 check_tasksched "filter=title = 'apt-daily'" show-all "detail-syntax=${uri}: ${application} ${parameters}"
-OK: apt-daily.timer: /usr/lib/apt/apt.systemd.daily update|'apt-daily_exit_code'=0;0;0 'apt-daily_task_status'=3
+OK: apt-daily.timer: /usr/lib/apt/apt.systemd.daily update|'apt-daily_exit_code'=0;0;0 'apt-daily_task_status'=3;5
 ```
 
 The installed timers that are not enabled (excluded by the default filter):

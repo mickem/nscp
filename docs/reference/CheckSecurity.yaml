@@ -1,9 +1,55 @@
 common:
   info:
-    description: 'CheckSecurity checks host security posture: certificate expiry and (on Windows) the
-      firewall profile state.'
+    description: 'CheckSecurity checks host security posture: certificate expiry, logged-on sessions,
+      file ownership and permissions and (on Windows) the firewall profile state.'
     experimental: true
     title: CheckSecurity
+  paths:
+    /settings/security:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        allowed files:
+          advanced: false
+          default_value: ''
+          description: 'Comma separated list of paths check_file_security may inspect when ''file access''
+            is set to allowed.
+
+            An entry naming a directory (or a path which does not exist yet) allows it and everything
+            beneath it at any depth; an entry naming an existing file is that single file; an entry containing
+            * or ? is a wildcard matched against the whole path, where * and ? do not cross a directory
+            separator and ** does. Paths are resolved (`..` is flattened and symbolic links and junctions
+            are followed) before they are matched, so a link planted inside an allowed directory does
+            not widen it.'
+          sample: false
+          title: ALLOWED PATHS
+        file access:
+          advanced: false
+          default_value: any
+          description: 'Which paths a caller may ask check_file_security to inspect: any (the default
+            - any path the caller names), allowed (only paths matching ''allowed files'') or predefined
+            (only names defined in the [/settings/security/files] section).
+
+            The check does not return file contents, but it reports the owner, permissions, size and timestamps
+            of a path and, with max-depth, lists whole directory trees, so on a host where callers may
+            pass arguments (NRPE with ''allow arguments'', or the REST API) this decides how much of the
+            filesystem the check can describe. A restricted mode covers service= as well: the program
+            a service runs has to be allowed like any other path. check_certificate is not affected. See
+            the ''Restricting what a check may read'' section of the documentation.'
+          sample: false
+          title: FILE ACCESS MODE
+    /settings/security/files:
+      info:
+        advanced: false
+        description: 'Files and folders check_file_security may inspect by name, as <name> = <path>.
+
+          A name defined here can be used as path=<name> (or file=<name>) in any access mode, and is the
+          only thing accepted when ''file access'' is set to predefined.'
+        subkey: false
+        title: PREDEFINED PATHS
   queries:
     check_activation:
       common_fields:
@@ -639,7 +685,8 @@ common:
         byte-unit: ''
         c: ''
         crit: ''
-        critical: exists = 0 or readable = 0 or owner_expected = 0 or world_writable = 1
+        critical: exists = 0 or readable = 0 or owner_expected = 0 or group_expected = 0 or world_writable
+          = 1
         debug: 'false'
         decimal-separator: ''
         decimals: '-1'
@@ -666,17 +713,32 @@ common:
         warning: unexpected_write = 1
       fields:
       - generic: false
-        long_description: Number of explicit entries in the DACL
+        long_description: When the path was last accessed
+        name: access
+        short_description: ''
+      - generic: false
+        long_description: 'Number of access entries: the DACL entries on Windows, the permission classes
+          plus any POSIX ACL entries on Unix'
         name: ace_count
         short_description: ''
       - generic: false
-        long_description: The DACL rendered as 'trustee(rights)'; deny entries are prefixed with '!' and
-          inherited ones with '~'; rights are F (full) or a subset of R (read), W (write), X (execute),
-          D (delete), P (permissions)
+        long_description: Seconds since the path was last written to
+        name: age
+        short_description: ''
+      - generic: false
+        long_description: When the path was created on Windows; when its inode (owner, mode, links) last
+          changed on Unix
+        name: creation
+        short_description: ''
+      - generic: false
+        long_description: 'The access list rendered as ''trustee(rights)''. Windows: deny entries are
+          prefixed with ''!'' and inherited ones with ''~''; rights are F (full) or a subset of R (read),
+          W (write), X (execute), D (delete), P (permissions). Unix: ''user:name(rwx)'', ''group:name(r-x)''
+          and ''other(r--)'', POSIX ACL entries included with the ACL mask already applied'
         name: dacl
         short_description: ''
       - generic: false
-        long_description: Why the security descriptor could not be read (empty when it could)
+        long_description: Why the path or its permissions could not be read (empty when they could)
         name: error
         short_description: ''
       - generic: false
@@ -684,11 +746,35 @@ common:
         name: exists
         short_description: ''
       - generic: false
+        long_description: Owning group on Unix (the gid when it has no name); the primary group of the
+          security descriptor on Windows
+        name: group
+        short_description: ''
+      - generic: false
+        long_description: True when the group is on the expected-group list (or no list was given)
+        name: group_expected
+        short_description: ''
+      - generic: false
+        long_description: Group SID on Windows, the numeric gid on Unix
+        name: group_sid
+        short_description: ''
+      - generic: false
+        long_description: True when a Unix path carries a POSIX ACL in addition to its mode bits (always
+          false on Windows)
+        name: has_acl
+        short_description: ''
+      - generic: false
         long_description: True when the path is a directory
         name: is_dir
         short_description: ''
       - generic: false
-        long_description: Owner as 'DOMAIN\name' (the SID when it cannot be resolved)
+        long_description: Unix permission bits as four octal digits, e.g. '0644' or '4755' (empty on Windows,
+          see sddl)
+        name: mode
+        short_description: ''
+      - generic: false
+        long_description: 'Owner: ''DOMAIN\name'' on Windows (the SID when it cannot be resolved), the
+          user name on Unix (the uid when it has none)'
         name: owner
         short_description: ''
       - generic: false
@@ -696,7 +782,7 @@ common:
         name: owner_expected
         short_description: ''
       - generic: false
-        long_description: Owner SID
+        long_description: Owner SID on Windows, the numeric uid on Unix
         name: owner_sid
         short_description: ''
       - generic: false
@@ -704,17 +790,38 @@ common:
         name: path
         short_description: ''
       - generic: false
-        long_description: True when the security descriptor could be read
+        long_description: True when the owner and the access list could be read
         name: readable
+        short_description: ''
+      - generic: false
+        long_description: Windows security descriptor (owner, group and DACL with its raw access masks)
+          in SDDL form (empty on Unix, see mode)
+        name: sddl
         short_description: ''
       - generic: false
         long_description: Service the path was resolved from (empty for a path= entry)
         name: service
         short_description: ''
       - generic: false
-        long_description: 'One-line verdict: missing, unreadable, unexpected owner, world writable or
-          ok'
+        long_description: True when the Unix set-group-ID bit is set (always false on Windows)
+        name: setgid
+        short_description: ''
+      - generic: false
+        long_description: True when the Unix set-user-ID bit is set (always false on Windows)
+        name: setuid
+        short_description: ''
+      - generic: false
+        long_description: Size in bytes
+        name: size
+        short_description: ''
+      - generic: false
+        long_description: 'One-line verdict: missing, unreadable, unexpected owner or group, world writable
+          or ok'
         name: state
+        short_description: ''
+      - generic: false
+        long_description: True when the Unix sticky bit is set, as on /tmp (always false on Windows)
+        name: sticky
         short_description: ''
       - generic: false
         long_description: The trustees with write access that are not allow-listed
@@ -725,17 +832,21 @@ common:
         name: unexpected_write
         short_description: ''
       - generic: false
-        long_description: True when Everyone, Users, Authenticated Users, Guests, Power Users or Anonymous
-          Logon holds write access
+        long_description: 'True when everybody can write: Everyone, Users, Authenticated Users, Guests,
+          Power Users or Anonymous Logon on Windows, the ''other'' permission class on Unix'
         name: world_writable
         short_description: ''
       - generic: false
         long_description: Comma separated trustees holding write access
         name: writable
         short_description: ''
+      - generic: false
+        long_description: When the path was last written to
+        name: written
+        short_description: ''
       info:
-        description: Check the owner and DACL of files, folders or service binaries; alerts on world-writable
-          paths and unexpected owners. Windows only.
+        description: Check owner, group and permissions of files, folders or service binaries (Windows
+          DACLs; Unix mode bits and POSIX ACLs); alerts on world-writable paths and unexpected owners.
         experimental: true
       params:
       - content_type: 2
@@ -757,33 +868,63 @@ common:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: Windows service whose binary is inspected (repeatable); the image path is read
-          from the service configuration.
+        long_description: 'Service whose binary is inspected (repeatable): the image path of a Windows
+          service, the program of every ExecStart= of a systemd unit.'
         name: service
         repeatable: false
         required: false
-        short_description: Windows service whose binary is inspected (repeatable); the image path is read
-          from the service configuration.
+        short_description: 'Service whose binary is inspected (repeatable): the image path of a Windows
+          service, the program of every ExecStart= of a systemd unit.'
       - content_type: 2
         default_value: ''
         is_simple: true
         long_description: An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or
-          the bare name. Any other owner is CRITICAL. When omitted the owner is only reported.
+          the bare name on Windows and against the user name or the numeric uid on Unix. Any other owner
+          is CRITICAL. When omitted the owner is only reported.
         name: expected-owner
         repeatable: false
         required: false
         short_description: An acceptable owner (repeatable), matched against the SID, 'DOMAIN\name' or
-          the bare name. Any other owner is CRITICAL. When omitted the owner is only reported.
+          the bare name on Windows and against the user name or the numeric uid on Unix. Any other owner
+          is CRITICAL. When omitted the owner is only reported.
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: A trustee allowed to hold write access (repeatable), in addition to SYSTEM,
-          Administrators, TrustedInstaller and CREATOR OWNER.
+        long_description: 'An acceptable group (repeatable), matched like expected-owner: the group name
+          or the numeric gid on Unix. Any other group is CRITICAL. When omitted the group is only reported.'
+        name: expected-group
+        repeatable: false
+        required: false
+        short_description: 'An acceptable group (repeatable), matched like expected-owner: the group name
+          or the numeric gid on Unix. Any other group is CRITICAL. When omitted the group is only reported.'
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'A trustee allowed to hold write access (repeatable). Windows: in addition to
+          SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER. Unix: in addition to root, the root
+          group and an owner named with expected-owner; written as a name, ''user:name'', ''group:name'',
+          ''uid:N'', ''gid:N'' or ''other''.'
         name: allow-write
         repeatable: false
         required: false
-        short_description: A trustee allowed to hold write access (repeatable), in addition to SYSTEM,
-          Administrators, TrustedInstaller and CREATOR OWNER.
+        short_description: 'A trustee allowed to hold write access (repeatable). Windows: in addition
+          to SYSTEM, Administrators, TrustedInstaller and CREATOR OWNER. Unix: in addition to root, the
+          root group and an owner named with expected-owner; written as a name, ''user:name'', ''group:name'',
+          ''uid:N'', ''gid:N'' or ''other''.'
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: Also inspect what is inside a directory, this many levels down (1 = its direct
+          children). 0, the default, inspects only the paths given. Symbolic links inside the tree are
+          not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not
+          cut short.
+        name: max-depth
+        repeatable: false
+        required: false
+        short_description: Also inspect what is inside a directory, this many levels down (1 = its direct
+          children). 0, the default, inspects only the paths given. Symbolic links inside the tree are
+          not followed. One call inspects at most 10000 paths; a tree larger than that is refused, not
+          cut short.
     check_firewall:
       common_fields:
       - count

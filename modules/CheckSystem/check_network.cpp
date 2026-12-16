@@ -6,17 +6,21 @@
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/program_options.hpp>
 #include <boost/thread/locks.hpp>
+#include <cctype>
 #include <map>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nsclient/nsclient_exception.hpp>
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
+#include <parsers/filter/total_row.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
 #include <parsers/where/node.hpp>
+#include <set>
 #include <str/format.hpp>
 #include <str/xtos.hpp>
 #include <utility>
+#include <vector>
 
 namespace po = boost::program_options;
 
@@ -161,22 +165,96 @@ void network_interface::build_metrics(PB::Metrics::MetricsBundle *section) const
   nic.metric("NetConnectionStatus").help("Connection state Windows reports for the adapter").info(NetConnectionStatus);
   nic.metric("NetEnabled").help("Whether the adapter is enabled").info(NetEnabled);
   nic.metric("Speed").help("Negotiated link speed in bits per second, as WMI spells it").info(Speed);
-  if (has_prd) {
-    // Per-second rates, so no unit: the sample is a rate, not a byte or packet
-    // count, and a `_bytes` suffix would say otherwise.
-    nic.metric("BytesReceivedPersec").help("Bytes received per second").gauge(BytesReceivedPersec);
-    nic.metric("BytesSentPersec").help("Bytes sent per second").gauge(BytesSentPersec);
-    nic.metric("BytesTotalPersec").help("Bytes sent and received per second").gauge(BytesTotalPersec);
-    nic.metric("PacketsReceivedPersec").help("Packets received per second").gauge(PacketsReceivedPersec);
-    nic.metric("PacketsSentPersec").help("Packets sent per second").gauge(PacketsSentPersec);
-    // WMI hands these four over as running totals, but query_prd() has already
-    // turned them into per-second rates like the five above - so they are
-    // gauges, not counters, however much their names read like counts.
-    nic.metric("PacketsReceivedErrors").help("Inbound packets per second that could not be received because of an error").gauge(PacketsReceivedErrors);
-    nic.metric("PacketsOutboundErrors").help("Outbound packets per second that could not be sent because of an error").gauge(PacketsOutboundErrors);
-    nic.metric("PacketsReceivedDiscarded").help("Inbound packets per second discarded although no error was found").gauge(PacketsReceivedDiscarded);
-    nic.metric("PacketsOutboundDiscarded").help("Outbound packets per second discarded although no error was found").gauge(PacketsOutboundDiscarded);
+  if (has_prd) build_rate_metrics(section);
+}
+
+void network_interface::build_rate_metrics(PB::Metrics::MetricsBundle *section) const {
+  using nscapi::metrics::for_instance;
+  using nscapi::metrics::instance_scope;
+  const instance_scope nic = for_instance(section, name, "nic");
+  // Per-second rates, so no unit: the sample is a rate, not a byte or packet
+  // count, and a `_bytes` suffix would say otherwise.
+  nic.metric("BytesReceivedPersec").help("Bytes received per second").gauge(BytesReceivedPersec);
+  nic.metric("BytesSentPersec").help("Bytes sent per second").gauge(BytesSentPersec);
+  nic.metric("BytesTotalPersec").help("Bytes sent and received per second").gauge(BytesTotalPersec);
+  nic.metric("PacketsReceivedPersec").help("Packets received per second").gauge(PacketsReceivedPersec);
+  nic.metric("PacketsSentPersec").help("Packets sent per second").gauge(PacketsSentPersec);
+  // WMI hands these four over as running totals, but query_prd() has already
+  // turned them into per-second rates like the five above - so they are
+  // gauges, not counters, however much their names read like counts.
+  nic.metric("PacketsReceivedErrors").help("Inbound packets per second that could not be received because of an error").gauge(PacketsReceivedErrors);
+  nic.metric("PacketsOutboundErrors").help("Outbound packets per second that could not be sent because of an error").gauge(PacketsOutboundErrors);
+  nic.metric("PacketsReceivedDiscarded").help("Inbound packets per second discarded although no error was found").gauge(PacketsReceivedDiscarded);
+  nic.metric("PacketsOutboundDiscarded").help("Outbound packets per second discarded although no error was found").gauge(PacketsOutboundDiscarded);
+}
+
+std::vector<const network_interface *> metrics_adapters(const nics_type &data) {
+  // The collector reports one entry per (adapter, WMI source): an adapter
+  // that Win32_NetworkAdapter knows about is carried in both the `interface`
+  // and the `adapter` list, which is what `check_network mode=` picks
+  // between. Both spell the metric key `<adapter>.<field>`, so publishing
+  // both publishes one adapter twice - the JSON views keep whichever came
+  // first and drop the other silently, and the OpenMetrics renderer reports
+  // one "another metric already claimed that name" error per field on every
+  // single snapshot. Publish one entry per adapter - the first, which is
+  // exactly the one those views were already showing, except where it
+  // carries no counters and its twin does. The two perf classes name an
+  // adapter differently, so one of them having no row for it is the normal
+  // case, and publishing the metadata-only copy would hide readings the agent
+  // has taken.
+  std::map<std::string, const network_interface *> chosen;
+  std::vector<std::string> order;
+  for (const network_interface &v : data) {
+    const std::map<std::string, const network_interface *>::iterator it = chosen.find(v.get_name());
+    if (it == chosen.end()) {
+      chosen[v.get_name()] = &v;
+      order.push_back(v.get_name());
+    } else if (!it->second->has_prd && v.has_prd) {
+      it->second = &v;
+    }
   }
+  std::vector<const network_interface *> out;
+  for (const std::string &name : order) out.push_back(chosen[name]);
+  return out;
+}
+
+bool is_loopback_adapter(const std::string &name) {
+  std::string lower = name;
+  for (char &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return lower.find("loopback") != std::string::npos;
+}
+
+bool metrics_total(const std::vector<const network_interface *> &adapters, network_interface &total) {
+  network_interface sum = make_total();
+  sum.has_prd = true;
+  bool any = false;
+  // The teams the members name: a team's own adapter carries the traffic its
+  // members have already counted.
+  std::set<std::string> teams;
+  for (const network_interface *v : adapters) {
+    if (!v->team.empty()) teams.insert(v->team);
+  }
+  for (const network_interface *v : adapters) {
+    // An adapter named `total` would publish `total.BytesReceivedPersec`
+    // itself; the sum is left out rather than published over it.
+    if (v->get_name() == "total") return false;
+    // Only an adapter Win32_NetworkAdapter lists as physical (has_nif) and
+    // that has counters. A row with counters alone is one the perf class
+    // named on its own: the team aggregate, or a second spelling of an
+    // adapter already in the list - both would add bytes a second time. The
+    // price is an adapter whose perf name matches nothing: it is left out of
+    // the total rather than risked twice.
+    if (!v->has_nif || !v->has_prd) continue;
+    // A loopback carries traffic that never leaves the host.
+    if (is_loopback_adapter(v->get_name())) continue;
+    // The team's own adapter, where Windows lists that as physical too.
+    if (v->team.empty() && (teams.count(v->NetConnectionID) != 0 || teams.count(v->get_name()) != 0)) continue;
+    sum.add(*v);
+    any = true;
+  }
+  if (!any) return false;
+  total = sum;
+  return true;
 }
 
 void network_data::query_nif(netmap_type &netmap, HANDLE abort_event) {
@@ -389,6 +467,8 @@ filter_obj_handler::filter_obj_handler() {
       .add_string_var("team", &filter_obj::get_team, "NIC team this adapter belongs to (empty if not a team member / LBFO unavailable)")
       .add_string_var("team_status", &filter_obj::get_team_status,
                       "Raw MSFT_NetLbfoTeamMember.OperationalStatus of this team member (empty if not a team member)");
+  registry_.add_int_var("is_total", parsers::where::type_bool, &filter_obj::get_is_total,
+                        "1 on the record total=true adds (the sum of the interfaces), 0 on an interface");
 
   // Byte-rate counters. `add_int_perf` is NOT a "register as perf"
   // shorthand - it chains onto the last-registered variable and marks
@@ -491,6 +571,7 @@ void check_network(const PB::Commands::QueryRequestMessage::Request &request, PB
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
 
   std::string mode = "interface";
+  std::string total = "false";
 
   filter_type filter;
   filter_helper.add_options("throughput > 10000", "throughput > 100000", "", filter.get_filter_syntax(), "critical");
@@ -508,21 +589,45 @@ void check_network(const PB::Commands::QueryRequestMessage::Request &request, PB
     ("mode", po::value<std::string>(&mode)->default_value("interface"),
      "Which WMI source to report from: 'interface' (default; Win32_PerfRawData_Tcpip_NetworkInterface, physical adapters only), "
      "'adapter' (Win32_PerfRawData_Tcpip_NetworkAdapter, includes NIC team aggregates), or 'both' (every interface reported under both sources)")
+    ("total", po::value<std::string>(&total)->implicit_value("true")->default_value("false"),
+     "Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. "
+     "Rates and error counters are sums; the total has no link speed, so its usage_* are 0. "
+     "A total of no interfaces is not reported: the check then answers with its empty state. "
+     "With mode=both the total counts an interface once, whichever of its two records the filter keeps. With mode=adapter or mode=both a NIC "
+     "team and its members are all counted unless the filter leaves one of them out, e.g. filter=team = ''.")
     ;
   // clang-format on
 
   if (!filter_helper.parse_options()) return;
+  modern_filter::total_row::mode total_mode;
+  if (!modern_filter::total_row::parse_mode(total, total_mode)) {
+    return nscapi::protobuf::functions::set_response_bad(*response, "Invalid total '" + total + "': expected true, false or only");
+  }
 
   if (mode != "interface" && mode != "adapter" && mode != "both") {
     return nscapi::protobuf::functions::set_response_bad(*response, "Invalid mode '" + mode + "': expected interface, adapter, or both");
   }
 
   if (!filter_helper.build_filter(filter)) return;
+  modern_filter::total_row::selector<filter_type> totals(total_mode, data.filter_string, "is_total = 1");
+  std::string total_error;
+  if (!totals.build(filter, data.debug, total_error)) return nscapi::protobuf::functions::set_response_bad(*response, total_error);
+  network_interface sum = make_total();
+  std::set<std::string> counted;
   for (const nics_type::value_type v : nicdata) {
     if (mode != "both" && v.get_source() != mode) continue;
     const std::shared_ptr<filter_obj> record(new filter_obj(v));
-    filter.match(record);
+    // mode=both lists an interface under both sources, by the same name:
+    // count it once, from whichever of its records the filter keeps. A record
+    // only one source has (a NIC team in "adapter") is counted as it is with
+    // that source alone.
+    if (totals.adds_up() && counted.count(v.get_name()) == 0 && totals.selects(filter, record)) {
+      counted.insert(v.get_name());
+      sum.add(v);
+    }
+    if (totals.reports_records()) filter.match(record);
   }
+  if (totals.has_total()) filter.match(std::make_shared<filter_obj>(sum));
   filter_helper.post_process(filter);
 }
 }  // namespace check

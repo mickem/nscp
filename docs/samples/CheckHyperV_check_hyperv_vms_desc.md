@@ -43,7 +43,8 @@ count none (or cannot be read) an empty list is only trusted from an account
 that may see every VM (an elevated administrator, a member of Hyper-V
 Administrators, LocalSystem); anyone else gets UNKNOWN (`... cannot tell that
 there are none`). The `hyperv.vms` facts
-and the metrics do the same. This is what you see when you run `nscp test`
+and the per-VM metrics (`vm metrics` in `[/settings/hyperv]`, off by default)
+do the same. This is what you see when you run `nscp test`
 from a shell that is not elevated.
 
 Without the Hyper-V role the namespace does not exist and the check reports

@@ -5,7 +5,8 @@ host and service objects, their check commands, their history and the host's cer
 take the agent's place on the Icinga cluster protocol.
 
 This page is the migration path. The [Native Icinga 2 Agent](icinga-agent.md) scenario describes the same module for
-a host that never had an Icinga agent, and explains each setting in more depth.
+a host that never had an Icinga agent, and explains each setting in more depth. For what each agent can and cannot
+do, see [NSClient++ compared with the Icinga agents](../comparisons/icinga.md).
 
 <!-- @formatter:off -->
 !!! warning "Experimental"
@@ -19,7 +20,8 @@ How much there is to do depends on what the host's services run today:
 |-------------------------------------------------------------------------------|------------------------------------------------------------------------------------------|
 | The ITL's Windows plugins: `disk-windows`, `load-windows`, `service-windows`... | **Swap the agent.** NSClient++ answers these commands under their Icinga names.          |
 | The ITL's `nscp-local` commands                                               | **Swap the agent.** The queries are the same ones, now answered by a running agent.      |
-| **Icinga for Windows** plugins (`Invoke-IcingaCheck*`)                        | Swap the agent **and** move the services to NSClient++ commands ([step 6](#step-6-move-to-native-commands)). |
+| **Icinga for Windows** plugins: CPU, memory, partition space, uptime, services, process count | **Swap the agent.** NSClient++ answers these plugins from their own parameters. |
+| Other **Icinga for Windows** plugins (`Invoke-IcingaCheck*`)                  | Swap the agent **and** move the services to NSClient++ commands ([step 6](#step-6-move-to-native-commands)). |
 | Your own plugins and scripts                                                  | Swap the agent and register them as [external scripts](external-scripts.md).             |
 
 ---
@@ -44,7 +46,7 @@ before you plan a host's migration:
 | The Icinga agent on this host...                                               | With NSClient++                                                                                   |
 |--------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------|
 | Is connected **to** by the master (`host` set on its `Endpoint` on the master) | Not supported: the agent connects out. The host needs outbound TCP `5665` to its parent.          |
-| Has **two parents** (a zone with two masters or two satellites)                | Not supported yet: the agent keeps one connection, to `parent host`. Leave these hosts for later. |
+| Has **two parents** (a zone with two masters or two satellites)                | Supported: the import takes both, and the agent keeps a connection to each. Both need a `host` it can reach. |
 | Runs event commands or notifications, or the master's `execute-command`        | Refused: the module only runs check queries.                                                      |
 | Keeps checking on its own schedule while the master is unreachable             | No: checks run while the parent is connected, and nothing is replayed afterwards.                 |
 | Receives configuration from the master (`accept_config`)                       | Not needed: there is no Icinga configuration on the host. Check definitions live on the master.   |
@@ -73,7 +75,7 @@ the matching query, thresholds included. Enable the module that provides the que
 | `service-windows`                         | `check_service`              | CheckSystem   | `service_win_service`, `_warn`                                     |
 | `procs-windows`                           | `check_process process=*`    | CheckSystem   | `procs_win_warn`, `_crit`, `_user`                                 |
 | `uptime-windows`                          | `check_uptime`               | CheckSystem   | `uptime_win_warn`, `_crit`, `_unit`                                |
-| `network-windows`                         | `check_network`              | CheckSystem   | `network_win_warn`, `_crit`                                        |
+| `network-windows`                         | `check_network total=only`   | CheckSystem   | `network_win_warn`, `_crit`                                        |
 | `perfmon-windows`                         | `check_pdh`                  | CheckSystem   | `perfmon_win_counter`, `_warn`, `_crit`, `_type`                   |
 | `update-windows`                          | `check_os_updates`           | CheckSystem   | `update_win_warn`, `_crit`, `ignore_reboot`                        |
 | `users-windows`                           | `check_users`                | CheckSecurity | `users_win_warn`, `_crit`                                          |
@@ -102,9 +104,13 @@ each command becomes.
 
 ### Commands that need a new definition
 
-- **Icinga for Windows plugins.** An `Invoke-IcingaCheck*` command names a PowerShell plugin and passes that
-  plugin's arguments (`-Warning 80`); neither means anything to NSClient++. Move these services to NSClient++
-  commands as in [step 6](#step-6-move-to-native-commands), before or together with the swap.
+- **Icinga for Windows plugins without a translation.** NSClient++ answers `Invoke-IcingaCheckCPU`, `-Memory`,
+  `-PartitionSpace`, `-UsedPartitionSpace`, `-Uptime`, `-Service` and `-ProcessCount` from the parameters the service
+  already sets, units included (`-Warning 80%`, `-Critical 5GB`, `-Warning 20d`); the
+  [IcingaAgent reference](../reference/client/IcingaAgent.md) lists which parameters. Any other
+  `Invoke-IcingaCheck*` command, and a service that uses a parameter without a counterpart, goes `UNKNOWN` and says
+  why. Move those to NSClient++ commands as in [step 6](#step-6-move-to-native-commands), before or together with
+  the swap, or map the command to a query under `[/settings/Icinga/agent/commands]`.
 - **Your own plugins and scripts.** A plugin or PowerShell script the Icinga agent runs today keeps working as an
   external script. Register it under the name of its Icinga command and the service needs no change either, as long
   as it takes no arguments from the master:
@@ -207,13 +213,32 @@ parent port = 5665
 trust on first use = false                 ; the CA is in place, so never connect unverified
 ```
 
-The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout.
+Below an HA zone - the agent's parent `Zone` in `zones.conf` lists two endpoints, two masters or two satellites - the
+import takes both parents. If the second one has no `host` (it connected to the Icinga agent), the import configures
+the first only and says so in a `Note:` line; give `--second-parent-host` to connect to both, or `--single-parent` to
+stay with one. The dry run says `Second parent: icinga-master-2.example.com at icinga-master-2.example.com:5665`, and three
+more keys are written:
+
+```ini
+second parent endpoint = icinga-master-2.example.com
+second parent host = icinga-master-2.example.com
+second parent port = 5665
+```
+
+NSClient++ connects to both, because each master runs its own share of the host's checks. Checks run as the master
+that sent them: a permission policy rule for `IcingaAgent` alone covers both, one for `IcingaAgent:<endpoint>` only
+that master.
+
+The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout. The account that ran the
+import keeps an entry of its own on the files it wrote (`icacls` lists it beside the two groups); it is an
+administrator already, so this gives no one access they did not have.
 
 | The import says                                        | What to do                                                                                   |
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------|
 | `Cannot tell this agent's name`                        | The Icinga agent is not in `C:\ProgramData\icinga2`: point at it with `--from`, or give `--endpoint-name`. |
-| `The Icinga agent has 2 parents`                       | NSClient++ connects to one: choose it with `--parent-endpoint`. See [does the host fit](#before-you-start-does-the-host-fit). |
-| `has no host in zones.conf`                            | The master connected to the Icinga agent. Give `--parent-host`, and open outbound `5665`.    |
+| `parent zone has 3 endpoints`                          | An Icinga zone has at most two endpoints: choose them with `--parent-endpoint` and `--second-parent-endpoint`. |
+| `no Zone objects that say which are this agent's parents` | `zones.conf` lists several endpoints and no zones. Choose with `--parent-endpoint`, and in an HA zone add `--second-parent-endpoint`. |
+| `has no host in zones.conf`                            | The master connected to the Icinga agent. Give `--parent-host` (or `--second-parent-host`, for the second parent), and open outbound `5665`. |
 | `The certificate is self-signed`                       | The Icinga agent was never signed. There is nothing to take over: use a ticket (see the tip below). |
 | `There is already a different key`                     | NSClient++ already has an identity under that name. `--force` replaces it.                   |
 | `The import is complete, but the Icinga 2 agent was not stopped` | The service could not be stopped or disabled (the reason follows). Stop it yourself, then restart NSClient++. |
@@ -250,8 +275,8 @@ curl -k -s -u <api user> 'https://localhost:5665/v1/objects/services?filter=host
 
 ```
 disk      OK   OK All 2 drive(s) are ok      check_drivesize filter=mounted = 1 and type in ('fixed', 'remote') w=@~:20% c=@~:10%
-load      OK   OK: CPU load is ok.           check_cpu w=~:80 c=~:95
-memory    OK   OK: physical = 6.2GB          check_memory type=physical w=@~:10% c=@~:5%
+load      OK   OK: CPU load is ok.           check_cpu w=none c=none perf-config=extra(load)
+memory    OK   OK: physical: 1.722GB/3.999GB check_memory type=physical w=@~:10% c=@~:5%
 ```
 
 Check three things before you end the downtime:
@@ -271,12 +296,12 @@ measures or reports something else than the plugin did:
 |-------------------|---------------------------------------------------------------------------------------------------------------------|
 | All               | The output text and the performance data labels are NSClient++'s. A graphing backend starts new series; the old ones remain. |
 | All               | A threshold range whose ends are reversed (`[20-10]`) is refused. The plugins took it and never alerted on it (or always, with `!`); swap the ends, or remove the threshold. |
+| `load-windows`, `network-windows`, `uptime-windows`, `users-windows` | Left on their defaults, these have no thresholds: the service is always `OK`, as before, and the query adds `perf-config=extra(...)` so the performance data is still reported, without warning and critical fields. |
 | `load-windows`    | `check_load.exe` sampled the CPU for one second. `check_cpu` reads the collector's averages over 5 seconds, 1 minute and 5 minutes and alerts when any of them is over: steadier, and slower to clear. |
-| `network-windows` | The plugin added up all interfaces and compared the sum. `check_network` compares each interface on its own.         |
 | `disk-windows`    | Without `disk_win_path` the plugin walked fixed and remote volumes; so does the query, through a filter on the drive type that also keeps the query's own `mounted = 1`, so a locked or disconnected volume is left out rather than reported. Volumes without a drive letter are listed by their mount point. |
 | `procs-windows`   | With `procs_win_user` the query resolves each process's owner, which needs the agent to run as an account that may (LocalSystem does). |
 | `uptime-windows`  | With `uptime_win_unit` of `m` or `h` the plugin compared whole units, rounded down: `uptime_win_warn = 24` in hours alerted once 25 full hours had passed. `check_uptime` compares the exact uptime, so the same threshold alerts just after 24 hours (and a `!` threshold clears that much earlier). Add one to a threshold that has to keep its old boundary. |
-| `network-windows` | `network_no_isatap` has no counterpart and is ignored: ISATAP interfaces are compared like any other. Leave them out with a filter in an alias if they matter. |
+| `network-windows` | One sum is compared, as the plugin did, and the service now lists that one total and not each interface. It is not the sum of the same interfaces: the plugin added up every instance of the `Network Interface` performance object, and `check_network` adds up the adapters Windows reports as physical (`Win32_NetworkAdapter` with `PhysicalAdapter` set and a MAC address). Traffic over a tunnel (ISATAP, Teredo) or another software interface is no longer counted, so a threshold that such traffic used to cross needs lowering. A host with no such adapter is critical, thresholds or not: the plugin compared a sum of zero and said OK, while `check_network` has nothing to add up and answers with its empty state. `network_no_isatap` only kept ISATAP interfaces out of the plugin's performance data and is ignored. |
 | `ping4-windows`, `ping6-windows` | The plugin's `-4` / `-6` has no counterpart: `check_ping` pings the address it is given and resolves a host name itself. Give these services a literal address (the ITL's `$address$` / `$address6$` normally are) where the family matters. |
 | `perfmon-windows` | The query takes two samples a second apart, as the plugin did by default; `perfmon_win_wait` and `perfmon_win_syntax` have no counterpart and are ignored. |
 | `update-windows`  | `update_win_reboot` ("may need a reboot" counts as "needs one") has no counterpart and is ignored.                  |
@@ -319,8 +344,8 @@ Certificate renewal needs nothing from you: the master renews the certificate as
 ## Step 6 — Move to native commands
 
 The translated commands do what the Icinga plugins did, which is a small part of what the queries behind them can
-do. Services on Icinga for Windows plugins have to move; for the others it is worth doing where you want more than
-a number per side: several conditions in one threshold, filters, your own output.
+do. Services on Icinga for Windows plugins that have no translation have to move; for the others it is worth doing
+where you want more than a number per side: several conditions in one threshold, filters, your own output.
 
 A native command imports `ifw-api` (Icinga 2.14 or later on the master) and names the query and its arguments
 itself:
@@ -369,6 +394,9 @@ apply Service "cpu" {
 ```
 
 Set `vars.agent = "nscp"` on the host in the same change that swaps its agent.
+
+The first rows are answered as they are; the table says where each plugin's check lives when you write the native
+command yourself.
 
 | Icinga for Windows plugin                | NSClient++ query                    | Module         |
 |------------------------------------------|-------------------------------------|----------------|

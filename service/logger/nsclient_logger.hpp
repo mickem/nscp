@@ -71,6 +71,10 @@ class nsclient_logger : public logger_impl {
   bool console_ = false;
   bool oneline_ = false;
   bool no_std_err_ = false;
+  // The "journal" backend: the console line carries its sd-daemon level and
+  // stays on one line (logger_helper::render_journal_message), which is what
+  // a systemd unit whose stdout goes to the journal wants.
+  bool journal_ = false;
   std::unique_ptr<simple_file_logger> file_;
 
   std::shared_ptr<delivery> delivery_;
@@ -121,8 +125,13 @@ class nsclient_logger : public logger_impl {
   void do_log(std::string data) override;
 
   // "file" and "threaded-file" (the old name, still in installed service
-  // units) turn the log file on; anything else turns it off.
+  // units) turn the log file on; anything else turns it off. "journal" is
+  // the console written for the systemd journal.
   void set_backend(std::string backend) override;
+  // Whether `backend` is a name set_backend() knows. An unknown one is the
+  // plain console - which is also what a mistyped "journald" would get, with
+  // no log file and no levels - so the command line reports it.
+  static bool is_backend(const std::string &backend);
   void destroy() override;
 
   // Adding one that is already on the list reopens it in its place.

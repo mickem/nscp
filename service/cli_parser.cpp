@@ -10,6 +10,7 @@
 #include "../libs/settings_manager/settings_manager_impl.h"
 #include "NSClient++.h"
 #include "discovery_client.hpp"
+#include "logger/nsclient_logger.hpp"
 #include "service_manager.hpp"
 #include "settings_client.hpp"
 #include "setup_client.hpp"
@@ -53,7 +54,7 @@ cli_parser::cli_parser(const std::shared_ptr<NSClient> &core)
 	("settings", po::value<std::string>(&settings_store), "Override (temporarily) settings subsystem to use")
 	("debug", po::bool_switch(&log_debug), "Set log level to debug (and show debug information)")
 	("log", po::value<std::vector<std::string> >(&log_level), "The log level to use")
-	("log-backend", po::value<std::string>(&log_backend), "The log backend to use (file or console)")
+	("log-backend", po::value<std::string>(&log_backend), "The log backend to use (file, console, or journal: the console with systemd journal levels)")
 	("define", po::value<std::vector<std::string> >(&defines), "Defines to use to override settings. Syntax is PATH:KEY=VALUE")
 	("path-override", po::value<std::vector<std::string> >(&path_overrides),
 	 "Override a path-resolver token. Syntax is KEY=VALUE, e.g. --path-override module-path=/foo/bar. "
@@ -141,6 +142,11 @@ void cli_parser::init_logger() const {
   }
   for (const std::string &level : log_level) {
     core_->get_logger()->set_log_level(level);
+  }
+  // After the levels, so the console is on to say it.
+  if (!log_backend.empty() && !nsclient::logging::impl::nsclient_logger::is_backend(log_backend)) {
+    core_->get_logger()->error(LOG_MODULE, __FILE__, __LINE__,
+                               "Unknown log backend '" + log_backend + "' (expected file, console or journal): logging to the console only");
   }
 }
 
@@ -409,12 +415,14 @@ int cli_parser::parse_service(int argc, char *argv[]) {
     po::store(do_parse(argc, argv, all), vm);
     po::notify(vm);
 
-    // The service is the one invocation that logs to a file: it runs
-    // unattended, so console output goes nowhere. Everything else defaults to
-    // the console and needs no write access anywhere. Decided here rather than
-    // in the registered command line, because an already-installed service
-    // keeps its old ImagePath until it is re-registered and would silently
-    // stop logging on upgrade. An explicit --log-backend still wins.
+    // The service is the one invocation that logs to a file by default: it
+    // runs unattended, and as a Windows service or under launchd its console
+    // output goes nowhere. Under systemd it does go somewhere - the journal -
+    // so that unit names its backend itself (--log-backend journal) rather
+    // than have every line stored twice. Decided here rather than in the
+    // registered command line, because an already-installed service keeps its
+    // old ImagePath until it is re-registered and would silently stop logging
+    // on upgrade. An explicit --log-backend still wins.
     if (vm.count("run") && log_backend.empty()) {
       log_backend = "threaded-file";
     }

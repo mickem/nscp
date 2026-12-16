@@ -165,6 +165,10 @@ void task_source::visit(const options &opts, const visitor &consume) {
 }
 
 std::string task_source::default_perf_config() { return "extra(task_status)"; }
+// ExecMainStatus is the main process's: a service that failed before or
+// without it (ExecStartPre=, a start limit, a timeout) reads exit_code 0.
+std::string task_source::default_warning() { return "exit_code != 0 or task_status = 'failed'"; }
+std::string task_source::default_detail_syntax() { return "${folder}/${title}: ${task_status} (${result}, exit_code ${exit_code})"; }
 
 std::vector<task_facts::task> task_facts::gather() {
   std::vector<task> tasks;

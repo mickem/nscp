@@ -14,6 +14,7 @@
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
 #include <parsers/filter/modern_filter.hpp>
+#include <parsers/filter/total_row.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/format_functions.hpp>
 #include <str/format.hpp>
@@ -60,7 +61,9 @@ filter_obj_handler::filter_obj_handler() {
       .add_int_var("received_packets", &filter_obj::get_received_packets, "Packets received per second")
       .add_int_var("sent_packets", &filter_obj::get_sent_packets, "Packets sent per second")
       .add_int_var("rx_errors", &filter_obj::get_rx_errors, "Cumulative receive errors since boot")
-      .add_int_var("tx_errors", &filter_obj::get_tx_errors, "Cumulative transmit errors since boot");
+      .add_int_var("tx_errors", &filter_obj::get_tx_errors, "Cumulative transmit errors since boot")
+      .add_int_var("is_total", parsers::where::type_bool, &filter_obj::get_is_total,
+                   "1 on the record total=true adds (the sum of the interfaces), 0 on an interface");
 
   // Negotiated link speed and best-effort percent-of-link usage. Speed is
   // unreliable on virtual interfaces (reads 0); filter on speed_bps > 0 before
@@ -92,21 +95,85 @@ void check_network(std::shared_ptr<pdh_thread> collector, const PB::Commands::Qu
   filter_helper.add_short_threshold("throughput", modern_filter::shorthand::above, modern_filter::shorthand::unit_plain, "10000", "100000");
   filter_helper.add_syntax("${status}: ${list}", "${name} >${sent_human}/s <${received_human}/s", "${name}", "", "%(status): Network interfaces seem ok.");
   filter_helper.add_warmup_option();
+  std::string total = "false";
+  // clang-format off
+  filter_helper.get_desc().add_options()
+    ("total", po::value<std::string>(&total)->implicit_value("true")->default_value("false"),
+     "Add up the interfaces the filter keeps: 'true' reports them and one more record named 'total', 'only' reports the total alone. "
+     "Rates and error counters are sums; the total has no link speed, so its usage_* are 0. "
+     "A total of no interfaces is not reported: the check then answers with its empty state.")
+    ;
+  // clang-format on
 
   if (!filter_helper.parse_options()) return;
+  modern_filter::total_row::mode total_mode;
+  if (!modern_filter::total_row::parse_mode(total, total_mode)) {
+    return nscapi::protobuf::functions::set_response_bad(*response, "Invalid total '" + total + "': expected true, false or only");
+  }
   if (!filter_helper.build_filter(filter)) return;
+  modern_filter::total_row::selector<filter_type> totals(total_mode, data.filter_string, "is_total = 1");
+  std::string total_error;
+  if (!totals.build(filter, data.debug, total_error)) return nscapi::protobuf::functions::set_response_bad(*response, total_error);
 
   if (!collector) {
     return nscapi::protobuf::functions::set_response_bad(*response, "Network collector not initialized");
   }
   if (filter_helper.answer_unless_sampled(collector->network_status(), "network")) return;
 
+  network_interface sum = make_total();
   for (const network_interface &v : collector->get_network()) {
     const std::shared_ptr<filter_obj> record(new filter_obj(v));
-    filter.match(record);
+    if (totals.adds_up() && totals.selects(filter, record)) sum.add(v);
+    if (totals.reports_records()) filter.match(record);
   }
+  if (totals.has_total()) filter.match(std::make_shared<filter_obj>(sum));
   filter_helper.post_process(filter);
 }
+
+bool is_loopback_name(const std::string &name) {
+  if (name.size() < 2 || name.compare(0, 2, "lo") != 0) return false;
+  for (std::string::size_type i = 2; i < name.size(); ++i) {
+    if (name[i] < '0' || name[i] > '9') return false;
+  }
+  return true;
+}
+
+bool metrics_total(const nics_type &data, network_interface &total) {
+  // Two sums in one pass: the physical interfaces, and - for a host that has
+  // none - everything but the loopback.
+  network_interface physical = make_total();
+  network_interface fallback = make_total();
+  bool any_physical = false;
+  bool any = false;
+  for (const network_interface &v : data) {
+    // An interface named `total` would publish `total.received` itself; the
+    // sum is left out rather than published over it.
+    if (v.name == "total") return false;
+    if (is_loopback_name(v.name)) continue;
+    fallback.add(v);
+    any = true;
+    if (v.physical) {
+      physical.add(v);
+      any_physical = true;
+    }
+  }
+  if (!any) return false;
+  total = any_physical ? physical : fallback;
+  return true;
+}
+
+namespace {
+// The three rates of one instance. Shared by the interfaces and their total
+// so the two spell their families, help and type identically - they are one
+// family on the OpenMetrics endpoint, told apart by the `nic` label.
+void add_rates(const nscapi::metrics::instance_scope &nic, const network_interface &v) {
+  // Rates, so no unit: a name ending in `_bytes` would say the sample is a
+  // byte count, and `bytes per second` is not a unit OpenMetrics knows.
+  nic.metric("received").help("Bytes received per second").gauge(v.rx_bytes_per_sec);
+  nic.metric("sent").help("Bytes sent per second").gauge(v.tx_bytes_per_sec);
+  nic.metric("total").help("Bytes sent and received per second").gauge(v.get_total());
+}
+}  // namespace
 
 void build_network_metrics(PB::Metrics::MetricsBundle *parent, const nics_type &data) {
   using namespace nscapi::metrics;
@@ -116,13 +183,15 @@ void build_network_metrics(PB::Metrics::MetricsBundle *parent, const nics_type &
   describe(bundle, "Traffic per network interface, sampled by the background collector");
   for (const network_interface &v : data) {
     const instance_scope nic = for_instance(bundle, v.name, "nic");
-    // Rates, so no unit: a name ending in `_bytes` would say the sample is a
-    // byte count, and `bytes per second` is not a unit OpenMetrics knows.
-    nic.metric("received").help("Bytes received per second").gauge(v.rx_bytes_per_sec);
-    nic.metric("sent").help("Bytes sent per second").gauge(v.tx_bytes_per_sec);
-    nic.metric("total").help("Bytes sent and received per second").gauge(v.get_total());
+    add_rates(nic, v);
     nic.metric("status").help("Link state of the interface").info(v.status);
   }
+  // system.network.total.*: added after the interfaces, so every key the
+  // section had before keeps its place. Its label value is `total`, as the
+  // CPU section's is (see core_label()). Only the rates: the link state is a
+  // string that does not add up, and the sum has no speed.
+  network_interface total;
+  if (metrics_total(data, total)) add_rates(for_instance(bundle, "total", "nic"), total);
 }
 
 }  // namespace network_check

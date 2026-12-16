@@ -1,8 +1,4 @@
-module: CheckProxmox
-namespace: check
-platforms:
-- unix
-unix:
+common:
   info:
     description: 'Check a Proxmox VE node or cluster through its REST API: cluster quorum, its nodes,
       its storage and the state of its VMs and containers.'
@@ -20,9 +16,11 @@ unix:
           advanced: false
           default_value: ${ca-path}
           description: 'CA bundle (a PEM file or a hashed directory) used to verify the API certificate.
-            Defaults to the trusted system store, which does not know a cluster''s own CA: point it at
-            /etc/pve/pve-root-ca.pem (copied from any node) unless the nodes carry a publicly trusted
-            (ACME) certificate.'
+            Left out, it is ${ca-path}: the system CA bundle (on Linux the distribution''s, /etc/ssl/certs/ca-certificates.crt
+            on Debian and Proxmox VE; on Windows the agent''s export of the trusted root store), which
+            verifies a publicly trusted (ACME) certificate but not the one Proxmox VE generates, signed
+            by the cluster''s own CA: for that, point it at /etc/pve/pve-root-ca.pem (copied from any
+            node). An empty value trusts nothing: every connection then fails verification.'
           sample: false
           title: CERTIFICATE AUTHORITY
         max response size:
@@ -148,13 +146,76 @@ unix:
             nodes in scope (the `node` setting), templates included - its name (the record id, the same
             value check_proxmox_vms calls `vm`; the VMID is appended when several guests share a name,
             and to a guest named exactly like such an id, until every id is unique), VMID, node, vCPUs,
-            memory and disk size, tags, pool, and whether it is a template or HA-managed. Not its state,
-            uptime, load, lock or HA state: that is monitoring, and it lives in check_proxmox_vms. One
-            GET /cluster/resources?type=vm per facts round (shared with `proxmox.containers`), plus GET
-            /cluster/status unless `node` is *. The inventory is sent to the fleet server when one is
-            configured. Nothing is collected while this is off.'
+            memory and disk size, tags, pool, whether it is a template or HA-managed, and its SMBIOS UUID
+            (`smbios_uuid`, the key that joins the record to the agent running inside the guest). Not
+            its state, uptime, load, lock or HA state: that is monitoring, and it lives in check_proxmox_vms.
+            One GET /cluster/resources?type=vm per facts round (shared with `proxmox.containers`), plus
+            GET /cluster/status unless `node` is *, plus GET /nodes/{node}/qemu/{vmid}/config for the
+            UUID: at most 32 per round, each VM read once a day (and on a manual refresh), never for a
+            template or a guest on an offline node. The inventory is sent to the fleet server when one
+            is configured. Nothing is collected while this is off.'
           sample: false
           title: PROXMOX VE VM FACTS
+    /settings/proxmox/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        cluster:
+          advanced: false
+          default_value: ''
+          description: 'Level for proxmox.cluster: quorum, node counts, the version and the guest counts
+            per type. The section is already the cluster as a whole, so summary publishes it in full.
+            Empty (the default) inherits ''default''.'
+          sample: false
+          title: CLUSTER METRICS
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything;
+            summary keeps each section''s totals and drops its per-instance samples (per node, per guest),
+            and is a strict subset of full - no key moves; off publishes nothing. The other keys in this
+            section override it for one section, and an empty one inherits it. Also accepted: true, on,
+            yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running
+            and checks see the same data. Applies while `metrics` under [/settings/proxmox] is on; the
+            API is walked at every level, off included, so to stop the walks turn `metrics` off.'
+          sample: false
+          title: Metrics level
+        guest:
+          advanced: false
+          default_value: ''
+          description: 'Level for proxmox.guest, one set of rows per VM and container in scope, plus proxmox.guest.total.{vcpus,memory_max,disk_max,memory_used}:
+            what is allocated to every guest in scope, templates excluded and those past the 2500 published
+            one by one included, and the memory the guests that report usage use. No state, running, cpu
+            or uptime total. The total is published at full and at summary; summary keeps only it and
+            drops the per-guest rows. Empty (the default) inherits ''default''.'
+          sample: false
+          title: GUEST METRICS
+        node:
+          advanced: false
+          default_value: ''
+          description: 'Level for proxmox.node, one set of rows per node in scope, plus proxmox.node.total.{cpus,cpu,memory_used,memory_total,rootfs_used,rootfs_total}:
+            the nodes added up, each family over the nodes that publish it (cpus over every node that
+            reports a count, the rest over the online nodes, which are the ones that report usage), with
+            cpu recomputed as the busy share of those nodes'' CPUs. Every node''s root file system is
+            its own, so nothing is counted twice. No online or uptime total. The total is published at
+            full and at summary; summary keeps only it and drops the per-node rows. It is left out when
+            a node is itself named total. Empty (the default) inherits ''default''.'
+          sample: false
+          title: NODE METRICS
+        storage:
+          advanced: false
+          default_value: ''
+          description: 'Level for proxmox.storage, one set of rows per storage (a shared one once, a node-local
+            one per node). There is no total: two storages can be the same space (a ZFS pool behind both
+            `local` and `local-zfs` reports its free space to each, and two storage ids can point at one
+            export), so a sum would count it twice. Summary publishes the section in full. Empty (the
+            default) inherits ''default''.'
+          sample: false
+          title: STORAGE METRICS
   queries:
     check_proxmox:
       common_fields:
@@ -689,3 +750,8 @@ unix:
         required: false
         short_description: Timeout in seconds for each network step of an API request (connect, TLS handshake,
           each read), per endpoint tried. A positive number.
+module: CheckProxmox
+namespace: check
+platforms:
+- unix
+- windows

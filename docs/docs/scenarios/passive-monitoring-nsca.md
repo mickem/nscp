@@ -246,9 +246,48 @@ channel = NSCA
 
 ### Multiple targets
 
-A single `NSCAClient` instance handles one target, but you can fan results
-out to multiple servers (or channels) by combining target sections with the
-`channel` knob on each schedule. The receiver matches by channel name.
+`NSCAClient` can send to more than one server. Give each server its own
+target section, and name the target on the schedule with `target`. A
+comma-separated list sends every result to each target on it, so the same
+check reaches both a primary and a backup Nagios:
+
+```ini
+[/settings/NSCA/client/targets/primary]
+address    = nagios1.example.com
+encryption = aes256
+password   = secret-password
+
+[/settings/NSCA/client/targets/backup]
+address    = nagios2.example.com
+encryption = aes256
+password   = other-password
+
+[/settings/scheduler/schedules/default]
+interval = 5m
+channel  = NSCA
+target   = primary,backup
+
+[/settings/scheduler/schedules]
+cpu = check_cpu
+mem = check_memory
+```
+
+Each target keeps its own address, port, encryption and password, so the two
+servers do not have to agree on a cipher. To send some checks to one server
+only, set `target` on those schedules instead of in the default section:
+
+```ini
+[/settings/scheduler/schedules/disk]
+command = check_drivesize
+target  = backup
+```
+
+A schedule that names no target, and has none from the default section, goes
+to the target called `default`, the one `nscp nsca install` writes. A name with
+no section of its own also falls back to `default`, so a typo in `target`
+sends the result to the default server rather than nowhere. Every result still
+goes to the one channel `NSCAClient` listens on (`NSCA`); the channel decides
+which module sends the result, and the target decides where it goes.
 
 ---
 

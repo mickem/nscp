@@ -1,12 +1,13 @@
 ---
 title: "IcingaAgent: Icinga commands answered under their own names"
-fixed_in: next
+fixed_in: 0.29.0
 severity: "Informational (experimental module, not loaded by default)"
 modules: [IcingaAgent]
 action: none
 ---
 The experimental `IcingaAgent` module now turns the ITL's Windows commands
-(`disk-windows`, `nscp-local`, ...) and the aliases under
+(`disk-windows`, `nscp-local`, ...), seven Icinga for Windows plugins
+(`Invoke-IcingaCheckCPU`, ...) and the aliases under
 `/settings/Icinga/agent/commands` into queries. That opens nothing an
 `ifw-api` command does not (see
 [what a connected Icinga parent may run](#icingaagent-what-a-connected-icinga-parent-may-run)):

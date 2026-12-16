@@ -13,6 +13,7 @@
 #include <boost/thread/thread.hpp>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <net/socket/socket_helpers.hpp>
 #include <nscapi/macros.hpp>
@@ -28,27 +29,42 @@
 #include <str/xtos.hpp>
 #include <threads/guarded_io_context.hpp>
 #include <threads/guarded_thread.hpp>
+#include <vector>
 
 #include "icinga_agent_connection.hpp"
 #include "icinga_agent_import_command.hpp"
 #include "icinga_agent_json.hpp"
 #include "icinga_agent_pki.hpp"
 #include "icinga_agent_protocol.hpp"
+#include "icinga_agent_retry_log.hpp"
 
 namespace sh = nscapi::settings_helper;
 namespace asio = boost::asio;
 
 namespace icinga_agent {
 
+// A parent as the settings name it, before it is checked.
+struct parent_setting {
+  std::string host;
+  std::string port;
+  std::string endpoint;
+  std::string fingerprint;
+};
+
 struct agent_config {
-  connection_config connection;
+  // The parents the agent keeps a connection to at the same time: one, or the
+  // two endpoints of an HA zone (two masters, or two satellites). Icinga
+  // supports no more than two endpoints in a zone. In such a zone each parent
+  // runs the checks it is authoritative for, so the agent has to be connected
+  // to both: a check scheduled by a parent it is not connected to fails on
+  // that parent as "not connected".
+  std::vector<connection_config> parents;
   std::string endpoint_name;
   std::string certificate_directory;
   bool allow_arguments = true;
   translation_config translation;
   std::string tls_version = "1.2+";
   std::string allowed_ciphers;
-  std::string parent_fingerprint_setting;
   bool trust_on_first_use = true;
   int threads = 4;
   int reconnect_seconds = 10;
@@ -66,8 +82,35 @@ inline socket_helpers::connection_info::ssl_opts tls_options(const agent_config 
   return opts;
 }
 
-// Owns the two io_contexts: one thread drives the connection, a small pool
-// runs checks (a check blocks its thread until it returns).
+// Checks the settings of one parent and turns them into the connection to
+// make. Empty when the parent is usable, else why the agent does not
+// connect; `label` names the keys in the message (`parent` or `second
+// parent`).
+inline std::string make_parent(const parent_setting &setting, const std::string &label, connection_config &out) {
+  if (setting.host.empty()) return "`" + label + " endpoint` is set but `" + label + " host` is not under /settings/Icinga/agent: not connecting";
+  if (setting.endpoint.empty()) {
+    return "`" + label +
+           " endpoint` is not set under /settings/Icinga/agent: refusing to connect, since any certificate the Icinga CA signed could "
+           "then act as the parent";
+  }
+  if (!socket_helpers::is_valid_peer_principal(setting.endpoint)) {
+    return "`" + label + " endpoint` '" + socket_helpers::escape_for_log(setting.endpoint) +
+           "' cannot be a permission principal (no ':', '=' or control characters): not connecting";
+  }
+  out.label = label;
+  out.host = setting.host;
+  out.port = setting.port.empty() ? "5665" : setting.port;
+  out.parent_endpoint = setting.endpoint;
+  out.parent_fingerprint.clear();
+  if (!setting.fingerprint.empty() && !normalize_fingerprint(setting.fingerprint, out.parent_fingerprint)) {
+    return "`" + label + " fingerprint` is not a SHA-256 certificate fingerprint (64 hex digits): not connecting";
+  }
+  return "";
+}
+
+// Owns the two io_contexts: one thread drives the connections to the
+// parents, a small pool runs checks (a check blocks its thread until it
+// returns).
 class agent : public std::enable_shared_from_this<agent> {
  public:
   agent(agent_config config, nscapi::core_wrapper *core, const unsigned int plugin_id)
@@ -76,8 +119,10 @@ class agent : public std::enable_shared_from_this<agent> {
         plugin_id_(plugin_id),
         net_work_(asio::make_work_guard(net_io_)),
         check_work_(asio::make_work_guard(check_io_)),
-        reconnect_timer_(net_io_),
         paths_(pki_paths::for_endpoint(config_.certificate_directory, config_.endpoint_name)) {
+    for (const connection_config &parent : config_.parents) {
+      links_.push_back(std::unique_ptr<parent_link>(new parent_link(net_io_, parent)));
+    }
     // `this` outlives the function: it is stored in a member.
     config_.translation.is_local_query = [this](const std::string &name) { return has_local_query(name); };
   }
@@ -97,9 +142,11 @@ class agent : public std::enable_shared_from_this<agent> {
           NSC_THREAD_REPORTER));
     }
     const std::weak_ptr<agent> weak = self;
-    asio::post(net_io_, [weak]() {
-      if (const auto me = weak.lock()) me->connect();
-    });
+    for (std::size_t i = 0; i < links_.size(); ++i) {
+      asio::post(net_io_, [weak, i]() {
+        if (const auto me = weak.lock()) me->connect(i);
+      });
+    }
   }
 
   // Only the threads own the agent (through `self` above). Every handler and
@@ -121,14 +168,40 @@ class agent : public std::enable_shared_from_this<agent> {
     // The threads are gone, so nothing else touches the connection: close it
     // here rather than in a handler posted to a loop that is being stopped,
     // which may never run and would leave the socket open to the parent.
-    reconnect_timer_.cancel();
-    if (connection_) connection_->close("Agent is stopping");
-    connection_.reset();
+    for (auto &link : links_) {
+      link->reconnect_timer.cancel();
+      if (link->conn) link->conn->close("Agent is stopping");
+      link->conn.reset();
+    }
   }
 
  private:
-  void connect() {
+  // One parent and everything that belongs to its connection. The TLS
+  // context is per parent as well, built afresh on every attempt (the CA may
+  // have arrived since); each connection holds on to the one it was made
+  // with.
+  struct parent_link {
+    parent_link(asio::io_context &io, connection_config c) : config(std::move(c)), reconnect_timer(io) {}
+    connection_config config;
+    asio::steady_timer reconnect_timer;
+    std::shared_ptr<asio::ssl::context> ssl;
+    std::shared_ptr<connection> conn;
+    bool refusal_logged = false;
+    // While a parent is down every retry fails the same way: only the first
+    // failure is an error, then a reminder now and then (retry_log).
+    icinga_agent::retry_log retries;
+    // Whether the current connection presents a certificate the Icinga CA
+    // signed, rather than the self-signed bootstrap one.
+    bool presents_signed = false;
+  };
+
+  void connect(const std::size_t index) {
     if (stopping_) return;
+    parent_link &link = *links_[index];
+    connection_config &target = link.config;
+    // Said with every message about the connection, so the log tells two
+    // parents apart.
+    const std::string parent = " (parent '" + target.parent_endpoint + "')";
     try {
       // The context is built the way the other socket modules build theirs,
       // from the same options and the same `tls version` / `allowed ciphers`
@@ -139,24 +212,34 @@ class agent : public std::enable_shared_from_this<agent> {
       if (boost::filesystem::exists(paths_.ca)) {
         opts.ca_path = paths_.ca;
         opts.verify_mode = "peer";
-        config_.connection.verify_parent = true;
-      } else if (!config_.connection.parent_fingerprint.empty()) {
+        target.verify_parent = true;
+      } else if (!target.parent_fingerprint.empty()) {
         // No CA yet, but the parent's certificate is pinned, as with
         // `icinga2 node setup --trustedcert`: the connection checks the
         // fingerprint after the handshake and counts as verified.
-        NSC_LOG_MESSAGE("Icinga agent: no CA at " + paths_.ca + " yet, verifying the parent by its pinned `parent fingerprint`");
+        NSC_LOG_MESSAGE("Icinga agent: no CA at " + paths_.ca + " yet, verifying the parent by its pinned fingerprint" + parent);
         opts.verify_mode = "none";
-        config_.connection.verify_parent = false;
-      } else if (!config_.trust_on_first_use) {
+        target.verify_parent = false;
+      } else if (!config_.trust_on_first_use || other_parent_pinned(index)) {
         // Checked on every attempt, so a ca.crt put in place later is picked
-        // up without a restart; said once, not every ten seconds.
-        if (!refusal_logged_) {
-          NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca +
-                        " and no `parent fingerprint`, and `trust on first use` is off: not connecting. Copy the "
-                        "master's ca.crt there, or pin its certificate.");
-          refusal_logged_ = true;
+        // up without a restart; said once, not every ten seconds. When the
+        // other parent is pinned this one is not trusted on first use either:
+        // the CA an unverified parent hands over would verify both, so it
+        // would undo the other parent's pin.
+        if (!link.refusal_logged) {
+          if (config_.trust_on_first_use) {
+            NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca +
+                          " and no fingerprint pinned for this parent, while the other parent is pinned: not connecting" + parent +
+                          ". A CA taken from this parent unverified would undo that pin; set `" + target.label +
+                          " fingerprint` too, or copy the master's ca.crt there.");
+          } else {
+            NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca +
+                          " and no fingerprint pinned for this parent, and `trust on first use` is off: not connecting" + parent +
+                          ". Copy the master's ca.crt there, or pin its certificate.");
+          }
+          link.refusal_logged = true;
         }
-        schedule_reconnect();
+        schedule_reconnect(index);
         return;
       } else {
         // Trust on first use, like `icinga2 node setup` without
@@ -165,36 +248,71 @@ class agent : public std::enable_shared_from_this<agent> {
         // the parent is verified. Nothing but the certificate exchange happens
         // on such a connection: execute() refuses checks until the parent is
         // verified.
-        NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca + " yet, the parent's certificate is NOT verified on this connection; no checks run until it is");
-        if (!config_.connection.ticket.empty()) {
-          NSC_LOG_ERROR(
-              "Icinga agent: the `ticket` is sent over this unverified connection, to whoever answers at " + config_.connection.host + ":" +
-              config_.connection.port +
-              ". Anyone holding it can have the master sign a certificate for '" + config_.endpoint_name +
-              "'. Install the master's ca.crt or set `parent fingerprint` to verify the parent first.");
+        NSC_LOG_ERROR("Icinga agent: no CA at " + paths_.ca + " yet, the parent's certificate is NOT verified on this connection; no checks run until it is" +
+                      parent);
+        if (!target.ticket.empty()) {
+          NSC_LOG_ERROR("Icinga agent: the `ticket` is sent over this unverified connection, to whoever answers at " + target.host + ":" + target.port +
+                        ". Anyone holding it can have the master sign a certificate for '" + config_.endpoint_name + "'. Install the master's ca.crt or set `" +
+                        target.label + " fingerprint` to verify the parent first.");
         }
         opts.verify_mode = "none";
-        config_.connection.verify_parent = false;
+        target.verify_parent = false;
       }
-      ssl_ = std::make_shared<asio::ssl::context>(socket_helpers::tls_method_parser(opts.tls_version));
-      ssl_->set_options(opts.get_ctx_opts());
+      auto ssl = std::make_shared<asio::ssl::context>(socket_helpers::tls_method_parser(opts.tls_version));
+      ssl->set_options(opts.get_ctx_opts());
       std::list<std::string> errors;
-      opts.configure_ssl_context(*ssl_, errors);
+      opts.configure_ssl_context(*ssl, errors);
       if (!errors.empty()) throw std::runtime_error(boost::algorithm::join(errors, "; "));
+      link.ssl = ssl;
     } catch (const std::exception &e) {
-      NSC_LOG_ERROR(std::string("Icinga agent: failed to set up TLS: ") + e.what());
-      schedule_reconnect();
+      NSC_LOG_ERROR(std::string("Icinga agent: failed to set up TLS: ") + e.what() + parent);
+      schedule_reconnect(index);
       return;
     }
-    if (!is_signed(paths_.certificate)) {
+    link.presents_signed = is_signed(paths_.certificate);
+    if (!link.presents_signed) {
       NSC_LOG_MESSAGE("Icinga agent: connecting with a self-signed certificate for '" + config_.endpoint_name + "' to request a signed one" +
-                      (config_.connection.ticket.empty() ? " (no ticket: sign it on the master with `icinga2 ca sign`)" : ""));
+                      (target.ticket.empty() ? " (no ticket: sign it on the master with `icinga2 ca sign`)" : ""));
     }
     const std::weak_ptr<agent> weak = shared_from_this();
     connection::callbacks cb;
     cb.log_info = [](const std::string &m) { NSC_LOG_MESSAGE("Icinga agent: " + m); };
     cb.log_error = [](const std::string &m) { NSC_LOG_ERROR("Icinga agent: " + m); };
     cb.log_debug = [](const std::string &m) { NSC_DEBUG_MSG("Icinga agent: " + m); };
+    // Both run on the connection thread, which owns the links.
+    cb.attempt_failed = [weak, index](const std::string &m) {
+      const auto me = weak.lock();
+      if (!me) {
+        NSC_LOG_ERROR("Icinga agent: " + m);
+        return;
+      }
+      auto &retries = me->links_[index]->retries;
+      const auto now = icinga_agent::retry_log::clock::now();
+      const std::string every = str::xtos(me->config_.reconnect_seconds) + "s";
+      switch (retries.failed(now)) {
+        case icinga_agent::retry_log::level::error:
+          NSC_LOG_ERROR("Icinga agent: " + m + " (retrying every " + every + ")");
+          break;
+        case icinga_agent::retry_log::level::reminder:
+          NSC_LOG_WARNING("Icinga agent: " + m + " (still failing after " + icinga_agent::retry_log::format(retries.down_for(now)) + ", " +
+                          str::xtos(retries.attempts()) + " attempts, retrying every " + every + ")");
+          break;
+        case icinga_agent::retry_log::level::quiet:
+          NSC_DEBUG_MSG("Icinga agent: " + m + " (still failing, retrying every " + every + ")");
+          break;
+      }
+    };
+    cb.established = [weak, index]() {
+      const auto me = weak.lock();
+      if (!me) return;
+      auto &link = *me->links_[index];
+      if (link.retries.failing()) {
+        NSC_LOG_MESSAGE("Icinga agent: " + link.config.host + ":" + link.config.port + " is reachable again, after " +
+                        icinga_agent::retry_log::format(link.retries.down_for(icinga_agent::retry_log::clock::now())) + " and " +
+                        str::xtos(link.retries.attempts()) + " failed attempts");
+      }
+      link.retries.succeeded();
+    };
     cb.execute = [weak](std::shared_ptr<connection> conn, const boost::json::value &params) {
       const auto me = weak.lock();
       if (!me) return;
@@ -202,33 +320,47 @@ class agent : public std::enable_shared_from_this<agent> {
         if (const auto agent = weak.lock()) agent->execute(conn, params);
       });
     };
-    cb.update_certificate = [weak](const boost::json::value &params) {
+    cb.update_certificate = [weak, index](const boost::json::value &params) {
       const auto me = weak.lock();
-      return me && me->update_certificate(params);
+      return me && me->update_certificate(params, index);
     };
-    cb.closed = [weak]() {
+    cb.closed = [weak, index]() {
       const auto me = weak.lock();
       if (!me) return;
-      asio::post(me->net_io_, [weak]() {
-        if (const auto agent = weak.lock()) agent->schedule_reconnect();
+      asio::post(me->net_io_, [weak, index]() {
+        if (const auto agent = weak.lock()) agent->schedule_reconnect(index);
       });
     };
-    connection_ = std::make_shared<connection>(net_io_, *ssl_, config_.connection, std::move(cb));
-    connection_->start();
+    link.conn = std::make_shared<connection>(net_io_, link.ssl, target, std::move(cb));
+    link.conn->start();
   }
 
-  void schedule_reconnect() {
+  // Whether another parent is pinned by its fingerprint.
+  bool other_parent_pinned(const std::size_t index) const {
+    for (std::size_t i = 0; i < links_.size(); ++i) {
+      if (i != index && !links_[i]->config.parent_fingerprint.empty()) return true;
+    }
+    return false;
+  }
+
+  void schedule_reconnect(const std::size_t index) {
     if (stopping_) return;
-    reconnect_timer_.expires_after(std::chrono::seconds(config_.reconnect_seconds));
+    asio::steady_timer &timer = links_[index]->reconnect_timer;
+    timer.expires_after(std::chrono::seconds(config_.reconnect_seconds));
     const std::weak_ptr<agent> weak = shared_from_this();
-    reconnect_timer_.async_wait([weak](const boost::system::error_code &ec) {
+    timer.async_wait([weak, index](const boost::system::error_code &ec) {
       if (ec) return;
-      if (const auto me = weak.lock()) me->connect();
+      if (const auto me = weak.lock()) me->connect(index);
     });
   }
 
-  // True when a certificate was stored and the agent should reconnect with it.
-  bool update_certificate(const boost::json::value &params) {
+  // True when a certificate was stored and the connection it came on should
+  // reconnect with it. The other parent's connection is closed too, but only
+  // while it still presents the self-signed bootstrap certificate or has not
+  // verified its parent: no check runs on it then. A connection that presents a signed certificate -
+  // a renewal - keeps running its checks, and takes the new certificate on
+  // its next reconnect (or with the renewal its own parent sends it).
+  bool update_certificate(const boost::json::value &params, const std::size_t from) {
     try {
       const auto &obj = params.as_object();
       const auto cert = obj.find("cert");
@@ -240,6 +372,11 @@ class agent : public std::enable_shared_from_this<agent> {
       store_signed_certificate(paths_, config_.endpoint_name, json_util::to_text(cert->value()),
                                ca != obj.end() && ca->value().is_string() ? json_util::to_text(ca->value()) : std::string());
       NSC_LOG_MESSAGE("Icinga agent: stored the certificate signed by the Icinga CA in " + paths_.certificate);
+      for (std::size_t i = 0; i < links_.size(); ++i) {
+        if (i != from && links_[i]->conn && (!links_[i]->presents_signed || !links_[i]->conn->parent_verified())) {
+          links_[i]->conn->close("Received a signed certificate from another parent, reconnecting with it");
+        }
+      }
       return true;
     } catch (const std::exception &e) {
       NSC_LOG_ERROR(std::string("Icinga agent: failed to store the signed certificate: ") + e.what());
@@ -331,14 +468,12 @@ class agent : public std::enable_shared_from_this<agent> {
   asio::io_context check_io_;
   asio::executor_work_guard<asio::io_context::executor_type> net_work_;
   asio::executor_work_guard<asio::io_context::executor_type> check_work_;
-  asio::steady_timer reconnect_timer_;
   pki_paths paths_;
-  std::shared_ptr<asio::ssl::context> ssl_;
-  std::shared_ptr<connection> connection_;
+  // Touched only on the connection thread, and by stop() once it is gone.
+  std::vector<std::unique_ptr<parent_link>> links_;
   std::list<std::shared_ptr<boost::thread>> threads_;
   // Set by stop() on the caller's thread, read on the connection thread.
   std::atomic<bool> stopping_{false};
-  bool refusal_logged_ = false;
 };
 
 }  // namespace icinga_agent
@@ -363,6 +498,8 @@ bool IcingaAgent::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode m
   settings.set_alias("Icinga", std::move(alias), "agent");
 
   icinga_agent::agent_config config;
+  icinga_agent::connection_config connection;
+  icinga_agent::parent_setting first, second;
   std::string default_name = boost::to_lower_copy(asio::ip::host_name());
 
   // clang-format off
@@ -390,22 +527,34 @@ bool IcingaAgent::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode m
   // clang-format on
   settings.alias()
       .add_key_to_settings()
-      .add_string("parent host", sh::string_key(&config.connection.host), "PARENT HOST",
+      .add_string("parent host", sh::string_key(&first.host), "PARENT HOST",
                   "Address of the Icinga 2 master or satellite to connect to. Empty (the default) leaves the agent disabled.")
-      .add_string("parent port", sh::string_key(&config.connection.port, "5665"), "PARENT PORT", "The parent's cluster port.")
-      .add_string("parent endpoint", sh::string_key(&config.connection.parent_endpoint), "PARENT ENDPOINT",
+      .add_string("parent port", sh::string_key(&first.port, "5665"), "PARENT PORT", "The parent's cluster port.")
+      .add_string("parent endpoint", sh::string_key(&first.endpoint), "PARENT ENDPOINT",
                   "The parent's endpoint name, the CN of its certificate. Required: a parent presenting any other certificate is refused, even one "
                   "the Icinga CA signed. It is also the principal checks run as, so the permission policy sees `IcingaAgent:<parent endpoint>`.")
       .add_string("endpoint name", sh::string_key(&config.endpoint_name, default_name), "ENDPOINT NAME",
                   "This agent's endpoint name, the CN of its certificate. Must match the Endpoint object on the master. Defaults to the "
                   "lower-cased host name.")
-      .add_password("ticket", sh::string_key(&config.connection.ticket), "TICKET",
+      .add_string("second parent host", sh::string_key(&second.host), "SECOND PARENT HOST",
+                  "Address of the other endpoint in the parent zone, when that zone has two: two masters, or two satellites. The agent keeps "
+                  "a connection to both parents at the same time, as the Icinga agent does: each of them runs the checks it is responsible "
+                  "for, and a check scheduled by a parent the agent is not connected to fails on that parent. Empty (the default): one parent.")
+      .add_string("second parent port", sh::string_key(&second.port, "5665"), "SECOND PARENT PORT", "The second parent's cluster port.")
+      .add_string("second parent endpoint", sh::string_key(&second.endpoint), "SECOND PARENT ENDPOINT",
+                  "The second parent's endpoint name, the CN of its certificate. Required with `second parent host`, for the same reason as "
+                  "`parent endpoint`. Checks it schedules run as `IcingaAgent:<second parent endpoint>`: a permission policy rule for "
+                  "`IcingaAgent` alone covers both parents, one for `IcingaAgent:<parent endpoint>` only the first.")
+      .add_string("second parent fingerprint", sh::string_key(&second.fingerprint), "SECOND PARENT FINGERPRINT",
+                  "SHA-256 fingerprint of the second parent's certificate, pinning it on the first connection the way `parent fingerprint` "
+                  "pins the first parent. Each parent has a certificate of its own, so each has its own pin. Empty (the default): no pin.")
+      .add_password("ticket", sh::string_key(&connection.ticket), "TICKET",
                     "A ticket from `icinga2 pki ticket --cn <endpoint name>` on the master. With it the master signs the agent's certificate "
                     "right away; without it the request waits for `icinga2 ca sign` on the master. Treat it as a password: it does not expire, "
                     "and whoever holds it can have the master sign a certificate for this endpoint name. The agent sends it to the parent on "
                     "every connect, so on a first connection that is not verified (no `ca.crt`, no `parent fingerprint`) it goes to whoever "
-                    "answers at `parent host`.")
-      .add_string("parent fingerprint", sh::string_key(&config.parent_fingerprint_setting), "PARENT FINGERPRINT",
+                    "answers at `parent host` - and at `second parent host`, when there are two parents.")
+      .add_string("parent fingerprint", sh::string_key(&first.fingerprint), "PARENT FINGERPRINT",
                   "SHA-256 fingerprint of the parent's certificate, as `openssl x509 -noout -fingerprint -sha256 -in <cert>` prints it "
                   "(colons and the `SHA256 Fingerprint=` prefix are optional). Pins the parent on the first connection, before the agent has "
                   "the Icinga CA - the equivalent of `icinga2 node setup --trustedcert`. Once the CA is stored the parent is verified against "
@@ -438,7 +587,7 @@ bool IcingaAgent::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode m
                   "OpenSSL cipher list for TLS 1.2 and earlier. Empty (the default) leaves the library's own selection in place. TLS 1.3 "
                   "suites are not affected by it.")
       .add_int("threads", sh::int_key(&config.threads, 4), "WORKER THREADS", "How many checks run at the same time.")
-      .add_int("certificate request interval", sh::int_key(&config.connection.certificate_request_interval, 24 * 60 * 60), "CERTIFICATE REQUEST INTERVAL",
+      .add_int("certificate request interval", sh::int_key(&connection.certificate_request_interval, 24 * 60 * 60), "CERTIFICATE REQUEST INTERVAL",
                "Seconds between requests for a renewed certificate on an open connection; one is also sent on every connect. The parent only "
                "issues a new certificate within 30 days of the current one expiring (or when its CA is newer than the agent's), so the default, "
                "a day like the Icinga agent's, renews in time on a connection that stays up for months. 0 asks only on connect.");
@@ -448,25 +597,40 @@ bool IcingaAgent::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode m
   certificate_directory_ = config.certificate_directory;
 
   if (mode != NSCAPI::normalStart && mode != NSCAPI::reloadStart) return true;
-  if (config.connection.host.empty()) {
-    NSC_LOG_MESSAGE("Icinga agent: no parent host configured under /settings/Icinga/agent, not connecting");
+  if (first.host.empty()) {
+    if (!second.host.empty()) {
+      NSC_LOG_ERROR("Icinga agent: `second parent host` is set but `parent host` is not under /settings/Icinga/agent: not connecting");
+    } else {
+      NSC_LOG_MESSAGE("Icinga agent: no parent host configured under /settings/Icinga/agent, not connecting");
+    }
     return true;
   }
-  if (config.connection.parent_endpoint.empty()) {
+  connection.agent_version = std::string("NSClient++/") + STRPRODUCTVER;
+  {
+    const std::string error = icinga_agent::make_parent(first, "parent", connection);
+    if (!error.empty()) {
+      NSC_LOG_ERROR("Icinga agent: " + error);
+      return true;
+    }
+    config.parents.push_back(connection);
+  }
+  if (second.host.empty() && second.endpoint.empty() && !second.fingerprint.empty()) {
     NSC_LOG_ERROR(
-        "Icinga agent: `parent endpoint` is not set under /settings/Icinga/agent: refusing to connect, since any certificate "
-        "the Icinga CA signed could then act as the parent");
-    return true;
+        "Icinga agent: `second parent fingerprint` is set but there is no second parent (no `second parent host` or `second parent "
+        "endpoint`): the pin is not used");
   }
-  if (!socket_helpers::is_valid_peer_principal(config.connection.parent_endpoint)) {
-    NSC_LOG_ERROR("Icinga agent: `parent endpoint` '" + socket_helpers::escape_for_log(config.connection.parent_endpoint) +
-                  "' cannot be a permission principal (no ':', '=' or control characters): not connecting");
-    return true;
-  }
-  if (!config.parent_fingerprint_setting.empty() &&
-      !icinga_agent::normalize_fingerprint(config.parent_fingerprint_setting, config.connection.parent_fingerprint)) {
-    NSC_LOG_ERROR("Icinga agent: `parent fingerprint` is not a SHA-256 certificate fingerprint (64 hex digits): not connecting");
-    return true;
+  if (!second.host.empty() || !second.endpoint.empty()) {
+    const std::string error = icinga_agent::make_parent(second, "second parent", connection);
+    if (!error.empty()) {
+      NSC_LOG_ERROR("Icinga agent: " + error);
+      return true;
+    }
+    if (connection.parent_endpoint == config.parents.front().parent_endpoint) {
+      NSC_LOG_ERROR("Icinga agent: `second parent endpoint` is the same as `parent endpoint` ('" + connection.parent_endpoint +
+                    "'): an Icinga endpoint is one parent. Clear the second parent, or name the other endpoint of the zone: not connecting");
+      return true;
+    }
+    config.parents.push_back(connection);
   }
   {
     // Refuse a bad `tls version` or `allowed ciphers` here, once, rather than
@@ -482,7 +646,6 @@ bool IcingaAgent::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode m
       return true;
     }
   }
-  config.connection.agent_version = std::string("NSClient++/") + STRPRODUCTVER;
   if (config.threads < 1) config.threads = 1;
   try {
     agent_ = std::make_shared<icinga_agent::agent>(config, get_core(), get_id());

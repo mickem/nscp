@@ -49,9 +49,11 @@
 #define CERT_FOLDER "@CONFIG_CERT_FOLDER@"
 // The two candidate homes for the shipped NRPE DH parameters. They differ on
 // Windows, where the installer leaves them beside the executable while
-// ${certificate-path} moves to %ProgramData% under the modern layout; on unix
-// both name the package directory. The ${nrpe-dh} token resolves to whichever
-// one actually contains them - see nsclient::core::path_manager.
+// ${certificate-path} moves to %ProgramData% under the modern layout, and on
+// unix, where the package installs them under ${shared-path} while
+// ${certificate-path} is the configuration folder. The ${nrpe-dh} token
+// resolves to whichever one actually contains them - see
+// nsclient::core::path_manager.
 #define MODERN_NRPE_DH_FOLDER "@CONFIG_MODERN_NRPE_DH_FOLDER@"
 #define LEGACY_NRPE_DH_FOLDER "@CONFIG_LEGACY_NRPE_DH_FOLDER@"
 // Trusted CA bundle used whenever a check does not name its own. On Windows the

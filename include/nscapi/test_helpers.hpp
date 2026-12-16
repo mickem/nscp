@@ -51,6 +51,7 @@
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/registry.hpp>
 #include <nscapi/protobuf/settings.hpp>
+#include <nscapi/protobuf/storage.hpp>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -126,7 +127,14 @@ class stub_core {
     query_answers_.clear();
     query_handler_ = nullptr;
     paths_.clear();
+    storage_.clear();
+    storage_fails_ = false;
   }
+
+  // Have the store refuse every request from here on, as a core that could
+  // not serve one does: what a module does when its state cannot be read or
+  // written is otherwise untestable.
+  void fail_storage(bool fail = true) { storage_fails_ = fail; }
 
   // What a ${...} path token expands to (core expand_path, which is also how
   // a module finds ${base-path}). Tokens nothing was configured for are left
@@ -497,11 +505,37 @@ class stub_core {
     return NSCAPI::api_return_codes::isSuccess;
   }
 
-  // Storage is only read to restore state a unit test has none of; an empty
-  // response parses to zero payloads, which every caller treats as "nothing
-  // stored".
-  static NSCAPI::errorReturn empty_query(const char *, const unsigned int, char **response, unsigned int *response_len) {
-    write_response(std::string(), response, response_len);
+  // The store, as the core keeps it but in memory: entries are per plugin id,
+  // a put is answered with an OK and a get with what that plugin put. Empty
+  // until the module under test stores something, so one that only reads to
+  // restore its state finds none.
+  static NSCAPI::errorReturn storage_query(const char *request, const unsigned int request_len, char **response, unsigned int *response_len) {
+    stub_core &self = instance();
+    if (self.storage_fails_) return NSCAPI::api_return_codes::hasFailed;
+    PB::Storage::StorageRequestMessage req;
+    if (!req.ParseFromArray(request, static_cast<int>(request_len))) return NSCAPI::api_return_codes::hasFailed;
+
+    PB::Storage::StorageResponseMessage resp;
+    for (int i = 0; i < req.payload_size(); ++i) {
+      const PB::Storage::StorageRequestMessage::Request &in = req.payload(i);
+      PB::Storage::StorageResponseMessage::Response *out = resp.add_payload();
+      out->mutable_result()->set_code(PB::Common::Result::STATUS_OK);
+      if (in.has_put()) {
+        self.storage_[std::make_pair(in.plugin_id(), in.put().entry().context())][in.put().entry().key()] = in.put().entry().value();
+        out->mutable_put()->set_context(in.put().entry().context());
+        out->mutable_put()->set_key(in.put().entry().key());
+      } else if (in.has_get()) {
+        const storage_type::const_iterator found = self.storage_.find(std::make_pair(in.plugin_id(), in.get().context()));
+        if (found == self.storage_.end()) continue;
+        for (const std::pair<const std::string, std::string> &e : found->second) {
+          PB::Storage::Storage::Entry *entry = out->mutable_get()->add_entry();
+          entry->set_context(in.get().context());
+          entry->set_key(e.first);
+          entry->set_value(e.second);
+        }
+      }
+    }
+    write_response(resp.SerializeAsString(), response, response_len);
     return NSCAPI::api_return_codes::isSuccess;
   }
 
@@ -540,7 +574,7 @@ class stub_core {
     const std::string n(name == nullptr ? "" : name);
     if (n == "NSAPISettingsQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&settings_query);
     if (n == "NSAPIRegistryQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&registry_query);
-    if (n == "NSAPIStorageQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&empty_query);
+    if (n == "NSAPIStorageQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&storage_query);
     if (n == "NSAPIExpandPath") return reinterpret_cast<nscapi::core_api::FUNPTR>(&expand_path);
     if (n == "NSAPIGetApplicationVersionStr") return reinterpret_cast<nscapi::core_api::FUNPTR>(&application_version);
     if (n == "NSAPIDestroyBuffer") return reinterpret_cast<nscapi::core_api::FUNPTR>(&destroy_buffer);
@@ -568,6 +602,10 @@ class stub_core {
   std::vector<std::string> registered_paths_;
   // (PB::Registry::ItemType, name) in registration order.
   std::vector<std::pair<int, std::string> > registrations_;
+  // (plugin id, context) -> key -> value.
+  typedef std::map<std::pair<int, std::string>, std::map<std::string, std::string> > storage_type;
+  storage_type storage_;
+  bool storage_fails_ = false;
 };
 
 }  // namespace test_helpers

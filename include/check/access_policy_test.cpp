@@ -413,6 +413,83 @@ TEST_F(path_access_test, a_double_star_glob_covers_the_subtree) {
   EXPECT_FALSE(p.resolve(at("secret/shadow")).allowed);
 }
 
+// A check that lists or walks a path holds only the root against the list, so
+// the decision has to say whether the list covers what is beneath it too.
+TEST_F(path_access_test, a_directory_entry_covers_the_tree_beneath_what_it_accepts) {
+  check::access::path_policy p("file", "files", "/settings/logfile");
+  EXPECT_TRUE(p.resolve(at("logs")).whole_tree);  // nothing is restricted
+  p.set_mode("allowed");
+  p.set_allow_list(at("logs"));
+  EXPECT_TRUE(p.resolve(at("logs")).whole_tree);
+  EXPECT_TRUE(p.resolve(at("logs/sub")).whole_tree);
+}
+
+TEST_F(path_access_test, a_one_level_glob_accepts_a_directory_but_not_its_tree) {
+  check::access::path_policy p("file", "files", "/settings/logfile");
+  p.set_mode("allowed");
+  p.set_allow_list(at("logs") + "/*");
+  const decision d = p.resolve(at("logs/sub"));
+  EXPECT_TRUE(d.allowed);
+  EXPECT_FALSE(d.whole_tree);
+  // ...which is right: what is inside is not on the list.
+  EXPECT_FALSE(p.resolve(at("logs/sub/deep.log")).allowed);
+  EXPECT_NE(std::string::npos, p.tree_refusal("x").find("Refusing to look inside 'x'"));
+
+  // `?` and a longer one-level pattern are no different.
+  p.set_allow_list(at("logs") + "/s??," + at("logs") + "/*/*");
+  EXPECT_FALSE(p.resolve(at("logs/sub")).whole_tree);
+}
+
+// The question a check asks before it skips a tree refusal: anything it
+// cannot tell is a directory.
+TEST_F(path_access_test, only_a_path_known_not_to_be_a_directory_is_one) {
+  using check::access::path_policy;
+  EXPECT_FALSE(path_policy::known_not_a_directory(root_ / "logs"));
+  EXPECT_TRUE(path_policy::known_not_a_directory(root_ / "logs" / "app.log"));
+  EXPECT_TRUE(path_policy::known_not_a_directory(root_ / "logs" / "missing"));
+#ifndef WIN32
+  // A name too long to stat is an error, not "no such file". (Windows reports
+  // it as a path which is not there.)
+  EXPECT_FALSE(path_policy::known_not_a_directory(root_ / std::string(5000, 'x')));
+#endif
+  // A name outside ASCII is the directory it names.
+  fs::create_directories(root_ / "logs" / "\xE6\x97\xA5\xE6\x9C\xAC");
+  EXPECT_FALSE(path_policy::known_not_a_directory(root_ / "logs" / "\xE6\x97\xA5\xE6\x9C\xAC"));
+}
+
+TEST_F(path_access_test, a_glob_ending_in_a_double_star_covers_the_tree) {
+  check::access::path_policy p("file", "files", "/settings/logfile");
+  p.set_mode("allowed");
+  p.set_allow_list(at("logs") + "/**");
+  const decision d = p.resolve(at("logs/sub"));
+  EXPECT_TRUE(d.allowed);
+  EXPECT_TRUE(d.whole_tree);
+  EXPECT_TRUE(p.resolve(at("logs/sub/deep.log")).allowed);
+
+  // A double star in the middle covers only what its tail says.
+  p.set_allow_list(at("logs") + "/**.log," + at("logs") + "/*");
+  EXPECT_FALSE(p.resolve(at("logs/sub")).whole_tree);
+  // And one for a sibling says nothing about this directory.
+  p.set_allow_list(at("logs") + "/*," + at("secret") + "/**");
+  EXPECT_FALSE(p.resolve(at("logs/sub")).whole_tree);
+}
+
+TEST_F(path_access_test, a_glob_and_a_directory_entry_together_cover_the_tree) {
+  check::access::path_policy p("file", "files", "/settings/logfile");
+  p.set_mode("allowed");
+  p.set_allow_list(at("logs") + "/*," + at("logs/sub"));
+  EXPECT_TRUE(p.resolve(at("logs/sub")).whole_tree);
+}
+
+TEST_F(path_access_test, a_predefined_name_is_the_whole_tree_it_names) {
+  check::access::path_policy p("file", "files", "/settings/logfile");
+  p.set_mode("predefined");
+  p.add_predefined("logs", at("logs"));
+  const decision d = p.resolve("logs");
+  EXPECT_TRUE(d.allowed);
+  EXPECT_TRUE(d.whole_tree);
+}
+
 // A directory which is not there when the settings are read (a volume mounted
 // later, a log directory the application creates on first run) must still
 // cover what appears beneath it, without a reload.

@@ -18,10 +18,11 @@ namespace logging {
 namespace impl {
 
 // Console everywhere, on every platform. Writing to a log file is a thing the
-// *service* does - it selects the file explicitly when it starts (see
-// cli_parser::parse_service, and the --log-backend in the systemd unit).
-// Nothing about a one-shot command needs a log file, and needing write access
-// to the install directory to run one is worse than useless.
+// *service* does - it selects the file when it starts (see
+// cli_parser::parse_service), unless its command line names another backend,
+// as the systemd unit does with --log-backend journal. Nothing about a
+// one-shot command needs a log file, and needing write access to the install
+// directory to run one is worse than useless.
 nsclient_logger::nsclient_logger() : delivery_(std::make_shared<delivery>()) {}
 
 nsclient_logger::~nsclient_logger() { nsclient_logger::destroy(); }
@@ -91,11 +92,22 @@ void nsclient_logger::set_backend(const std::string backend) {
   } else {
     file_.reset();
   }
+  journal_ = backend == "journal";
+  // The last-resort channel writes the same console.
+  logger_helper::set_journal_console(journal_);
+}
+
+bool nsclient_logger::is_backend(const std::string &backend) {
+  return backend == "file" || backend == "threaded-file" || backend == "console" || backend == "journal";
 }
 
 void nsclient_logger::write_sinks(const std::string &data) {
   boost::lock_guard<boost::mutex> lock(sink_mutex_);
-  if (console_) {
+  if (console_ && journal_) {
+    // The level travels in the line, so there is nothing for stderr to say;
+    // and the journal reads both streams, in no guaranteed order.
+    std::cout << logger_helper::render_journal_message(data) << std::flush;
+  } else if (console_) {
     const std::pair<bool, std::string> m = logger_helper::render_console_message(oneline_, data);
     if (!no_std_err_ && m.first)
       std::cerr << m.second;

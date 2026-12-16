@@ -24,7 +24,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   modern_filter::data_container data;
   modern_filter::cli_helper<cert_filter::filter> filter_helper(request, response, data);
 
-  std::vector<std::string> paths;
+  std::vector<std::string> paths, path_aliases;
   bool recursive = false;
   std::string store;
   std::string location = "LocalMachine";
@@ -39,7 +39,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   // clang-format off
   filter_helper.get_desc().add_options()
     ("file", po::value<std::vector<std::string>>(&paths), "A certificate file (PEM or DER) or a directory of them. Can be given multiple times.")
-    ("path", po::value<std::vector<std::string>>(&paths), "Alias for file.")
+    ("path", po::value<std::vector<std::string>>(&path_aliases), "Alias for file.")
     ("recursive", po::value<bool>(&recursive)->implicit_value(true)->default_value(false), "Recurse into directories given via file=/path=.")
     ("password", po::value<std::string>(&password), "Password for PKCS#12 (.pfx/.p12) files.")
     ("ca", po::value<std::string>(&ca_file), "CA bundle to evaluate the 'trusted' keyword against (defaults to the system trust store).")
@@ -50,6 +50,11 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
 
   if (!filter_helper.parse_options()) return;
   if (!filter_helper.build_filter(filter)) return;
+
+  // The alias has a vector of its own: two options storing into one would have
+  // the second replace the first, and a certificate the caller named would go
+  // unchecked without a word.
+  paths.insert(paths.end(), path_aliases.begin(), path_aliases.end());
 
   std::vector<cert_filter::filter_obj_ptr> certs;
   std::vector<std::string> errors;

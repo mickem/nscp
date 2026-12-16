@@ -3,6 +3,27 @@ common:
     description: Loads and processes internal Python scripts
     title: PythonScript
   paths:
+    /settings/python/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything
+            and off publishes nothing. Applies to every metric the loaded scripts return from their fetch_metrics
+            callbacks, together. A script can label a metric (the `labels` of the dict form); summary
+            keeps the metrics that carry no label and those whose every label value is `total` or `_Total`,
+            and drops every other labelled one. A script that labels nothing publishes the same at summary
+            as at full, and one that wants a total kept at summary publishes it labelled `total`. Also
+            accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes:
+            collectors keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
     /settings/python/scripts:
       info:
         advanced: false
@@ -26,8 +47,8 @@ unix:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         bind to:
@@ -155,8 +176,8 @@ windows:
         allowed hosts:
           advanced: false
           default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use netmasks (/ syntax) or * to
-            create ranges.
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
           sample: false
           title: Allowed hosts
         bind to:

@@ -13,17 +13,19 @@ A packaged install (DEB/RPM) splits into three trees: the package itself, the
 configuration, and the writable state.
 
 ```
-/usr/lib/nsclient/            root:root     ${shared-path} - the package, never written at runtime
+/usr/lib/nsclient/            root:root     ${shared-path} - the package, never written after installation
 ├── modules/                                ${module-path}
 ├── web/                                    ${web-path}
 ├── scripts/                                ${scripts}
-└── security/                               ${certificate-path}
-    ├── certificate.pem                     server TLS certificate (WEB, NRPE, NSCA, NSClient)
-    └── nrpe_dh_*.pem                       shipped DH parameters
+└── security/
+    └── nrpe_dh_*.pem                       shipped DH parameters, ${nrpe-dh}
 
-/etc/nsclient/                root:root     configuration
+/etc/nsclient/                root:nsclient 0750  configuration
 ├── nsclient.ini                            your configuration, plus the fleet include
-└── boot.ini                                optional; [paths] overrides live here
+├── boot.ini                                optional; [paths] overrides live here
+└── security/             root:nsclient 0750  ${certificate-path} - written by root, read by the service
+    ├── certificate.pem   nsclient  0600    server TLS certificate (WEB, NRPE, NSCA, NSClient), generated at install
+    └── ca.pem                              CA that client certificates are verified against, when you use mutual TLS
 
 /var/lib/nsclient/            nsclient      ${data-path} - writable state
 ├── security/
@@ -36,13 +38,89 @@ configuration, and the writable state.
 └── nsclient.db                             agent storage (event log bookmarks, ...)
 
 /var/log/nsclient/            nsclient      ${log-path}
-└── nsclient.log                            created by the service on first write
+└── nsclient.log                            written by `--log-backend file`; the packaged systemd unit logs to the journal
 ```
 
 The service runs as `nsclient` (see `User=` in the systemd unit), while
 `nscp enroll` is normally run with `sudo`. Enrollment therefore hands the files
 it writes to the account that owns `${data-path}`, so the service can read its
 own identity.
+
+### Certificates
+
+`${certificate-path}` is `/etc/nsclient/security`. Certificates and keys are
+yours, like the ssh host keys: root puts them there — the package's install
+script, `nscp nrpe install`, `nscp web install`, or you with your own — and the
+service only reads them. That is why the folder is with the configuration and
+not under `/var/lib/nsclient`, which the service account can write.
+
+Earlier versions kept it in `/usr/lib/nsclient/security`, inside the package. An
+upgrade moves what is there to `/etc/nsclient/security`; see
+[Upgrading](../setup/upgrading.md). The shipped DH parameters are package
+content and stay where they are, which is what [`${nrpe-dh}`](#nrpe-dh) is
+for.
+
+Two different CAs appear in the configuration, and only one of them is in this
+folder:
+
+| | Default | Used for |
+|---|---|---|
+| `ca` of a listener (NRPE, NSCA, NSClient, check_mk) | `${certificate-path}/ca.pem` | Verifying the certificate an **incoming** client presents: mutual TLS, `verify mode = peer-cert`. Yours to provide; nothing reads it while `verify mode` has no `peer`. |
+| `${ca-path}` | the distribution's CA bundle, e.g. `/etc/ssl/certs/ca-certificates.crt` | Verifying the server an **outgoing** connection reaches (`check_http`, the NSCP and check_mk clients, a remote configuration). Belongs to the operating system and is not moved or written by NSClient++. |
+
+#### Expiry and renewal
+
+The certificate NSClient++ generates for itself is self-signed and valid for
+ten years. Versions up to 0.29 made it valid for one year; a certificate one of
+them generated keeps its date until it is replaced (see below). A listener
+whose certificate expires within 30 days logs a warning when it starts, with
+the command that renews it. To be told in time rather than at the next restart,
+monitor the file like any other certificate:
+
+```
+check_certificate file=/etc/nsclient/security/certificate.pem
+```
+
+which warns 30 days and goes critical 10 days before expiry.
+
+Renewing replaces the certificate, and a client that verifies it
+(`verify mode = peer-cert`, with the agent's certificate as its `ca`) trusts
+exactly the old one: copy the new certificate to every such client when you
+renew. A client with the default `verify mode = none` needs nothing.
+
+`nscp nrpe make-cert --renew-within <days>`, run as root, generates the
+certificate when it is missing, replaces it when it expires within that many
+days, and otherwise leaves it alone. It replaces only a certificate
+NSClient++ generated (self-signed, `CN=generated-certificate`, the key in the
+same file) - a certificate you installed is kept whatever its date - and it
+exits 2 when it wrote a certificate, which the service then has to be restarted
+to serve. `--days` sets the validity of what it writes. To replace a one-year
+certificate from an earlier version with a ten-year one:
+
+```
+sudo nscp nrpe make-cert --renew-within 365
+sudo systemctl restart nsclient
+```
+
+The packages also install a systemd timer that runs that renewal once a day,
+with a 60-day window, and restarts the service when it renewed. It is
+**not enabled**, because renewing on its own breaks the clients that pin the
+certificate; enable it where none do, or where the certificate is distributed
+along with the configuration:
+
+```
+sudo systemctl enable --now nsclient-cert-renew.timer
+```
+
+For a shorter cycle than ten years, override the command with a drop-in
+(`sudo systemctl edit nsclient-cert-renew.service`), keeping the window
+shorter than the validity - `make-cert` refuses one that is not:
+
+```
+[Service]
+ExecStart=
+ExecStart=/bin/sh -c '/usr/sbin/nscp nrpe make-cert --days 365 --renew-within 60; rc=$$?; if [ "$$rc" -eq 2 ]; then systemctl try-restart nsclient.service; exit $$?; fi; exit "$$rc"'
+```
 
 <!-- @formatter:off -->
 !!! note "Why writable state is not in the install directory"
@@ -256,16 +334,60 @@ there.
 
 ## Logging
 
-The **service** writes `${log-path}/nsclient.log`. Every other invocation —
-`nscp client`, `nscp test`, `check_nrpe` — logs to the console and writes no
-file, so running a command never needs write access to the install directory or
-to any machine-wide folder.
+The **service** keeps its log: in `${log-path}/nsclient.log`, or — on Linux,
+started by systemd — in the journal. Every other invocation — `nscp client`,
+`nscp test`, `check_nrpe` — logs to the console and writes no file, so running
+a command never needs write access to the install directory or to any
+machine-wide folder.
 
 Ask for a file explicitly if you want one:
 
 ```shell
 nscp client --query check_ok --log-backend threaded-file
 ```
+
+### The journal (Linux with systemd)
+
+systemd stores what a unit writes to stdout in the journal, so a log file next
+to it would hold every line twice. The packaged unit therefore starts the
+service with `--log-backend journal`: no log file, and each console line
+carries the level the journal files it at:
+
+| NSClient++ level | Journal priority |
+|------------------|------------------|
+| `critical`       | `crit` (2)       |
+| `error`          | `err` (3)        |
+| `warning`        | `warning` (4)    |
+| `info`           | `info` (6)       |
+| `debug`, `trace` | `debug` (7)      |
+
+```shell
+journalctl -u nsclient -p warning --since today
+journalctl -u nsclient -f
+```
+
+Each message is one journal entry: the source file and line of an error follow
+it in parentheses, and line breaks inside a message are written as ` | `.
+`level` under `[/settings/log]` still decides what is logged at all; `file
+name` and `date format` in the same section, and `max size` under
+`[/settings/log/file]`, configure the log file and do nothing while there is
+none.
+
+To log to `/var/log/nsclient/nsclient.log` instead — to feed a log shipper that
+reads files, say — name the backend in a drop-in (`systemctl edit nsclient`)
+and turn the journal copy off:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/nscp service --log-backend threaded-file --run
+StandardOutput=null
+```
+
+`journal` is a backend like `file` and `console`, chosen on the command line
+and nowhere else: a service started without it (an init script, a container
+entry point, launchd on macOS, a Windows service, a unit of your own) logs to
+the file as before.
 
 <!-- @formatter:off -->
 !!! note "Changed in 0.16.2"

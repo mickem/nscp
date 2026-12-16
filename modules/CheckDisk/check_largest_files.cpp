@@ -161,6 +161,9 @@ void check_with(const PB::Commands::QueryRequestMessage::Request &request, PB::C
   {
     const check::access::decision decision = access.resolve(path);
     if (!decision.allowed) return nscapi::protobuf::functions::set_response_bad(*response, decision.error);
+    // A root which only a wildcard entry let in is allowed as a name, not as
+    // a tree, and a tree is all this check reports.
+    if (!decision.whole_tree) return nscapi::protobuf::functions::set_response_bad(*response, access.tree_refusal(path));
     path = decision.value;
   }
 

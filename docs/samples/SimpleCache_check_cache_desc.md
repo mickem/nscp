@@ -21,6 +21,13 @@ configured on the module, which defaults to `${alias-or-command}` and can
 combine `${command}`, `${host}`, `${channel}`, `${alias}` and
 `${alias-or-command}`.
 
+`${host}` is the host the submission names: the schedule's `source`, or the
+sender of a relayed result (NSCAServer, a remote agent), by its host name when
+the submission carries one and otherwise by its address or sender id. A result
+that names no host at all - a schedule without `source`, a script's
+`simple_submit` - takes the module's `hostname` setting (default `auto`, this
+computer's name), and so does a `check_cache` query that does not pass `host=`.
+
 The setting's own description also lists `${message}` and `${result}`, but
 **neither is implemented**: they fall through to the parser's error branch,
 which logs `Invalid index: message` and contributes nothing to the key. An index

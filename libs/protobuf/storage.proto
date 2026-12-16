@@ -46,6 +46,14 @@ message StorageRequestMessage {
 		message Get {
 			string context = 1;
 			string key = 2;
+			// Answer only with what the asking module stored itself. Without
+			// it a module with nothing in the context takes over the entries
+			// an agent older than per-module owners left there, which is how
+			// a module finds its own state after an upgrade. A caller that
+			// has no such state to find - a script, which picks the context -
+			// sets this, or reading "web.sessions" would hand it another
+			// module's entries.
+			bool own_only = 3;
 		};
 		int64 id = 1;
 		int32 plugin_id = 2;

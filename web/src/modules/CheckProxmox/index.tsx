@@ -63,7 +63,7 @@ const API: FieldSpec[] = [
     key: "ca",
     label: "CA file",
     kind: "text",
-    help: "The CA that signed the API certificate (the cluster CA is /etc/pve/pve-root-ca.pem on a node).",
+    help: "The CA that signed the API certificate: the cluster CA (/etc/pve/pve-root-ca.pem on a node) for the one Proxmox VE generates, the system CA bundle (the default) for a publicly trusted one. Empty trusts nothing.",
   },
   {
     key: "verify mode",

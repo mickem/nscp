@@ -4,6 +4,7 @@
 #include "icinga_agent_translate.hpp"
 
 #include <gtest/gtest.h>
+
 #include <map>
 #include <vector>
 
@@ -75,7 +76,7 @@ TEST(IcingaAgentTranslate, CountsAndTimes) {
   translated_command t = builtin("procs-windows", R"({"procs_win_warn":300,"procs_win_crit":"!1","procs_win_user":"svc_sql"})");
   EXPECT_EQ(t.query, "check_process");
   EXPECT_EQ(t.arguments, (args{"process=*", "resolve-owner=true", "filter=username = 'svc_sql'", "warning=count > 300", "critical=count <= 1",
-                            "top-syntax=${status}: ${count} processes"}));
+                               "top-syntax=${status}: ${count} processes"}));
 
   t = builtin("users-windows", R"({"users_win_warn":5})");
   EXPECT_EQ(t.query, "check_users");
@@ -87,7 +88,13 @@ TEST(IcingaAgentTranslate, CountsAndTimes) {
 
   t = builtin("network-windows", R"({"network_no_isatap":true,"network_win_warn":1000000})");
   EXPECT_EQ(t.query, "check_network");
-  EXPECT_EQ(t.arguments, (args{"w=~:1000000", "c=none"}));
+  // The plugin compared the sum of all interfaces: the total, and only it.
+  EXPECT_EQ(t.arguments, (args{"total=only", "w=~:1000000", "c=none"}));
+  t = builtin("network-windows", R"({"network_win_warn":"[1000-2000]","network_win_crit":"!100"})");
+  EXPECT_EQ(t.arguments, (args{"total=only", "w=@1000:2000", "c=@~:100"}));
+  // No thresholds: the total is still what is reported, and no rate alerts.
+  t = builtin("network-windows", "{}");
+  EXPECT_EQ(t.arguments, (args{"total=only", "w=none", "c=none", "perf-config=extra(throughput)"}));
 
   t = builtin("perfmon-windows", R"({"perfmon_win_counter":"\\Processor(_Total)\\% Idle Time","perfmon_win_type":"double","perfmon_win_crit":"!10"})");
   EXPECT_EQ(t.query, "check_pdh");
@@ -198,14 +205,16 @@ TEST(IcingaAgentTranslate, OnlyKnownCommands) {
 TEST(IcingaAgentTranslate, InAnExecuteCommand) {
   const translation_config config;
   query_request req = parse_execute_command(json::parse(R"({"command_type":"check_command","command":"load-windows","host":"h","service":"load",
-      "macros":{"load_win_warn":80,"load_win_crit":90}})"), config);
+      "macros":{"load_win_warn":80,"load_win_crit":90}})"),
+                                            config);
   EXPECT_TRUE(req.error.empty()) << req.error;
   EXPECT_EQ(req.query, "check_cpu");
   EXPECT_EQ(req.arguments, (args{"w=~:80", "c=~:90"}));
 
   // An ifw-api command names its query itself, whatever it is called.
   req = parse_execute_command(json::parse(R"({"command_type":"check_command","command":"load-windows","host":"h",
-      "macros":{"ifw_api_command":"check_uptime"}})"), config);
+      "macros":{"ifw_api_command":"check_uptime"}})"),
+                              config);
   EXPECT_EQ(req.query, "check_uptime");
   EXPECT_TRUE(req.arguments.empty());
 
@@ -214,8 +223,7 @@ TEST(IcingaAgentTranslate, InAnExecuteCommand) {
   EXPECT_EQ(req.query, "check_uptime");
 
   // A use that cannot be translated is an error on the check, not a guess.
-  req = parse_execute_command(json::parse(R"({"command_type":"check_command","command":"disk-windows","host":"h","macros":{"disk_win_warn":"lots"}})"),
-                              config);
+  req = parse_execute_command(json::parse(R"({"command_type":"check_command","command":"disk-windows","host":"h","macros":{"disk_win_warn":"lots"}})"), config);
   EXPECT_NE(req.error.find("Cannot translate the Icinga command 'disk-windows'"), std::string::npos) << req.error;
 
   // Without a translation table the name is the query, as before.
@@ -266,9 +274,9 @@ TEST(IcingaAgentTranslate, PingThresholdForms) {
                                                     "ping_win_crta":"200.5","ping_win_cpl":"50"})");
   EXPECT_EQ(t.arguments, (args{"host=h", "w=@50:100,@~:10%", "c=~:200.5,~:50%"}));
   // The ITL appends the % itself, so a value that carries one is not a number.
-  EXPECT_THROW(translate_command(translation_config(), "ping-windows",
-                                 json::parse(R"({"ping_win_address":"h","ping_win_wrta":100,"ping_win_wpl":"5%"})").as_object()),
-               translation_error);
+  EXPECT_THROW(
+      translate_command(translation_config(), "ping-windows", json::parse(R"({"ping_win_address":"h","ping_win_wrta":100,"ping_win_wpl":"5%"})").as_object()),
+      translation_error);
   EXPECT_THROW(translate_command(translation_config(), "ping-windows", json::parse(R"({"ping_win_wrta":100,"ping_win_wpl":5})").as_object()),
                translation_error);
 }
@@ -323,15 +331,23 @@ TEST(IcingaAgentTranslate, NscpLocalFamily) {
   EXPECT_TRUE(t.arguments.empty());
 }
 
+// The ITL gives these no default thresholds. The plugins still reported
+// perfdata; a query derives it from its thresholds, so with none it would
+// report nothing and the service's graphs would stop.
+TEST(IcingaAgentTranslate, PerfdataWithoutThresholds) {
+  EXPECT_EQ(builtin("load-windows", "{}").arguments, (args{"w=none", "c=none", "perf-config=extra(load)"}));
+  EXPECT_EQ(builtin("users-windows", "{}").arguments, (args{"w=none", "c=none", "perf-config=extra(count)"}));
+  EXPECT_EQ(builtin("uptime-windows", R"({"uptime_win_unit":"s"})").arguments, (args{"w=none", "c=none", "perf-config=extra(uptime)"}));
+  // One side is enough: the query reports the keyword it compares.
+  EXPECT_EQ(builtin("load-windows", R"({"load_win_crit":95})").arguments, (args{"w=none", "c=~:95"}));
+}
+
 TEST(IcingaAgentTranslate, EveryBuiltinTranslates) {
   // Each command with nothing set but what it requires: none may throw for
   // want of an optional macro, and each names a query.
-  const std::map<std::string, std::string> required{{"perfmon-windows", R"({"perfmon_win_counter":"\\x"})"},
-                                                    {"ping-windows", R"({"ping_win_address":"h"})"},
-                                                    {"ping4-windows", R"({"ping_win_address":"h"})"},
-                                                    {"ping6-windows", R"({"ping_win_address":"h"})"},
-                                                    {"service-windows", R"({"service_win_service":"s"})"},
-                                                    {"nscp-local", R"({"nscp_query":"check_ok"})"}};
+  const std::map<std::string, std::string> required{{"perfmon-windows", R"({"perfmon_win_counter":"\\x"})"}, {"ping-windows", R"({"ping_win_address":"h"})"},
+                                                    {"ping4-windows", R"({"ping_win_address":"h"})"},        {"ping6-windows", R"({"ping_win_address":"h"})"},
+                                                    {"service-windows", R"({"service_win_service":"s"})"},   {"nscp-local", R"({"nscp_query":"check_ok"})"}};
   for (const std::string &name : builtin_translations()) {
     const auto it = required.find(name);
     const translated_command t = builtin(name, it == required.end() ? "{}" : it->second.c_str());
@@ -350,8 +366,7 @@ TEST(IcingaAgentTranslate, AliasDetails) {
   config.aliases["price"] = command_alias{"check_ok", {"message=costs $$5", "n=$n$", "$empty$", "$blank$"}};
   // `$$` is a dollar; numbers render as on a command line; an empty macro
   // drops its argument as a missing one does.
-  const boost::optional<translated_command> t =
-      translate_command(config, "price", json::parse(R"({"n":5.0,"empty":[],"blank":""})").as_object());
+  const boost::optional<translated_command> t = translate_command(config, "price", json::parse(R"({"n":5.0,"empty":[],"blank":""})").as_object());
   ASSERT_TRUE(static_cast<bool>(t));
   EXPECT_EQ(t.value().arguments, (args{"message=costs $5", "n=5"}));
   // A `$` counts as the master's hand in it, escaped or not.
@@ -362,8 +377,7 @@ TEST(IcingaAgentTranslate, AliasDetails) {
 
   // A template that is not valid Icinga is an error on the check, by name.
   config.aliases["broken"] = command_alias{"check_ok", {"message=$oops"}};
-  const query_request req =
-      parse_execute_command(json::parse(R"({"command_type":"check_command","command":"broken","host":"h","macros":{}})"), config);
+  const query_request req = parse_execute_command(json::parse(R"({"command_type":"check_command","command":"broken","host":"h","macros":{}})"), config);
   EXPECT_NE(req.error.find("Cannot translate the Icinga command 'broken'"), std::string::npos) << req.error;
   EXPECT_NE(req.error.find("unterminated macro"), std::string::npos) << req.error;
 }
@@ -372,13 +386,15 @@ TEST(IcingaAgentTranslate, IfwApiWinsOverAnAlias) {
   translation_config config;
   config.aliases["nscp-cpu"] = command_alias{"check_ok", {}};
   query_request req = parse_execute_command(json::parse(R"({"command_type":"check_command","command":"nscp-cpu","host":"h",
-      "macros":{"ifw_api_command":"check_cpu","ifw_api_arguments":{"warning":{"value":"load > 80"}}}})"), config);
+      "macros":{"ifw_api_command":"check_cpu","ifw_api_arguments":{"warning":{"value":"load > 80"}}}})"),
+                                            config);
   EXPECT_EQ(req.query, "check_cpu");
   EXPECT_EQ(req.arguments, (args{"warning=load > 80"}));
   EXPECT_FALSE(req.fixed_arguments);
   // Arguments alone are enough to say "this is an ifw-api command".
   req = parse_execute_command(json::parse(R"({"command_type":"check_command","command":"nscp-cpu","host":"h",
-      "macros":{"ifw_api_arguments":{"warning":{"value":"load > 80"}}}})"), config);
+      "macros":{"ifw_api_arguments":{"warning":{"value":"load > 80"}}}})"),
+                              config);
   EXPECT_EQ(req.query, "nscp-cpu");
   EXPECT_EQ(req.arguments, (args{"warning=load > 80"}));
   // Without either the alias answers, and its arguments are its own.
@@ -404,8 +420,8 @@ TEST(IcingaAgentTranslate, ALocalQueryOfTheSameNameWins) {
   EXPECT_EQ(asked, (std::vector<std::string>{"disk-windows", "load-windows"}));
 
   // Through an ExecuteCommand it then runs under its own name, macros unused.
-  const query_request req = parse_execute_command(
-      json::parse(R"({"command_type":"check_command","command":"disk-windows","host":"h","macros":{"disk_win_warn":"20%"}})"), config);
+  const query_request req =
+      parse_execute_command(json::parse(R"({"command_type":"check_command","command":"disk-windows","host":"h","macros":{"disk_win_warn":"20%"}})"), config);
   EXPECT_TRUE(req.error.empty()) << req.error;
   EXPECT_EQ(req.query, "disk-windows");
   EXPECT_TRUE(req.arguments.empty());

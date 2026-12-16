@@ -69,7 +69,12 @@ void CheckExternalScripts::addAllScriptsFrom(std::string str_path) {
   }
 }
 
-bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
+bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
+  // A module loaded again after a shutdown pass runs scripts again. Not on a
+  // reload: one can still arrive after prepareShutdown (the servers of other
+  // modules take work until they are unloaded), and it must not switch the
+  // launches back on for a stop that is under way.
+  if (mode != NSCAPI::reloadStart) process::allow_launches();
   try {
     sh::settings_registry settings(nscapi::settings_proxy::create(get_id(), get_core()));
     settings.set_alias(alias, "external scripts");
@@ -164,7 +169,10 @@ bool CheckExternalScripts::loadModuleEx(std::string alias, NSCAPI::moduleLoadMod
         .add_bool("kill tree", sh::bool_key(&kill_tree, false), "Kill process tree",
                   "Kill all child processes (notice this might accidentally kill other processes if PIDs are reused when killing the process). On Linux the "
                   "script then runs in a session of its own, and the whole process group is signalled when it times out or the module unloads, so helpers "
-                  "it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it already leads its session.")
+                  "it backgrounds die with it; a script that calls setsid() itself gets EPERM, as it already leads its session. On Windows the script then "
+                  "runs in a job object, so a timeout or a module unload ends it and every process it started; a process the script starts with "
+                  "CREATE_BREAKAWAY_FROM_JOB is refused. Before Windows 8 (Server 2012) there is no job, so a timeout then ends the children it can still find "
+                  "and a module unload ends the script only.")
 
         .add_bool("allow arguments", sh::bool_key(&allowArgs_, false), "Allow arguments when executing external scripts",
                   "This option determines whether or not we will allow clients to specify arguments to commands that are executed. NOTICE this governs "
@@ -309,6 +317,16 @@ void CheckExternalScripts::fetchDiscovery(const nscapi::discovery::request &requ
   if (!provider_) return response.failed("External scripts are not loaded");
   describe_scripts(scripts::files::list_for_discovery(provider_->get_root(), provider_->get_layout().base), response);
 }
+
+// Shutdown's first phase, before any module is unloaded. A script still
+// running is a call in flight inside this module, and the unload that follows
+// waits for those, refuses after 5s and leaves the module loaded - so the
+// kill_all() in unloadModule never ran, and the script and everything it
+// started outlived the agent (Ticket #205). Ending them here lets the call
+// return before that wait starts. Other modules' servers and schedules are
+// still taking work at this point, so scripts are also refused from here on:
+// one started after the kill would hold up the unload exactly as before.
+void CheckExternalScripts::prepareShutdown() { process::shut_down(); }
 
 bool CheckExternalScripts::unloadModule() {
   process::kill_all();
@@ -509,7 +527,7 @@ void CheckExternalScripts::handle_command(const commands::command_object &cd, co
     }
   } else if (args.size() > 0) {
     NSC_LOG_ERROR_STD("Arguments not allowed in CheckExternalScripts set /settings/external scripts/allow arguments=true");
-    nscapi::protobuf::functions::set_response_bad(*response, "Arguments not allowed see nsclient.log for details");
+    nscapi::protobuf::functions::set_response_bad(*response, "Arguments not allowed see the agent log for details");
     return;
   } else {
     argv = argv_template;
@@ -540,7 +558,7 @@ void CheckExternalScripts::handle_command(const commands::command_object &cd, co
                           "': argument contains shell metacharacters and argv-isolation is unavailable for this command (the template is not argv-safe, "
                           "e.g. it uses a backslash path). Fix the command template or set /settings/external scripts/allow nasty characters=true to override.");
         nscapi::protobuf::functions::set_response_bad(
-            *response, "Request contained illegal characters for the shell fallback path; see nsclient.log (allow nasty characters=true to override).");
+            *response, "Request contained illegal characters for the shell fallback path; see the agent log (allow nasty characters=true to override).");
         return;
       }
     }

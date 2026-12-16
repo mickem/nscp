@@ -300,7 +300,7 @@ TEST_F(ExternalScriptsModule, ArgumentsToAScriptAreRefusedByDefault) {
   ASSERT_TRUE(load());
   const PB::Commands::QueryResponseMessage::Response r = query("check_it", {"hello"});
   EXPECT_EQ(r.result(), PB::Common::ResultCode::UNKNOWN);
-  EXPECT_EQ(message_of(r), "Arguments not allowed see nsclient.log for details");
+  EXPECT_EQ(message_of(r), "Arguments not allowed see the agent log for details");
 }
 
 TEST_F(ExternalScriptsModule, NastyCharactersAreRefused) {
@@ -366,6 +366,26 @@ TEST_F(ExternalScriptsModule, IgnorePerfdataKeepsThePipeInTheMessage) {
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK);
   EXPECT_EQ(message_of(r), "a|b=1");
   EXPECT_EQ(r.lines(0).perf_size(), 0);
+}
+
+TEST_F(ExternalScriptsModule, AReloadAfterPrepareShutdownDoesNotRunScriptsAgain) {
+  // Other modules' servers take work until they are unloaded, so a reload can
+  // still reach this module once the stop has begun. It must not undo the
+  // refusal; only a fresh load does.
+  scripts({{"check_late", "/bin/sh -c \"echo ran\""}});
+  ASSERT_TRUE(load());
+  module_.prepareShutdown();
+  ASSERT_TRUE(load(NSCAPI::reloadStart));
+
+  PB::Commands::QueryResponseMessage::Response r = query("check_late");
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::UNKNOWN);
+  EXPECT_EQ(message_of(r), "Command check_late was not started: the agent is shutting down");
+
+  // Also what lets the tests after this one run their scripts.
+  ASSERT_TRUE(load());
+  r = query("check_late");
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << message_of(r);
+  EXPECT_EQ(message_of(r), "ran");
 }
 
 TEST_F(ExternalScriptsModule, AScriptWithNoOutputSaysSo) {
