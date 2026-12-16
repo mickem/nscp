@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   applyToStored,
-  describeChange,
   describeChangeFrom,
   isEnabledValue,
   pendingChanges,
@@ -44,11 +43,6 @@ describe("setting changes", () => {
       { path: "/a", key: "set", value: null },
       { path: "/a", key: "new", value: "v", defaultValue: "d" },
     ]);
-  });
-
-  it("describes a change", () => {
-    expect(describeChange({ path: "/a", key: "k", value: "v" })).toBe("[/a] k = v");
-    expect(describeChange({ path: "/a", key: "k", value: null })).toBe("[/a] k: reset to default");
   });
 
   it("describes a change with what it replaces", () => {

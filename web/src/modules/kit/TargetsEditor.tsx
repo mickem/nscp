@@ -36,7 +36,7 @@ import {
 import NscpAlert from "../../components/atoms/NscpAlert.tsx";
 import {
   applyToStored,
-  describeChange,
+  describeChangeFrom,
   enableModuleChange,
   pendingChanges,
   readStored,
@@ -448,7 +448,7 @@ function TargetDialog({
                   aria-label="Pending changes"
                 >
                   {changes.map((c) => (
-                    <li key={`${c.path}/${c.key}`}>{describeChange(c)}</li>
+                    <li key={`${c.path}/${c.key}`}>{describeChangeFrom(stored, c)}</li>
                   ))}
                 </Box>
               </Box>

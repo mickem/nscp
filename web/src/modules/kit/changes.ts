@@ -78,12 +78,6 @@ export function pendingChanges(
   });
 }
 
-export function describeChange(c: SettingChange): string {
-  return c.value === null
-    ? `[${c.path}] ${c.key}: reset to default`
-    : `[${c.path}] ${c.key} = ${c.value}`;
-}
-
 // Writes changes one at a time, in order. Rejects on the first failure; the
 // changes before it stay written.
 export function useApplyChanges(): (changes: SettingChange[]) => Promise<void> {
