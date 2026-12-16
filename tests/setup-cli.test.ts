@@ -122,7 +122,7 @@ describe("nscp discovery --suggest-checks", () => {
     const r = await nscp.run(["discovery", "--suggest-checks"]);
     expect(r.stdout).toContain("Found on this host:");
     expect(r.stdout).toContain("For every host (not preselected):");
-    expect(r.stdout).toMatch(/\n  cpu: check_cpu\n/);
+    expect(r.stdout).toMatch(/\n  cpu: check_cpu\r?\n/);
     expect(r.stdout.indexOf("Found on this host:")).toBeLessThan(r.stdout.indexOf("For every host"));
     expect(r.stdout).toContain("nscp setup --target");
   });
