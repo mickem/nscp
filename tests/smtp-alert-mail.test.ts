@@ -16,13 +16,14 @@ jest.setTimeout(180_000);
 const HOST = "alert-host.example.com";
 const RECIPIENTS = ["ops@example.com", "oncall@example.com"];
 // The failing check, with a threshold that is always crossed whatever the
-// machine holds. A drive where the agent can read them; macOS has no drive
-// reader yet, so there it is the size of a file of this suite.
-const DISK_CHECK = onDarwin ? "check_files" : "check_drivesize";
+// machine holds: a drive where the agent can read them. The macOS build has
+// no CheckDisk, so there it is how long the machine has been up.
+const DISK_MODULE = onDarwin ? "CheckSystem" : "CheckDisk";
+const DISK_CHECK = onDarwin ? "check_uptime" : "check_drivesize";
 const DISK_COMMAND = onDarwin
-  ? `check_files path=${__dirname}/src pattern=smtp-server.ts "crit=size >= 0"`
+  ? 'check_uptime "crit=uptime > 0"'
   : `check_drivesize drive=${onWindows ? "C:" : "/"} "crit=used >= 0"`;
-const DISK_METRIC = onDarwin ? "size" : "used";
+const DISK_METRIC = onDarwin ? "uptime" : "used";
 
 describe("stand-alone e-mail alerts", () => {
   let nscp: NscpInstance;
@@ -33,7 +34,7 @@ describe("stand-alone e-mail alerts", () => {
     nscp = new NscpInstance();
     await nscp.configure({
       "/modules": {
-        CheckDisk: "enabled",
+        [DISK_MODULE]: "enabled",
         CheckHelpers: "enabled",
         Scheduler: "enabled",
         SMTPClient: "enabled",
