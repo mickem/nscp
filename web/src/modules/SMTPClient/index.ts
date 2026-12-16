@@ -7,6 +7,8 @@ import { HOSTNAME_WIDGET } from "../kit/hostnameWidget.ts";
 
 const SECURITY = ["starttls", "tls", "none"];
 const FORMAT = ["html", "text"];
+const NOTIFY = ["all", "changes"];
+const MINIMUM = ["warning", "unknown", "critical"];
 
 export const SMTP_CLIENT_TARGETS: TargetSpec = {
   moduleId: "SMTPClient",
@@ -51,8 +53,8 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
     subject: {
       label: "Subject",
       kind: "text",
-      builtIn: "[NSClient++] ${alias} on ${host} is ${status}",
-      help: "${alias} is the check (the schedule's name), ${host} the host, ${status} OK, WARNING, CRITICAL or UNKNOWN, ${output} what the check said. %source% and %message% still work.",
+      builtIn: "[${kind_title}] ${alias} on ${host} is ${status}",
+      help: "${alias} is the check (the schedule's name), ${host} the host, ${status} OK, WARNING, CRITICAL or UNKNOWN, ${output} what the check said, ${kind_title} PROBLEM, REMINDER, RECOVERY or CHANGE when the target mails changes only, NSClient++ otherwise. %source% and %message% still work.",
     },
     template: {
       label: "Body",
@@ -86,6 +88,34 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       builtIn: "",
       help: "When empty, the host the mail is about: the result's source host, otherwise the module's host name setting. Some services want a real FQDN.",
     },
+    notify: {
+      label: "Send",
+      kind: (v) => ({
+        options: NOTIFY.includes(v("notify")) ? NOTIFY : [...NOTIFY, v("notify")],
+      }),
+      builtIn: "all",
+      help: "all mails every result the target is sent. changes mails a problem once it is confirmed, reminders while it lasts, a change of severity and the recovery, from a queue that retries a mail the server does not take.",
+    },
+    confirm: {
+      label: "Confirm after",
+      kind: "text",
+      builtIn: "1",
+      help: "How many results in a row a new status needs before it counts, with changes. 3 keeps a check that fails once from sending a mail.",
+    },
+    "remind every": {
+      label: "Remind every",
+      kind: "text",
+      builtIn: "0",
+      help: "How often to mail again while a problem lasts, with changes: 4h, 30m. 0 sends no reminders.",
+    },
+    "minimum status": {
+      label: "Least severe problem",
+      kind: (v) => ({
+        options: MINIMUM.includes(v("minimum status")) ? MINIMUM : [...MINIMUM, v("minimum status")],
+      }),
+      builtIn: "warning",
+      help: "With changes, the least severe status that is a problem. A status below it sends no mail, and a recovery is mailed only for a problem that was.",
+    },
     "allow recipient override": {
       label: "Let a request choose From and To",
       kind: "bool",
@@ -100,6 +130,7 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       title: "Message",
       keys: ["sender", "recipient", "subject", "format", "template", "template file", "text template file"],
     },
+    { title: "When to mail", keys: ["notify", "confirm", "remind every", "minimum status"] },
   ],
   risks: (v) => {
     const out = [];
