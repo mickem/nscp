@@ -13,5 +13,7 @@ follow from that: every save reloads the agent, where several pages could be
 saved and then reloaded once before; and because the configuration file is
 written whole, the click also stores any change the agent holds that the file
 does not have yet (from the raw settings page or another REST client) - the
-bar says when there are any and shows the diff. The raw `Settings` page and the
+bar says when there are any and shows the diff. The list of a page's
+unsaved changes now shows what each one replaces (`old → new`), which is
+where a change is reviewed before the click. The raw `Settings` page and the
 banner at the top of the app are unchanged.

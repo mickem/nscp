@@ -225,7 +225,7 @@ describe("a page's save bar", () => {
     expect(await screen.findByRole("table", { name: "Named paths" })).toHaveTextContent("/var/log");
     expect(calls).toEqual([]);
     expect(bar().getByText("1 unsaved change")).toBeInTheDocument();
-    expect(bar().getByText(`[${P}/files] logs = /var/log`)).toBeInTheDocument();
+    expect(bar().getByText((t) => t.startsWith(`[${P}/files] logs: `) && t.endsWith(` \u2192 /var/log`))).toBeInTheDocument();
 
     await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
     await waitFor(() => expect(calls[0]).toEqual(`PUT [${P}/files] logs=/var/log`));

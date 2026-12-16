@@ -12,6 +12,7 @@ import {
   useGetSettingsQuery,
   useUpdateSettingsMutation,
 } from "../../api/api.ts";
+import { describeBefore } from "./changes.ts";
 
 export type StagedOp =
   | { kind: "set"; path: string; key: string; value: string }
@@ -44,7 +45,15 @@ export function applyOps(stored: Settings[] | undefined, ops: StagedOp[]): Setti
   return out;
 }
 
-// One line per queued write, for the save bar.
+// One line per queued write with what it replaces, for the save bar.
+export function describeOpFrom(stored: Settings[] | undefined, op: StagedOp): string {
+  if (op.kind === "deletePath") return describeOp(op);
+  const before = describeBefore(stored, op.path, op.key);
+  const after = op.kind === "set" ? (op.value === "" ? "(empty)" : op.value) : "removed";
+  return `[${op.path}] ${op.key}: ${before} \u2192 ${after}`;
+}
+
+// One line per queued write.
 export function describeOp(op: StagedOp): string {
   if (op.kind === "set") return `[${op.path}] ${op.key} = ${op.value}`;
   if (op.kind === "delete") return `[${op.path}] ${op.key} removed`;

@@ -14,9 +14,9 @@ import { useContext, useState } from "react";
 import { useGetSettingsQuery } from "../../api/api.ts";
 import NscpAlert from "../../components/atoms/NscpAlert.tsx";
 import SettingsDiffDialog from "../../components/atoms/SettingsDiffDialog.tsx";
-import { describeChange, enableModuleChange, pendingChanges, SettingChange } from "./changes.ts";
+import { describeChangeFrom, enableModuleChange, pendingChanges, SettingChange } from "./changes.ts";
 import RunCheckButton from "./RunCheckButton.tsx";
-import { describeOp, StagingContext, useWriteOps } from "./staging.ts";
+import { describeOpFrom, StagingContext, useWriteOps } from "./staging.ts";
 import { useStoreSettings } from "./useStoreSettings.ts";
 
 export interface PanelTest {
@@ -178,10 +178,10 @@ export default function SaveBar({
             aria-label="Pending changes"
           >
             {own.map((c) => (
-              <li key={`c ${c.path}/${c.key}`}>{describeChange(c)}</li>
+              <li key={`c ${c.path}/${c.key}`}>{describeChangeFrom(stored, c)}</li>
             ))}
             {ops.map((op, i) => (
-              <li key={`o ${i}`}>{describeOp(op)}</li>
+              <li key={`o ${i}`}>{describeOpFrom(stored, op)}</li>
             ))}
           </Box>
         )}

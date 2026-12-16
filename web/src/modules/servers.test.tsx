@@ -157,7 +157,7 @@ describe("check_mk server page", () => {
     await waitFor(() => expect(radio(/^No TLS/)).toBeChecked());
     expect(screen.getByText("The agent output travels in clear")).toBeInTheDocument();
     await userEvent.click(radio(/^Two-way TLS/));
-    expect(pending().getByText(`[${P}] verify mode = peer-cert`)).toBeInTheDocument();
+    expect(pending().getByText((t) => t.startsWith(`[${P}] verify mode: `) && t.endsWith(` \u2192 peer-cert`))).toBeInTheDocument();
     await save();
     await waitFor(() =>
       expect(writes).toEqual([
