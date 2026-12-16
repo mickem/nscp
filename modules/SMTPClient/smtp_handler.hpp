@@ -59,7 +59,11 @@ struct smtp_target_object : nscapi::targets::target_object {
 
         // Deliberately not a submit_smtp option: a caller able to run the
         // command would otherwise be able to have the agent read any file it
-        // can open and mail it out. The file is the operator's to name.
+        // can open and mail it out. Leaving the option out is not what keeps
+        // a request from setting it, though - header metadata and bare
+        // key=value tokens reach the same data map options do. The key is a
+        // settings-only one (client::is_settings_only_key), which the
+        // container keeps where a request cannot write.
         .add_string("template file", sh::path_fun_key([this](auto value) { this->set_property_string("template file", value); }, ""), "TEMPLATE FILE",
                     "A Mustache template file for the body, for when one line is not enough: {{name}} prints a field, {{#name}}...{{/name}} repeats "
                     "for each item of a list (lines, and perf inside a line) or prints when the field is set, {{^name}}...{{/name}} prints when it is "

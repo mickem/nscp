@@ -78,8 +78,8 @@ NSClient++ on {{host}}, check "{{command}}"
 A tag that stands alone on its line, as the section tags above do, takes the
 line with it and leaves no blank line behind. The body is sent as plain text,
 so nothing is escaped. The file is read on every submission, so an edit takes
-effect with the next mail; a file that cannot be read, or a template with a
-section that is never closed, fails the submission with the reason (and the
+effect with the next mail; a file that cannot be read, is empty, is larger than 1 MiB or is
+not a regular file, or a template with a section that is never closed, fails the submission with the reason (and the
 line) in the log instead of sending a broken mail. `template file` is a setting
 of the target only — a request cannot name a file for the agent to read.
 

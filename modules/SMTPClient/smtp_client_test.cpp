@@ -426,11 +426,22 @@ PB::Commands::QueryResponseMessage::Response disk_result(const std::string &mess
   return r;
 }
 
+// Built the way the submit path builds it: the options are those of a
+// configured target, applied to the container. `template file` reaches the
+// connection only that way.
+client::destination_container configured_target(const std::map<std::string, std::string> &options) {
+  const auto target = std::make_shared<smtp_handler::smtp_target_object>("ops", "/settings/SMTP/client/targets/ops");
+  for (const auto &o : options) target->set_property_string(o.first, o.second);
+  client::destination_container d;
+  d.apply(target);
+  return d;
+}
+
 smtp::message message_for(std::map<std::string, std::string> options, const PB::Commands::QueryResponseMessage::Response &result = disk_result()) {
   options["address"] = "h";
   client::destination_container sender;
   sender.set_host("web01");
-  return smtp_client::build_message(connection_for(options, sender), result, "2026-12-15 10:00:00");
+  return smtp_client::build_message(smtp_client::connection_data(configured_target(options), sender), result, "2026-12-15 10:00:00");
 }
 
 // A template file that removes itself, so a failed assertion leaves nothing
@@ -518,7 +529,7 @@ TEST(SmtpMessage, AMissingTemplateFileIsAnErrorThatKeepsThePathForTheLog) {
     FAIL() << "expected template_exception";
   } catch (const smtp_client::template_exception &e) {
     EXPECT_STREQ(e.what(), "cannot read the template file");
-    EXPECT_EQ(e.detail(), "/nonexistent/nscp/alert.txt");
+    EXPECT_NE(e.detail().find("/nonexistent/nscp/alert.txt"), std::string::npos) << e.detail();
   }
 }
 
@@ -534,7 +545,89 @@ TEST(SmtpMessage, AnInvalidTemplateFileNamesTheLine) {
 
 TEST(SmtpMessage, AnOversizedTemplateFileIsRefused) {
   const temp_template file(std::string(1024 * 1024 + 1, 'x'));
-  EXPECT_THROW(message_for({{"template file", file.path.string()}}), smtp_client::template_exception);
+  try {
+    message_for({{"template file", file.path.string()}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "the template file is too large");
+  }
+}
+
+TEST(SmtpMessage, ATemplateFileOfExactlyTheLimitIsRead) {
+  const temp_template file(std::string(1024 * 1024, 'x'));
+  EXPECT_EQ(message_for({{"template file", file.path.string()}}).body.size(), 1024u * 1024u);
+}
+
+TEST(SmtpMessage, ADirectoryIsNotATemplate) {
+  // It opens as a stream on unix and reads as nothing: that used to be a
+  // mail with an empty body, reported as sent.
+  try {
+    message_for({{"template file", boost::filesystem::temp_directory_path().string()}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "cannot read the template file");
+  }
+}
+
+TEST(SmtpMessage, AnEmptyTemplateFileIsRefusedRatherThanSentAsAnEmptyMail) {
+  const temp_template file("");
+  try {
+    message_for({{"template file", file.path.string()}});
+    FAIL() << "expected template_exception";
+  } catch (const smtp_client::template_exception &e) {
+    EXPECT_STREQ(e.what(), "the template file is empty");
+  }
+}
+
+#ifndef WIN32
+TEST(SmtpMessage, ADeviceIsNotATemplate) {
+  // No size, no end: the limit has to hold without asking for either.
+  EXPECT_THROW(message_for({{"template file", "/dev/zero"}}), smtp_client::template_exception);
+}
+#endif
+
+// --- Who may name the template file ------------------------------------------
+
+TEST(SmtpTemplateFile, ARequestCannotSetItThroughTheDataMap) {
+  // Everything a request can write lands in the container through
+  // set_string_data(): a declared option, a bare key=value token.
+  client::destination_container d = configured_target({{"address", "h"}});
+  d.set_string_data("template file", "/etc/shadow");
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).template_file, "");
+}
+
+TEST(SmtpTemplateFile, ARequestHeaderCannotSetIt) {
+  // apply_host() copies the metadata of a header host entry into the
+  // container without any option being parsed, so "no option is declared
+  // for it" does not keep a key out.
+  client::destination_container d = configured_target({{"address", "h"}});
+  PB::Common::Host host;
+  host.set_id("ops");
+  PB::Common::KeyValue *kvp = host.add_metadata();
+  kvp->set_key("template file");
+  kvp->set_value("/etc/shadow");
+  d.apply_host(host);
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).template_file, "");
+}
+
+TEST(SmtpTemplateFile, ARequestCannotReplaceTheConfiguredOne) {
+  client::destination_container d = configured_target({{"address", "h"}, {"template file", "/etc/nscp/alert.txt"}});
+  PB::Common::Host host;
+  PB::Common::KeyValue *kvp = host.add_metadata();
+  kvp->set_key("template file");
+  kvp->set_value("/etc/shadow");
+  d.apply_host(host);
+  d.set_string_data("template file", "/etc/shadow");
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).template_file, "/etc/nscp/alert.txt");
+}
+
+TEST(SmtpTemplateFile, ASelectedTargetBringsItsOwn) {
+  // target= layers a second object over the default one.
+  const auto other = std::make_shared<smtp_handler::smtp_target_object>("oncall", "/settings/SMTP/client/targets/oncall");
+  other->set_property_string("template file", "/etc/nscp/oncall.txt");
+  client::destination_container d = configured_target({{"address", "h"}, {"template file", "/etc/nscp/alert.txt"}});
+  d.apply(other);
+  EXPECT_EQ(smtp_client::connection_data(d, client::destination_container()).template_file, "/etc/nscp/oncall.txt");
 }
 
 TEST(SmtpOptions, TheTemplateFileIsNotARequestOption) {

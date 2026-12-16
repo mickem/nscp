@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <boost/filesystem.hpp>
 #include <client/command_line_parser.hpp>
 #include <fstream>
 #include <net/socket/socket_helpers.hpp>
@@ -74,7 +75,10 @@ struct connection_data : socket_helpers::connection_info {
     recipient_str = arguments.get_string_data("recipient");
     subject_template = arguments.get_string_data("subject");
     template_string = arguments.get_string_data("template");
-    template_file = arguments.get_string_data("template file");
+    // Not get_string_data(): the data map is writable by the request (an
+    // option, a bare key=value token, the metadata of a header host entry),
+    // and this names a file the agent reads and mails out.
+    template_file = arguments.get_settings_only_data("template file");
 
     // get_host(), not the data map: destination_container routes the
     // well-known "host" key into a typed field, so the map lookup never found
@@ -113,17 +117,29 @@ struct template_exception : std::runtime_error {
 };
 
 // A template is a page of text; anything near this size is the wrong file.
-static const std::streamoff max_template_file_size = 1024 * 1024;
+static const std::size_t max_template_file_size = 1024 * 1024;
 
+// The text of the template, or a template_exception - never an empty string
+// standing in for a file that could not be read, which would go out as a
+// mail with nothing in it and be reported as sent.
 inline std::string read_template_file(const std::string& path) {
-  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  // A directory opens as a stream on some platforms and then reads as
+  // nothing; a FIFO or a device has no size to check and no end to reach.
+  boost::system::error_code ec;
+  if (!boost::filesystem::is_regular_file(path, ec) || ec) throw template_exception("cannot read the template file", path + " is not a readable file");
+  std::ifstream file(path, std::ios::binary);
   if (!file) throw template_exception("cannot read the template file", path);
-  const std::streamoff size = file.tellg();
-  if (size > max_template_file_size) throw template_exception("the template file is too large", path + " is " + std::to_string(size) + " bytes");
-  file.seekg(0);
-  std::stringstream text;
-  text << file.rdbuf();
-  return text.str();
+  // Bounded by what is read, not by a size asked for beforehand: the limit
+  // then holds whatever the file turns out to be by the time it is read.
+  std::string text(max_template_file_size + 1, '\0');
+  file.read(&text[0], static_cast<std::streamsize>(text.size()));
+  if (file.bad()) throw template_exception("cannot read the template file", path + ": read failed");
+  const std::size_t got = static_cast<std::size_t>(file.gcount());
+  if (got > max_template_file_size)
+    throw template_exception("the template file is too large", path + " is larger than " + std::to_string(max_template_file_size) + " bytes");
+  if (got == 0) throw template_exception("the template file is empty", path);
+  text.resize(got);
+  return text;
 }
 
 // The mail for one result. The subject and the `template` setting are
