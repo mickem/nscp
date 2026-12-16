@@ -744,8 +744,12 @@ TEST(SmtpDefaultMail, TheThresholdsAreListedWhenTheCheckHasThem) {
   sender.set_host("web01");
   const smtp::message msg = smtp_client::build_message(smtp_client::connection_data(configured_target({{"address", "h"}}), sender), sample, "now");
 
-  EXPECT_NE(msg.body.find("  C: used = 91%, warn 85, crit 95\n"), std::string::npos) << msg.body;
-  EXPECT_NE(msg.body.find("  C: free = 22.4GB, warn 37.5, crit 12.5\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.body.find("  C: used = 91%, warn 85%, crit 95%\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.body.find("  C: free = 22.4GB, warn 37.5GB, crit 12.5GB\n"), std::string::npos) << msg.body;
+  // In the table too, and a metric without a threshold gets an empty cell
+  // rather than a unit on its own.
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">85%</td><td>95%</td>"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">37.5GB</td><td>12.5GB</td>"), std::string::npos) << msg.html;
   // The colour of a warning, and only that one.
   EXPECT_NE(msg.html.find("background:#ed6c02\""), std::string::npos) << msg.html;
 }

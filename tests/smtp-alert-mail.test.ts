@@ -177,7 +177,7 @@ describe("stand-alone e-mail alerts", () => {
       const { headers, parts } = parseMail(sent[0].data ?? "");
       expect(headers["subject"]).toBe(`[NSClient++] test alert on ${HOST} is WARNING`);
       expect(parts[0].body).toContain("This is a test alert");
-      expect(parts[0].body).toContain("C: used = 91%, warn 85, crit 95");
+      expect(parts[0].body).toContain("C: used = 91%, warn 85%, crit 95%");
       expect(parts[1].body).toContain("<td");
     });
 

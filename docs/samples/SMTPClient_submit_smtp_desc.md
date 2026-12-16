@@ -101,7 +101,7 @@ Besides the fields above, a template file has `is_ok`, `is_warning`,
 
 {{#lines}}
 {{#perf}}
-  {{alias}} = {{value}}{{unit}}{{#warn}}  (warn {{warn}}, crit {{crit}}){{/warn}}
+  {{alias}} = {{value}}{{unit}}{{#warn}}  (warn {{warn}}{{unit}}, crit {{crit}}{{unit}}){{/warn}}
 {{/perf}}
 {{/lines}}
 {{/has_perf}}
@@ -142,7 +142,7 @@ What a target with no template of its own sends. The text:
 
 {{#lines}}
 {{#perf}}
-  {{alias}} = {{value}}{{unit}}{{#warn}}, warn {{warn}}{{/warn}}{{#crit}}, crit {{crit}}{{/crit}}
+  {{alias}} = {{value}}{{unit}}{{#warn}}, warn {{warn}}{{unit}}{{/warn}}{{#crit}}, crit {{crit}}{{unit}}{{/crit}}
 {{/perf}}
 {{/lines}}
 {{/has_perf}}
@@ -169,7 +169,7 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
     <tr style="text-align:left;color:#666"><th style="padding:2px 12px 2px 0">Metric</th><th style="padding:2px 12px 2px 0">Value</th><th style="padding:2px 12px 2px 0">Warn</th><th>Crit</th></tr>
 {{#lines}}
 {{#perf}}
-    <tr><td style="padding:2px 12px 2px 0">{{alias}}</td><td style="padding:2px 12px 2px 0">{{value}}{{unit}}</td><td style="padding:2px 12px 2px 0">{{warn}}</td><td>{{crit}}</td></tr>
+    <tr><td style="padding:2px 12px 2px 0">{{alias}}</td><td style="padding:2px 12px 2px 0">{{value}}{{unit}}</td><td style="padding:2px 12px 2px 0">{{#warn}}{{warn}}{{unit}}{{/warn}}</td><td>{{#crit}}{{crit}}{{unit}}{{/crit}}</td></tr>
 {{/perf}}
 {{/lines}}
   </table>
