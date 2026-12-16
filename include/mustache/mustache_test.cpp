@@ -153,6 +153,27 @@ TEST(MustacheErrors, InvalidDelimiters) {
   EXPECT_NE(parse_error("{{== ==}}"), "");
 }
 
+TEST(MustacheErrors, SectionsNestedTooDeepAreRefused) {
+  // Rendering recurses once per level, so nesting without a limit is a stack
+  // overflow rather than an error.
+  const auto nested = [](const std::size_t depth) {
+    std::string text;
+    for (std::size_t i = 0; i < depth; ++i) text += i % 2 == 0 ? "{{#a}}" : "{{^b}}";
+    text += "x";
+    for (std::size_t i = depth; i-- > 0;) text += i % 2 == 0 ? "{{/a}}" : "{{/b}}";
+    return text;
+  };
+  value doc = value::object();
+  doc.set("a", true);
+  EXPECT_EQ(mustache::render(nested(100), doc), "x");
+  EXPECT_EQ(parse_error(nested(101)), "line 1: sections nest deeper than 100 levels");
+  EXPECT_EQ(parse_error(nested(40000)), "line 1: sections nest deeper than 100 levels");
+  // Sections side by side are not nesting.
+  std::string siblings;
+  for (int i = 0; i < 500; ++i) siblings += "{{#a}}x{{/a}}";
+  EXPECT_EQ(mustache::render(siblings, doc), std::string(500, 'x'));
+}
+
 TEST(MustacheErrors, AValidTemplateDoesNotThrow) { EXPECT_EQ(parse_error("{{#a}}{{b}}{{/a}}{{! note }}{{^c}}d{{/c}}"), ""); }
 
 TEST(MustachePartials, AMissingPartialRendersAsNothing) {
