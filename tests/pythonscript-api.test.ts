@@ -23,6 +23,7 @@
  * | Registry.event / event_pb                   | a real-time cpu filter's events reach both handlers              |
  * | Registry.fetch_metrics / submit_metrics     | the script's own metric comes back to its submit handler         |
  * | Settings.*                                  | register_path/key on /api/v2/settings/descriptions, get/set/section |
+ * | Storage.*                                   | py_storage: set/get/get_all, a flush, a restart; py_storage_edge |
  * | __main__ / init / shutdown, both aliases    | the lifecycle trace, `nscp py execute`, a reload                 |
  * | Error paths                                 | raise, None, wrong shape, short tuple, a script that does not parse |
  * | /api/v2/scripts/py, `nscp py` verbs         | PUT, GET, list, DELETE, traversal; add/list/show/delete/install  |
@@ -683,6 +684,59 @@ describeWithModules("PythonScript")("PythonScript API", () => {
       });
     });
 
+    describe("Storage", () => {
+      it("set_string is seen by get_string and get_all at once", async () => {
+        const first = await executeQuery(key, "py_storage", { set: "colour:blue", get: "colour" });
+        expect(messageOf(first)).toBe("wrote=True get=blue all=colour=blue");
+        const second = await executeQuery(key, "py_storage", { set: "shape:round", get: "colour" });
+        expect(messageOf(second)).toBe("wrote=True get=blue all=colour=blue,shape=round");
+        // A second write to a key replaces what it held.
+        const third = await executeQuery(key, "py_storage", { set: "colour:green", get: "colour" });
+        expect(messageOf(third)).toBe("wrote=True get=green all=colour=green,shape=round");
+      });
+
+      it("a key never stored reads as the default, and a context is its own", async () => {
+        const r = await executeQuery(key, "py_storage", { context: "pyapi-other", get: "colour" });
+        expect(messageOf(r)).toBe("get=unset all=");
+      });
+
+      it("each script has a store of its own, and is not asked which", async () => {
+        // alias_probe.py is loaded as ms1 and as ms2, and both use the context
+        // and key api_fixture.py just wrote.
+        const ms1 = await executeQuery(key, "alias_store_ms1", { set: "red" });
+        expect(messageOf(ms1)).toBe("colour=red");
+        expect(messageOf(await executeQuery(key, "alias_store_ms2"))).toBe("colour=unset");
+        const mine = await executeQuery(key, "py_storage", { get: "colour" });
+        expect(messageOf(mine)).toBe("get=green all=colour=green,shape=round");
+      });
+
+      it("a flush writes the store to disk while the agent runs", async () => {
+        const r = await executeQuery(key, "py_storage", {
+          context: "pyapi-flush",
+          set: "written:on-disk-before-shutdown",
+          flush: "true",
+          get: "written",
+        });
+        expect(messageOf(r)).toBe(
+          "wrote=True get=on-disk-before-shutdown all=written=on-disk-before-shutdown",
+        );
+        // ${data-path} is the work dir here. The agent is still running, so
+        // only the flush can have put the value in the file.
+        const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
+        expect(db).toContain("on-disk-before-shutdown");
+        // Stored under the script's alias, so another script's "pyapi-flush"
+        // is another context.
+        expect(db).toContain("pyapi/pyapi-flush");
+      });
+
+      it("refuses what is not UTF-8 text, and keeps a NUL and multi-byte text whole", async () => {
+        const r = await executeQuery(key, "py_storage_edge");
+        expect(messageOf(r)).toMatch(
+          /^foreign: RuntimeError: Storage\.get\(\) has to be called by the script itself.* \| named: \w+ \| binary: ValueError: Storage holds UTF-8 text.* \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
+        );
+      });
+    });
+
     describe("/api/v2/scripts/py", () => {
       const auth = () => ({ Authorization: `Bearer ${key}` });
 
@@ -988,6 +1042,34 @@ describeWithModules("PythonScript")("PythonScript API", () => {
 
     const py = (args: string[]) => nscp.run(["py", ...args], { allowFailure: true });
 
+    // One-shot `nscp client --boot` runs are a full start/stop cycle each, which
+    // the long-lived REST instance above cannot show: the store is written to
+    // ${data-path}/nsclient.db on shutdown and read back at the next start.
+    it("what a script stored is there after a restart", async () => {
+      const query = async (...args: string[]) =>
+        (
+          await nscp.run(
+            [
+              "client",
+              "--module",
+              "PythonScript",
+              "--boot",
+              "--query",
+              "py_storage",
+              "context=pyapi-restart",
+              ...args,
+            ],
+            { allowFailure: true },
+          )
+        ).all ?? "";
+
+      expect(await query("set=kept:across a restart", "get=kept")).toContain(
+        "wrote=True get=across a restart all=kept=across a restart",
+      );
+      // A second process, which only reads.
+      expect(await query("get=kept")).toContain("get=across a restart all=kept=across a restart");
+    });
+
     it("a simple_cmdline handler answers `nscp client --exec`", async () => {
       const r = await nscp.run(
         ["client", "--module", "PythonScript", "--exec", "py_cli_echo", "a", "b"],
@@ -1091,6 +1173,16 @@ describeWithModules("PythonScript")("PythonScript API", () => {
       const trace = lifecycle(nscp);
       const executed = trace.filter((l) => !l.endsWith("pyapi"));
       expect(executed).toEqual(["init  ", "main install --root /tmp", "shutdown "]);
+    });
+
+    it("a script run with `nscp py execute` stores under its file name", async () => {
+      const r = await py(["execute", "--script", "alias_probe.py", "by", "main"]);
+      expect(r.exitCode).toBe(0);
+      const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
+      // No alias to store under, and not the shared "/pyapi-main" every
+      // alias-less script would otherwise meet in.
+      expect(db).toContain("alias_probe/pyapi-main");
+      expect(db).toContain("by main");
     });
 
     it("`nscp py execute` names a script it cannot find", async () => {

@@ -168,7 +168,7 @@ def shutdown():
 
 The module is imported as `NSCP` and exposes:
 
-- Three wrapper classes: **`Settings`**, **`Registry`**, **`Core`** — each obtained via `.get(plugin_id)`
+- Four wrapper classes: **`Settings`**, **`Registry`**, **`Core`**, **`Storage`** — each obtained via `.get(plugin_id)`
 - An enum: **`status`** — Nagios-style return codes
 - Free functions: **`log`**, **`log_error`**, **`log_debug`**, **`sleep`**
 
@@ -1021,4 +1021,121 @@ def init(plugin_id, plugin_alias, script_alias):
     (ret, response) = config.query(request_message.SerializeToString())
     response_message = plugin_pb2.SettingsResponseMessage()
     response_message.ParseFromString(response)
+```
+
+### Storage
+
+`Storage` wraps the agent's persistent store, `${data-path}/nsclient.db`: a place for state a script
+wants back after a restart (a counter, the time of the last run, the position it had read to) that
+is not configuration and so does not belong in the settings.
+
+Entries are strings, addressed by a **context** and a **key**. The context groups the keys that
+belong together (`"state"`, `"seen"`); a script with only a few values can use one for all of them.
+
+Each script has a store of its own: entries are kept under the script's alias (its key under
+`/settings/python/scripts`), so two scripts that both use the context `"state"` do not see or
+overwrite each other's values - and a script whose alias is changed starts from an empty store. A
+script loaded without an alias, or run with `nscp py execute`, is stored under its file name
+instead. Nor can a script reach what another module stored: the agent keeps the store per module,
+and a script is only ever handed entries that Python scripts wrote.
+
+<!-- @formatter:off -->
+!!! note
+    The separation between scripts is there so they do not trip over each other, not to contain a
+    hostile one: all the scripts a module loads run in one interpreter, where one script can reach
+    into another. Do not load a script you do not trust next to one whose state matters.
+<!-- @formatter:on -->
+
+A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
+the write asks for it sooner (see `flush` below).
+
+#### `Storage.get`
+
+```python
+Storage.get()
+```
+
+Obtain the store of the calling script. Unlike `Settings`, `Registry` and `Core` it takes no
+`plugin_id`: which script is asking is worked out by the module from the code that makes the call,
+not taken from what the script says, so a script cannot ask for a store that is not its own.
+
+That also means the call has to be made by the script itself. Made from a module the script
+imports it raises a `RuntimeError`, as that code is not a script the agent loaded; get the store
+in the script and pass it to the helper.
+
+```python
+from NSCP import Storage
+
+store = Storage.get()
+
+def init(plugin_id, plugin_alias, script_alias):
+    store.set_string("state", "started", "yes")
+```
+
+#### `Storage.set_string`
+
+```python
+ok = Storage.set_string(context, key, value)
+ok = Storage.set_string(context, key, value, flush=True)
+```
+
+Store a value, replacing what the key held. Returns `True` when the agent confirmed it stored the
+value and `False` when it did not (the reason is in the agent's log), so check it for a write that
+matters.
+
+Pass `flush=True` to have the store written to disk before the call returns, for a value that
+must survive the agent being killed. It rewrites the whole file, so keep it for the writes that
+matter rather than every one. With a flush, `True` means the value is on disk: if the file could not
+be written (a full disk, a read-only data folder) the call returns `False`, and the value is held in
+memory only.
+
+Values are text: convert a number with `str()`, and encode binary data (`bytes.hex()`,
+`base64`) first - `bytes` that are not UTF-8 raise a `ValueError`. There is no call to delete an
+entry; store an empty string and treat that as unset.
+
+```python
+import time
+from NSCP import Storage
+
+def init(plugin_id, plugin_alias, script_alias):
+    store = Storage.get()
+    store.set_string("state", "last_start", str(int(time.time())))
+    store.set_string("state", "acknowledged", "disk C:", flush=True)  # written now
+```
+
+#### `Storage.get_string`
+
+```python
+value = Storage.get_string(context, key)
+value = Storage.get_string(context, key, default)
+```
+
+Read one value. A key that was never stored reads as `default`, or as an empty string when no
+default is given.
+
+The default is only for a key that is not there. If the store could not be read at all, the call
+raises a `RuntimeError` instead of returning the default, so a script that reads a
+value, changes it and writes it back never overwrites what was stored with its starting value.
+`get_all` does the same.
+
+```python
+runs = int(store.get_string("state", "runs", "0")) + 1
+store.set_string("state", "runs", str(runs))
+```
+
+#### `Storage.get_all`
+
+```python
+entries = Storage.get_all(context)
+```
+
+Return everything stored in a context, as a `dict` of key to value. A context nothing was stored
+in is an empty `dict`.
+
+```python
+from NSCP import Storage, log
+
+def init(plugin_id, plugin_alias, script_alias):
+    for key, value in Storage.get().get_all("state").items():
+        log("%s = %s" % (key, value))
 ```

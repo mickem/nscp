@@ -86,6 +86,14 @@ int register_key(lua_State *L);
 int create_settings(lua_State *L);
 };  // namespace settings_wrapper
 
+// The agent's persistent store, as the module the script runs in sees it.
+namespace storage_wrapper {
+int get_string(lua_State *L);
+int set_string(lua_State *L);
+int get_all(lua_State *L);
+int create_storage(lua_State *L);
+};  // namespace storage_wrapper
+
 struct lua_script {
   static void luaopen(lua_State *L);
   static boost::optional<boost::filesystem::path> find_script(boost::filesystem::path root, std::string file);

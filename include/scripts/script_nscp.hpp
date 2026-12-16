@@ -57,6 +57,8 @@ struct core_provider_impl : public core_provider {
   virtual bool submit(const std::string target, const std::string &request, std::string &response);
   virtual bool reload(const std::string module);
   virtual void log(NSCAPI::log_level::level, const std::string file, int line, const std::string message);
+  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush);
+  virtual std::map<std::string, std::string> get_storage(const std::string &context);
 };
 struct nscp_runtime_impl : public nscp_runtime_interface {
   int plugin_id;

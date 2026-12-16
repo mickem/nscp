@@ -4,12 +4,13 @@
 #pragma once
 
 #include <memory>
-#include <utility>
-#include <vector>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/settings/proxy.hpp>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "boost_python_wrapper.hpp"
 #ifdef WIN32
@@ -242,5 +243,46 @@ struct settings_wrapper {
   void settings_register_key(std::string path, std::string key, std::string stype, std::string title, std::string description, std::string defaultValue);
   void settings_register_path(std::string path, std::string title, std::string description);
   py::tuple query(py::object request);
+};
+
+// The agent's persistent store (nsclient.db), as one script sees it. The core
+// keeps entries per module, so a script reaches what PythonScript scripts
+// stored and nothing else; within that, every context is stored under the
+// script's name (scripts::storage_context), so two scripts using the same
+// context do not share it.
+//
+// Which module and which script is not something the script says: both come
+// from the loader, which registers the globals each script runs in, and
+// create() looks the caller up by the globals of the frame that called it.
+// Taken from arguments, a script could name another module's plugin id and
+// be handed that module's entries.
+struct storage_wrapper {
+ private:
+  nscapi::core_wrapper *core;
+  unsigned int plugin_id;
+  std::string script_name;
+
+ public:
+  storage_wrapper(nscapi::core_wrapper *core, unsigned int plugin_id, std::string script_name)
+      : core(core), plugin_id(plugin_id), script_name(std::move(script_name)) {}
+
+  // The store of the script calling it. Throws (a RuntimeError in Python)
+  // when the caller is not a script this module loaded - a module a script
+  // imports, for one: the script gets the store and hands it on.
+  static std::shared_ptr<storage_wrapper> create();
+
+  // Called by the loader, with the GIL held: `globals` is the dict a script
+  // runs in, `script_name` what its entries are stored under.
+  static void register_script(PyObject *globals, unsigned int plugin_id, const std::string &script_name);
+  static void unregister_script(PyObject *globals);
+
+  std::string get_string(std::string context, std::string key, std::string def = "");
+  // Held in memory and written at shutdown; with `flush` the core rewrites
+  // the file before returning. True only when the core said it was stored.
+  bool set_string(std::string context, std::string key, std::string value, bool flush = false);
+  py::dict get_all(std::string context);
+
+ private:
+  nscapi::core_helper::storage_map read(const std::string &context);
 };
 }  // namespace script_wrapper

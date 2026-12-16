@@ -153,7 +153,7 @@ A call into the API with too few arguments raises a Lua error naming the expecte
 The Lua environment exposes:
 
 - A **`nscp`** global with utility functions (`info`, `print`, `error`, `sleep`, `getSetting`)
-- Three constructors that return wrapper objects: **`Core()`**, **`Registry()`**, **`Settings()`**
+- Four constructors that return wrapper objects: **`Core()`**, **`Registry()`**, **`Settings()`**, **`Storage()`**
 - Standard Lua library functions (`string`, `table`, `io`, `os`, etc.)
 
 Wrapper objects use **method-call syntax** (`obj:method(args)`). The `:` is required — calling with
@@ -598,6 +598,92 @@ config:register_key("/settings/my_script", "interval", "int",
                     "Sampling interval",
                     "How often, in seconds, to sample",
                     "60")
+```
+
+### Storage
+
+`Storage()` wraps the agent's persistent store, `${data-path}/nsclient.db`: a place for state a
+script wants back after a restart (a counter, the time of the last run, the position it had read
+to) that is not configuration and so does not belong in the settings.
+
+```lua
+local store = Storage()
+```
+
+Entries are strings, addressed by a **context** and a **key**. The context groups the keys that
+belong together (`"state"`, `"seen"`); a script with only a few values can use one for all of them.
+
+Each script has a store of its own. Entries are kept under the alias the script is loaded with (its
+key under `/settings/lua/scripts`), so two scripts that both use the context `"state"` do not see
+or overwrite each other's values - and a script whose alias is changed starts from an empty store.
+A script run with `nscp lua execute` has no alias and is stored under its file name instead. Nor
+can a script reach what another module stored: the agent keeps the store per module, and a script
+is only ever handed entries that Lua scripts wrote.
+
+A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
+the write asks for it sooner (see `flush` below).
+
+#### `Storage:set_string`
+
+```lua
+ok = store:set_string(context, key, value)
+ok = store:set_string(context, key, value, flush)
+```
+
+Store a value, replacing what the key held. Returns `true` when the agent confirmed it stored the
+value and `false` when it did not (the reason is in the agent's log), so check it for a write that
+matters.
+
+Pass `true` as `flush` to have the store written to disk before the call returns, for a value that
+must survive the agent being killed. It rewrites the whole file, so keep it for the writes that
+matter rather than every one. With a flush, `true` means the value is on disk: if the file could not
+be written (a full disk, a read-only data folder) the call returns `false`, and the value is held in
+memory only.
+
+Values are UTF-8 text: a number is stored as its text, and binary data has to be encoded (as hex,
+say) first - a string that is not UTF-8 raises an error. There is no call to delete an entry;
+store an empty string and treat that as unset.
+
+```lua
+local store = Storage()
+store:set_string("state", "last_run", tostring(os.time()))
+store:set_string("state", "acknowledged", "disk C:", true) -- written now
+```
+
+#### `Storage:get_string`
+
+```lua
+value = store:get_string(context, key)
+value = store:get_string(context, key, default)
+```
+
+Read one value. A key that was never stored reads as `default`, or as an empty string when no
+default is given.
+
+The default is only for a key that is not there. If the store could not be read at all, the call
+raises an error (catch it with `pcall`) instead of returning the default, so a script that reads a
+value, changes it and writes it back never overwrites what was stored with its starting value.
+`get_all` does the same.
+
+```lua
+local store = Storage()
+local runs = tonumber(store:get_string("state", "runs", "0")) + 1
+store:set_string("state", "runs", tostring(runs))
+```
+
+#### `Storage:get_all`
+
+```lua
+entries = store:get_all(context)
+```
+
+Return everything stored in a context, as a table of key to value. A context nothing was stored in
+is an empty table.
+
+```lua
+for key, value in pairs(Storage():get_all("state")) do
+    nscp.info(key .. " = " .. value)
+end
 ```
 
 ## A complete example
