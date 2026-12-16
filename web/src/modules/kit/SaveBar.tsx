@@ -9,9 +9,16 @@
 // or reload failed. While there are any, a second row says so and shows the
 // diff, and the button stays enabled with nothing of the page's own pending,
 // which is how a failed store is retried.
+//
+// The agent reloads some seconds after it is asked to. The click is not over
+// until it has: the button spins, a status says what is being waited for and
+// Test connection stays off, because a test run before the reload would run
+// against the settings the page just replaced. A module that refused the new
+// settings is named here; "saved" would be the wrong word for it.
 import { Box, Button, Divider, Paper, Stack, Tooltip, Typography } from "@mui/material";
 import { useContext, useState } from "react";
 import { useGetSettingsQuery } from "../../api/api.ts";
+import { reloadIssue, reloadNote } from "../../api/reload.ts";
 import NscpAlert from "../../components/atoms/NscpAlert.tsx";
 import SettingsDiffDialog from "../../components/atoms/SettingsDiffDialog.tsx";
 import { describeChangeFrom, enableModuleChange, pendingChanges, SettingChange } from "./changes.ts";
@@ -72,6 +79,18 @@ export default function SaveBar({
   const count = own.length + ops.length;
   const pending = count > 0;
   const working = busy || pageBusy || agent.busy;
+  // What the last click's reload left behind, shown until the next click.
+  const issue = agent.reloaded ? reloadIssue(agent.reloaded) : null;
+  const note = agent.reloaded ? reloadNote(agent.reloaded) : null;
+  const done = !agent.reloaded?.confirmed
+    ? // Not told: the wait ran out (said above the bar), or this agent does
+      // not report its reloads.
+      agent.reloaded?.problem
+      ? "Saved."
+      : "Saved. The agent is reloading its settings."
+    : issue
+      ? "Saved and reloaded, with problems."
+      : "Saved and reloaded.";
 
   const save = async () => {
     setBusy(true);
@@ -85,6 +104,7 @@ export default function SaveBar({
       if (own.length > 0) await onSaveChanges(own);
       // Only once the agent has everything: a failed write leaves the file
       // and the loaded modules as they were.
+      // Resolves when the agent has reloaded, not when it was asked to.
       if (await agent.store()) setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : JSON.stringify(e));
@@ -115,13 +135,17 @@ export default function SaveBar({
             text={`The agent has the changes, but storing or reloading them failed: ${agent.error}`}
           />
         )}
+        {issue && !working && <NscpAlert severity="warning" text={issue} />}
+        {note && !working && <NscpAlert severity="info" text={note} />}
         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
           <Typography variant="body2" sx={{ flexGrow: 1 }}>
             {pending
               ? `${count} unsaved ${count === 1 ? "change" : "changes"}`
-              : (saved || pageSaved) && !pageError
-                ? "Saved. The agent is reloading its settings."
-                : "No unsaved changes."}
+              : working
+                ? ""
+                : (saved || pageSaved) && !pageError && !agent.error
+                  ? done
+                  : "No unsaved changes."}
           </Typography>
           <Button size="small" onClick={onShowConfig}>
             Show config
@@ -129,9 +153,11 @@ export default function SaveBar({
           {test && (
             <Tooltip
               title={
-                pending
-                  ? "Save and reload first: the test runs against the settings the agent has loaded."
-                  : test.what
+                working
+                  ? "Wait for the agent to finish reloading: the test runs against the settings it has loaded."
+                  : pending
+                    ? "Save and reload first: the test runs against the settings the agent has loaded."
+                    : test.what
               }
               describeChild
             >
@@ -141,7 +167,7 @@ export default function SaveBar({
                   args={test.args ?? []}
                   label="Test connection"
                   above
-                  disabled={pending}
+                  disabled={pending || working}
                   note={`Runs ${test.query} with the settings the agent has loaded.`}
                 />
               </span>
@@ -151,6 +177,11 @@ export default function SaveBar({
             <Button size="small" onClick={() => setDetails(!details)}>
               {details ? "Hide changes" : "Show changes"}
             </Button>
+          )}
+          {working && (
+            <Typography variant="body2" role="status" sx={{ color: "text.secondary" }}>
+              {agent.phase === "reloading" ? "Reloading\u2026" : "Saving\u2026"}
+            </Typography>
           )}
           <Button onClick={discard} disabled={working || !pending}>
             Discard

@@ -423,17 +423,23 @@ void nsclient::core::plugin_manager::load_active_plugins() {
     std::string module = v.first;
     std::string alias = v.first;
     try {
-      add_plugin(v.second, v.first);
+      // add_plugin reports a module it could not find or open by logging it
+      // and returning nothing, not by throwing; one that is already loaded
+      // comes back as itself.
+      if (!add_plugin(v.second, v.first)) reload_status_->module_failed(v.first.empty() ? v.second : v.first);
     } catch (const plugin_exception &e) {
       if (e.file().find("FileLogger") != std::string::npos) {
         LOG_DEBUG_CORE_STD("Failed to load " + module + ": " + e.reason());
       } else {
         LOG_ERROR_CORE_STD("Failed to load " + module + ": " + e.reason() + installer_feature_hint(v.second));
+        reload_status_->module_failed(module);
       }
     } catch (const std::exception &e) {
       LOG_ERROR_CORE_STD("exception loading plugin: " + module + utf8::utf8_from_native(e.what()) + installer_feature_hint(v.second));
+      reload_status_->module_failed(module);
     } catch (...) {
       LOG_ERROR_CORE_STD("Unknown exception loading plugin: " + module + installer_feature_hint(v.second));
+      reload_status_->module_failed(module);
     }
   }
 }
@@ -494,24 +500,31 @@ bool nsclient::core::plugin_manager::load_single_plugin(const std::string &plugi
 
 void nsclient::core::plugin_manager::start_plugins(NSCAPI::moduleLoadMode mode) {
   const boost::recursive_mutex::scoped_lock lifecycle(lifecycle_mutex_);
+  // Named for the reload's outcome before the purge below takes them out of
+  // the list. Outside a reload nobody reads it (reload_status::begin).
   std::set<long> broken;
+  const auto failed = [this, &broken](const plugin_type &plugin) {
+    broken.insert(plugin->get_id());
+    reload_status_->module_failed(plugin->get_alias_or_name());
+  };
   for (const plugin_type &plugin : plugin_list_.get_plugins()) {
     LOG_DEBUG_CORE_STD("Loading plugin: " + plugin->getModule())
     try {
       if (!plugin->load_plugin(mode)) {
         LOG_ERROR_CORE_STD("Plugin refused to load: " + plugin->getModule());
-        broken.insert(plugin->get_id());
+        failed(plugin);
       } else if (plugin->reload_raced()) {
         LOG_ERROR_CORE_STD("Reloaded " + plugin->get_alias_or_name() + " while calls into it were still running: a check held it for over 5s");
+        reload_status_->module_raced(plugin->get_alias_or_name());
       }
     } catch (const plugin_exception &e) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not load plugin: " + e.reason() + ": " + e.file());
     } catch (const std::exception &e) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not load plugin: " + plugin->get_alias() + ": " + e.what());
     } catch (...) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not load plugin: " + plugin->getModule());
     }
   }
@@ -619,6 +632,10 @@ void nsclient::core::plugin_manager::purge_broken_plugin(const unsigned long plu
 void nsclient::core::plugin_manager::post_start_plugins() {
   const boost::recursive_mutex::scoped_lock lifecycle(lifecycle_mutex_);
   std::set<long> broken;
+  const auto failed = [this, &broken](const plugin_type &plugin) {
+    broken.insert(plugin->get_id());
+    reload_status_->module_failed(plugin->get_alias_or_name());
+  };
   for (const plugin_type &plugin : plugin_list_.get_plugins()) {
     if (!plugin->has_start()) {
       continue;
@@ -627,16 +644,16 @@ void nsclient::core::plugin_manager::post_start_plugins() {
     try {
       if (!plugin->start_plugin()) {
         LOG_ERROR_CORE_STD("Plugin refused to start: " + plugin->getModule());
-        broken.insert(plugin->get_id());
+        failed(plugin);
       }
     } catch (const plugin_exception &e) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not start plugin: " + e.reason() + ": " + e.file());
     } catch (const std::exception &e) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not start plugin: " + plugin->get_alias() + ": " + e.what());
     } catch (...) {
-      broken.insert(plugin->get_id());
+      failed(plugin);
       LOG_ERROR_CORE_STD("Could not start plugin: " + plugin->getModule());
     }
   }
@@ -919,15 +936,18 @@ bool nsclient::core::plugin_manager::reload_plugin(const std::string &module) {
     LOG_DEBUG_CORE_STD(std::string("Reloading: ") + plugin->get_alias_or_name());
     if (!plugin->load_plugin(NSCAPI::reloadStart)) {
       LOG_ERROR_CORE_STD("Plugin refused to reload: " + plugin->get_alias_or_name());
+      reload_status_->module_failed(plugin->get_alias_or_name());
       return false;
     }
     if (plugin->reload_raced()) {
       LOG_ERROR_CORE_STD("Reloaded " + plugin->get_alias_or_name() + " while calls into it were still running: a check held it for over 5s");
+      reload_status_->module_raced(plugin->get_alias_or_name());
     }
     // Every other module is loaded already, so the reloaded one can be
     // started straight away (see dll_plugin::load_plugin).
     if (plugin->has_start() && !plugin->start_plugin()) {
       LOG_ERROR_CORE_STD("Plugin refused to start: " + plugin->get_alias_or_name());
+      reload_status_->module_failed(plugin->get_alias_or_name());
     }
     return true;
   }

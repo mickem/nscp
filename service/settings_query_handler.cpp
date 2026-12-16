@@ -49,6 +49,17 @@ void settings_query_handler::parse(PB::Settings::SettingsResponseMessage &respon
         rp->mutable_status()->set_has_changed(settings_manager::get_core()->is_dirty());
         rp->mutable_status()->set_context(settings_manager::get_settings()->get_context());
         rp->mutable_status()->set_type(settings_manager::get_settings()->get_type());
+        // No plugin manager means no reloads either (the unit tests).
+        if (const plugin_mgr_instance plugins = core_->get_plugin_manager()) {
+          const reload_outcome reload = plugins->get_reload_status()->get();
+          rp->mutable_status()->set_reload_generation(static_cast<int64_t>(reload.generation));
+          rp->mutable_status()->set_reload_requested(static_cast<int64_t>(reload.requested));
+          rp->mutable_status()->set_reload_finished(reload.finished);
+          rp->mutable_status()->set_reload_scope(reload.scope);
+          rp->mutable_status()->set_reload_failed(!reload.success);
+          for (const std::string &module : reload.failed) rp->mutable_status()->add_reload_failed_modules(module);
+          for (const std::string &module : reload.raced) rp->mutable_status()->add_reload_raced_modules(module);
+        }
         rp->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
       } else if (r.has_diff()) {
         parse_diff(r.diff(), rp);

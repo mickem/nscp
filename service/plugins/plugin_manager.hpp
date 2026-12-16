@@ -29,6 +29,7 @@
 #include "../metrics_snapshot.hpp"
 #include "../path_manager.hpp"
 #include "../permissions.hpp"
+#include "../reload_status.hpp"
 #include "../routers.hpp"
 #include "master_plugin_list.hpp"
 #include "plugin_cache.hpp"
@@ -116,6 +117,10 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   plugin_cache plugin_cache_;
   event_subscribers event_subscribers_;
   permissions permissions_;
+  // The reload count and how the last one went. Lives here because this is
+  // where a module refusing its settings is seen; the core says when a
+  // reload starts and ends (NSClientT::do_reload). Never null.
+  reload_status_instance reload_status_ = std::make_shared<reload_status>();
   // Serialises whole plugin lifecycle operations - load, reload, unload,
   // purge, start and stop - against each other. The individual registries are
   // each locked, but a lifecycle operation is a sequence of steps across all
@@ -148,6 +153,7 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   channels *get_channels() { return &channels_; }
   event_subscribers *get_event_subscribers() { return &event_subscribers_; }
   permissions *get_permissions() { return &permissions_; }
+  reload_status_instance get_reload_status() const { return reload_status_; }
 
   // Read /settings/permissions{,/policies} into the in-memory policy
   // table. Called once at boot (from NSClient++.cpp after settings come

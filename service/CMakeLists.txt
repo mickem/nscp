@@ -294,6 +294,8 @@ NSCP_CREATE_TEST(
         metrics_prune.hpp
         reload_request_test.cpp
         reload_request.hpp
+        reload_status_test.cpp
+        reload_status.hpp
         core_settings_test.cpp
         core_settings.hpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/diagnostics_json_test.cpp

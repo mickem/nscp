@@ -1,9 +1,10 @@
 // The small check and helper pages against a fake settings API.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ComponentType } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../api/api";
+import { reloadTiming } from "../api/reload";
 import {
   authenticatedState,
   installFetchMock,
@@ -181,15 +182,45 @@ describe("a page's save bar", () => {
     plugins: ["CheckDisk"],
     sample_usage: "",
   };
-  function serve(hasChanged: boolean, failWrite = false, failStore = false) {
+  // The generation the fake agent tells a reload to wait for.
+  const WAIT_FOR = 4;
+  const reloadStatus = (generation: number, more: object = {}) => ({
+    generation,
+    requested: WAIT_FOR,
+    finished: 1700000000,
+    scope: "service",
+    success: true,
+    failed: [],
+    raced: [],
+    ...more,
+  });
+  const timing = { ...reloadTiming };
+  beforeEach(() => {
+    reloadTiming.interval = 10;
+    reloadTiming.timeout = 2000;
+  });
+  afterEach(() => Object.assign(reloadTiming, timing));
+
+  // With `polled`, the agent counts its reloads: the reload command names
+  // WAIT_FOR, and `polled` answers each status request made after it (the
+  // n-th, from 0) - with a reload status, or with a whole response.
+  function serve(
+    hasChanged: boolean,
+    failWrite = false,
+    failStore = false,
+    polled?: (n: number) => object | Response,
+  ) {
     const calls: string[] = [];
+    let polls = -1;
     installFetchMock({
       "/api/v2/settings/descriptions": jsonResponse([files]),
-      "/api/v2/settings/status": jsonResponse({
-        context: "",
-        type: "ini",
-        has_changed: hasChanged,
-      }),
+      "/api/v2/settings/status": () => {
+        const base = { context: "", type: "ini", has_changed: hasChanged };
+        if (!polled) return jsonResponse(base);
+        if (polls < 0) return jsonResponse({ ...base, reload: reloadStatus(WAIT_FOR - 1) });
+        const answer = polled(polls++);
+        return answer instanceof Response ? answer : jsonResponse({ ...base, reload: answer });
+      },
       "/api/v2/settings": async (req: Request) => {
         if (req.method === "PUT") {
           const body = (await req.json()) as Settings;
@@ -199,8 +230,12 @@ describe("a page's save bar", () => {
         return jsonResponse([{ path: "/modules", key: "CheckDisk", value: "enabled" }]);
       },
       "/api/v2/settings/command": async (req: Request) => {
-        calls.push(`command ${((await req.json()) as { command: string }).command}`);
-        return failStore ? jsonResponse("no", { status: 500 }) : jsonResponse("");
+        const { command } = (await req.json()) as { command: string };
+        calls.push(`command ${command}`);
+        if (failStore) return jsonResponse("no", { status: 500 });
+        if (!polled || command !== "reload") return jsonResponse("");
+        polls = 0;
+        return jsonResponse({ status: "success", reload_generation: WAIT_FOR });
       },
     });
     renderWithProviders(<ModuleSettings settings={[files]} moduleId="CheckDisk" />, {
@@ -249,6 +284,69 @@ describe("a page's save bar", () => {
       expect(calls).toEqual([`PUT [${P}/files] logs=/var/log`, "command save", "command reload"]),
     );
     expect(await bar().findByText(/The agent is reloading/)).toBeInTheDocument();
+  });
+
+  it("keeps working until the agent has reloaded", async () => {
+    let finish = false;
+    serve(false, false, false, () => reloadStatus(finish ? WAIT_FOR : WAIT_FOR - 1));
+    await addPath("logs", "/var/log");
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+
+    // The reload has been asked for and answered; it has not happened.
+    expect(await bar().findByRole("status")).toHaveTextContent("Reloading");
+    expect(bar().getByRole("button", { name: "Save and reload" })).toBeDisabled();
+    expect(bar().queryByText(/Saved/)).not.toBeInTheDocument();
+
+    finish = true;
+    expect(await bar().findByText("Saved and reloaded.")).toBeInTheDocument();
+    expect(bar().queryByRole("status")).not.toBeInTheDocument();
+    expect(bar().queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("asks again when the agent cannot answer while it reloads", async () => {
+    // WEBServer is one of the modules being reloaded: the status request
+    // fails, or is refused outright, until its listener is back.
+    serve(false, false, false, (n) => {
+      if (n === 0) return new Response("reloading", { status: 500 });
+      if (n === 1) throw new TypeError("Failed to fetch");
+      return reloadStatus(WAIT_FOR);
+    });
+    await addPath("logs", "/var/log");
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+    expect(await bar().findByText("Saved and reloaded.")).toBeInTheDocument();
+    expect(bar().queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("names a module that refused the new settings instead of saying saved", async () => {
+    serve(false, false, false, () => reloadStatus(WAIT_FOR, { failed: ["NRPEServer"] }));
+    await addPath("logs", "/var/log");
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+    expect(await bar().findByRole("alert")).toHaveTextContent(
+      "NRPEServer did not load with the new settings and is not running.",
+    );
+    expect(bar().getByText("Saved and reloaded, with problems.")).toBeInTheDocument();
+    expect(bar().queryByText("Saved and reloaded.")).not.toBeInTheDocument();
+  });
+
+  it("notes a module reloaded under a running check without calling it a problem", async () => {
+    serve(false, false, false, () => reloadStatus(WAIT_FOR, { raced: ["CommandClient"] }));
+    await addPath("logs", "/var/log");
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+    expect(await bar().findByText("Saved and reloaded.")).toBeInTheDocument();
+    expect(bar().getByRole("alert")).toHaveTextContent(/still running in CommandClient/);
+  });
+
+  it("says so when the agent never reports the reload", async () => {
+    reloadTiming.timeout = 50;
+    serve(false, false, false, () => reloadStatus(WAIT_FOR - 1));
+    await addPath("logs", "/var/log");
+    await userEvent.click(bar().getByRole("button", { name: "Save and reload" }));
+    expect(await bar().findByRole("alert")).toHaveTextContent(
+      /did not report that it finished reloading/,
+    );
+    expect(bar().getByText("Saved.")).toBeInTheDocument();
+    // Over, one way or the other: the bar is not left spinning.
+    expect(bar().queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("stores what the agent already holds, with nothing of the page's own pending", async () => {
