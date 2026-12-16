@@ -244,7 +244,7 @@ them and `nscp discovery --enable-suggested` enables them.
 | `host.services`    | presence | CheckSystem                 | The services on this host and whether they run: the service manager on Windows, systemd on Linux, launchd on macOS | `display_name`, `start_type`, `state` |
 | `host.software`    | presence | CheckSystem                 | The installed software by name: the uninstall registry on Windows, dpkg, rpm or pacman on Linux | `version`, `publisher`, `source` |
 | `host.volumes`     | presence | CheckDisk                   | The volumes of this host, as the `storage` fact set lists them. The id is the `drive` of `check_drivesize`. A remote volume is listed without its size | `device`, `filesystem`, `type`, `label`, `size_bytes` |
-| `host.tasks`       | presence | CheckTaskSched (Windows)    | The scheduled tasks of this host by full path, as the `tasks` fact set lists them: no actions, arguments, accounts or run results | `name`, `folder`, `enabled`, `hidden` |
+| `host.tasks`       | presence | CheckTaskSched              | The scheduled tasks of this host, as the `tasks` fact set lists them: Task Scheduler tasks by full path on Windows, systemd timers by unit on Linux. No actions, arguments, accounts or run results | `name`, `folder`, `enabled`, `hidden` |
 | `pdh.counters`     | detail | CheckSystem (Windows)         | Every counter of every PDH object, as `\object\counter`, without instances                  | `object`, `counter` |
 | `mssql.instances`  | detail | CheckMSSQL (Windows)          | The SQL Server instances installed on this machine, read from the registry; no login used. The id is the server to connect to: `localhost` or `localhost\NAME` | `instance`, `instance_id`, `version`, `edition` |
 | `mssql.databases`  | detail | CheckMSSQL (Windows)          | The databases the configured login sees on the configured server                              | `recovery_model`, `collation`, `read_only`, `compatibility_level` |
@@ -288,7 +288,7 @@ checks, each saying what it was proposed for.
 | A service of software the rules know (SQL Server, IIS, Docker, MySQL, PostgreSQL, nginx, ...) that starts automatically | `host.services` | `check_service service=<name>` |
 | A fixed volume; a removable or remote one as `optional`              | `host.volumes`   | `check_drivesize drive=<drive>`                                       |
 | Software a module is suggested for, running or starting automatically; only installed as `optional` | `host.services`, `host.software` | That module's checks, e.g. `check_mssql_backup`, `check_docker` |
-| An enabled, visible scheduled task outside `\Microsoft\`; one that looks like a software updater as `optional` | `host.tasks` | `check_tasksched "filter=title = '<name>'"` |
+| An enabled, visible Windows scheduled task outside `\Microsoft\`; one that looks like a software updater as `optional`. Not a systemd timer | `host.tasks` | `check_tasksched "filter=title = '<name>'"` |
 | A Windows role with events known to mean trouble (SQL Server, IIS, Active Directory, DNS server, failover cluster) | `host.services` | `check_eventlog` for those event ids over the last 24 hours |
 
 The checks every host could have (`check_cpu`, `check_memory`, ...) follow,

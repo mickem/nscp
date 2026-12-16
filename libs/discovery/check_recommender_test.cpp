@@ -209,6 +209,8 @@ TEST(CheckRecommender, TheOperatorsEnabledTasksGetALastResultCheck) {
                 task("\\Sneaky", "Sneaky", true, true),
                 task("\\GoogleUpdateTaskMachineCore", "GoogleUpdateTaskMachineCore"),
                 task("\\It's", "It's"),
+                // A systemd timer: listed by the probe, not proposed for.
+                task("logrotate.timer", "logrotate"),
                 task("\\Reports\\Month end", "")};
   const std::vector<dc::check> all = found_only(dc::recommend(host, everything));
   ASSERT_EQ(all.size(), 3u);

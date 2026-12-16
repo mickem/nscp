@@ -56,7 +56,8 @@ struct volume {
 };
 
 struct task {
-  // The full registered path: \Backup\Nightly.
+  // The full registered path, \Backup\Nightly; a unit name for a systemd
+  // timer, which no check is proposed for.
   std::string id;
   std::string name;
   bool enabled = false;

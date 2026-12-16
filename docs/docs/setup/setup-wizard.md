@@ -205,7 +205,8 @@ Add them with: nscp setup --target <monitoring system>
 | A scheduled task (Windows) that is enabled, not hidden and outside `\Microsoft\` | `check_tasksched` for that task's last result | Yes, unless its name says it is a software updater |
 | A Windows role with events known to mean trouble: SQL Server, IIS, Active Directory, DNS server, failover cluster | `check_eventlog` for those event ids over the last 24 hours | Yes |
 
-Every proposal names what it was made for. A service started by hand, a disabled task and software the rules do not
+Every proposal names what it was made for. A service started by hand, a disabled task, a systemd timer (nothing tells
+the operator's from the distribution's) and software the rules do not
 know get nothing: the rules only speak for what they recognise, and they are a table that grows.
 
 **Nothing is preselected because every host could have it.** `check_cpu`, `check_memory`, `check_uptime` and the

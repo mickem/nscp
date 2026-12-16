@@ -183,8 +183,13 @@ void module_checks(const host &found, const std::function<bool(const std::string
 void task_checks(const host &found, const std::function<bool(const std::string &)> &available, collector &to) {
   if (!available("CheckTaskSched")) return;
   for (const task &t : found.tasks) {
-    // The tasks Windows ships with are not the operator's to watch.
-    if (!t.enabled || t.hidden || t.id.empty() || lower(t.id).compare(0, 11, "\\microsoft\\") == 0) continue;
+    // A Task Scheduler path only. A systemd timer (`logrotate.timer`) is
+    // listed by the same probe, but nothing in it tells the operator's
+    // timers from the ones the distribution ships, and a check for each of
+    // those is noise.
+    if (t.id.empty() || t.id[0] != '\\') continue;
+    // The tasks Windows ships with are not the operator's to watch either.
+    if (!t.enabled || t.hidden || lower(t.id).compare(0, 11, "\\microsoft\\") == 0) continue;
     const std::string name = t.name.empty() ? t.id.substr(t.id.find_last_of('\\') + 1) : t.name;
     if (!writable(name)) continue;
     check c;
