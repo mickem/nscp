@@ -137,20 +137,32 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     // written into it - the configuration holds passwords and the fleet
     // identity is a private key. apply_migration refuses a destination that
     // does not exist for exactly this reason.
-    boost::system::error_code ec;
-    boost::filesystem::create_directories(to, ec);
-    if (ec) {
-      error_msg(__FILE__, __LINE__, "Failed to create " + to + ": " + ec.message() + " (try an elevated prompt)");
-      return -1;
+    nscp::paths::prepared_destination prepared;
+    if (target_layout == nscp::paths::layout::modern) {
+      // The source is a live installation with a configuration of its own, so
+      // nothing already at the destination is ever adopted here. And the look
+      // comes before the lockdown: refusing a populated folder *after*
+      // restricting it would leave it looking like one of the agent's own to
+      // the installer, which keeps a restricted leftover on a reinstall.
+      prepared = nscp::paths::prepare_destination(to, nscp::paths::adoption::never);
+      for (const std::string &line : prepared.log) error_msg(__FILE__, __LINE__, line);
+      if (!prepared.ok) {
+        error_msg(__FILE__, __LINE__, "Refusing to migrate into " + to + ": " + prepared.error);
+        error_msg(__FILE__, __LINE__, "Nothing has been moved. Creating and restricting the folder needs an elevated prompt.");
+        return -1;
+      }
+    } else {
+      boost::system::error_code ec;
+      boost::filesystem::create_directories(to, ec);
+      if (ec) {
+        error_msg(__FILE__, __LINE__, "Failed to create " + to + ": " + ec.message() + " (try an elevated prompt)");
+        return -1;
+      }
+      prepared.ok = true;
+      prepared.policy = nscp::paths::destination_policy::adopt_existing;
     }
 #ifdef WIN32
     if (target_layout == nscp::paths::layout::modern) {
-      std::list<std::string> acl_errors;
-      if (!nsclient::windows_acl::protect_directory(to, acl_errors)) {
-        for (const std::string &e : acl_errors) error_msg(__FILE__, __LINE__, "acl: " + e);
-        error_msg(__FILE__, __LINE__, "Refusing to migrate into " + to + ": it could not be restricted to SYSTEM and Administrators.");
-        return -1;
-      }
       // Locking the destination down can lock *us* out: the DACL grants SYSTEM
       // and Administrators, and a process that is not elevated does not carry
       // the Administrators group in its token. Find that out here, with one
@@ -170,7 +182,7 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     }
 #endif
 
-    const nscp::paths::migration_report report = nscp::paths::apply_migration(from, to, policy);
+    const nscp::paths::migration_report report = nscp::paths::apply_prepared_migration(from, to, prepared);
     for (const std::string &line : report.describe()) std::cout << "  " << line << std::endl;
     if (!report.ok()) {
       error_msg(__FILE__, __LINE__, "Migration failed; the configuration has NOT been switched to the new layout.");
