@@ -147,7 +147,11 @@ bool nscapi::core_helper::submit_simple_message(const std::string channel, const
     response = "Failed to submit message: " + channel;
     return false;
   }
-  protobuf::functions::parse_simple_submit_response(buffer, response);
+  // The multi parser, since a channel can have several listeners (or be a
+  // comma list) and answer with one payload each - and since it reports an
+  // answer with no payload as text. parse_simple_submit_response throws on
+  // both, out of a helper whose callers are mostly background threads.
+  protobuf::functions::parse_multi_submit_response(buffer, response);
   return true;
 }
 

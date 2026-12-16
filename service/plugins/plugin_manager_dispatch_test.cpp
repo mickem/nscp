@@ -234,8 +234,32 @@ TEST_F(DispatchTest, a_listener_that_throws_is_logged_and_the_others_still_answe
   std::string response;
   EXPECT_EQ(NSCAPI::api_return_codes::isSuccess, plugins_->send_notification("NSCA", request, response));
 
-  EXPECT_TRUE(logger_->logged(logger_->errors, "Plugin throw exception: NSCAClient"));
-  EXPECT_EQ(std::vector<std::string>{"GraphiteClient took it"}, messages(response));
+  EXPECT_TRUE(logger_->logged(logger_->errors, "Plugin throw exception: NSCAClient: boom"));
+  // The listener that threw is reported beside the one that answered, so the
+  // sender can see the submission was only partly taken.
+  EXPECT_EQ((std::vector<std::string>{"NSCAClient: boom", "GraphiteClient took it"}), messages(response));
+  std::string summary;
+  EXPECT_FALSE(nscapi::protobuf::functions::parse_multi_submit_response(response, summary));
+  EXPECT_EQ("NSCAClient: boom", summary);
+}
+
+TEST_F(DispatchTest, a_submission_only_a_throwing_listener_was_offered_fails) {
+  // What a module does while it is still loading: its channel is registered
+  // but a call into it throws. Nothing took the message, so the sender must
+  // not be told it was delivered - it is what makes it try again.
+  nsca_->throw_on_notification = true;
+  std::string request = submit_request();
+  std::string response;
+  EXPECT_EQ(NSCAPI::api_return_codes::hasFailed, plugins_->send_notification("NSCA", request, response));
+
+  EXPECT_TRUE(logger_->logged(logger_->errors, "Plugin throw exception: NSCAClient: boom"));
+  EXPECT_TRUE(logger_->logged(logger_->errors, "No handler for channel NSCA accepted the message"));
+  EXPECT_TRUE(nsca_->notifications.empty());
+
+  // Once it is up, the retry goes through.
+  nsca_->throw_on_notification = false;
+  EXPECT_EQ(NSCAPI::api_return_codes::isSuccess, plugins_->send_notification("NSCA", request, response));
+  EXPECT_EQ(std::vector<std::string>{"NSCAClient took it"}, messages(response));
 }
 
 // ===== simple_query =========================================================

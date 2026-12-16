@@ -1756,6 +1756,9 @@ void nsclient::core::plugin_manager::register_submission_listener(unsigned int p
 NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char *channel, std::string &request, std::string &response) {
   std::string schannel = channel;
   bool found = false;
+  // Whether anything took the message, as opposed to merely being registered
+  // for the channel.
+  bool delivered = false;
   // One reply string per handler invocation. Handing every handler the same
   // `response` string would let each one overwrite the previous handler's
   // reply, so with channel=NSCA,GRAPHITE an NSCA failure was silently masked
@@ -1765,6 +1768,7 @@ NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char
   for (std::string cur_chan : str::utils::split_lst(schannel, std::string(","))) {
     if (cur_chan == "noop") {
       found = true;
+      delivered = true;
       std::string reply;
       nscapi::protobuf::functions::create_simple_submit_response_ok(cur_chan, "TODO", "seems ok", reply);
       replies.push_back(reply);
@@ -1778,6 +1782,7 @@ NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char
                       nscapi::protobuf::functions::query_data_to_nagios_string(msg.payload(i), nscapi::protobuf::functions::no_truncation));
       }
       found = true;
+      delivered = true;
       std::string reply;
       nscapi::protobuf::functions::create_simple_submit_response_ok(cur_chan, "TODO", "seems ok", reply);
       replies.push_back(reply);
@@ -1786,13 +1791,34 @@ NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char
     try {
       for (nsclient::plugin_type p : channels_.get(cur_chan)) {
         std::string reply;
+        // A listener that throws has not taken the message. Its channel is
+        // registered from inside loadModuleEx, so a submission can reach a
+        // module the core does not count as loaded yet ("Library is not
+        // loaded"); reporting that as delivered - with no reply at all - left
+        // the sender parsing an empty answer and never retrying.
+        std::string failure;
+        bool threw = false;
         try {
           p->handleNotification(cur_chan.c_str(), request, reply);
+        } catch (const std::exception &e) {
+          threw = true;
+          failure = utf8::utf8_from_native(e.what());
         } catch (...) {
-          LOG_ERROR_CORE("Plugin throw exception: " + p->get_alias_or_name());
+          threw = true;
+          failure = "unknown exception";
         }
-        if (!reply.empty()) replies.push_back(reply);
         found = true;
+        if (threw) {
+          LOG_ERROR_CORE("Plugin throw exception: " + p->get_alias_or_name() + ": " + failure);
+          // The failure still gets its place among the replies, so a listener
+          // that answered cannot hide one that did not.
+          PB::Commands::SubmitResponseMessage failed;
+          nscapi::protobuf::functions::append_simple_submit_response_payload(failed.add_payload(), "", false, p->get_alias_or_name() + ": " + failure);
+          replies.push_back(failed.SerializeAsString());
+          continue;
+        }
+        delivered = true;
+        if (!reply.empty()) replies.push_back(reply);
       }
     } catch (nsclient::plugins_list_exception &e) {
       LOG_ERROR_CORE("No handler for channel: " + schannel + ": " + utf8::utf8_from_native(e.what()));
@@ -1807,6 +1833,13 @@ NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char
   }
   if (!found) {
     LOG_ERROR_CORE("No handler for channel: " + schannel + " active channels: " + channels_.to_string());
+    return NSCAPI::api_return_codes::hasFailed;
+  }
+  if (!delivered) {
+    // Every listener threw: nothing took the message, which the sender has to
+    // be told so it can retry (a real-time filter does, for its startup
+    // message) instead of assuming the result is on its way.
+    LOG_ERROR_CORE("No handler for channel " + schannel + " accepted the message");
     return NSCAPI::api_return_codes::hasFailed;
   }
   if (replies.size() == 1) {
