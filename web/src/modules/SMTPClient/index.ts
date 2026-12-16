@@ -3,6 +3,7 @@ import { targetsCollection } from "../kit/targetsCollection.tsx";
 import { connectionFields, isOn } from "../kit/targetFields.ts";
 import type { TargetSpec } from "../kit/targets.ts";
 import type { ModulePage } from "../types.ts";
+import { HOSTNAME_WIDGET } from "../kit/hostnameWidget.ts";
 
 const SECURITY = ["starttls", "tls", "none"];
 
@@ -63,7 +64,7 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       label: "EHLO host name",
       kind: "text",
       builtIn: "",
-      help: "The agent's host name when empty; some services want a real FQDN.",
+      help: "When empty, the host the mail is about: the result's source host, otherwise the module's host name setting. Some services want a real FQDN.",
     },
     "allow recipient override": {
       label: "Let a request choose From and To",
@@ -111,6 +112,7 @@ const SMTPClient: ModulePage = {
     direction: "passive",
     platforms: ["windows", "linux", "macos"],
   },
+  sections: { "/settings/SMTP/client": HOSTNAME_WIDGET },
   collections: { [SMTP_CLIENT_TARGETS.path]: targetsCollection(SMTP_CLIENT_TARGETS) },
 };
 

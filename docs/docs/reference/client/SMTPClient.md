@@ -72,7 +72,9 @@ removing the password.
 disables that verification and should be reserved for bringing up a server with
 a self-signed certificate — with it on, `starttls` gives no protection against an
 active attacker. `ehlo-hostname` overrides the name announced in EHLO, which
-some servers check against forward/reverse DNS before accepting mail.
+some servers check against forward/reverse DNS before accepting mail. Without it
+the agent announces the result's `host`, as above: the source host when the
+result names one, otherwise the module's `hostname` setting.
 
 ##### Rate
 
@@ -296,15 +298,17 @@ This command also accepts the standard [help options](../common-options.md#stand
 
 Section for SMTP passive check module.
 
-| Key                 | Default Value | Description |
-|---------------------|---------------|-------------|
-| [channel](#channel) | SMTP          | CHANNEL     |
+| Key                   | Default Value | Description |
+|-----------------------|---------------|-------------|
+| [channel](#channel)   | SMTP          | CHANNEL     |
+| [hostname](#hostname) | auto          | HOSTNAME    |
 
 
 ```ini
 # Section for SMTP passive check module.
 [/settings/SMTP/client]
 channel=SMTP
+hostname=auto
 ```
 
 #### CHANNEL <a id="/settings/SMTP/client/channel"></a>
@@ -325,6 +329,44 @@ The channel to listen to.
 [/settings/SMTP/client]
 # CHANNEL
 channel=SMTP
+```
+
+#### HOSTNAME <a id="/settings/SMTP/client/hostname"></a>
+
+The host name of the monitored computer: the ${host} of a result that does not name a host of its own (a schedule without source, a script's simple_submit), and the EHLO name when the target sets no ehlo-hostname.
+Set this to auto (default) to use the windows name of the computer.
+
+auto	Hostname
+${host}	Hostname
+${host_lc}	Hostname in lowercase
+${host_uc}	Hostname in uppercase
+${domain}	Domainname
+${domain_lc}	Domainname in lowercase
+${domain_uc}	Domainname in uppercase
+${address_ipv4}	IPv4 address of the computer
+${address_ipv6}	IPv6 address of the computer (lowercase, compressed)
+${address_ipv6_lc}	IPv6 address in lowercase (compressed)
+${address_ipv6_uc}	IPv6 address in uppercase (compressed)
+${address_ipv6_lc_comp}	IPv6 address in lowercase, compressed (2001:db8::7)
+${address_ipv6_lc_uncomp}	IPv6 address in lowercase, uncompressed (2001:0db8:0000:0000:0000:0000:0000:0007)
+${address_ipv6_uc_comp}	IPv6 address in uppercase, compressed
+${address_ipv6_uc_uncomp}	IPv6 address in uppercase, uncompressed
+
+
+
+| Key            | Description                                     |
+|----------------|-------------------------------------------------|
+| Path:          | [/settings/SMTP/client](#/settings/SMTP/client) |
+| Key:           | hostname                                        |
+| Default value: | `auto`                                          |
+
+
+**Sample:**
+
+```
+[/settings/SMTP/client]
+# HOSTNAME
+hostname=auto
 ```
 
 ### CLIENT HANDLER SECTION <a id="/settings/SMTP/client/handlers"></a>

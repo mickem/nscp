@@ -59,6 +59,17 @@ TEST_F(SmtpModule, LoadRegistersItsKeysWithTheDocumentedDefaults) {
   ASSERT_TRUE(load());
 
   EXPECT_EQ(core().default_for("channel"), "SMTP");
+  // The ${host} of a result that names no host of its own, and the EHLO
+  // fallback; without it both came out empty.
+  EXPECT_EQ(core().default_for("hostname"), "auto");
+}
+
+TEST_F(SmtpModule, ASettingsReloadLoadsAgain) {
+  // loadModuleEx is re-entered on a settings reload; the hostname is expanded
+  // from the stored setting each time.
+  ASSERT_TRUE(load());
+  EXPECT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  EXPECT_EQ(core().default_for("hostname"), "auto");
 }
 
 TEST_F(SmtpModule, LoadRegistersItsSettingsSections) {
