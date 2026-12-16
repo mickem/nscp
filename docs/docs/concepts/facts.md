@@ -101,7 +101,7 @@ another bundle's choices.
 | `network.interfaces` | CheckSystem | `network.interfaces`, same section               | low: read every round, no WMI, nothing forked |
 | `software.installed` | CheckSystem | `software.installed`, same section               | the highest here: every round, a walk of the registry's Uninstall hives or one forked package-manager query |
 | `services.installed` | CheckSystem | `services.installed`, same section | every round except startup: Windows SCM enumeration or bounded systemctl queries on Linux |
-| `tasks.scheduled` | CheckTaskSched | `tasks.scheduled`, `[/settings/task schedule/facts]` | every round except startup: recursive local Task Scheduler enumeration, including hidden tasks |
+| `tasks.scheduled` | CheckTaskSched | `tasks.scheduled`, `[/settings/task schedule/facts]` | every round except startup: recursive local Task Scheduler enumeration, including hidden tasks; on Linux three `systemctl` calls over the timers |
 | `storage.volumes`    | CheckDisk   | `storage.volumes`, `[/settings/disk/facts]`      | low: the enumeration `check_drivesize drive=*` does |
 | `hyperv.vms`         | CheckHyperV | `hyperv.vms`, `[/settings/hyperv/facts]`         | moderate: every round (never at startup), the seven WMI queries `check_hyperv_vms` runs, which grow with every VM and checkpoint and can stall while the Hyper-V management provider starts |
 | `docker`             | CheckDocker | `docker`, `[/settings/docker/facts]`             | low: one `GET /info` on the daemon socket, every round but startup |
@@ -269,7 +269,9 @@ service properties are fetched in batches rather than one process per service.
 ### `tasks.scheduled`
 
 One record per local Windows scheduled task, including disabled tasks and hidden
-tasks in every folder. This is independent of `check_tasksched`'s default filter,
+tasks in every folder; on Linux, one per systemd timer of the system manager,
+transient timers included (`id` is the unit, `logrotate.timer`; `folder` is
+`system`; `hidden` marks a transient timer). This is independent of `check_tasksched`'s default filter,
 which excludes disabled tasks, and its default enumeration, which hides tasks
 marked hidden.
 

@@ -10,10 +10,9 @@
 #include <cstdio>
 #include <memory>
 #include <parsers/filter/cli_helper.hpp>
+#include <process/exec_command.hpp>
 #include <sstream>
 #include <str/xtos.hpp>
-
-#include "exec_command.h"
 
 namespace os_updates {
 

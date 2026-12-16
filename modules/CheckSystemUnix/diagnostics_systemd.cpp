@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <sstream>
+#include <systemd/show_parser.hpp>
 
 namespace systemd_diagnostics {
 
@@ -91,25 +92,7 @@ std::string show_properties() {
   return "Id,LoadState,ActiveState,SubState,Result,NRestarts,ExecMainCode,ExecMainStatus,ExecMainStartTimestampMonotonic,MainPID,ExecStart,User";
 }
 
-std::vector<std::map<std::string, std::string>> parse_show(const std::string &output) {
-  std::vector<std::map<std::string, std::string>> blocks;
-  std::map<std::string, std::string> current;
-  std::istringstream lines(output);
-  std::string line;
-  while (std::getline(lines, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.empty()) {
-      if (!current.empty()) blocks.push_back(current);
-      current.clear();
-      continue;
-    }
-    const std::size_t eq = line.find('=');
-    if (eq == std::string::npos) continue;
-    current[line.substr(0, eq)] = line.substr(eq + 1);
-  }
-  if (!current.empty()) blocks.push_back(current);
-  return blocks;
-}
+std::vector<std::map<std::string, std::string>> parse_show(const std::string &output) { return systemd::parse_show(output); }
 
 std::string exec_path(const std::string &exec_start) {
   const std::size_t at = exec_start.find("path=");

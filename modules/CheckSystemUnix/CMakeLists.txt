@@ -31,7 +31,7 @@ set(SRCS
     check_swap_io.cpp
     check_service.cpp
     check_service_launchd.cpp
-    exec_command.cpp
+    ${NSCP_INCLUDEDIR}/process/exec_command.cpp
     check_process.cpp
     check_pagefile.cpp
     check_cpu_frequency.cpp
@@ -191,8 +191,8 @@ NSCP_CREATE_TEST(
         check_service_test.cpp
         check_service.cpp
         check_service_launchd.cpp
-        exec_command.cpp
-        exec_command_test.cpp
+        ${NSCP_INCLUDEDIR}/process/exec_command.cpp
+        ${NSCP_INCLUDEDIR}/process/exec_command_test.cpp
         check_cpu_frequency_test.cpp
         check_cpu_frequency.cpp
         check_network_test.cpp

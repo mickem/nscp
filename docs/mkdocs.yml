@@ -92,11 +92,11 @@ nav:
         - CheckProxmox: reference/check/CheckProxmox.md
         - CheckSecurity: reference/check/CheckSecurity.md
         - CheckSystem: reference/check/CheckSystem.md
+        - CheckTaskSched: reference/windows/CheckTaskSched.md
         - CheckActiveDirectory (Windows): reference/windows/CheckActiveDirectory.md
         - CheckEventLog (Windows): reference/windows/CheckEventLog.md
         - CheckHyperV (Windows): reference/windows/CheckHyperV.md
         - CheckMSSQL (Windows): reference/windows/CheckMSSQL.md
-        - CheckTaskSched (Windows): reference/windows/CheckTaskSched.md
         - CheckWindowsApps (Windows): reference/windows/CheckWindowsApps.md
         - CheckWMI (Windows): reference/windows/CheckWMI.md
       - Clients & Servers:

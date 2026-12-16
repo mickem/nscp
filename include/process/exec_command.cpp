@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
-#include "exec_command.h"
-
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/wait.h>
@@ -15,6 +13,7 @@
 #include <csignal>
 #include <cstring>
 #include <iomanip>
+#include <process/exec_command.hpp>
 #include <sstream>
 #include <stdexcept>
 #include <thread>

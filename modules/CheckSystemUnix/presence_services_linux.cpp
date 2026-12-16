@@ -4,10 +4,9 @@
 // presence::services() for Linux: every service systemd knows, with its state.
 #include "presence_services_linux.hpp"
 
+#include <process/exec_command.hpp>
 #include <set>
 #include <sstream>
-
-#include "exec_command.h"
 
 namespace presence {
 namespace {

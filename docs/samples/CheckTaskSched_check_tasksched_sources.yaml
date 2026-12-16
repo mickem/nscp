@@ -9,3 +9,15 @@ windows:
   - RPC reachability of the remote host when `computer=` is used
 - source: Legacy Task Scheduler 1.0 COM API (`ITaskScheduler`)
   provides: tasks, when `force-old=true` or the 2.0 API class is not registered
+linux:
+- source: '`systemctl list-units --type=timer --all` and `systemctl list-unit-files --type=timer`'
+  provides: the system manager's timers, loaded or only installed
+  privilege: none
+  requires:
+  - systemd as the init system (`/run/systemd/system`)
+  - systemctl
+  without: no systemd means no timers (the empty state); a systemctl that fails or times out is an error
+- source: '`systemctl show` on the timers and the services they activate'
+  provides: last and next run, enabled state, the service's ExecStart, exit status, Result and run times
+  privilege: none
+  note: The properties are readable by any account over the system manager's bus. User timers (`systemctl --user`) are not read.
