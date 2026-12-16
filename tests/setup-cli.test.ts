@@ -11,7 +11,7 @@
  * server, port or docker.
  */
 import * as fs from "fs";
-import { NscpInstance } from "@fixtures/index";
+import { NscpInstance, itWithModules } from "@fixtures/index";
 
 jest.setTimeout(120_000);
 
@@ -96,7 +96,8 @@ describe("nscp discovery --suggest-checks", () => {
     expect(readIni(nscp.settingsFile)["/modules"] ?? {}).toEqual({});
   });
 
-  it("reads the volumes as facts from CheckDisk: the probe the drive checks are worked out from", async () => {
+  // CheckDisk has no volume reader on macOS yet, and is not built there.
+  itWithModules("CheckDisk")("reads the volumes as facts from CheckDisk: the probe the drive checks are worked out from", async () => {
     const nscp = new NscpInstance();
     await nscp.run(["settings", "--path", "/modules", "--key", "CheckDisk", "--set", "enabled"]);
     const r = await nscp.run(["discovery", "--run", "host.volumes", "--json"]);
