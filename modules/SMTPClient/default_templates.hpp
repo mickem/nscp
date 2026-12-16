@@ -17,7 +17,10 @@
 namespace smtp_client {
 namespace defaults {
 
-static const char *const subject = "[NSClient++] ${alias} on ${host} is ${status}";
+// kind_title is NSClient++ for a target that sends every result (notify =
+// all), which keeps the subject such a target has always sent, and PROBLEM,
+// REMINDER, RECOVERY or CHANGE for one that sends only changes.
+static const char *const subject = "[${kind_title}] ${alias} on ${host} is ${status}";
 
 // A section tag alone on its line takes the line with it, which is why the
 // loops are spelled one tag a line: the output has no blank lines for them.
@@ -25,6 +28,10 @@ static const char *const text_template =
     "{{alias}} on {{host}} is {{status}}\n"
     "\n"
     "{{output}}\n"
+    "{{#since}}\n"
+    "\n"
+    "{{#previous}}Was {{previous}}; in{{/previous}}{{^previous}}In{{/previous}} this state since {{since}} ({{duration}}).\n"
+    "{{/since}}\n"
     "{{#has_perf}}\n"
     "\n"
     "{{#lines}}\n"
@@ -49,6 +56,9 @@ static const char *const html_template =
     "    <tr><td style=\"padding:2px 12px 2px 0;color:#666\">Host</td><td>{{host}}</td></tr>\n"
     "    <tr><td style=\"padding:2px 12px 2px 0;color:#666\">Check</td><td>{{alias}} <span style=\"color:#888\">({{command}})</span></td></tr>\n"
     "    <tr><td style=\"padding:2px 12px 2px 0;color:#666\">Status</td><td>{{status}}</td></tr>\n"
+    "{{#since}}\n"
+    "    <tr><td style=\"padding:2px 12px 2px 0;color:#666\">Since</td><td>{{since}} ({{duration}}){{#previous}}, was {{previous}}{{/previous}}</td></tr>\n"
+    "{{/since}}\n"
     "  </table>\n"
     "  <pre style=\"background:#f5f5f5;padding:10px;white-space:pre-wrap;margin:0 0 12px\">{{output}}</pre>\n"
     "{{#has_perf}}\n"

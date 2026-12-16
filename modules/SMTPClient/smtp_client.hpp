@@ -209,8 +209,15 @@ inline std::string render_default_template(const char* text, const mustache::val
 //   neither          the shipped default (default_templates.hpp), HTML with
 //                    its text alternative
 // `format = text` sends the text alone, whichever of these produced it.
-inline smtp::message build_message(const connection_data& con, const ::PB::Commands::QueryResponseMessage_Response& p, const std::string& time) {
-  const mustache::value document = notification::build_document(p, con.sender_hostname, time);
+//
+// `about` is what the mail is about when the target sends only changes
+// (client/notification_queue.hpp): the kind and the state fields of the
+// document, and the incident the mail threads on. The mail that opens an
+// incident takes its Message-ID from it; the ones after it name that id in
+// In-Reply-To and References.
+inline smtp::message build_message(const connection_data& con, const ::PB::Commands::QueryResponseMessage_Response& p, const std::string& time,
+                                   const notification::state& about = notification::state()) {
+  const mustache::value document = notification::build_document(p, con.sender_hostname, time, about);
 
   const std::string format = boost::algorithm::to_lower_copy(con.format);
   if (format != "html" && format != "text") throw template_exception("invalid format (expected html or text)", "format = " + con.format);
@@ -221,6 +228,13 @@ inline smtp::message build_message(const connection_data& con, const ::PB::Comma
   msg.to = smtp::detail::split_recipients(con.recipient_str);
   // A header is one line, whatever the check printed.
   msg.subject = notification::single_line(notification::render_line(con.subject_template, document));
+  if (!about.incident.empty()) {
+    const std::string thread = smtp::detail::thread_message_id(about.incident, con.sender, con.ehlo_name());
+    if (about.kind == "problem")
+      msg.message_id = thread;
+    else
+      msg.in_reply_to = thread;
+  }
 
   std::string html;
   if (!con.template_file.empty()) {
@@ -285,12 +299,9 @@ struct smtp_client_handler : client::handler_interface {
     return false;
   }
 
-  bool submit(client::destination_container sender, client::destination_container target, const PB::Commands::SubmitRequestMessage& request_message,
-              PB::Commands::SubmitResponseMessage& response_message) override {
-    const PB::Common::Header& request_header = request_message.header();
-    nscapi::protobuf::functions::make_return_header(response_message.mutable_header(), request_header);
-
-    connection_data con(target, sender);
+  // The connection for one target: its settings with the module's fallbacks
+  // folded in.
+  void prepare(connection_data& con, smtp::connection_config& cfg) const {
     // Fold the fallback in before tracing, so the trace shows the bundle the
     // submission will actually verify against. An explicit `ca` - including
     // `none`, which asks for OpenSSL's defaults - is left alone.
@@ -298,7 +309,6 @@ struct smtp_client_handler : client::handler_interface {
     con.use_agent_hostname(hostname);
     NSC_TRACE_ENABLED() { NSC_TRACE_MSG("SMTP target: " + con.to_string()); }
 
-    smtp::connection_config cfg;
     cfg.server = con.address;
     cfg.port = con.port_;
     cfg.username = con.username;
@@ -308,32 +318,59 @@ struct smtp_client_handler : client::handler_interface {
     cfg.insecure_skip_verify = con.insecure_skip_verify;
     cfg.canonical_name = con.ehlo_name();
     cfg.timeout_seconds = static_cast<int>(con.timeout);
+  }
+
+  static bool send_one(const connection_data& con, const smtp::connection_config& cfg, const ::PB::Commands::QueryResponseMessage_Response& p,
+                       const notification::state& about, std::string& error) {
+    smtp::message msg;
+    try {
+      msg = build_message(con, p, str::format::format_date(boost::posix_time::second_clock::local_time()), about);
+    } catch (const template_exception& e) {
+      NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + " (" + e.detail() + ")");
+      error = std::string("SMTP send failed: ") + e.what();
+      return false;
+    }
+    try {
+      smtp::send(cfg, msg);
+      return true;
+    } catch (const smtp::smtp_exception& e) {
+      // The detail can name a request-supplied path and why it failed to
+      // load, so it stays in the log; the submit response gets what() alone.
+      NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + (e.has_detail() ? " (" + e.detail() + ")" : ""));
+      error = std::string("SMTP send failed: ") + e.what();
+      return false;
+    }
+  }
+
+  bool submit(client::destination_container sender, client::destination_container target, const PB::Commands::SubmitRequestMessage& request_message,
+              PB::Commands::SubmitResponseMessage& response_message) override {
+    const PB::Common::Header& request_header = request_message.header();
+    nscapi::protobuf::functions::make_return_header(response_message.mutable_header(), request_header);
+
+    connection_data con(target, sender);
+    smtp::connection_config cfg;
+    prepare(con, cfg);
 
     for (const ::PB::Commands::QueryResponseMessage_Response& p : request_message.payload()) {
       const std::string source_alias = p.alias().empty() ? p.command() : p.alias();
-
-      smtp::message msg;
-      try {
-        msg = build_message(con, p, str::format::format_date(boost::posix_time::second_clock::local_time()));
-      } catch (const template_exception& e) {
-        NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + " (" + e.detail() + ")");
-        nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, false,
-                                                                           std::string("SMTP send failed: ") + e.what());
-        continue;
-      }
-
-      try {
-        smtp::send(cfg, msg);
+      std::string error;
+      if (send_one(con, cfg, p, notification::state(), error))
         nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, true, "Email sent successfully");
-      } catch (const smtp::smtp_exception& e) {
-        // The detail can name a request-supplied path and why it failed to
-        // load, so it stays in the log; the submit response gets what() alone.
-        NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + (e.has_detail() ? " (" + e.detail() + ")" : ""));
-        nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, false,
-                                                                           std::string("SMTP send failed: ") + e.what());
-      }
+      else
+        nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, false, error);
     }
     return true;
+  }
+
+  // One mail, for a target that sends only changes: called on the target's
+  // notification thread (SMTPClient's notifiers). False with `error` set
+  // when it was not sent.
+  bool send_notification(const client::destination_container& sender, const client::destination_container& target,
+                         const ::PB::Commands::QueryResponseMessage_Response& p, const notification::state& about, std::string& error) {
+    connection_data con(target, sender);
+    smtp::connection_config cfg;
+    prepare(con, cfg);
+    return send_one(con, cfg, p, about, error);
   }
 
   bool exec(client::destination_container, client::destination_container, const PB::Commands::ExecuteRequestMessage&,

@@ -432,12 +432,31 @@ TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
   EXPECT_EQ(t->get_property_string("sender"), "nscp@localhost");
   EXPECT_EQ(t->get_property_string("recipient"), "nscp@localhost");
   EXPECT_EQ(t->get_property_string("security"), "starttls");
-  EXPECT_EQ(t->get_property_string("subject"), "[NSClient++] ${alias} on ${host} is ${status}");
+  // kind_title is NSClient++ for every result of a target that sends them
+  // all, so the subject is what it was before targets could send changes.
+  EXPECT_EQ(t->get_property_string("subject"), "[${kind_title}] ${alias} on ${host} is ${status}");
   // No template of its own: the built-in mail.
   EXPECT_EQ(t->get_property_string("template"), "");
   EXPECT_EQ(t->get_property_string("format", "html"), "html");
   EXPECT_FALSE(t->get_property_bool("insecure-skip-verify", true));
   EXPECT_FALSE(t->get_property_bool("allow recipient override", true));
+  // Every result is sent, as it arrives.
+  EXPECT_EQ(t->get_property_string("notify"), "all");
+  EXPECT_EQ(t->get_property_string("confirm"), "1");
+  EXPECT_EQ(t->get_property_string("remind every"), "0");
+  EXPECT_EQ(t->get_property_string("minimum status"), "warning");
+}
+
+TEST_F(SmtpTargetSettings, TheNotificationPolicyIsReadAndInherited) {
+  set("default", {{"notify", "changes"}, {"remind every", "4h"}});
+  set("db-team", {{"recipient", "db@example.com"}, {"confirm", "2"}, {"minimum status", "critical"}});
+
+  const auto t = load("db-team");
+  ASSERT_TRUE(t);
+  EXPECT_EQ(t->get_property_string("notify"), "changes");
+  EXPECT_EQ(t->get_property_string("confirm"), "2");
+  EXPECT_EQ(t->get_property_string("remind every"), "4h");
+  EXPECT_EQ(t->get_property_string("minimum status"), "critical");
 }
 
 TEST_F(SmtpTargetSettings, ATargetInheritsWhatItLeavesOutFromItsParent) {
@@ -939,4 +958,73 @@ TEST(HtmlToText, TheBuiltInHtmlReadsAsAMail) {
   EXPECT_NE(text.find("C: 37.4GB/39.3GB used\n"), std::string::npos) << text;
   EXPECT_NE(text.find("C: used  37.4GB\n"), std::string::npos) << text;
   EXPECT_EQ(text.find('<'), std::string::npos) << text;
+}
+
+// --- Notifications: what the mail says about the change, and its thread ------
+
+namespace {
+notification::state about(const std::string &kind, const std::string &incident = "abc123") {
+  notification::state st;
+  st.kind = kind;
+  st.previous = "WARNING";
+  st.since = "2026-12-15 09:00:00";
+  st.duration = "1h";
+  st.count = 12;
+  st.incident = incident;
+  return st;
+}
+smtp::message notification_for(const notification::state &st, std::map<std::string, std::string> options = {}) {
+  options["address"] = "h";
+  options["sender"] = "alerts@example.com";
+  client::destination_container sender;
+  sender.set_host("web01");
+  return smtp_client::build_message(smtp_client::connection_data(configured_target(options), sender), disk_result(), "2026-12-15 10:00:00", st);
+}
+}  // namespace
+
+TEST(SmtpNotification, TheDefaultSubjectNamesTheKind) {
+  EXPECT_EQ(notification_for(about("problem")).subject, "[PROBLEM] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(notification_for(about("reminder")).subject, "[REMINDER] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(notification_for(about("change")).subject, "[CHANGE] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(notification_for(about("recovery")).subject, "[RECOVERY] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(notification_for(notification::state()).subject, "[NSClient++] disk_c on web01 is CRITICAL") << "a result keeps the subject it had";
+}
+
+TEST(SmtpNotification, TheBuiltInMailSaysWhatItWasAndSinceWhen) {
+  const smtp::message msg = notification_for(about("change"));
+  EXPECT_NE(msg.body.find("C: 37.4GB/39.3GB used\n\nWas WARNING; in this state since 2026-12-15 09:00:00 (1h).\n\n  C: used"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find(">Since</td><td>2026-12-15 09:00:00 (1h), was WARNING</td>"), std::string::npos) << msg.html;
+
+  notification::state first = about("problem");
+  first.previous.clear();
+  EXPECT_NE(notification_for(first).body.find("\nIn this state since 2026-12-15 09:00:00 (1h).\n"), std::string::npos) << notification_for(first).body;
+}
+
+TEST(SmtpNotification, AResultHasNoSinceLine) {
+  const smtp::message msg = notification_for(notification::state());
+  EXPECT_EQ(msg.body.find("since"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.html.find(">Since<"), std::string::npos) << msg.html;
+}
+
+TEST(SmtpNotification, TheFieldsReachOneLineTemplates) {
+  const smtp::message msg = notification_for(about("reminder"), {{"subject", "${kind}/${kind_title}: ${alias} ${previous}->${status} x${count} ${incident}"},
+                                                                 {"template", "since ${since} (${duration})"}});
+  EXPECT_EQ(msg.subject, "reminder/REMINDER: disk_c WARNING->CRITICAL x12 abc123");
+  EXPECT_EQ(msg.body, "since 2026-12-15 09:00:00 (1h)");
+  // For a result the state fields are not there, and stay as written.
+  EXPECT_EQ(notification_for(notification::state(), {{"template", "${kind} ${since}"}}).body, "result ${since}");
+}
+
+TEST(SmtpNotification, TheProblemMailStartsTheThreadAndTheOthersReplyToIt) {
+  const smtp::message problem = notification_for(about("problem"));
+  EXPECT_EQ(problem.message_id, "<nscp-incident-abc123@example.com>");
+  EXPECT_EQ(problem.in_reply_to, "");
+  for (const char *kind : {"reminder", "change", "recovery"}) {
+    const smtp::message m = notification_for(about(kind));
+    EXPECT_EQ(m.message_id, "") << kind << ": a random id of its own, made by send()";
+    EXPECT_EQ(m.in_reply_to, "<nscp-incident-abc123@example.com>") << kind;
+  }
+  const smtp::message result = notification_for(notification::state());
+  EXPECT_EQ(result.message_id, "");
+  EXPECT_EQ(result.in_reply_to, "");
 }
