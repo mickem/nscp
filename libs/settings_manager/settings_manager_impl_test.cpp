@@ -1578,6 +1578,7 @@ TEST_F(SettingsProxyTest, AccessorsHandBackTheHandler) {
 TEST_F(SettingsProxyTest, AProxyThatOutlivesItsCoreThrowsInsteadOfReadingFreedMemory) {
   // Plugins and registries can hold a proxy past destroy_settings(), and a
   // call through it then has to fail cleanly.
+  impl_.reset();  // the fixture's own reference would count as a lease in flight
   ASSERT_TRUE(lifetime_->retire(std::chrono::seconds(1)));
   EXPECT_THROW(proxy_->get_string("/sec", "key", "fallback"), settings::settings_exception);
   EXPECT_THROW(proxy_->set_string("/sec", "key", "value"), settings::settings_exception);
@@ -1616,7 +1617,7 @@ TEST_F(CoreLifetimeTest, RetireWaitsForALeaseInFlightAndDestroysOnTheRetiringThr
   const auto lifetime = make();
   std::atomic<bool> leased{false}, release{false}, destroyed_while_leased{false};
   std::thread caller([&] {
-    auto lease = settings::core_lifetime::acquire<settings::settings_core>(lifetime);
+    auto lease = lifetime->acquire();
     leased = true;
     while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     destroyed_while_leased = destroyed_.load();
@@ -1638,24 +1639,24 @@ TEST_F(CoreLifetimeTest, RetireWaitsForALeaseInFlightAndDestroysOnTheRetiringThr
 TEST_F(CoreLifetimeTest, NoNewLeaseOnceRetired) {
   const auto lifetime = make();
   ASSERT_TRUE(lifetime->retire(std::chrono::seconds(1)));
-  EXPECT_FALSE(settings::core_lifetime::try_acquire<settings::settings_core>(lifetime));
-  EXPECT_THROW(settings::core_lifetime::acquire<settings::settings_core>(lifetime), settings::settings_exception);
+  EXPECT_FALSE(lifetime->try_acquire());
+  EXPECT_THROW(lifetime->acquire(), settings::settings_exception);
 }
 
 TEST_F(CoreLifetimeTest, RetireGivesUpAndLeaksWhenALeaseOutlivesTheTimeout) {
   const auto lifetime = make();
-  auto held = settings::core_lifetime::acquire<settings::settings_core>(lifetime);
+  auto held = lifetime->acquire();
   EXPECT_FALSE(lifetime->retire(std::chrono::milliseconds(20)));
   // Leaked, not destroyed under the lease that is still using it.
   EXPECT_FALSE(destroyed_.load());
   EXPECT_NO_THROW(held->get_logger());
-  EXPECT_FALSE(settings::core_lifetime::try_acquire<settings::settings_core>(lifetime));
+  EXPECT_FALSE(lifetime->try_acquire());
 }
 
 TEST_F(CoreLifetimeTest, NestedLeasesOnOneThreadDoNotDeadlock) {
   const auto lifetime = make();
-  auto outer = settings::core_lifetime::acquire<settings::settings_core>(lifetime);
-  auto inner = settings::core_lifetime::acquire<settings::settings_core>(lifetime);
+  auto outer = lifetime->acquire();
+  auto inner = lifetime->acquire();
   EXPECT_EQ(outer.get(), inner.get());
 }
 
@@ -1667,7 +1668,7 @@ TEST_F(CoreLifetimeTest, ACoreThatIsNeverRetiredIsNeverDestroyed) {
   const auto abandoned = make();
   abandoned->abandon();
   EXPECT_FALSE(destroyed_.load());
-  EXPECT_FALSE(settings::core_lifetime::try_acquire<settings::settings_core>(abandoned));
+  EXPECT_FALSE(abandoned->try_acquire());
 }
 
 TEST_F(SettingsManagerBootTest, AnInitOverALiveCoreLeaksTheOldOneInsteadOfDestroyingIt) {

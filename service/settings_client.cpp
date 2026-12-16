@@ -16,7 +16,7 @@
 #endif
 #include <list>
 
-settings::core_lifetime::lease<settings::settings_core> nsclient_core::settings_client::get_core() const { return settings_manager::get_core(); }
+settings::core_lifetime::lease nsclient_core::settings_client::get_core() const { return settings_manager::get_core(); }
 
 nsclient_core::settings_client::settings_client(std::shared_ptr<NSClient> core, bool update_defaults, bool remove_defaults, bool load_all, bool use_samples)
     : started_(false), core_(core), default_(update_defaults), remove_default_(remove_defaults), load_all_(load_all), use_samples_(use_samples) {
@@ -268,7 +268,7 @@ void list_settings_context_info(int padding, settings::instance_ptr instance) {
 
 int nsclient_core::settings_client::show(std::string path, std::string key) {
   if (path.empty() && key.empty())
-    list_settings_context_info(2, settings_manager::get_settings().instance());
+    list_settings_context_info(2, settings_manager::get_settings());
   else {
     settings::settings_interface::op_string val = get_core()->get()->get_string(path, key);
     if (val) std::cout << redacted_for_display(get_core().get(), path, key, val.value());
@@ -334,7 +334,7 @@ void nsclient_core::settings_client::debug_msg(const char *file, const int line,
 
 void nsclient_core::settings_client::list_settings_info() {
   std::cout << "Current settings instance loaded: " << std::endl;
-  list_settings_context_info(2, settings_manager::get_settings().instance());
+  list_settings_context_info(2, settings_manager::get_settings());
 }
 int nsclient_core::settings_client::activate(const std::vector<std::string> &modules) {
   int ret = 0;

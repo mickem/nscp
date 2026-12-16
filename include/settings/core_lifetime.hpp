@@ -4,97 +4,47 @@
 #pragma once
 
 #include <chrono>
-#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <settings/settings_core.hpp>
+#include <thread>
 #include <utility>
-#include <vector>
 
 namespace settings {
 
 // Who may touch the settings core, and when it may die.
 //
-// Every access takes a lease: a short-lived, counted claim that keeps the core
-// usable for the lease's lifetime. retire() closes the door to new leases,
-// waits for the ones in flight to drain, and only then destroys the core - on
-// the retiring thread, so once it returns the core is gone and whatever the
-// core referenced (the provider, the logger) can be torn down after it.
+// Every access takes a lease: a copy of the owning pointer, held for one
+// expression or one short scope. retire() takes the core out so no new lease
+// can be had, waits for the ones in flight to be dropped, and only then
+// destroys the core - on the retiring thread, so once it returns the core is
+// gone and whatever the core referenced (the provider, the logger) can be torn
+// down after it.
 //
 // A core that is never retired is never destroyed: abandon() and the
 // destructor leak it on purpose. Destroying it from a static destructor or a
 // DLL unload would run its destructor after its provider and logger are gone
 // (and, on Windows, under the loader lock), which is worse than the leak.
+//
+// Leases must only come from here. A weak_ptr to the core would let a caller
+// revive it behind retire()'s back; nothing may hold one.
 class core_lifetime {
  public:
-  explicit core_lifetime(std::shared_ptr<settings_core> core) : core_(std::move(core)) {}
+  typedef std::shared_ptr<settings_core> lease;
+
+  explicit core_lifetime(lease core) : core_(std::move(core)) {}
   core_lifetime(const core_lifetime &) = delete;
   core_lifetime &operator=(const core_lifetime &) = delete;
   ~core_lifetime() { abandon(); }
 
-  // A counted claim on the core. Move-only; an empty lease (closed or retired
-  // core) tests false. Nested leases on one thread are fine: it is a count,
-  // not a lock.
-  template <class View>
-  class lease {
-   public:
-    lease() = default;
-    lease(const lease &) = delete;
-    lease &operator=(const lease &) = delete;
-    lease(lease &&other) noexcept : owner_(std::move(other.owner_)), view_(other.view_) { other.view_ = nullptr; }
-    lease &operator=(lease &&other) noexcept {
-      if (this != &other) {
-        release();
-        owner_ = std::move(other.owner_);
-        view_ = other.view_;
-        other.view_ = nullptr;
-      }
-      return *this;
-    }
-    // A lease on a derived view converts to one on its base (NSCSettingsImpl
-    // to settings_core), carrying the same claim.
-    template <class Other>
-    lease(lease<Other> &&other) noexcept : owner_(std::move(other.owner_)), view_(other.view_) {
-      other.view_ = nullptr;
-    }
-    ~lease() { release(); }
-
-    View *get() const { return view_; }
-    View *operator->() const {
-      if (view_ == nullptr) throw settings_exception(__FILE__, __LINE__, "Settings core is not available");
-      return view_;
-    }
-    explicit operator bool() const { return view_ != nullptr; }
-
-   private:
-    friend class core_lifetime;
-    template <class>
-    friend class lease;
-    lease(std::shared_ptr<core_lifetime> owner, View *view) : owner_(std::move(owner)), view_(view) {}
-    void release() {
-      if (owner_) owner_->release_one();
-      owner_.reset();
-      view_ = nullptr;
-    }
-    std::shared_ptr<core_lifetime> owner_;
-    View *view_ = nullptr;
-  };
-
-  // A lease, or an empty one if the core is closed. View is the type the
-  // caller sees the core as: settings_core, or the concrete class the owner
-  // knows it created (a static_cast, so it has to be the right one).
-  template <class View>
-  static lease<View> try_acquire(const std::shared_ptr<core_lifetime> &self) {
-    if (!self) return lease<View>();
-    std::lock_guard<std::mutex> lock(self->mutex_);
-    if (self->closed_ || !self->core_) return lease<View>();
-    ++self->active_;
-    return lease<View>(self, static_cast<View *>(self->core_.get()));
+  // A lease, or an empty one once the core is retired or abandoned.
+  lease try_acquire() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return core_;
   }
-  // As try_acquire, but a closed core is an error.
-  template <class View>
-  static lease<View> acquire(const std::shared_ptr<core_lifetime> &self) {
-    lease<View> l = try_acquire<View>(self);
+  // As try_acquire, but a core that is gone is an error.
+  lease acquire() {
+    lease l = try_acquire();
     if (!l) throw settings_exception(__FILE__, __LINE__, "Settings core has been shut down");
     return l;
   }
@@ -104,58 +54,37 @@ class core_lifetime {
   // lease is still held at the deadline: destroying it under that caller would
   // be the use-after-free this class exists to prevent.
   bool retire(std::chrono::milliseconds timeout) {
-    std::shared_ptr<settings_core> doomed;
-    {
-      std::unique_lock<std::mutex> lock(mutex_);
-      closed_ = true;
-      if (!idle_.wait_for(lock, timeout, [this] { return active_ == 0; })) {
-        leak_locked();
+    lease doomed = take();
+    // Nobody can copy the pointer out of this object any more, so once ours is
+    // the only one left it stays the only one.
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + timeout;
+    while (doomed.use_count() > 1) {
+      if (std::chrono::steady_clock::now() >= deadline) {
+        leak(std::move(doomed));
         return false;
       }
-      doomed = std::move(core_);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    doomed.reset();  // the core's destructor runs here, outside the lock
-    return true;
+    return true;  // the core's destructor runs here, as doomed goes out of scope
   }
 
-  // Close without destroying: stale leases fail from now on, and the core is
-  // leaked rather than destroyed at some later, unknown point.
-  void abandon() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    closed_ = true;
-    leak_locked();
-  }
-
-  // The core's logger, for reporting on a core that could not be retired.
-  // Empty once the core is gone.
-  nsclient::logging::logger_instance logger() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    const settings_core *core = core_ ? core_.get() : leaked_;
-    return core ? core->get_logger() : nullptr;
-  }
+  // Close without destroying: no new leases, and the core is leaked rather
+  // than destroyed at some later, unknown point.
+  void abandon() { leak(take()); }
 
  private:
-  void release_one() {
+  lease take() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (active_ > 0 && --active_ == 0) idle_.notify_all();
+    return std::move(core_);
   }
-  void leak_locked() {
-    if (!core_) return;
-    leaked_ = core_.get();
-    // Parked where nothing ever destroys it, and where it stays reachable, so
-    // LeakSanitizer sees a deliberate leak rather than a lost pointer.
-    static std::mutex *graveyard_mutex = new std::mutex();
-    static std::vector<std::shared_ptr<settings_core>> *graveyard = new std::vector<std::shared_ptr<settings_core>>();
-    std::lock_guard<std::mutex> lock(*graveyard_mutex);
-    graveyard->push_back(std::move(core_));
+  // Heap-allocated and never freed, so the core stays reachable and
+  // LeakSanitizer sees a deliberate leak rather than a lost pointer.
+  static void leak(lease core) {
+    if (core) new lease(std::move(core));
   }
 
-  mutable std::mutex mutex_;
-  std::condition_variable idle_;
-  std::shared_ptr<settings_core> core_;
-  settings_core *leaked_ = nullptr;  // still alive: owned by the graveyard
-  unsigned int active_ = 0;
-  bool closed_ = false;
+  std::mutex mutex_;
+  lease core_;
 };
 
 }  // namespace settings

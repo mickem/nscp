@@ -22,14 +22,14 @@ class settings_proxy : public nscapi::settings_helper::settings_impl_interface {
   std::shared_ptr<settings::core_lifetime> lifetime_;
 
  public:
-  typedef settings::core_lifetime::lease<settings::settings_core> core_lease;
+  typedef settings::core_lifetime::lease core_lease;
 
   explicit settings_proxy(std::shared_ptr<settings::core_lifetime> lifetime) : lifetime_(std::move(lifetime)) {}
 
   typedef std::list<std::string> string_list;
 
-  inline core_lease get_core() const { return settings::core_lifetime::acquire<settings::settings_core>(lifetime_); }
-  inline core_lease try_get_core() const { return settings::core_lifetime::try_acquire<settings::settings_core>(lifetime_); }
+  inline core_lease get_core() const { return lifetime_->acquire(); }
+  inline core_lease try_get_core() const { return lifetime_->try_acquire(); }
   inline settings::instance_ptr get_impl() const { return get_core()->get(); }
   virtual void register_path(std::string path, std::string title, std::string description, bool advanced, bool is_sample) {
     get_core()->register_path(0xffff, path, title, description, advanced, is_sample);

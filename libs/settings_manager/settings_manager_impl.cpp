@@ -69,13 +69,8 @@ namespace settings_manager {
 
 static std::shared_ptr<settings::core_lifetime> current_slot() {
   std::lock_guard<std::mutex> lock(settings_slot_mutex());
+  if (!settings_slot()) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
   return settings_slot();
-}
-typedef settings::core_lifetime::lease<NSCSettingsImpl> impl_lease;
-inline impl_lease internal_get() {
-  const std::shared_ptr<settings::core_lifetime> slot = current_slot();
-  if (!slot) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
-  return settings::core_lifetime::acquire<NSCSettingsImpl>(slot);
 }
 // Take the slot out, leaving `next` (possibly empty) in its place.
 static std::shared_ptr<settings::core_lifetime> swap_slot(std::shared_ptr<settings::core_lifetime> next) {
@@ -90,33 +85,31 @@ static void install(const std::shared_ptr<NSCSettingsImpl> &impl) {
   // close it and leak it, as before, rather than run its destructor now.
   if (old) old->abandon();
 }
-std::shared_ptr<nscapi::settings_helper::settings_impl_interface> get_proxy() {
-  const std::shared_ptr<settings::core_lifetime> slot = current_slot();
-  if (!slot) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
-  return std::make_shared<settings_client::settings_proxy>(slot);
+// The instance, carrying the lease on the core it belongs to.
+static settings::instance_ptr under_lease(const core_lease &core, const settings::instance_ptr &instance) {
+  if (!instance) return instance;
+  return settings::instance_ptr(std::make_shared<std::pair<core_lease, settings::instance_ptr>>(core, instance), instance.get());
 }
-instance_lease get_settings() {
-  impl_lease impl = internal_get();
-  settings::instance_ptr instance = impl->get();
-  return instance_lease(core_lease(std::move(impl)), std::move(instance));
+std::shared_ptr<nscapi::settings_helper::settings_impl_interface> get_proxy() { return std::make_shared<settings_client::settings_proxy>(current_slot()); }
+settings::instance_ptr get_settings() {
+  const core_lease core = get_core();
+  return under_lease(core, core->get());
 }
-instance_lease get_settings_no_wait() {
-  impl_lease impl = internal_get();
-  settings::instance_ptr instance = impl->get_no_wait();
-  return instance_lease(core_lease(std::move(impl)), std::move(instance));
+settings::instance_ptr get_settings_no_wait() {
+  const core_lease core = get_core();
+  return under_lease(core, core->get_no_wait());
 }
-core_lease get_core() {
-  const std::shared_ptr<settings::core_lifetime> slot = current_slot();
-  if (!slot) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
-  return settings::core_lifetime::acquire<settings::settings_core>(slot);
-}
+core_lease get_core() { return current_slot()->acquire(); }
+// The core as the class it was created as; install() is the only way in.
+static std::shared_ptr<NSCSettingsImpl> internal_get() { return std::static_pointer_cast<NSCSettingsImpl>(get_core()); }
 void destroy_settings() {
   const std::shared_ptr<settings::core_lifetime> old = swap_slot(nullptr);
   if (!old) return;
+  nsclient::logging::logger_instance logger;
+  if (const core_lease core = old->try_acquire()) logger = core->get_logger();
   if (!old->retire(settings_retire_timeout)) {
     // Something is still inside a settings call. Leaking the core is the
     // least bad option: destroying it under that call is a use-after-free.
-    const nsclient::logging::logger_instance logger = old->logger();
     if (logger) logger->error("settings", __FILE__, __LINE__, "A settings call was still running at shutdown; leaving the settings core in memory");
   }
 }
@@ -456,7 +449,7 @@ bool has_local_configuration() {
   // so the previous answer is a far better guess than a default.
   static std::atomic<bool> last_known(false);
   try {
-    const instance_lease settings = get_settings_no_wait();
+    const settings::instance_ptr settings = get_settings_no_wait();
     if (!settings) return last_known.load();
     // Root sections of THIS store only - get_sections would fold in the
     // fleet-managed include and answer "yes" for every enrolled host.

@@ -18,7 +18,7 @@ class settings_client {
   bool load_all_;
   bool use_samples_;
 
-  settings::core_lifetime::lease<settings::settings_core> get_core() const;
+  settings::core_lifetime::lease get_core() const;
 
  public:
   settings_client(std::shared_ptr<NSClient> core, bool update_defaults, bool remove_defaults, bool load_all, bool use_samples);

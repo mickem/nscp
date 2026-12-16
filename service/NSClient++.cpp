@@ -878,7 +878,7 @@ void NSClientT::reloadPlugins() {
   // the temporaries of its range expression before the body runs, and the
   // children are only safe to use while it is held.
   {
-    const settings_manager::instance_lease settings = settings_manager::get_settings();
+    const settings::instance_ptr settings = settings_manager::get_settings();
     for (const settings::instance_ptr &child : settings->get_children()) {
       if (!child) continue;
       // A missing include is not an error (the backend just comes back empty),
