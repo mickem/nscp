@@ -248,19 +248,33 @@ struct settings_wrapper {
 // The agent's persistent store (nsclient.db), as one script sees it. The core
 // keeps entries per module, so a script reaches what PythonScript scripts
 // stored and nothing else; within that, every context is stored under the
-// script alias the instance was made for (scripts::storage_context), so two
-// scripts using the same context do not share it.
+// script's name (scripts::storage_context), so two scripts using the same
+// context do not share it.
+//
+// Which module and which script is not something the script says: both come
+// from the loader, which registers the globals each script runs in, and
+// create() looks the caller up by the globals of the frame that called it.
+// Taken from arguments, a script could name another module's plugin id and
+// be handed that module's entries.
 struct storage_wrapper {
  private:
   nscapi::core_wrapper *core;
   unsigned int plugin_id;
-  std::string script_alias;
+  std::string script_name;
 
  public:
-  storage_wrapper(nscapi::core_wrapper *core, unsigned int plugin_id, std::string script_alias)
-      : core(core), plugin_id(plugin_id), script_alias(std::move(script_alias)) {}
+  storage_wrapper(nscapi::core_wrapper *core, unsigned int plugin_id, std::string script_name)
+      : core(core), plugin_id(plugin_id), script_name(std::move(script_name)) {}
 
-  static std::shared_ptr<storage_wrapper> create(unsigned int plugin_id, std::string script_alias);
+  // The store of the script calling it. Throws (a RuntimeError in Python)
+  // when the caller is not a script this module loaded - a module a script
+  // imports, for one: the script gets the store and hands it on.
+  static std::shared_ptr<storage_wrapper> create();
+
+  // Called by the loader, with the GIL held: `globals` is the dict a script
+  // runs in, `script_name` what its entries are stored under.
+  static void register_script(PyObject *globals, unsigned int plugin_id, const std::string &script_name);
+  static void unregister_script(PyObject *globals);
 
   std::string get_string(std::string context, std::string key, std::string def = "");
   // Held in memory and written at shutdown; with `flush` the core rewrites

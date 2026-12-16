@@ -700,14 +700,12 @@ describeWithModules("PythonScript")("PythonScript API", () => {
         expect(messageOf(r)).toBe("get=unset all=");
       });
 
-      it("each script alias has a store of its own", async () => {
-        const other = await executeQuery(key, "py_storage", {
-          as: "another-script",
-          set: "colour:red",
-          get: "colour",
-        });
-        expect(messageOf(other)).toBe("wrote=True get=red all=colour=red");
-        // What this script stored under the same context and key is untouched.
+      it("each script has a store of its own, and is not asked which", async () => {
+        // alias_probe.py is loaded as ms1 and as ms2, and both use the context
+        // and key api_fixture.py just wrote.
+        const ms1 = await executeQuery(key, "alias_store_ms1", { set: "red" });
+        expect(messageOf(ms1)).toBe("colour=red");
+        expect(messageOf(await executeQuery(key, "alias_store_ms2"))).toBe("colour=unset");
         const mine = await executeQuery(key, "py_storage", { get: "colour" });
         expect(messageOf(mine)).toBe("get=green all=colour=green,shape=round");
       });
@@ -734,7 +732,7 @@ describeWithModules("PythonScript")("PythonScript API", () => {
       it("refuses what is not UTF-8 text, and keeps a NUL and multi-byte text whole", async () => {
         const r = await executeQuery(key, "py_storage_edge");
         expect(messageOf(r)).toMatch(
-          /^binary: ValueError: Storage holds UTF-8 text.* \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
+          /^foreign: RuntimeError: Storage\.get\(\) has to be called by the script itself.* \| named: \w+ \| binary: ValueError: Storage holds UTF-8 text.* \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
         );
       });
     });
@@ -1175,6 +1173,16 @@ describeWithModules("PythonScript")("PythonScript API", () => {
       const trace = lifecycle(nscp);
       const executed = trace.filter((l) => !l.endsWith("pyapi"));
       expect(executed).toEqual(["init  ", "main install --root /tmp", "shutdown "]);
+    });
+
+    it("a script run with `nscp py execute` stores under its file name", async () => {
+      const r = await py(["execute", "--script", "alias_probe.py", "by", "main"]);
+      expect(r.exitCode).toBe(0);
+      const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
+      // No alias to store under, and not the shared "/pyapi-main" every
+      // alias-less script would otherwise meet in.
+      expect(db).toContain("alias_probe/pyapi-main");
+      expect(db).toContain("by main");
     });
 
     it("`nscp py execute` names a script it cannot find", async () => {

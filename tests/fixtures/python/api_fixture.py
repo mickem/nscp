@@ -239,12 +239,9 @@ def py_settings_bad(args):
 # --- Storage -------------------------------------------------------------------------
 
 def py_storage(args):
-    """set=<key>:<value> (flush=true to have it written at once), then what the context holds.
-
-    as=<alias> reads and writes as another script would, to show each has its own.
-    """
+    """set=<key>:<value> (flush=true to have it written at once), then what the context holds."""
+    st = Storage.get()
     o = kv(args)
-    st = Storage.get(plugin_id, o.get('as', my_alias))
     ctx = o.get('context', 'pyapi')
     wrote = ''
     if 'set' in o:
@@ -262,7 +259,20 @@ def py_storage(args):
 
 def py_storage_edge(args):
     """What the store refuses, and what it keeps whole."""
-    st = Storage.get(plugin_id, my_alias)
+    st = Storage.get()
+    # Code that does not run in a script's own globals - a module the script
+    # imports, or here an exec into a namespace of its own - is not handed a
+    # store, whatever it passes.
+    try:
+        exec('from NSCP import Storage\nStorage.get()', {})
+        foreign = 'got a store'
+    except Exception as e:
+        foreign = '%s: %s' % (type(e).__name__, e)
+    try:
+        Storage.get(plugin_id + 1, 'luaapi')
+        named = 'got a store'
+    except Exception as e:
+        named = type(e).__name__
     try:
         st.set_string('pyapi-edge', 'bin', b'\xff\xfe')
         binary = 'stored'
@@ -270,7 +280,9 @@ def py_storage_edge(args):
         binary = '%s: %s' % (type(e).__name__, e)
     st.set_string('pyapi-edge', 'nul', 'a\0b')
     st.set_string('pyapi-edge', 'utf8', 'r\u00e4ksm\u00f6rg\u00e5s')
-    return (status.OK, 'binary: %s | nul=%d | utf8=%s | no default=[%s]' % (
+    return (status.OK, 'foreign: %s | named: %s | binary: %s | nul=%d | utf8=%s | no default=[%s]' % (
+        foreign,
+        named,
         binary,
         len(st.get_string('pyapi-edge', 'nul')),
         st.get_string('pyapi-edge', 'utf8'),

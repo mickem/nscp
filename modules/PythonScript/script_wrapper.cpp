@@ -1135,8 +1135,40 @@ py::tuple script_wrapper::settings_wrapper::query(py::object request) {
   }
 }
 
-std::shared_ptr<script_wrapper::storage_wrapper> script_wrapper::storage_wrapper::create(unsigned int plugin_id, std::string script_alias) {
-  return std::make_shared<storage_wrapper>(get_core(), plugin_id, script_alias);
+namespace {
+// The scripts this process has loaded, by the globals dict each runs in: the
+// module instance it belongs to and the name its entries are stored under.
+// Keyed by the dict's address, which a script cannot choose; the loader takes
+// an entry out before it lets the dict go, so an address is never looked up
+// after it could have been reused.
+struct storage_owner {
+  unsigned int plugin_id;
+  std::string script_name;
+};
+boost::mutex storage_owners_mutex;
+std::map<PyObject *, storage_owner> storage_owners;
+}  // namespace
+
+void script_wrapper::storage_wrapper::register_script(PyObject *globals, unsigned int plugin_id, const std::string &script_name) {
+  boost::lock_guard<boost::mutex> lock(storage_owners_mutex);
+  storage_owners[globals] = storage_owner{plugin_id, script_name};
+}
+
+void script_wrapper::storage_wrapper::unregister_script(PyObject *globals) {
+  boost::lock_guard<boost::mutex> lock(storage_owners_mutex);
+  storage_owners.erase(globals);
+}
+
+std::shared_ptr<script_wrapper::storage_wrapper> script_wrapper::storage_wrapper::create() {
+  // The globals of the Python frame that called Storage.get(): borrowed, and
+  // NULL when no Python code is running.
+  PyObject *globals = PyEval_GetGlobals();
+  boost::lock_guard<boost::mutex> lock(storage_owners_mutex);
+  const std::map<PyObject *, storage_owner>::const_iterator it = globals == nullptr ? storage_owners.end() : storage_owners.find(globals);
+  if (it == storage_owners.end()) {
+    throw std::runtime_error("Storage.get() has to be called by the script itself, not by a module it imports: get the store in the script and pass it on");
+  }
+  return std::make_shared<storage_wrapper>(get_core(), it->second.plugin_id, it->second.script_name);
 }
 
 // The script's entries in `context`. Throws when the store could not be read
@@ -1151,7 +1183,7 @@ nscapi::core_helper::storage_map script_wrapper::storage_wrapper::read(const std
     thread_unlocker unlocker;
     // own_only: a script names the context, so it must not be able to name
     // one an older agent left entries in and take them over.
-    ok = nscapi::core_helper(core, plugin_id).read_storage(scripts::storage_context(script_alias, context), entries, true);
+    ok = nscapi::core_helper(core, plugin_id).read_storage(scripts::storage_context(script_name, context), entries, true);
   }
   if (!ok) throw std::runtime_error("Storage could not be read (see the agent's log); nothing was returned");
   return entries;
@@ -1168,11 +1200,11 @@ bool script_wrapper::storage_wrapper::set_string(std::string context, std::strin
   // converts as it is) serializes but does not parse on the core's side,
   // which put_storage would report as a plain failure: refuse it here, where
   // the script can be told why. Boost.Python raises this as a ValueError.
-  if (!utf8::is_valid(script_alias) || !utf8::is_valid(context) || !utf8::is_valid(key) || !utf8::is_valid(value)) {
+  if (!utf8::is_valid(script_name) || !utf8::is_valid(context) || !utf8::is_valid(key) || !utf8::is_valid(value)) {
     throw std::invalid_argument("Storage holds UTF-8 text: encode binary data (e.g. as hex) before storing it");
   }
   thread_unlocker unlocker;
-  return nscapi::core_helper(core, plugin_id).put_storage(scripts::storage_context(script_alias, context), key, value, false, false, flush);
+  return nscapi::core_helper(core, plugin_id).put_storage(scripts::storage_context(script_name, context), key, value, false, false, flush);
 }
 
 py::dict script_wrapper::storage_wrapper::get_all(std::string context) {

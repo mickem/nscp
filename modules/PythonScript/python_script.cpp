@@ -3,6 +3,7 @@
 
 #include "python_script.hpp"
 
+#include <boost/filesystem/path.hpp>
 #include <memory>
 #include <str/utf8.hpp>
 
@@ -66,8 +67,6 @@ BOOST_PYTHON_MODULE(NSCP) {
   py::class_<script_wrapper::storage_wrapper, std::shared_ptr<script_wrapper::storage_wrapper>>("Storage", py::no_init)
       .def("get", &script_wrapper::storage_wrapper::create)
       .staticmethod("get")
-      .def("create", &script_wrapper::storage_wrapper::create)
-      .staticmethod("create")
       .def("get_string", &script_wrapper::storage_wrapper::get_string, (py::arg("context"), py::arg("key"), py::arg("default") = std::string()))
       .def("set_string", &script_wrapper::storage_wrapper::set_string, (py::arg("context"), py::arg("key"), py::arg("value"), py::arg("flush") = false))
       .def("get_all", &script_wrapper::storage_wrapper::get_all);
@@ -173,7 +172,7 @@ void python_script::destroy() {
 
 python_script::python_script(unsigned int plugin_id, const std::string base_path, const std::string plugin_alias, const std::string script_alias,
                              const std::string script)
-    : base_path(base_path), plugin_id(plugin_id) {
+    : base_path(base_path), plugin_id(plugin_id), storage_name(script_alias.empty() ? boost::filesystem::path(script).stem().string() : script_alias) {
   {
     script_wrapper::thread_locker locker;
     {
@@ -191,6 +190,7 @@ python_script::~python_script() {
   {
     script_wrapper::thread_locker locker;
     {
+      if (localDict) script_wrapper::storage_wrapper::unregister_script(localDict->ptr());
       localDict.reset();
     }
   }
@@ -255,7 +255,10 @@ void python_script::_exec(const std::string &scriptfile) {
     try {
       py::object main_module = py::import("__main__");
       py::dict globalDict = py::extract<py::dict>(main_module.attr("__dict__"));
+      if (localDict) script_wrapper::storage_wrapper::unregister_script(localDict->ptr());
       localDict.reset(new py::dict(globalDict.copy()));
+      // Before the script runs: its top-level code may ask for its store.
+      script_wrapper::storage_wrapper::register_script(localDict->ptr(), plugin_id, storage_name);
       localDict->setdefault("__file__", scriptfile);
       // localDict.attr("plugin_id") = plugin_id;
       // localDict.attr("plugin_alias") = alias;

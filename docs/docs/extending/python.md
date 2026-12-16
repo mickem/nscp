@@ -1032,11 +1032,19 @@ is not configuration and so does not belong in the settings.
 Entries are strings, addressed by a **context** and a **key**. The context groups the keys that
 belong together (`"state"`, `"seen"`); a script with only a few values can use one for all of them.
 
-Each script has a store of its own: entries are kept under the script alias the `Storage` instance
-was obtained with, so two scripts that both use the context `"state"` do not see or overwrite each
-other's values - and a script whose alias is changed starts from an empty store. Nor can a script
-reach what another module stored: the agent keeps the store per module, and a script is only ever
-handed entries that Python scripts wrote.
+Each script has a store of its own: entries are kept under the script's alias (its key under
+`/settings/python/scripts`), so two scripts that both use the context `"state"` do not see or
+overwrite each other's values - and a script whose alias is changed starts from an empty store. A
+script loaded without an alias, or run with `nscp py execute`, is stored under its file name
+instead. Nor can a script reach what another module stored: the agent keeps the store per module,
+and a script is only ever handed entries that Python scripts wrote.
+
+<!-- @formatter:off -->
+!!! note
+    The separation between scripts is there so they do not trip over each other, not to contain a
+    hostile one: all the scripts a module loads run in one interpreter, where one script can reach
+    into another. Do not load a script you do not trust next to one whose state matters.
+<!-- @formatter:on -->
 
 A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
 the write asks for it sooner (see `flush` below).
@@ -1044,21 +1052,24 @@ the write asks for it sooner (see `flush` below).
 #### `Storage.get`
 
 ```python
-Storage.get(plugin_id, script_alias)
+Storage.get()
 ```
 
-Obtain a `Storage` instance for the calling script. Pass the `script_alias` that `init` was called
-with: it is what keeps this script's entries apart from those of the other scripts the module
-loads.
+Obtain the store of the calling script. Unlike `Settings`, `Registry` and `Core` it takes no
+`plugin_id`: which script is asking is worked out by the module from the code that makes the call,
+not taken from what the script says, so a script cannot ask for a store that is not its own.
+
+That also means the call has to be made by the script itself. Made from a module the script
+imports it raises a `RuntimeError`, as that code is not a script the agent loaded; get the store
+in the script and pass it to the helper.
 
 ```python
 from NSCP import Storage
 
-store = None
+store = Storage.get()
 
 def init(plugin_id, plugin_alias, script_alias):
-    global store
-    store = Storage.get(plugin_id, script_alias)
+    store.set_string("state", "started", "yes")
 ```
 
 #### `Storage.set_string`
@@ -1087,7 +1098,7 @@ import time
 from NSCP import Storage
 
 def init(plugin_id, plugin_alias, script_alias):
-    store = Storage.get(plugin_id, script_alias)
+    store = Storage.get()
     store.set_string("state", "last_start", str(int(time.time())))
     store.set_string("state", "acknowledged", "disk C:", flush=True)  # written now
 ```
@@ -1125,6 +1136,6 @@ in is an empty `dict`.
 from NSCP import Storage, log
 
 def init(plugin_id, plugin_alias, script_alias):
-    for key, value in Storage.get(plugin_id, script_alias).get_all("state").items():
+    for key, value in Storage.get().get_all("state").items():
         log("%s = %s" % (key, value))
 ```
