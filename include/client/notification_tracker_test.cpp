@@ -1,0 +1,589 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#include <gtest/gtest.h>
+
+#include <boost/filesystem.hpp>
+#include <chrono>
+#include <client/notification_queue.hpp>
+#include <client/notification_tracker.hpp>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace nf = client::notify;
+using nf::kind;
+using nf::status;
+
+namespace {
+
+const nf::time_point t0 = nf::time_point(std::chrono::seconds(1800000000));
+nf::time_point at(const long long seconds) { return t0 + std::chrono::seconds(seconds); }
+
+nf::policy changes(const long long confirm = 1, const long long remind = 0, const status minimum = status::warning) {
+  nf::policy p;
+  p.notify = nf::mode::changes;
+  p.confirm = confirm;
+  p.remind_every = std::chrono::seconds(remind);
+  p.minimum = minimum;
+  return p;
+}
+
+// Feed `statuses` one a minute, starting at `start`, and collect what was
+// wanted after each, treating every wanted mail as sent at once - which is
+// what the queue does when the mail server is there.
+std::vector<kind> run(nf::entry &e, const nf::policy &p, const std::vector<status> &statuses, long long start = 0) {
+  std::vector<kind> out;
+  long long t = start;
+  for (const status s : statuses) {
+    nf::observe(e, s, at(t), p);
+    const kind k = nf::wanted(e, p);
+    out.push_back(k);
+    if (k != kind::none) nf::sent(e, k, e.current.value(), k == kind::problem ? "inc" + std::to_string(t) : e.incident, at(t));
+    t += 60;
+  }
+  return out;
+}
+
+}  // namespace
+
+// --- the rules -----------------------------------------------------------------
+
+TEST(NotificationTracker, AFirstResultThatIsOkSendsNothing) {
+  nf::entry e;
+  EXPECT_EQ(run(e, changes(), {status::ok, status::ok, status::ok}), (std::vector<kind>{kind::none, kind::none, kind::none}));
+}
+
+TEST(NotificationTracker, AFirstResultThatIsAProblemSendsAProblemOnceConfirmed) {
+  nf::entry e;
+  EXPECT_EQ(run(e, changes(2), {status::critical, status::critical, status::critical, status::critical}),
+            (std::vector<kind>{kind::none, kind::problem, kind::none, kind::none}));
+  EXPECT_EQ(e.count, 4);
+  EXPECT_EQ(e.since, at(0)) << "the state began with the first result in it, not when it was confirmed";
+}
+
+TEST(NotificationTracker, OneProblemMailThenARecovery) {
+  nf::entry e;
+  EXPECT_EQ(run(e, changes(), {status::ok, status::critical, status::critical, status::critical, status::ok, status::ok}),
+            (std::vector<kind>{kind::none, kind::problem, kind::none, kind::none, kind::recovery, kind::none}));
+  EXPECT_FALSE(e.notified);
+  EXPECT_TRUE(e.incident.empty());
+}
+
+TEST(NotificationTracker, FlappingFasterThanConfirmSendsNothing) {
+  nf::entry e;
+  const std::vector<kind> out = run(e, changes(2), {status::ok, status::ok, status::critical, status::ok, status::critical, status::ok, status::critical});
+  for (const kind k : out) EXPECT_EQ(k, kind::none);
+  EXPECT_EQ(e.current.value(), status::ok);
+}
+
+TEST(NotificationTracker, WarningToCriticalIsAChange) {
+  nf::entry e;
+  EXPECT_EQ(run(e, changes(), {status::warning, status::critical, status::warning, status::ok}),
+            (std::vector<kind>{kind::problem, kind::change, kind::change, kind::recovery}));
+}
+
+TEST(NotificationTracker, AChangeIsConfirmedLikeAnyOtherStatus) {
+  nf::entry e;
+  EXPECT_EQ(run(e, changes(2), {status::warning, status::warning, status::critical, status::warning, status::critical, status::critical}),
+            (std::vector<kind>{kind::none, kind::problem, kind::none, kind::none, kind::none, kind::change}));
+}
+
+TEST(NotificationTracker, MinimumStatusFiltersProblemsAndARecoveryNeedsANotifiedProblem) {
+  nf::entry e;
+  // A warning is below the minimum: no incident, and so no recovery either.
+  EXPECT_EQ(run(e, changes(1, 0, status::critical), {status::warning, status::warning, status::ok}), (std::vector<kind>{kind::none, kind::none, kind::none}));
+  // A critical opens one; its recovery is sent.
+  EXPECT_EQ(run(e, changes(1, 0, status::critical), {status::critical, status::ok}, 600), (std::vector<kind>{kind::problem, kind::recovery}));
+}
+
+TEST(NotificationTracker, OnceAnIncidentIsOpenABelowMinimumStatusIsAChangeNotARecovery) {
+  nf::entry e;
+  EXPECT_EQ(run(e, changes(1, 0, status::critical), {status::critical, status::warning, status::ok}),
+            (std::vector<kind>{kind::problem, kind::change, kind::recovery}));
+}
+
+TEST(NotificationTracker, UnknownCountsAsWorseThanWarningForTheMinimum) {
+  nf::entry e;
+  e.seen_since_start = 10;  // not just after a restart
+  EXPECT_EQ(run(e, changes(1, 0, status::unknown), {status::warning, status::unknown}), (std::vector<kind>{kind::none, kind::problem}));
+}
+
+TEST(NotificationTracker, AnUnknownRightAfterARestartIsNotCounted) {
+  nf::entry e;
+  // confirm = 1: the first result after the start is ignored when UNKNOWN,
+  // the second counts.
+  EXPECT_EQ(run(e, changes(), {status::unknown, status::unknown}), (std::vector<kind>{kind::none, kind::problem}));
+
+  // confirm = 2: two of them are ignored, then two more confirm it.
+  nf::entry f;
+  EXPECT_EQ(run(f, changes(2), {status::unknown, status::unknown, status::ok, status::ok}),
+            (std::vector<kind>{kind::none, kind::none, kind::none, kind::none}));
+  EXPECT_EQ(f.current.value(), status::ok);
+
+  // The same entry after a restart: seen_since_start is not saved.
+  nf::entry g;
+  run(g, changes(), {status::critical});
+  ASSERT_TRUE(g.notified);
+  g.seen_since_start = 0;
+  EXPECT_FALSE(nf::observe(g, status::unknown, at(600), changes()));
+  EXPECT_EQ(nf::wanted(g, changes()), kind::none) << "the open incident is untouched";
+}
+
+TEST(NotificationTracker, AnUnknownLaterOnIsAProblemLikeAnyOther) {
+  nf::entry e;
+  EXPECT_EQ(run(e, changes(), {status::ok, status::unknown}), (std::vector<kind>{kind::none, kind::problem}));
+}
+
+TEST(NotificationTracker, PreviousIsTheStatusBeforeTheCurrentOneBegan) {
+  nf::entry e;
+  run(e, changes(), {status::ok, status::warning, status::critical});
+  EXPECT_EQ(e.previous.value(), status::warning);
+  const notification::state st = nf::describe(e, kind::change, e.incident, at(120 + 3600 + 300));
+  EXPECT_EQ(st.kind, "change");
+  EXPECT_EQ(st.previous, "WARNING");
+  EXPECT_EQ(st.duration, "1h 5m");
+  EXPECT_EQ(st.count, 1);
+  EXPECT_EQ(st.since, notification::format_local_time(nf::to_time_t(at(120))));
+}
+
+TEST(NotificationTracker, AReminderIsDueOnlyWhileTheIncidentIsUnchanged) {
+  const nf::policy p = changes(1, 3600);
+  nf::entry e;
+  run(e, p, {status::critical});
+  EXPECT_FALSE(nf::reminder_due(e, p, at(3599)));
+  EXPECT_TRUE(nf::reminder_due(e, p, at(3600)));
+  nf::sent(e, kind::reminder, status::critical, e.incident, at(3600));
+  EXPECT_FALSE(nf::reminder_due(e, p, at(7199)));
+  EXPECT_TRUE(nf::reminder_due(e, p, at(7200)));
+  EXPECT_FALSE(nf::reminder_due(e, changes(1, 0), at(100000))) << "remind every = 0 never reminds";
+  nf::observe(e, status::ok, at(7300), p);
+  EXPECT_FALSE(nf::reminder_due(e, p, at(20000))) << "a recovery is owed, not a reminder";
+}
+
+TEST(NotificationTracker, AnAliasThatStopsReportingGoesStaleAfterThreeIntervals) {
+  nf::entry e;
+  nf::observe(e, status::critical, at(0), changes());
+  EXPECT_FALSE(nf::is_stale(e, at(23 * 3600))) << "one result: the interval is not known, a day";
+  EXPECT_TRUE(nf::is_stale(e, at(24 * 3600 + 1)));
+  nf::observe(e, status::critical, at(300), changes());
+  EXPECT_EQ(e.interval, std::chrono::seconds(300));
+  EXPECT_FALSE(nf::is_stale(e, at(300 + 900)));
+  EXPECT_TRUE(nf::is_stale(e, at(300 + 901)));
+
+  nf::entry fast;
+  nf::observe(fast, status::ok, at(0), changes());
+  nf::observe(fast, status::ok, at(1), changes());
+  EXPECT_FALSE(nf::is_stale(fast, at(60))) << "never sooner than a minute";
+  EXPECT_TRUE(nf::is_stale(fast, at(62)));
+}
+
+// --- the settings -----------------------------------------------------------------
+
+TEST(NotificationTracker, PolicyDefaultsToAll) {
+  std::string problems;
+  const nf::policy p = nf::parse_policy("", "", "", "", problems);
+  EXPECT_FALSE(p.tracks());
+  EXPECT_EQ(p.confirm, 1);
+  EXPECT_EQ(p.remind_every.count(), 0);
+  EXPECT_EQ(p.minimum, status::warning);
+  EXPECT_TRUE(problems.empty());
+}
+
+TEST(NotificationTracker, PolicyReadsTheFourKeys) {
+  std::string problems;
+  const nf::policy p = nf::parse_policy("Changes", "2", "4h", "critical", problems);
+  EXPECT_TRUE(p.tracks());
+  EXPECT_EQ(p.confirm, 2);
+  EXPECT_EQ(p.remind_every, std::chrono::hours(4));
+  EXPECT_EQ(p.minimum, status::critical);
+  EXPECT_TRUE(problems.empty()) << problems;
+  EXPECT_EQ(nf::parse_policy("changes", "1", "30m", "unknown", problems).remind_every, std::chrono::minutes(30));
+}
+
+TEST(NotificationTracker, AValueThatDoesNotParseKeepsTheDefaultAndSaysSo) {
+  std::string problems;
+  const nf::policy p = nf::parse_policy("chagnes", "0", "soon", "ok", problems);
+  EXPECT_FALSE(p.tracks()) << "a typo must not leave the target silent";
+  EXPECT_EQ(p.confirm, 1);
+  EXPECT_EQ(p.remind_every.count(), 0);
+  EXPECT_EQ(p.minimum, status::warning);
+  EXPECT_NE(problems.find("notify = chagnes"), std::string::npos) << problems;
+  EXPECT_NE(problems.find("confirm = 0"), std::string::npos) << problems;
+  EXPECT_NE(problems.find("remind every = soon"), std::string::npos) << problems;
+  EXPECT_NE(problems.find("minimum status = ok"), std::string::npos) << problems;
+}
+
+// --- saved state ---------------------------------------------------------------------
+
+TEST(NotificationTracker, StateSurvivesARoundTrip) {
+  nf::entry_map m;
+  nf::entry &e = m["disk"];
+  run(e, changes(1, 60), {status::ok, status::warning, status::critical});
+  e.candidate = status::ok;
+  e.candidate_count = 1;
+  e.candidate_since = at(150);
+
+  const nf::entry_map back = nf::deserialize(nf::serialize(m), at(200));
+  ASSERT_EQ(back.count("disk"), 1u);
+  const nf::entry &b = back.at("disk");
+  EXPECT_EQ(b.current.value(), status::critical);
+  EXPECT_EQ(b.previous.value(), status::warning);
+  EXPECT_EQ(b.since, e.since);
+  EXPECT_EQ(b.count, e.count);
+  EXPECT_EQ(b.candidate.value(), status::ok);
+  EXPECT_EQ(b.candidate_count, 1);
+  EXPECT_EQ(b.candidate_since, at(150));
+  EXPECT_EQ(b.last_seen, e.last_seen);
+  EXPECT_EQ(b.interval, e.interval);
+  EXPECT_EQ(b.notified.value(), status::critical);
+  EXPECT_EQ(b.incident, e.incident);
+  EXPECT_EQ(b.last_sent, e.last_sent);
+  EXPECT_EQ(b.seen_since_start, 0) << "a restart is a restart";
+}
+
+TEST(NotificationTracker, StaleStateIsNotReplayed) {
+  nf::entry_map m;
+  run(m["fresh"], changes(), {status::critical, status::critical});
+  run(m["old"], changes(), {status::critical, status::critical});
+  m["old"].last_seen = at(-100000);
+  const nf::entry_map back = nf::deserialize(nf::serialize(m), at(200));
+  EXPECT_EQ(back.count("fresh"), 1u);
+  EXPECT_EQ(back.count("old"), 0u);
+}
+
+TEST(NotificationTracker, StateThatIsNotOursIsRefused) {
+  EXPECT_ANY_THROW(nf::deserialize("", at(0)));
+  EXPECT_ANY_THROW(nf::deserialize("{\"version\":1,\"aliases\":{\"x\":", at(0)));
+  EXPECT_ANY_THROW(nf::deserialize("[1,2,3]", at(0)));
+  EXPECT_ANY_THROW(nf::deserialize("{\"version\":7,\"aliases\":{}}", at(0)));
+  EXPECT_ANY_THROW(nf::deserialize("{\"version\":1,\"aliases\":{\"x\":{\"current\":9}}}", at(0)));
+  EXPECT_ANY_THROW(nf::deserialize("{\"version\":1,\"aliases\":{\"x\":{\"incident\":5}}}", at(0)));
+}
+
+// --- the queue ---------------------------------------------------------------------
+
+namespace {
+
+struct fake_server {
+  bool up = true;
+  std::vector<nf::message<std::string>> sent;
+  int attempts = 0;
+};
+
+struct queue_fixture {
+  fake_server server;
+  std::vector<std::string> logged;
+  std::shared_ptr<nf::counters> stats = std::make_shared<nf::counters>();
+  int ids = 0;
+  std::unique_ptr<nf::notifier<std::string>> q;
+
+  explicit queue_fixture(const nf::policy &p, const std::string &file = std::string(), const std::size_t max_queued = 100) {
+    nf::notifier<std::string>::options o;
+    o.name = "default";
+    o.rules = p;
+    o.state_file = file;
+    o.max_queued = max_queued;
+    q.reset(new nf::notifier<std::string>(
+        o,
+        [this](const nf::message<std::string> &m, std::string &error) {
+          ++server.attempts;
+          if (!server.up) {
+            error = "connection refused";
+            return false;
+          }
+          server.sent.push_back(m);
+          return true;
+        },
+        [this](nf::log_level, const std::string &text) { logged.push_back(text); }, stats, []() { return t0; },
+        [this]() { return "incident-" + std::to_string(++ids); }));
+  }
+  std::vector<std::string> kinds() const {
+    std::vector<std::string> out;
+    for (const auto &m : server.sent) out.push_back(std::string(nf::kind_name(m.what)) + ":" + m.alias);
+    return out;
+  }
+};
+
+}  // namespace
+
+TEST(NotificationQueue, AFailingCheckSendsOneProblemMailOverSeveralRuns) {
+  queue_fixture f(changes());
+  for (int i = 0; i < 5; ++i) {
+    f.q->observe("disk", status::critical, "run " + std::to_string(i), at(i * 60));
+    f.q->run_once(at(i * 60));
+  }
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  EXPECT_EQ(f.server.sent[0].payload, "run 0");
+  EXPECT_EQ(f.server.sent[0].incident, "incident-1");
+  EXPECT_EQ(f.server.sent[0].about.kind, "problem");
+  EXPECT_EQ(f.server.sent[0].told, status::critical);
+  EXPECT_EQ(f.stats->sent, 1u);
+  EXPECT_EQ(f.stats->queued, 0);
+}
+
+TEST(NotificationQueue, AMailThatFailsIsRetriedWithBackoffAndOnlyThenCounts) {
+  queue_fixture f(changes());
+  f.server.up = false;
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  EXPECT_EQ(f.server.attempts, 1);
+  EXPECT_FALSE(f.q->find("disk").value().notified) << "nothing was told yet";
+
+  // The next result does not send it again; the backoff decides.
+  f.q->observe("disk", status::critical, "r", at(2));
+  f.q->run_once(at(2));
+  EXPECT_EQ(f.server.attempts, 1);
+  f.q->run_once(at(5));
+  EXPECT_EQ(f.server.attempts, 2);
+  f.q->run_once(at(14));
+  EXPECT_EQ(f.server.attempts, 2) << "the second retry is 10s after the second attempt";
+  f.server.up = true;
+  f.q->run_once(at(15));
+  EXPECT_EQ(f.server.attempts, 3);
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  EXPECT_EQ(f.q->find("disk").value().notified.value(), status::critical);
+  EXPECT_EQ(f.stats->failed, 2u);
+  EXPECT_EQ(f.stats->sent, 1u);
+
+  // ... and is not owed again.
+  f.q->observe("disk", status::critical, "r", at(60));
+  f.q->run_once(at(60));
+  EXPECT_EQ(f.server.attempts, 3);
+}
+
+TEST(NotificationQueue, TheBackoffIsCappedAtFiveMinutes) {
+  queue_fixture f(changes());
+  f.server.up = false;
+  f.q->observe("disk", status::critical, "r", at(0));
+  long long t = 0;
+  for (int i = 0; i < 12; ++i) {
+    const nf::time_point next = f.q->run_once(at(t));
+    t = std::chrono::duration_cast<std::chrono::seconds>(next - t0).count();
+  }
+  const nf::time_point next = f.q->run_once(at(t));
+  EXPECT_EQ(next - at(t), std::chrono::seconds(300));
+}
+
+TEST(NotificationQueue, ARecoveryBeforeTheProblemWentOutCancelsBoth) {
+  queue_fixture f(changes());
+  f.server.up = false;
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  f.q->observe("disk", status::ok, "r", at(60));
+  EXPECT_EQ(f.q->queued(), 0u) << "the recipient was never told, so there is nothing to recover from";
+  f.server.up = true;
+  f.q->run_once(at(600));
+  EXPECT_TRUE(f.server.sent.empty());
+}
+
+TEST(NotificationQueue, AProblemThatGetsWorseBeforeItIsSentGoesOutAsItIsNow) {
+  queue_fixture f(changes());
+  f.server.up = false;
+  f.q->observe("disk", status::warning, "warn", at(0));
+  f.q->run_once(at(0));
+  f.q->observe("disk", status::critical, "crit", at(60));
+  f.server.up = true;
+  f.q->run_once(at(60));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  EXPECT_EQ(f.server.sent[0].told, status::critical);
+  EXPECT_EQ(f.server.sent[0].payload, "crit");
+  EXPECT_EQ(f.server.sent[0].incident, "incident-1") << "the same incident, so a retried mail keeps its Message-ID";
+}
+
+TEST(NotificationQueue, TheMailShowsTheCountedStatusNotOneBeingCounted) {
+  queue_fixture f(changes(2, 600));
+  f.q->observe("disk", status::critical, "crit 1", at(0));
+  f.q->observe("disk", status::critical, "crit 2", at(60));
+  f.q->run_once(at(60));
+  // Not yet counted, so the reminder is still about the CRITICAL.
+  f.q->observe("disk", status::ok, "ok 1", at(600));
+  f.q->run_once(at(660));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "reminder:disk"}));
+  EXPECT_EQ(f.server.sent[1].payload, "crit 2");
+  EXPECT_EQ(f.server.sent[1].told, status::critical);
+}
+
+TEST(NotificationQueue, RemindersComeFromTheTimerAndThreadTheIncident) {
+  queue_fixture f(changes(1, 300));
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  EXPECT_EQ(f.q->run_once(at(1)), at(300)) << "the next pass is when the reminder falls due";
+  for (long long t = 60; t < 300; t += 60) f.q->observe("disk", status::critical, "r", at(t));
+  f.q->run_once(at(299));
+  EXPECT_EQ(f.server.sent.size(), 1u);
+  f.q->run_once(at(300));
+  f.q->observe("disk", status::ok, "r", at(320));
+  f.q->run_once(at(320));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "reminder:disk", "recovery:disk"}));
+  for (const auto &m : f.server.sent) EXPECT_EQ(m.incident, "incident-1");
+  EXPECT_EQ(f.server.sent[2].about.previous, "CRITICAL");
+}
+
+TEST(NotificationQueue, AScheduleRemovedInAProblemIsDroppedSilently) {
+  queue_fixture f(changes(1, 60));
+  f.q->observe("gone", status::critical, "r", at(0));
+  f.q->observe("gone", status::critical, "r", at(10));
+  f.q->run_once(at(10));
+  f.q->run_once(at(70));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:gone", "reminder:gone"}));
+  // Three intervals of 10s, but at least a minute: then it is forgotten.
+  f.q->run_once(at(71));
+  f.q->run_once(at(200));
+  EXPECT_FALSE(f.q->find("gone"));
+  f.q->run_once(at(5000));
+  EXPECT_EQ(f.server.sent.size(), 2u) << "no reminder and no phantom recovery";
+}
+
+TEST(NotificationQueue, TheQueueIsBoundedAndDropsTheOldest) {
+  queue_fixture f(changes(), std::string(), 2);
+  f.server.up = false;
+  f.q->observe("a", status::critical, "r", at(0));
+  f.q->observe("b", status::critical, "r", at(0));
+  f.q->observe("c", status::critical, "r", at(0));
+  EXPECT_EQ(f.q->queued(), 2u);
+  EXPECT_EQ(f.q->queued_for("a"), kind::none);
+  EXPECT_EQ(f.stats->dropped, 1u);
+  EXPECT_EQ(f.stats->queued, 2);
+  ASSERT_FALSE(f.logged.empty());
+  EXPECT_NE(f.logged.back().find("dropped the problem mail for a"), std::string::npos) << f.logged.back();
+
+  // A dropped mail is still owed: the next result of its alias queues it again.
+  f.server.up = true;
+  f.q->run_once(at(1));
+  f.q->observe("a", status::critical, "r", at(60));
+  f.q->run_once(at(60));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:b", "problem:c", "problem:a"}));
+}
+
+TEST(NotificationQueue, StateIsSavedAndReadBackAndACorruptFileIsIgnored) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  const std::string file = (dir / "sub" / "smtp-default.json").string();
+  {
+    queue_fixture f(changes(), file);
+    f.q->observe("disk", status::critical, "r", at(0));
+    f.q->observe("disk", status::critical, "r", at(60));
+    f.q->run_once(at(60));
+    EXPECT_TRUE(boost::filesystem::exists(file)) << "saved right after the mail went out";
+    EXPECT_FALSE(boost::filesystem::exists(file + ".tmp"));
+  }
+  {
+    queue_fixture f(changes(), file);
+    f.q->load(at(120));
+    ASSERT_TRUE(f.q->find("disk"));
+    EXPECT_EQ(f.q->find("disk").value().incident, "incident-1");
+    // Still open: the recovery is owed and threads onto it.
+    f.q->observe("disk", status::ok, "r", at(120));
+    f.q->run_once(at(120));
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"recovery:disk"}));
+    EXPECT_EQ(f.server.sent[0].incident, "incident-1");
+  }
+  {
+    queue_fixture f(changes(), file);
+    f.q->load(at(100000));
+    EXPECT_FALSE(f.q->find("disk")) << "too old: unknown, not replayed";
+  }
+  {
+    std::ofstream(file, std::ios::trunc) << "{\"version\":1,\"alia";
+    queue_fixture f(changes(), file);
+    f.q->load(at(120));
+    EXPECT_FALSE(f.q->find("disk"));
+    ASSERT_EQ(f.logged.size(), 1u);
+    EXPECT_NE(f.logged[0].find("ignoring the saved notification state"), std::string::npos) << f.logged[0];
+    // ... and is replaced by the next save.
+    f.q->observe("disk", status::critical, "r", at(130));
+    f.q->run_once(at(130));
+    queue_fixture g(changes(), file);
+    g.q->load(at(140));
+    EXPECT_TRUE(g.q->find("disk"));
+  }
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationQueue, AStateFileThatCannotBeWrittenIsLoggedOnce) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  boost::filesystem::create_directories(dir);
+  // A directory where the file should be: the rename cannot replace it.
+  boost::filesystem::create_directories(dir / "state.json");
+  queue_fixture f(changes(), (dir / "state.json").string());
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  f.q->observe("disk", status::ok, "r", at(100));
+  f.q->run_once(at(100));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "recovery:disk"})) << "mail goes out whether or not the state can be saved";
+  int complaints = 0;
+  for (const auto &l : f.logged) complaints += l.find("could not save") != std::string::npos ? 1 : 0;
+  EXPECT_EQ(complaints, 1);
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationQueue, TheThreadSendsAndStopsAndStartsAgain) {
+  std::mutex m;
+  std::vector<std::string> sent;
+  nf::notifier<std::string>::options o;
+  o.name = "default";
+  o.rules = changes();
+  auto stats = std::make_shared<nf::counters>();
+  nf::notifier<std::string> q(
+      o,
+      [&](const nf::message<std::string> &msg, std::string &) {
+        std::lock_guard<std::mutex> lock(m);
+        sent.push_back(nf::kind_name(msg.what));
+        return true;
+      },
+      nf::notifier<std::string>::log_function(), stats);
+  std::vector<std::string> reports;
+  const auto report = [&reports](const std::string &text) { reports.push_back(text); };
+  const auto wait_for = [&](const std::size_t n) {
+    for (int i = 0; i < 500; ++i) {
+      {
+        std::lock_guard<std::mutex> lock(m);
+        if (sent.size() >= n) return true;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+  };
+
+  q.start(report);
+  EXPECT_TRUE(q.running());
+  q.observe("disk", status::critical, "r");
+  EXPECT_TRUE(wait_for(1));
+  q.stop();
+  EXPECT_FALSE(q.running());
+
+  // Results while stopped are tracked; the mail waits for the thread.
+  q.observe("disk", status::ok, "r");
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  {
+    std::lock_guard<std::mutex> lock(m);
+    EXPECT_EQ(sent.size(), 1u);
+  }
+  q.start(report);
+  EXPECT_TRUE(wait_for(2));
+  {
+    std::lock_guard<std::mutex> lock(m);
+    EXPECT_EQ(sent, (std::vector<std::string>{"problem", "recovery"}));
+  }
+  EXPECT_TRUE(reports.empty());
+  // The destructor stops it.
+}
+
+TEST(NotificationQueue, ASendThatThrowsCountsAsAFailure) {
+  nf::notifier<std::string>::options o;
+  o.name = "default";
+  o.rules = changes();
+  auto stats = std::make_shared<nf::counters>();
+  std::vector<std::string> logged;
+  nf::notifier<std::string> q(
+      o, [](const nf::message<std::string> &, std::string &) -> bool { throw std::runtime_error("boom"); },
+      [&logged](nf::log_level, const std::string &t) { logged.push_back(t); }, stats);
+  q.observe("disk", status::critical, "r", at(0));
+  q.run_once(at(0));
+  EXPECT_EQ(stats->failed, 1u);
+  ASSERT_FALSE(logged.empty());
+  EXPECT_NE(logged.back().find("boom"), std::string::npos);
+}

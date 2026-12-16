@@ -27,13 +27,34 @@
 //   has_perf    whether any line carries performance data
 //   lines[]     message, and perf[]: alias, value, unit, warn, crit, min, max
 //
-// The fields that describe a change of state (kind, previous, since, ...)
-// arrive with the state tracking; nothing here knows the previous result.
+// What the mail is about, from the client's state tracking
+// (client/notification_tracker.hpp), or `result` where there is none:
+//
+//   kind        problem, reminder, recovery or change; result for a client
+//               that sends every result (notify = all, and every command
+//               line or REST submission)
+//   kind_title  PROBLEM, REMINDER, RECOVERY or CHANGE, and NSClient++ for a
+//               result: what the default subject puts in brackets
+//   is_result, is_new_problem, is_reminder, is_recovery, is_change
+//               the kind as flags, so a template can branch without
+//               comparing (is_problem is taken: it is about the status)
+//   previous    the status before the current one began; absent when there
+//               was none
+//   since       when the current status began, local time
+//   duration    how long ago that was: 45s, 12m, 2h 5m, 3d 4h
+//   count       results in the current status, the first included
+//   incident    the id of one problem-to-recovery span; the mails of one
+//               incident share it
+// All but kind and kind_title are absent for a result.
 
+#include <boost/date_time/c_local_time_adjustor.hpp>
+#include <boost/date_time/posix_time/posix_time.hpp>
+#include <ctime>
 #include <mustache/mustache.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
+#include <str/format.hpp>
 #include <str/xtos.hpp>
 #include <string>
 
@@ -50,6 +71,49 @@ inline std::string status_name(const PB::Common::ResultCode code) {
     default:
       return "UNKNOWN";
   }
+}
+
+// What a mail is about, beyond the result it carries. Default-constructed it
+// is a plain result: every result sent as it arrives.
+struct state {
+  std::string kind = "result";
+  std::string previous;
+  std::string since;
+  std::string duration;
+  long long count = 0;
+  std::string incident;
+};
+
+inline std::string kind_title(const std::string &kind) {
+  if (kind == "problem") return "PROBLEM";
+  if (kind == "reminder") return "REMINDER";
+  if (kind == "recovery") return "RECOVERY";
+  if (kind == "change") return "CHANGE";
+  // A result has no kind worth a word: the bracket says who sent it, as the
+  // subject always has.
+  return "NSClient++";
+}
+
+// A span of time as a person reads it: the two largest units, no zeros at
+// the end. 45s, 12m, 2h 5m, 3d 4h.
+inline std::string format_duration(long long seconds) {
+  if (seconds < 0) seconds = 0;
+  const long long d = seconds / 86400, h = (seconds % 86400) / 3600, m = (seconds % 3600) / 60, s = seconds % 60;
+  const auto pair = [](const long long a, const char *ua, const long long b, const char *ub) {
+    std::string out = std::to_string(a) + ua;
+    if (b > 0) out += " " + std::to_string(b) + ub;
+    return out;
+  };
+  if (d > 0) return pair(d, "d", h, "h");
+  if (h > 0) return pair(h, "h", m, "m");
+  if (m > 0) return pair(m, "m", s, "s");
+  return std::to_string(s) + "s";
+}
+
+// A point in time as `time` spells it: local time, to the second.
+inline std::string format_local_time(const std::time_t t) {
+  const boost::posix_time::ptime utc = boost::posix_time::from_time_t(t);
+  return str::format::format_date(boost::date_time::c_local_adjustor<boost::posix_time::ptime>::utc_to_local(utc));
 }
 
 namespace detail {
@@ -80,7 +144,8 @@ inline mustache::value perf_value(const PB::Common::PerformanceData &perf) {
 }
 }  // namespace detail
 
-inline mustache::value build_document(const PB::Commands::QueryResponseMessage::Response &result, const std::string &host, const std::string &time) {
+inline mustache::value build_document(const PB::Commands::QueryResponseMessage::Response &result, const std::string &host, const std::string &time,
+                                      const state &about = state()) {
   mustache::value doc = mustache::value::object();
   const std::string alias = result.alias().empty() ? result.command() : result.alias();
   doc.set("host", host);
@@ -120,6 +185,24 @@ inline mustache::value build_document(const PB::Commands::QueryResponseMessage::
   doc.set("message", nscapi::protobuf::functions::query_data_to_nagios_string(result, nscapi::protobuf::functions::no_truncation));
   doc.set("has_perf", has_perf);
   doc.set("lines", std::move(lines));
+
+  doc.set("kind", about.kind);
+  doc.set("kind_title", kind_title(about.kind));
+  doc.set("is_result", about.kind == "result");
+  doc.set("is_new_problem", about.kind == "problem");
+  doc.set("is_reminder", about.kind == "reminder");
+  doc.set("is_recovery", about.kind == "recovery");
+  doc.set("is_change", about.kind == "change");
+  // Left out rather than set empty: `${since}` in a one-line template then
+  // stays as written for a result, the way an unknown name does, and a
+  // Mustache section on it is simply false.
+  if (about.kind != "result") {
+    if (!about.previous.empty()) doc.set("previous", about.previous);
+    if (!about.since.empty()) doc.set("since", about.since);
+    if (!about.duration.empty()) doc.set("duration", about.duration);
+    if (about.count > 0) doc.set("count", about.count);
+    if (!about.incident.empty()) doc.set("incident", about.incident);
+  }
   return doc;
 }
 
