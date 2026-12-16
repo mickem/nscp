@@ -10,7 +10,7 @@
 # __main__ under `nscp py execute`) happen where no query can see them.
 import os
 
-from NSCP import Core, Registry, Settings, log, log_debug, log_error, status
+from NSCP import Core, Registry, Settings, Storage, log, log_debug, log_error, status
 
 SETTINGS_PATH = '/settings/pyapi'
 
@@ -236,6 +236,44 @@ def py_settings_bad(args):
         s.get_string('/settings/pyapi/no such section', 'key', 'default')))
 
 
+# --- Storage -------------------------------------------------------------------------
+
+def py_storage(args):
+    """set=<key>:<value> (flush=true to have it written at once), then what the context holds."""
+    st = Storage.get(plugin_id)
+    o = kv(args)
+    ctx = o.get('context', 'pyapi')
+    wrote = ''
+    if 'set' in o:
+        k, v = o['set'].split(':', 1)
+        if o.get('flush') == 'true':
+            wrote = 'wrote=%s ' % st.set_string(ctx, k, v, flush=True)
+        else:
+            wrote = 'wrote=%s ' % st.set_string(ctx, k, v)
+    stored = st.get_all(ctx)
+    return (status.OK, '%sget=%s all=%s' % (
+        wrote,
+        st.get_string(ctx, o.get('get', 'no such key'), 'unset'),
+        ','.join('%s=%s' % (k, stored[k]) for k in sorted(stored))))
+
+
+def py_storage_edge(args):
+    """What the store refuses, and what it keeps whole."""
+    st = Storage.get(plugin_id)
+    try:
+        st.set_string('pyapi-edge', 'bin', b'\xff\xfe')
+        binary = 'stored'
+    except Exception as e:
+        binary = '%s: %s' % (type(e).__name__, e)
+    st.set_string('pyapi-edge', 'nul', 'a\0b')
+    st.set_string('pyapi-edge', 'utf8', 'r\u00e4ksm\u00f6rg\u00e5s')
+    return (status.OK, 'binary: %s | nul=%d | utf8=%s | no default=[%s]' % (
+        binary,
+        len(st.get_string('pyapi-edge', 'nul')),
+        st.get_string('pyapi-edge', 'utf8'),
+        st.get_string('pyapi-edge', 'no such key')))
+
+
 # --- command line --------------------------------------------------------------------
 
 def py_cli_echo(args):
@@ -278,6 +316,8 @@ def init(pid, plugin_alias, script_alias):
     reg.simple_function('py_seen', py_seen, 'What the handlers recorded')
     reg.simple_function('py_settings', py_settings, 'Settings get/set/get_section')
     reg.simple_function('py_settings_bad', py_settings_bad, 'Typed reads of the wrong type')
+    reg.simple_function('py_storage', py_storage, 'Storage set_string/get_string/get_all')
+    reg.simple_function('py_storage_edge', py_storage_edge, 'What Storage refuses and what it keeps whole')
 
     reg.simple_cmdline('py_cli_echo', py_cli_echo)
     reg.simple_cmdline('py_cli_fail', py_cli_fail)

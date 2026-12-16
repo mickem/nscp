@@ -7,6 +7,7 @@
 #include <lua/lua_core.hpp>
 #include <lua/lua_cpp.hpp>
 #include <lua/lua_script.hpp>
+#include <map>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_plugin_wrapper.hpp>
@@ -593,6 +594,87 @@ int lua::settings_wrapper::create_settings(lua_State *L) {
   return 1;
 }
 //////////////////////////////////////////////////////////////////////////
+// Storage
+
+struct StorageData {
+  const static std::string tag;
+};
+const std::string StorageData::tag = "storage";
+
+// A string argument, by position, with its length: a stored value may hold a
+// NUL, which lua_tostring into a std::string would cut it at. Raises a Lua
+// error for anything but a string or a number, so call it before any C++
+// object with a destructor is alive.
+static const char *storage_arg(lua_State *L, int pos, std::size_t &len) { return luaL_checklstring(L, pos, &len); }
+
+int lua::storage_wrapper::get_string(lua_State *L) {
+  lua_wrapper lua_instance(L);
+  lua_instance.get_user_object_instance<StorageData>();
+  if (method_args(lua_instance) < 2) return lua_instance.error("Invalid syntax: get_string(context, key[, default])");
+  std::size_t context_len = 0, key_len = 0, def_len = 0;
+  const char *context_ptr = storage_arg(L, 2, context_len);
+  const char *key_ptr = storage_arg(L, 3, key_len);
+  const char *def_ptr = luaL_optlstring(L, 4, "", &def_len);
+  try {
+    const std::string context(context_ptr, context_len);
+    const std::string key(key_ptr, key_len);
+    const std::map<std::string, std::string> entries = get_core(lua_instance)->get_storage(context);
+    const std::map<std::string, std::string>::const_iterator it = entries.find(key);
+    lua_instance.push_raw_string(it == entries.end() ? std::string(def_ptr, def_len) : it->second);
+  } catch (...) {
+    return lua_instance.error(current_exception_text());
+  }
+  return 1;
+}
+int lua::storage_wrapper::set_string(lua_State *L) {
+  lua_wrapper lua_instance(L);
+  lua_instance.get_user_object_instance<StorageData>();
+  if (method_args(lua_instance) < 3) return lua_instance.error("Invalid syntax: set_string(context, key, value[, flush])");
+  std::size_t context_len = 0, key_len = 0, value_len = 0;
+  const char *context_ptr = storage_arg(L, 2, context_len);
+  const char *key_ptr = storage_arg(L, 3, key_len);
+  const char *value_ptr = storage_arg(L, 4, value_len);
+  const bool flush = lua_toboolean(L, 5) != 0;
+  try {
+    lua_instance.push_boolean(
+        get_core(lua_instance)->put_storage(std::string(context_ptr, context_len), std::string(key_ptr, key_len), std::string(value_ptr, value_len), flush));
+  } catch (...) {
+    return lua_instance.error(current_exception_text());
+  }
+  return 1;
+}
+int lua::storage_wrapper::get_all(lua_State *L) {
+  lua_wrapper lua_instance(L);
+  lua_instance.get_user_object_instance<StorageData>();
+  if (method_args(lua_instance) < 1) return lua_instance.error("Invalid syntax: get_all(context)");
+  std::size_t context_len = 0;
+  const char *context_ptr = storage_arg(L, 2, context_len);
+  try {
+    const std::map<std::string, std::string> entries = get_core(lua_instance)->get_storage(std::string(context_ptr, context_len));
+    lua_createtable(L, 0, static_cast<int>(entries.size()));
+    for (const std::map<std::string, std::string>::value_type &e : entries) {
+      lua_pushlstring(L, e.first.c_str(), e.first.size());
+      lua_pushlstring(L, e.second.c_str(), e.second.size());
+      lua_settable(L, -3);
+    }
+  } catch (...) {
+    return lua_instance.error(current_exception_text());
+  }
+  return 1;
+}
+
+const luaL_Reg storage_functions[] = {{"get_string", &lua::storage_wrapper::get_string},
+                                      {"set_string", &lua::storage_wrapper::set_string},
+                                      {"get_all", &lua::storage_wrapper::get_all},
+                                      {NULL, NULL}};
+const luaL_Reg storage_ctors[] = {{"new", &lua::storage_wrapper::create_storage}, {NULL, NULL}};
+
+int lua::storage_wrapper::create_storage(lua_State *L) {
+  lua::lua_wrapper instance(L);
+  instance.push_user_object_instance<StorageData>();
+  return 1;
+}
+//////////////////////////////////////////////////////////////////////////
 // traits
 
 static int log_any(lua_State *L, int mode) {
@@ -638,6 +720,7 @@ void lua::lua_script::luaopen(lua_State *L) {
   lua_instance.setup_global_function("Core", &lua::core_wrapper::create_core);
   lua_instance.setup_global_function("Registry", &lua::registry_wrapper::create_registry);
   lua_instance.setup_global_function("Settings", &lua::settings_wrapper::create_settings);
+  lua_instance.setup_global_function("Storage", &lua::storage_wrapper::create_storage);
 
   // Templated overload registers `__gc` so the heap-allocated
   // CoreData / RegistryData / SettingsData instances created by
@@ -646,6 +729,7 @@ void lua::lua_script::luaopen(lua_State *L) {
   lua_instance.setup_class<CoreData>(core_ctors, core_functions);
   lua_instance.setup_class<RegistryData>(registry_ctors, registry_functions);
   lua_instance.setup_class<SettingsData>(settings_ctors, settings_functions);
+  lua_instance.setup_class<StorageData>(storage_ctors, storage_functions);
 
 #ifdef HAVE_LUA_PB
   lua_protobuf_PB_Commands_open(L);

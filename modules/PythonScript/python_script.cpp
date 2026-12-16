@@ -63,6 +63,14 @@ BOOST_PYTHON_MODULE(NSCP) {
       .def("load_module", &script_wrapper::command_wrapper::load_module)
       .def("unload_module", &script_wrapper::command_wrapper::unload_module)
       .def("expand_path", &script_wrapper::command_wrapper::expand_path);
+  py::class_<script_wrapper::storage_wrapper, std::shared_ptr<script_wrapper::storage_wrapper>>("Storage", py::no_init)
+      .def("get", &script_wrapper::storage_wrapper::create)
+      .staticmethod("get")
+      .def("create", &script_wrapper::storage_wrapper::create)
+      .staticmethod("create")
+      .def("get_string", &script_wrapper::storage_wrapper::get_string, (py::arg("context"), py::arg("key"), py::arg("default") = std::string()))
+      .def("set_string", &script_wrapper::storage_wrapper::set_string, (py::arg("context"), py::arg("key"), py::arg("value"), py::arg("flush") = false))
+      .def("get_all", &script_wrapper::storage_wrapper::get_all);
 
   py::enum_<script_wrapper::status>("status")
       .value("CRITICAL", script_wrapper::CRIT)

@@ -74,6 +74,14 @@ struct core_provider {
   virtual bool submit(const std::string target, const std::string &request, std::string &response) = 0;
   virtual bool reload(const std::string module) = 0;
   virtual void log(NSCAPI::log_level::level, const std::string file, int line, const std::string message) = 0;
+  // The agent's persistent store (nsclient.db), which the core keeps per
+  // module: a script reads and writes the entries of the module it runs in,
+  // never another module's. `context` groups keys, so each script picks its
+  // own. A put is held in memory and written at shutdown; with `flush` the
+  // core rewrites the file before returning. Throws when the value is not
+  // UTF-8 text, which the store cannot hold.
+  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush) = 0;
+  virtual std::map<std::string, std::string> get_storage(const std::string &context) = 0;
 };
 
 struct settings_provider {

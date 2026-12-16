@@ -26,6 +26,7 @@
  * | Core:query_target / query_forward            | nrpe-loopback.test.ts (they need an NRPE client and server)       |
  * | nscp.sleep / nscp.getSetting                 | lua_sleep, lua_settings_bad                                       |
  * | Settings:*                                   | register_path/key on /api/v2/settings/descriptions, get/set/section/save |
+ * | Storage:*                                    | lua_storage: set/get/get_all, a flush, a restart; lua_storage_edge |
  * | top-level code / on_start / main             | the lifecycle trace, `nscp lua execute`, a reload                 |
  * | Error paths                                  | error(), no return, a bad status, a short return, scripts that fail to load or start |
  * | /api/v2/scripts/lua, `nscp lua` verbs        | PUT, GET, list, DELETE, traversal; add/list/show/delete/install    |
@@ -580,6 +581,55 @@ describeWithModules("LUAScript")("LUAScript API", () => {
       });
     });
 
+    describe("Storage", () => {
+      it("set_string is seen by get_string and get_all at once", async () => {
+        const first = await executeQuery(key, "lua_storage", { set: "colour:blue", get: "colour" });
+        expect(messageOf(first)).toBe("wrote=true get=blue all=colour=blue");
+        const second = await executeQuery(key, "lua_storage", {
+          set: "shape:round",
+          get: "colour",
+        });
+        expect(messageOf(second)).toBe("wrote=true get=blue all=colour=blue,shape=round");
+        // A second write to a key replaces what it held.
+        const third = await executeQuery(key, "lua_storage", {
+          set: "colour:green",
+          get: "colour",
+        });
+        expect(messageOf(third)).toBe("wrote=true get=green all=colour=green,shape=round");
+      });
+
+      it("a key never stored reads as the default, and a context is its own", async () => {
+        const r = await executeQuery(key, "lua_storage", {
+          context: "luaapi-other",
+          get: "colour",
+        });
+        expect(messageOf(r)).toBe("get=unset all=");
+      });
+
+      it("a flush writes the store to disk while the agent runs", async () => {
+        const r = await executeQuery(key, "lua_storage", {
+          context: "luaapi-flush",
+          set: "written:on-disk-before-shutdown",
+          flush: "true",
+          get: "written",
+        });
+        expect(messageOf(r)).toBe(
+          "wrote=true get=on-disk-before-shutdown all=written=on-disk-before-shutdown",
+        );
+        // ${data-path} is the work dir here. The agent is still running, so
+        // only the flush can have put the value in the file.
+        const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
+        expect(db).toContain("on-disk-before-shutdown");
+      });
+
+      it("refuses what is not UTF-8 text, and keeps a NUL and multi-byte text whole", async () => {
+        const r = await executeQuery(key, "lua_storage_edge");
+        expect(messageOf(r)).toMatch(
+          /^binary: ok=false err=.*Storage holds UTF-8 text.* \| short: ok=false err=.*api_fixture\.lua:\d+: Invalid syntax: set_string\(context, key, value\[, flush\]\) \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
+        );
+      });
+    });
+
     describe("/api/v2/scripts/lua", () => {
       const auth = () => ({ Authorization: `Bearer ${key}` });
 
@@ -827,6 +877,34 @@ describeWithModules("LUAScript")("LUAScript API", () => {
     });
 
     const lua = (args: string[]) => nscp.run(["lua", ...args], { allowFailure: true });
+
+    // One-shot `nscp client --boot` runs are a full start/stop cycle each, which
+    // the long-lived REST instance above cannot show: the store is written to
+    // ${data-path}/nsclient.db on shutdown and read back at the next start.
+    it("what a script stored is there after a restart", async () => {
+      const query = async (...args: string[]) =>
+        (
+          await nscp.run(
+            [
+              "client",
+              "--module",
+              "LUAScript",
+              "--boot",
+              "--query",
+              "lua_storage",
+              "context=luaapi-restart",
+              ...args,
+            ],
+            { allowFailure: true },
+          )
+        ).all ?? "";
+
+      expect(await query("set=kept:across a restart", "get=kept")).toContain(
+        "wrote=true get=across a restart all=kept=across a restart",
+      );
+      // A second process, which only reads.
+      expect(await query("get=kept")).toContain("get=across a restart all=kept=across a restart");
+    });
 
     it("a simple_cmdline handler answers `nscp client --exec`", async () => {
       const r = await nscp.run(

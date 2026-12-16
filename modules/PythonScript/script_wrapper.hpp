@@ -243,4 +243,24 @@ struct settings_wrapper {
   void settings_register_path(std::string path, std::string title, std::string description);
   py::tuple query(py::object request);
 };
+
+// The agent's persistent store (nsclient.db), as this module sees it: the core
+// keeps entries per module, so a script reaches what PythonScript scripts
+// stored and nothing else.
+struct storage_wrapper {
+ private:
+  nscapi::core_wrapper *core;
+  unsigned int plugin_id;
+
+ public:
+  storage_wrapper(nscapi::core_wrapper *core, unsigned int plugin_id) : core(core), plugin_id(plugin_id) {}
+
+  static std::shared_ptr<storage_wrapper> create(unsigned int plugin_id);
+
+  std::string get_string(std::string context, std::string key, std::string def = "");
+  // Held in memory and written at shutdown; with `flush` the core rewrites
+  // the file before returning.
+  bool set_string(std::string context, std::string key, std::string value, bool flush = false);
+  py::dict get_all(std::string context);
+};
 }  // namespace script_wrapper

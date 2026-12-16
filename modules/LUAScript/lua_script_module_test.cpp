@@ -218,6 +218,34 @@ TEST_F(LuaScriptModule, AQueryRunsTheScriptFunction) {
   EXPECT_EQ(r.lines(0).perf(0).alias(), "value");
 }
 
+// The fake core holds no store, so this is the binding alone: what a script is
+// handed for a key that is not there, and what is refused before the core is
+// asked. Reading back what was written is tests/luascript-api.test.ts.
+TEST_F(LuaScriptModule, AScriptReachesTheStorageBinding) {
+  write_script("store.lua", R"(
+function store_query(command, args)
+  local st = Storage()
+  local n = 0
+  for _ in pairs(st:get_all('ctx')) do n = n + 1 end
+  local bin_ok, bin_err = pcall(function() return st:set_string('ctx', 'key', '\xff') end)
+  local short_ok, short_err = pcall(function() return st:get_string('ctx') end)
+  return 'ok', st:get_string('ctx', 'key', 'fallback') .. '|[' .. st:get_string('ctx', 'key') .. ']|' .. n
+    .. '|' .. tostring(st:set_string('ctx', 'key', 'value', true))
+    .. '|' .. tostring(bin_ok) .. '|' .. tostring(bin_err)
+    .. '|' .. tostring(short_ok) .. '|' .. tostring(short_err)
+end
+Registry():simple_function('lua_store_query', store_query, 'Storage from the test script')
+)");
+  scripts({{"store", "store"}});
+  ASSERT_TRUE(load());
+
+  const std::string message = message_of(query("lua_store_query"));
+  EXPECT_EQ(message.rfind("fallback|[]|0|true|false|", 0), 0u) << message;
+  EXPECT_NE(message.find("Storage holds UTF-8 text"), std::string::npos) << message;
+  EXPECT_NE(message.find("|false|"), std::string::npos) << message;
+  EXPECT_NE(message.find("Invalid syntax: get_string(context, key[, default])"), std::string::npos) << message;
+}
+
 // The core asks for a command's parameters with a lone help-pb; a simple
 // function cannot tell that from a real call, so it is answered without
 // running the script.

@@ -153,7 +153,7 @@ A call into the API with too few arguments raises a Lua error naming the expecte
 The Lua environment exposes:
 
 - A **`nscp`** global with utility functions (`info`, `print`, `error`, `sleep`, `getSetting`)
-- Three constructors that return wrapper objects: **`Core()`**, **`Registry()`**, **`Settings()`**
+- Four constructors that return wrapper objects: **`Core()`**, **`Registry()`**, **`Settings()`**, **`Storage()`**
 - Standard Lua library functions (`string`, `table`, `io`, `os`, etc.)
 
 Wrapper objects use **method-call syntax** (`obj:method(args)`). The `:` is required — calling with
@@ -598,6 +598,78 @@ config:register_key("/settings/my_script", "interval", "int",
                     "Sampling interval",
                     "How often, in seconds, to sample",
                     "60")
+```
+
+### Storage
+
+`Storage()` wraps the agent's persistent store, `${data-path}/nsclient.db`: a place for state a
+script wants back after a restart (a counter, the time of the last run, the position it had read
+to) that is not configuration and so does not belong in the settings.
+
+```lua
+local store = Storage()
+```
+
+Entries are strings, addressed by a **context** and a **key**. The context groups the keys that
+belong together, so give each script its own (`"my_script"`). The agent keeps the store per module:
+a Lua script reads and writes what Lua scripts stored - all the scripts `LUAScript` loads share it,
+which is why the context matters - and cannot reach the entries of another module.
+
+A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
+the write asks for it sooner (see `flush` below).
+
+#### `Storage:set_string`
+
+```lua
+ok = store:set_string(context, key, value)
+ok = store:set_string(context, key, value, flush)
+```
+
+Store a value, replacing what the key held. Returns `true` when the agent took it.
+
+Pass `true` as `flush` to have the store written to disk before the call returns, for a value that
+must survive the agent being killed. It rewrites the whole file, so keep it for the writes that
+matter rather than every one.
+
+Values are UTF-8 text: a number is stored as its text, and binary data has to be encoded (as hex,
+say) first - a string that is not UTF-8 raises an error. There is no call to delete an entry;
+store an empty string and treat that as unset.
+
+```lua
+local store = Storage()
+store:set_string("my_script", "last_run", tostring(os.time()))
+store:set_string("my_script", "acknowledged", "disk C:", true) -- written now
+```
+
+#### `Storage:get_string`
+
+```lua
+value = store:get_string(context, key)
+value = store:get_string(context, key, default)
+```
+
+Read one value. A key that was never stored reads as `default`, or as an empty string when no
+default is given.
+
+```lua
+local store = Storage()
+local runs = tonumber(store:get_string("my_script", "runs", "0")) + 1
+store:set_string("my_script", "runs", tostring(runs))
+```
+
+#### `Storage:get_all`
+
+```lua
+entries = store:get_all(context)
+```
+
+Return everything stored in a context, as a table of key to value. A context nothing was stored in
+is an empty table.
+
+```lua
+for key, value in pairs(Storage():get_all("my_script")) do
+    nscp.info(key .. " = " .. value)
+end
 ```
 
 ## A complete example

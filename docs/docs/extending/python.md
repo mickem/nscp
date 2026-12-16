@@ -168,7 +168,7 @@ def shutdown():
 
 The module is imported as `NSCP` and exposes:
 
-- Three wrapper classes: **`Settings`**, **`Registry`**, **`Core`** — each obtained via `.get(plugin_id)`
+- Four wrapper classes: **`Settings`**, **`Registry`**, **`Core`**, **`Storage`** — each obtained via `.get(plugin_id)`
 - An enum: **`status`** — Nagios-style return codes
 - Free functions: **`log`**, **`log_error`**, **`log_debug`**, **`sleep`**
 
@@ -1021,4 +1021,93 @@ def init(plugin_id, plugin_alias, script_alias):
     (ret, response) = config.query(request_message.SerializeToString())
     response_message = plugin_pb2.SettingsResponseMessage()
     response_message.ParseFromString(response)
+```
+
+### Storage
+
+`Storage` wraps the agent's persistent store, `${data-path}/nsclient.db`: a place for state a script
+wants back after a restart (a counter, the time of the last run, the position it had read to) that
+is not configuration and so does not belong in the settings.
+
+Entries are strings, addressed by a **context** and a **key**. The context groups the keys that
+belong together, so give each script its own (`"my_script"`). The agent keeps the store per module:
+a Python script reads and writes what Python scripts stored - all the scripts `PythonScript` loads
+share it, which is why the context matters - and cannot reach the entries of another module.
+
+A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
+the write asks for it sooner (see `flush` below).
+
+#### `Storage.get`
+
+```python
+Storage.get(plugin_id)
+```
+
+Obtain a `Storage` instance bound to the calling plugin.
+
+```python
+from NSCP import Storage
+
+def init(plugin_id, plugin_alias, script_alias):
+    store = Storage.get(plugin_id)
+```
+
+#### `Storage.set_string`
+
+```python
+ok = Storage.set_string(context, key, value)
+ok = Storage.set_string(context, key, value, flush=True)
+```
+
+Store a value, replacing what the key held. Returns `True` when the agent took it.
+
+Pass `flush=True` to have the store written to disk before the call returns, for a value that must
+survive the agent being killed. It rewrites the whole file, so keep it for the writes that matter
+rather than every one.
+
+Values are text: convert a number with `str()`, and encode binary data (`bytes.hex()`,
+`base64`) first - `bytes` that are not UTF-8 raise a `ValueError`. There is no call to delete an
+entry; store an empty string and treat that as unset.
+
+```python
+import time
+from NSCP import Storage
+
+def init(plugin_id, plugin_alias, script_alias):
+    store = Storage.get(plugin_id)
+    store.set_string("my_script", "last_start", str(int(time.time())))
+    store.set_string("my_script", "acknowledged", "disk C:", flush=True)  # written now
+```
+
+#### `Storage.get_string`
+
+```python
+value = Storage.get_string(context, key)
+value = Storage.get_string(context, key, default)
+```
+
+Read one value. A key that was never stored reads as `default`, or as an empty string when no
+default is given.
+
+```python
+store = Storage.get(plugin_id)
+runs = int(store.get_string("my_script", "runs", "0")) + 1
+store.set_string("my_script", "runs", str(runs))
+```
+
+#### `Storage.get_all`
+
+```python
+entries = Storage.get_all(context)
+```
+
+Return everything stored in a context, as a `dict` of key to value. A context nothing was stored
+in is an empty `dict`.
+
+```python
+from NSCP import Storage, log
+
+def init(plugin_id, plugin_alias, script_alias):
+    for key, value in Storage.get(plugin_id).get_all("my_script").items():
+        log("%s = %s" % (key, value))
 ```
