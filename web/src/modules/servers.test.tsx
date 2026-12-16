@@ -39,7 +39,7 @@ function render(Page: ComponentType<ModulePanelProps>, stored: Settings[]) {
 }
 
 const radio = (name: RegExp) => screen.getByRole("radio", { name });
-const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }));
+const save = () => userEvent.click(screen.getByRole("button", { name: "Save and reload" }));
 const pending = () => within(screen.getByRole("list", { name: "Pending changes" }));
 
 describe("NSCA server page", () => {
@@ -157,7 +157,7 @@ describe("check_mk server page", () => {
     await waitFor(() => expect(radio(/^No TLS/)).toBeChecked());
     expect(screen.getByText("The agent output travels in clear")).toBeInTheDocument();
     await userEvent.click(radio(/^Two-way TLS/));
-    expect(pending().getByText(`[${P}] verify mode = peer-cert`)).toBeInTheDocument();
+    expect(pending().getByText((t) => t.startsWith(`[${P}] verify mode: `) && t.endsWith(` \u2192 peer-cert`))).toBeInTheDocument();
     await save();
     await waitFor(() =>
       expect(writes).toEqual([
@@ -241,7 +241,7 @@ describe("Icinga agent page", () => {
       screen.getByText(/parent endpoint \(the CN of the parent's certificate\) is required/),
     ).toBeInTheDocument();
     expect(screen.getByText("The first connection is not verified")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
 
     await userEvent.type(screen.getByLabelText("Parent endpoint"), "master1");
     await userEvent.type(screen.getByLabelText("Parent fingerprint"), "AB:CD");
@@ -271,7 +271,7 @@ describe("Icinga agent page", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("The first connection is not verified")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save and reload" })).toBeDisabled();
 
     await userEvent.type(screen.getByLabelText("Second parent endpoint"), "master-1");
     expect(screen.getByText(/names the first parent again/)).toBeInTheDocument();

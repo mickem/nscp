@@ -1,18 +1,22 @@
-// The bar pinned to the bottom of a module page. Two steps, two rows:
+// The bar pinned to the bottom of a module page. One button does everything
+// a reader means by saving: Save and reload writes this page's changes - its
+// fields and the rows its lists have queued - to the running agent, stores
+// the agent's settings in its configuration file and reloads it.
 //
-//  - This page's changes - its fields and the rows its lists have queued -
-//    with Save, which writes them to the running agent, and Discard.
-//  - Below it, while the agent holds changes its configuration file does not
-//    have yet (from this page or any other): Show diff, and Save and reload,
-//    which stores them in the file and reloads the agent.
+// The file is written whole, so the click also stores whatever the agent
+// holds that the file does not have yet: changes made elsewhere (the raw
+// settings page, another REST client), or left behind by a save whose store
+// or reload failed. While there are any, a second row says so and shows the
+// diff, and the button stays enabled with nothing of the page's own pending,
+// which is how a failed store is retried.
 import { Box, Button, Divider, Paper, Stack, Tooltip, Typography } from "@mui/material";
 import { useContext, useState } from "react";
 import { useGetSettingsQuery } from "../../api/api.ts";
 import NscpAlert from "../../components/atoms/NscpAlert.tsx";
 import SettingsDiffDialog from "../../components/atoms/SettingsDiffDialog.tsx";
-import { describeChange, enableModuleChange, pendingChanges, SettingChange } from "./changes.ts";
+import { describeChangeFrom, enableModuleChange, pendingChanges, SettingChange } from "./changes.ts";
 import RunCheckButton from "./RunCheckButton.tsx";
-import { describeOp, StagingContext, useWriteOps } from "./staging.ts";
+import { describeOpFrom, StagingContext, useWriteOps } from "./staging.ts";
 import { useStoreSettings } from "./useStoreSettings.ts";
 
 export interface PanelTest {
@@ -67,7 +71,7 @@ export default function SaveBar({
       : pendingChanges(stored, [enableModuleChange(moduleId)]);
   const count = own.length + ops.length;
   const pending = count > 0;
-  const working = busy || pageBusy;
+  const working = busy || pageBusy || agent.busy;
 
   const save = async () => {
     setBusy(true);
@@ -78,8 +82,10 @@ export default function SaveBar({
         await writeOps(ops);
         staging?.clear();
       }
-      await onSaveChanges(own);
-      setSaved(true);
+      if (own.length > 0) await onSaveChanges(own);
+      // Only once the agent has everything: a failed write leaves the file
+      // and the loaded modules as they were.
+      if (await agent.store()) setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : JSON.stringify(e));
     } finally {
@@ -103,12 +109,18 @@ export default function SaveBar({
         {problem && <NscpAlert severity="warning" text={problem} />}
         {pageError && <NscpAlert severity="error" text={pageError} />}
         {error && <NscpAlert severity="error" text={error} />}
+        {agent.error && (
+          <NscpAlert
+            severity="error"
+            text={`The agent has the changes, but storing or reloading them failed: ${agent.error}`}
+          />
+        )}
         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
           <Typography variant="body2" sx={{ flexGrow: 1 }}>
             {pending
               ? `${count} unsaved ${count === 1 ? "change" : "changes"}`
               : (saved || pageSaved) && !pageError
-                ? "Saved to the agent."
+                ? "Saved. The agent is reloading its settings."
                 : "No unsaved changes."}
           </Typography>
           <Button size="small" onClick={onShowConfig}>
@@ -118,7 +130,7 @@ export default function SaveBar({
             <Tooltip
               title={
                 pending
-                  ? "Save first: the test runs against the settings the agent has loaded."
+                  ? "Save and reload first: the test runs against the settings the agent has loaded."
                   : test.what
               }
               describeChild
@@ -130,7 +142,7 @@ export default function SaveBar({
                   label="Test connection"
                   above
                   disabled={pending}
-                  note={`Runs ${test.query} with the settings the agent has loaded: after a save, reload the agent first.`}
+                  note={`Runs ${test.query} with the settings the agent has loaded.`}
                 />
               </span>
             </Tooltip>
@@ -143,14 +155,21 @@ export default function SaveBar({
           <Button onClick={discard} disabled={working || !pending}>
             Discard
           </Button>
-          <Button
-            variant="contained"
-            onClick={() => void save()}
-            disabled={working || !pending || !!problem}
-            loading={working}
+          <Tooltip
+            title="Write the changes to the agent, store them in its configuration file and reload it."
+            describeChild
           >
-            Save
-          </Button>
+            <span>
+              <Button
+                variant="contained"
+                onClick={() => void save()}
+                disabled={working || !(pending || agent.unstored) || !!problem}
+                loading={working}
+              >
+                Save and reload
+              </Button>
+            </span>
+          </Tooltip>
         </Stack>
         {pending && details && (
           <Box
@@ -159,43 +178,24 @@ export default function SaveBar({
             aria-label="Pending changes"
           >
             {own.map((c) => (
-              <li key={`c ${c.path}/${c.key}`}>{describeChange(c)}</li>
+              <li key={`c ${c.path}/${c.key}`}>{describeChangeFrom(stored, c)}</li>
             ))}
             {ops.map((op, i) => (
-              <li key={`o ${i}`}>{describeOp(op)}</li>
+              <li key={`o ${i}`}>{describeOpFrom(stored, op)}</li>
             ))}
           </Box>
         )}
         {agent.unstored && (
           <>
             <Divider />
-            {agent.error && <NscpAlert severity="error" text={agent.error} />}
             <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
               <Typography variant="body2" sx={{ flexGrow: 1 }}>
-                The agent has saved changes that are not in its configuration file yet.
+                The agent holds changes that are not in its configuration file yet. Save and reload
+                stores those too.
               </Typography>
               <Button size="small" onClick={() => setDiffOpen(true)}>
                 Show diff
               </Button>
-              <Tooltip
-                title={
-                  pending
-                    ? "Save or discard this page's changes first: only what the agent holds is written."
-                    : "Write the agent's settings to its configuration file and reload it."
-                }
-                describeChild
-              >
-                <span>
-                  <Button
-                    variant="outlined"
-                    onClick={() => void agent.store()}
-                    disabled={pending || agent.busy}
-                    loading={agent.busy}
-                  >
-                    Save and reload
-                  </Button>
-                </span>
-              </Tooltip>
             </Stack>
           </>
         )}

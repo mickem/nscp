@@ -337,13 +337,13 @@ describe("the page frame", () => {
       name: "Let callers pass arguments to scripts",
     });
     expect(within(slot).getByText("No unsaved changes.")).toBeInTheDocument();
-    expect(within(slot).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(slot).getByRole("button", { name: "Save and reload" })).toBeDisabled();
     await userEvent.click(allow);
     // The bar goes where the page puts it, not inside the panel.
     const bar = within(slot).getByRole("region", { name: "Unsaved changes" });
     // The setting, and switching the module on.
     expect(within(bar).getByText("2 unsaved changes")).toBeInTheDocument();
-    expect(within(bar).getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(within(bar).getByRole("button", { name: "Save and reload" })).toBeEnabled();
 
     await userEvent.click(screen.getByRole("button", { name: "Show config" }));
     const text = within(screen.getByRole("dialog")).getByText(/\[\/modules\]/).textContent ?? "";

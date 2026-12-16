@@ -28,11 +28,11 @@ export default function WmiQueries() {
       rows={rows}
       rowAction={(row) => (
         // By name, as a caller runs it: what the agent has loaded, so a
-        // query saved since the last reload is not known yet.
+        // query that is not saved yet is not known.
         <RunCheckButton
           query="check_wmi"
           args={[`query=${row.key}`]}
-          note="Run by name, as the agent loaded it: a query saved since the last reload is not known yet."
+          note="Run by name, as the agent loaded it: a query that is not saved yet is not known."
         />
       )}
       problem={(_, v) =>

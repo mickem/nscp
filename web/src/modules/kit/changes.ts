@@ -35,6 +35,34 @@ export function readStored(
   return value;
 }
 
+const shown = (v: string) => (v === "" ? "(empty)" : v);
+
+// What a key holds before a change, as the save bar says it: the stored
+// value, else the default the agent uses, else that nothing is set. A secret
+// reads as the agent returns it, redacted.
+export function describeBefore(
+  stored: Settings[] | undefined,
+  path: string,
+  key: string,
+  defaultValue?: string,
+): string {
+  const current = readStored(stored, path, key);
+  if (current !== undefined) return shown(current);
+  return defaultValue === undefined ? "(not set)" : `default (${shown(defaultValue)})`;
+}
+
+// A change with what it replaces: "[path] key: old -> new".
+export function describeChangeFrom(stored: Settings[] | undefined, c: SettingChange): string {
+  const before = describeBefore(stored, c.path, c.key, c.defaultValue);
+  const after =
+    c.value !== null
+      ? shown(c.value)
+      : c.defaultValue === undefined
+        ? "default"
+        : `default (${shown(c.defaultValue)})`;
+  return `[${c.path}] ${c.key}: ${before} \u2192 ${after}`;
+}
+
 // The changes that would actually change something, last one per key wins.
 export function pendingChanges(
   stored: Settings[] | undefined,
@@ -48,12 +76,6 @@ export function pendingChanges(
     if (current === undefined) return c.pin === true || c.value !== (c.defaultValue ?? "");
     return current !== c.value;
   });
-}
-
-export function describeChange(c: SettingChange): string {
-  return c.value === null
-    ? `[${c.path}] ${c.key}: reset to default`
-    : `[${c.path}] ${c.key} = ${c.value}`;
 }
 
 // Writes changes one at a time, in order. Rejects on the first failure; the
