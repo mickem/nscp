@@ -14,6 +14,8 @@
 #include <gtest/gtest.h>
 
 #include <boost/filesystem.hpp>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/test_helpers.hpp>
@@ -305,6 +307,32 @@ TEST_F(SmtpModuleChannel, WithNotifyChangesTheResultIsTrackedAndTheStateKept) {
   // Unloading stops the queue and saves what it knows.
   module_.unloadModule();
   EXPECT_TRUE(boost::filesystem::exists(cache_ / "notifications" / "smtp-default.json"));
+}
+
+TEST_F(SmtpModuleChannel, TheSameAliasFromTwoHostsIsTwoChecks) {
+  core().set_setting("notify", "changes");
+  ASSERT_TRUE(load());
+  // A local result names no host; a relayed one names it in the payload or
+  // as the request's sender.
+  submit("disk");
+  PB::Commands::SubmitRequestMessage from_payload = channel_result("disk", PB::Common::ResultCode::CRITICAL);
+  from_payload.mutable_payload(0)->set_source("web01");
+  PB::Commands::SubmitRequestMessage from_sender = channel_result("disk", PB::Common::ResultCode::CRITICAL);
+  from_sender.mutable_header()->set_sender_id("web02");
+  for (const auto *request : {&from_payload, &from_sender}) {
+    PB::Commands::SubmitResponseMessage response;
+    module_.handleNotification("SMTP", *request, &response);
+    ASSERT_EQ(response.payload_size(), 1);
+    EXPECT_EQ(response.payload(0).command(), "disk") << "the response names the alias as it was submitted";
+    EXPECT_EQ(response.payload(0).result().code(), PB::Common::Result::STATUS_OK);
+  }
+
+  module_.unloadModule();
+  std::ifstream in((cache_ / "notifications" / "smtp-default.json").string());
+  const std::string saved((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  EXPECT_NE(saved.find("\"disk\":"), std::string::npos) << "a local result is kept under its alias, as before: " << saved;
+  EXPECT_NE(saved.find("\"disk@web01\":"), std::string::npos) << saved;
+  EXPECT_NE(saved.find("\"disk@web02\":"), std::string::npos) << saved;
 }
 
 TEST_F(SmtpModuleChannel, AReloadStopsTheQueueAndTheNextResultStartsItAgain) {

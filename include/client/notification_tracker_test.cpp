@@ -8,6 +8,7 @@
 #include <client/notification_queue.hpp>
 #include <client/notification_tracker.hpp>
 #include <fstream>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -179,6 +180,26 @@ TEST(NotificationTracker, AnAliasThatStopsReportingGoesStaleAfterThreeIntervals)
   EXPECT_TRUE(nf::is_stale(fast, at(62)));
 }
 
+TEST(NotificationTracker, OneExtraRunDoesNotShortenTheInterval) {
+  nf::entry e;
+  for (long long t = 0; t <= 600; t += 300) nf::observe(e, status::critical, at(t), changes());
+  // Run by hand two seconds after the scheduled run.
+  nf::observe(e, status::critical, at(602), changes());
+  EXPECT_GE(e.interval, std::chrono::seconds(200));
+  EXPECT_FALSE(nf::is_stale(e, at(900))) << "still known when the next scheduled result arrives";
+  nf::observe(e, status::critical, at(900), changes());
+  EXPECT_EQ(e.interval, std::chrono::seconds(298)) << "a longer gap is taken at once";
+
+  // A schedule that really was shortened gets there within a few results.
+  for (long long t = 960; t <= 960 + 60 * 10; t += 60) nf::observe(e, status::critical, at(t), changes());
+  EXPECT_EQ(e.interval, std::chrono::seconds(60));
+
+  // ... and what is saved is what is read back.
+  nf::entry_map m;
+  m["disk"] = e;
+  EXPECT_EQ(nf::deserialize(nf::serialize(m), e.last_seen).at("disk").interval, std::chrono::seconds(60));
+}
+
 // --- the settings -----------------------------------------------------------------
 
 TEST(NotificationTracker, PolicyDefaultsToAll) {
@@ -270,6 +291,9 @@ struct fake_server {
   bool up = true;
   std::vector<nf::message<std::string>> sent;
   int attempts = 0;
+  // Called on every attempt, before it is answered: what happens while a
+  // mail is in flight.
+  std::function<void()> during_send;
 };
 
 struct queue_fixture {
@@ -289,6 +313,7 @@ struct queue_fixture {
         o,
         [this](const nf::message<std::string> &m, std::string &error) {
           ++server.attempts;
+          if (server.during_send) server.during_send();
           if (!server.up) {
             error = "connection refused";
             return false;
@@ -364,6 +389,98 @@ TEST(NotificationQueue, TheBackoffIsCappedAtFiveMinutes) {
   }
   const nf::time_point next = f.q->run_once(at(t));
   EXPECT_EQ(next - at(t), std::chrono::seconds(300));
+}
+
+TEST(NotificationQueue, ResultsArrivingDuringAFailedSendDoNotCutTheBackoffShort) {
+  queue_fixture f(changes());
+  f.server.up = false;
+  // The check keeps reporting while the mail is in flight: the lock is not
+  // held over a send. Bounded, so a regression fails rather than hangs.
+  f.server.during_send = [&f]() {
+    if (f.server.attempts < 10) f.q->observe("disk", status::critical, "r", at(0));
+  };
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  EXPECT_EQ(f.server.attempts, 1);
+  EXPECT_EQ(f.q->queued_for("disk"), kind::problem);
+  EXPECT_EQ(f.q->run_once(at(1)), at(5)) << "the mail is backing off, not being sent again";
+  EXPECT_EQ(f.server.attempts, 1);
+  EXPECT_EQ(f.q->run_once(at(5)), at(15));
+  EXPECT_EQ(f.server.attempts, 2);
+
+  // A result that changes the mail while it is in flight puts another in its
+  // place; that one backs off too.
+  f.server.during_send = [&f]() {
+    if (f.server.attempts >= 10) return;
+    f.q->observe("disk", status::ok, "r", at(15));
+    f.q->observe("disk", status::critical, "r", at(15));
+  };
+  EXPECT_GT(f.q->run_once(at(15)), at(15));
+  EXPECT_EQ(f.server.attempts, 3);
+  EXPECT_EQ(f.q->queued_for("disk"), kind::problem);
+
+  f.server.during_send = nullptr;
+  f.server.up = true;
+  f.q->run_once(at(20));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  EXPECT_EQ(f.q->queued(), 0u);
+}
+
+TEST(NotificationQueue, AnOverdueReminderThatIsBackingOffDoesNotSpin) {
+  queue_fixture f(changes(1, 300));
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  f.server.up = false;
+  EXPECT_EQ(f.q->run_once(at(300)), at(305));
+  EXPECT_EQ(f.q->queued_for("disk"), kind::reminder);
+  EXPECT_EQ(f.q->run_once(at(301)), at(305)) << "the reminder is overdue, but its next attempt is what is due";
+
+  // The same for a change that takes its place and backs off in turn.
+  f.q->observe("disk", status::warning, "r", at(310));
+  EXPECT_EQ(f.q->queued_for("disk"), kind::change);
+  EXPECT_EQ(f.q->run_once(at(311)), at(321));
+  EXPECT_EQ(f.q->run_once(at(312)), at(321));
+}
+
+TEST(NotificationQueue, AnOverdueReminderWithNothingToSayItWithDoesNotSpin) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  const std::string file = (dir / "state.json").string();
+  {
+    queue_fixture f(changes(1, 300), file);
+    f.q->observe("disk", status::critical, "r", at(0));
+    f.q->run_once(at(0));
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  }
+  {
+    // After a restart the incident is open and the reminder overdue, but
+    // there is no result to put in it until the check reports again.
+    queue_fixture f(changes(1, 300), file);
+    f.q->load(at(400));
+    ASSERT_TRUE(f.q->find("disk"));
+    EXPECT_GT(f.q->run_once(at(400)), at(400));
+    EXPECT_GT(f.q->run_once(at(401)), at(401));
+    EXPECT_TRUE(f.server.sent.empty());
+    f.q->observe("disk", status::critical, "r", at(410));
+    f.q->run_once(at(410));
+    EXPECT_EQ(f.kinds(), (std::vector<std::string>{"reminder:disk"}));
+  }
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationQueue, AnExtraRunOfTheCheckDoesNotMailTheProblemAgain) {
+  queue_fixture f(changes());
+  for (long long t = 0; t <= 600; t += 300) {
+    f.q->observe("disk", status::critical, "r", at(t));
+    f.q->run_once(at(t));
+  }
+  f.q->observe("disk", status::critical, "by hand", at(602));
+  for (long long t = 602; t < 900; t += 30) f.q->run_once(at(t));
+  ASSERT_TRUE(f.q->find("disk")) << "forgotten between two scheduled results";
+  f.q->observe("disk", status::critical, "r", at(900));
+  f.q->run_once(at(900));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
 }
 
 TEST(NotificationQueue, ARecoveryBeforeTheProblemWentOutCancelsBoth) {
@@ -586,4 +703,58 @@ TEST(NotificationQueue, ASendThatThrowsCountsAsAFailure) {
   EXPECT_EQ(stats->failed, 1u);
   ASSERT_FALSE(logged.empty());
   EXPECT_NE(logged.back().find("boom"), std::string::npos);
+}
+
+TEST(NotificationQueue, ASendThatThrowsSomethingElseCountsAsAFailureToo) {
+  nf::notifier<std::string>::options o;
+  o.name = "default";
+  o.rules = changes();
+  auto stats = std::make_shared<nf::counters>();
+  std::vector<std::string> logged;
+  int calls = 0;
+  nf::notifier<std::string> q(
+      o,
+      [&calls](const nf::message<std::string> &, std::string &) -> bool {
+        ++calls;
+        throw 42;
+      },
+      [&logged](nf::log_level, const std::string &t) { logged.push_back(t); }, stats);
+  q.observe("disk", status::critical, "r", at(0));
+  q.run_once(at(0));
+  EXPECT_EQ(stats->failed, 1u);
+  EXPECT_EQ(q.queued_for("disk"), kind::problem);
+  ASSERT_FALSE(logged.empty());
+  EXPECT_NE(logged.back().find("could not send the problem mail for disk"), std::string::npos) << logged.back();
+  q.run_once(at(4));
+  EXPECT_EQ(calls, 1);
+  q.run_once(at(5));
+  EXPECT_EQ(calls, 2) << "retried like any failure, not left marked as sending";
+}
+
+TEST(NotificationQueue, AStateFileThatCouldNotBeWrittenIsSavedOnceItCanBe) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  const boost::filesystem::path file = dir / "state.json";
+  // A directory where the file should be: the rename cannot replace it.
+  boost::filesystem::create_directories(file);
+  {
+    queue_fixture f(changes(), file.string());
+    f.q->observe("disk", status::critical, "r", at(0));
+    f.q->run_once(at(0));
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+    EXPECT_FALSE(boost::filesystem::is_regular_file(file));
+    EXPECT_EQ(f.q->run_once(at(1)), at(30)) << "tried again, but not before save_every";
+
+    boost::filesystem::remove_all(file);
+    f.q->run_once(at(29));
+    EXPECT_FALSE(boost::filesystem::exists(file));
+    f.q->run_once(at(30));
+    EXPECT_TRUE(boost::filesystem::is_regular_file(file)) << "saved although nothing changed since the save that failed";
+    EXPECT_NE(f.logged.back().find("is saved to"), std::string::npos) << f.logged.back();
+  }
+  queue_fixture g(changes(), file.string());
+  g.q->load(at(40));
+  ASSERT_TRUE(g.q->find("disk"));
+  EXPECT_EQ(g.q->find("disk").value().notified.value(), status::critical);
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
 }

@@ -222,7 +222,9 @@ minimum status = critical
 | `remind every` | `0` | How long a problem may last before it is mailed again (`4h`, `30m`, `90s`). `0` never reminds. |
 | `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
 
-With `notify = changes`, per check (per `alias`):
+With `notify = changes`, per check (per `alias`, and per host for a result
+that names the host it is from, such as a relayed passive result or a schedule
+with `source`):
 
 | Mail | Subject | When |
 |------|---------|------|

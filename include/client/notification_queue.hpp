@@ -191,11 +191,18 @@ class notifier {
         ok = send_(msg, error);
       } catch (const std::exception &e) {
         error = e.what();
+      } catch (...) {
+        // Anything else is a failure like any other. Let through, it would
+        // leave the item marked as sending and end the thread.
+        error = "the send threw something that is not an exception";
       }
       lock.lock();
 
       auto item = find_item(msg.alias);
       const bool current = item != queue_.end() && item->generation == generation;
+      // The send is over, whatever it was for: an item left marked as sending
+      // would never be picked again.
+      if (item != queue_.end()) item->sending = false;
       if (ok) {
         ++stats_->sent;
         sent_any = true;
@@ -206,8 +213,10 @@ class notifier {
         if (e != entries_.end()) refresh(msg.alias, now);
       } else {
         ++stats_->failed;
-        if (current) {
-          item->sending = false;
+        // Whatever is queued for the alias now backs off, whether it is the
+        // mail that failed or one a result put in its place meanwhile: the
+        // server just failed, and trying again at once would only fail again.
+        if (item != queue_.end()) {
           ++item->attempts;
           item->next_attempt = now + backoff(item->attempts);
           log(log_level::warning, std::string("could not send the ") + kind_name(msg.what) + " mail for " + msg.alias + " (attempt " +
@@ -227,7 +236,15 @@ class notifier {
     }
     for (const auto &kv : entries_) {
       next = (std::min)(next, kv.second.last_seen + stale_after(kv.second) + std::chrono::seconds(1));
-      if (opts_.rules.remind_every.count() > 0 && kv.second.notified) next = (std::min)(next, kv.second.last_sent + opts_.rules.remind_every);
+      // Only a reminder still to come. One that is already due and was not
+      // queued above is waiting for something that wakes us anyway: the mail
+      // queued for the alias (its next attempt is counted above) or a result
+      // to say it with (observe() wakes the thread). Counting it would make
+      // the next pass now, and every pass after it, and spin.
+      if (opts_.rules.remind_every.count() > 0 && kv.second.notified) {
+        const time_point remind = kv.second.last_sent + opts_.rules.remind_every;
+        if (remind > now) next = (std::min)(next, remind);
+      }
     }
     if (dirty_ && !opts_.state_file.empty() && !save) next = (std::min)(next, last_save_ + opts_.save_every);
     lock.unlock();
@@ -303,6 +320,39 @@ class notifier {
       dirty_ = false;
       last_save_ = now;
     }
+    const bool saved = write_state(text);
+    if (!saved) {
+      // Still not on disk, so still to be saved: the next try is paced by
+      // `save_every` from last_save_, like any other save. Taken after
+      // file_mutex_ is released, so the two are never held together.
+      std::lock_guard<std::mutex> lock(mutex_);
+      dirty_ = true;
+    }
+    return saved;
+  }
+
+  // For tests and diagnostics.
+  boost::optional<entry> find(const std::string &alias) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = entries_.find(alias);
+    if (it == entries_.end()) return boost::none;
+    return it->second;
+  }
+  std::size_t queued() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return queue_.size();
+  }
+  // The kind queued for an alias, or none.
+  kind queued_for(const std::string &alias) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto &i : queue_) {
+      if (i.alias == alias) return i.what;
+    }
+    return kind::none;
+  }
+
+ private:
+  bool write_state(const std::string &text) {
     std::lock_guard<std::mutex> file_lock(file_mutex_);
     const boost::filesystem::path target(opts_.state_file);
     const boost::filesystem::path temp = target.string() + ".tmp";
@@ -329,27 +379,6 @@ class notifier {
     }
   }
 
-  // For tests and diagnostics.
-  boost::optional<entry> find(const std::string &alias) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    const auto it = entries_.find(alias);
-    if (it == entries_.end()) return boost::none;
-    return it->second;
-  }
-  std::size_t queued() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return queue_.size();
-  }
-  // The kind queued for an alias, or none.
-  kind queued_for(const std::string &alias) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto &i : queue_) {
-      if (i.alias == alias) return i.what;
-    }
-    return kind::none;
-  }
-
- private:
   struct item {
     std::string alias;
     kind what;
@@ -420,6 +449,11 @@ class notifier {
       return;
     }
     if (it != queue_.end()) {
+      // The same mail is still owed: leave it as it is. A result that only
+      // repeats the status must not make a send in flight look replaced, or
+      // its failure would not back off and the next attempt would follow at
+      // once.
+      if (it->what == k && (k == kind::problem || it->incident == e.incident)) return;
       // Replaced in place: a mail that is backing off keeps backing off, so
       // a flood of results cannot turn into a flood of attempts.
       if (k == kind::problem) {

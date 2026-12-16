@@ -386,12 +386,20 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
     s.apply_sender(header.sender_id(), header);
     for (const PB::Commands::QueryResponseMessage::Response &p : request_message.payload()) {
       const std::string alias = p.alias().empty() ? p.command() : p.alias();
+      // What the notifier keeps state under. Two hosts reporting under the
+      // same alias are two checks, not one flapping between them, so a result
+      // that names the host it is from - in the payload, or as the request's
+      // sender, which is where a relayed passive result (NSCA) and a
+      // schedule's `source` put it - is keyed on both. One that names no host
+      // (a local schedule without `source`) is keyed on the alias alone.
+      const std::string &from = p.source().empty() ? header.sender_id() : p.source();
+      const std::string key = from.empty() ? alias : alias + "@" + from;
       if (!n) {
         nscapi::protobuf::functions::append_simple_submit_response_payload(response_message->add_payload(), alias, false,
                                                                            "SMTPClient is reloading; the result was not tracked");
         continue;
       }
-      n->observe(alias, client::notify::to_status(static_cast<int>(p.result())), notification_payload{p, s, d});
+      n->observe(key, client::notify::to_status(static_cast<int>(p.result())), notification_payload{p, s, d});
       nscapi::protobuf::functions::append_simple_submit_response_payload(response_message->add_payload(), alias, true,
                                                                          "Tracked by SMTP target " + t.configured);
     }

@@ -38,7 +38,9 @@
 //     intervals after its last result (24 hours while only one result was
 //     ever seen): a schedule removed in a problem status sends no recovery.
 //     The same rule decides whether state saved before a restart is still
-//     worth anything.
+//     worth anything. The interval follows a longer gap at once and a
+//     shorter one only gradually, so an extra run of the check does not
+//     shorten it.
 //
 // The decisions are free functions over an `entry` and the time, so they are
 // tested without a clock, a thread or a file.
@@ -222,7 +224,16 @@ inline bool is_stale(const entry &e, const time_point now) { return now - e.last
 // UNKNOWN right after a restart).
 inline bool observe(entry &e, const status s, const time_point now, const policy &p) {
   ++e.seen_since_start;
-  if (e.last_seen != time_point() && now > e.last_seen) e.interval = std::chrono::duration_cast<std::chrono::seconds>(now - e.last_seen);
+  if (e.last_seen != time_point() && now > e.last_seen) {
+    // A longer gap is taken at once; a shorter one only takes a quarter off
+    // per result. One extra run of the check (by hand, seconds after the
+    // schedule's) would otherwise make the interval those seconds, and an
+    // open incident would be forgotten before the next scheduled result and
+    // mailed again as a new problem. A schedule that really was shortened
+    // settles on its new interval within a handful of results.
+    const std::chrono::seconds gap = std::chrono::duration_cast<std::chrono::seconds>(now - e.last_seen);
+    e.interval = e.interval.count() <= 0 ? gap : (std::max)(gap, e.interval - e.interval / 4);
+  }
   e.last_seen = now;
   if (s == status::unknown && e.seen_since_start <= p.confirm) return false;
   if (e.current && e.current.value() == s) {
