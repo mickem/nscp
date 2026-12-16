@@ -273,6 +273,8 @@ NSCP_CREATE_TEST(
         shared_folder_test.cpp
         shared_folder.hpp
         ${NSCP_INCLUDEDIR}/nscp/layout_migration.cpp
+        # Looking at the migration's destination before restricting it.
+        layout_destination_test.cpp
         permissions_test.cpp
         permissions.hpp
         tag_repository_test.cpp

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
 #include <algorithm>
+#include <list>
 #include <boost/filesystem.hpp>
 #include <nscp/layout_migration.hpp>
 #include <nscp/path_defaults.hpp>
@@ -281,8 +282,7 @@ void migrate_tree(const fs::path &from, const fs::path &to, const std::string &n
 // The destination must be empty for a first switch. List what is in the way, so
 // the operator can see whether it is their own leftover or something else -
 // capped, because the message goes into an installer log and a CLI line.
-std::string describe_destination_contents(const fs::path &to) {
-  boost::system::error_code ec;
+std::string describe_destination_contents(const fs::path &to, boost::system::error_code &ec) {
   std::vector<std::string> names;
   for (fs::directory_iterator it(to, ec), end; it != end && !ec; it.increment(ec)) {
     names.push_back(it->path().filename().string());
@@ -292,6 +292,46 @@ std::string describe_destination_contents(const fs::path &to) {
   for (std::size_t i = 0; i < names.size(); ++i) joined += (i == 0 ? "" : ", ") + names[i];
   if (!ec && names.size() >= 5) joined += ", ...";
   return joined;
+}
+
+std::string describe_destination_contents(const fs::path &to) {
+  boost::system::error_code ec;
+  return describe_destination_contents(to, ec);
+}
+
+std::string join(const std::list<std::string> &lines) {
+  std::string joined;
+  for (const std::string &line : lines) joined += (joined.empty() ? "" : "; ") + line;
+  return joined;
+}
+
+// Whether `entry` and everything below it is restricted. Walked by hand rather
+// than with a recursive iterator so that each entry is judged before it is
+// entered: is_protected() answers no for a junction or link, and one of those
+// must not be followed to a tree that happens to look fine.
+bool is_restricted_tree(const fs::path &entry, const destination_acl &acl, std::string &why) {
+  std::list<std::string> errors;
+  if (!acl.is_protected(entry.string(), errors)) {
+    why = entry.string() + " is not restricted to SYSTEM and administrators" + (errors.empty() ? std::string() : " (" + join(errors) + ")");
+    return false;
+  }
+  boost::system::error_code ec;
+  const fs::file_status status = fs::symlink_status(entry, ec);
+  if (status.type() == fs::status_error) {
+    why = "cannot read " + entry.string() + ": " + ec.message();
+    return false;
+  }
+  if (!fs::is_directory(status)) return true;
+  std::vector<fs::path> children;
+  for (fs::directory_iterator it(entry, ec), end; it != end && !ec; it.increment(ec)) children.push_back(it->path());
+  if (ec) {
+    why = "could not list " + entry.string() + ": " + ec.message();
+    return false;
+  }
+  for (const fs::path &child : children) {
+    if (!is_restricted_tree(child, acl, why)) return false;
+  }
+  return true;
 }
 
 migration_report run(const std::string &from_path, const std::string &to_path, const bool dry_run, const destination_policy policy) {
@@ -339,6 +379,7 @@ migration_report run(const std::string &from_path, const std::string &to_path, c
   if (policy == destination_policy::require_pristine && fs::is_directory(to, ec)) {
     const std::string contents = describe_destination_contents(to);
     if (!contents.empty()) {
+      report.destination_not_pristine = true;
       report.steps.push_back(make("", migration_action::failed,
                                   "the destination " + to_path + " already contains files (" + contents +
                                       "); refusing to migrate into it. A file here before the first switch is either a previous partial migration or content "
@@ -400,6 +441,137 @@ std::vector<std::string> migration_report::describe() const {
 
 migration_report plan_migration(const std::string &from, const std::string &to, const destination_policy policy) { return run(from, to, true, policy); }
 migration_report apply_migration(const std::string &from, const std::string &to, const destination_policy policy) { return run(from, to, false, policy); }
+
+destination_acl destination_acl::platform() {
+  destination_acl acl;
+#ifdef WIN32
+  acl.is_protected = &nsclient::windows_acl::is_protected;
+  acl.protect_directory = &nsclient::windows_acl::protect_directory;
+  acl.reset_to_inherited = &nsclient::windows_acl::reset_to_inherited;
+#else
+  // Nothing vouches for existing content here, so it is never adopted on the
+  // strength of its permissions; and there is nothing to restrict.
+  acl.is_protected = [](const std::string &, std::list<std::string> &) { return false; };
+  acl.protect_directory = [](const std::string &, std::list<std::string> &) { return true; };
+  acl.reset_to_inherited = [](const std::string &, std::list<std::string> &) { return true; };
+#endif
+  return acl;
+}
+
+prepared_destination prepare_destination(const std::string &to_path, const adoption adopt, const destination_acl &acl) {
+  prepared_destination result;
+  const fs::path to(to_path);
+  if (to.empty()) {
+    result.error = "the destination folder is required";
+    return result;
+  }
+
+  if (adopt == adoption::always) {
+    result.policy = destination_policy::adopt_existing;
+  } else {
+    // Everything in this branch happens before the folder is touched. A
+    // refusal from here leaves it as it was found: restricting it first would
+    // make the content we refuse indistinguishable, next time, from content
+    // only an administrator can have written.
+    boost::system::error_code ec;
+    const fs::file_status status = fs::symlink_status(to, ec);
+    if (status.type() == fs::status_error) {
+      result.error = "cannot read the destination " + to_path + ": " + ec.message();
+      return result;
+    }
+    if (fs::exists(status)) {
+      if (!fs::is_directory(status)) {
+        result.error = "the destination " + to_path + " is not a directory";
+        return result;
+      }
+      // Asked of the folder directly rather than through a dry run of the
+      // migration: that gives up on an unreadable *source* before it ever looks
+      // here, and "could not tell" must not be read as "empty".
+      boost::system::error_code list_ec;
+      const std::string contents = describe_destination_contents(to, list_ec);
+      if (list_ec) {
+        result.error = "could not list the destination " + to_path + ": " + list_ec.message();
+        return result;
+      }
+      if (!contents.empty()) {
+        std::string why;
+        if (adopt == adoption::if_restricted && is_restricted_tree(to, acl, why)) {
+          result.adopted_leftover = true;
+          result.policy = destination_policy::adopt_existing;
+          result.log.push_back(to_path + " and everything in it is already restricted to SYSTEM and administrators; keeping what an earlier installation "
+                                         "left (" + contents + ")");
+        } else {
+          result.error = "the destination " + to_path + " already contains files (" + contents + "); refusing to migrate into it. " +
+                         (why.empty() ? std::string() : why + ". ") +
+                         "Move the folder aside and retry so that its content is not adopted as the agent's configuration or identity.";
+          return result;
+        }
+      }
+    }
+  }
+
+  boost::system::error_code ec;
+  fs::create_directories(to, ec);
+  if (ec) {
+    result.error = "failed to create " + to_path + ": " + ec.message();
+    return result;
+  }
+  std::list<std::string> acl_errors;
+  if (!acl.protect_directory(to_path, acl_errors)) {
+    for (const std::string &e : acl_errors) result.log.push_back("acl: " + e);
+    result.error = "failed to restrict " + to_path + " to SYSTEM and administrators";
+    return result;
+  }
+  result.ok = true;
+  return result;
+}
+
+migration_report apply_prepared_migration(const std::string &from, const std::string &to, const prepared_destination &prepared, const destination_acl &acl) {
+  migration_report report;
+  if (!prepared.ok) {
+    report.steps.push_back(make("", migration_action::failed, prepared.error.empty() ? "the destination was not prepared" : prepared.error));
+    return report;
+  }
+  report = apply_migration(from, to, prepared.policy);
+  if (!report.destination_not_pristine) return report;
+
+  std::list<std::string> errors;
+  if (acl.reset_to_inherited(to, errors)) {
+    report.steps.push_back(make("", migration_action::kept,
+                                to + " is back on the permissions it inherits: it was restricted for the migration, and must not stay that way around "
+                                     "files the migration refused"));
+  } else {
+    report.steps.push_back(make("", migration_action::failed,
+                                to + " holds files that were not put there by this migration and is now restricted to SYSTEM and administrators (" +
+                                    join(errors) + "). Remove it before trying again, or those files will be taken for the agent's own."));
+  }
+  return report;
+}
+
+bool has_state_of_its_own(const std::string &folder_path) {
+  const fs::path folder(folder_path);
+  boost::system::error_code ec;
+  const fs::file_status folder_status = fs::status(folder, ec);
+  if (unreadable(folder_status)) return true;
+  if (!fs::is_directory(folder_status)) return false;
+
+  for (const char *name : {"nsclient.ini", "fleet"}) {
+    const fs::file_status status = fs::status(folder / name, ec);
+    if (unreadable(status) || fs::exists(status)) return true;
+  }
+  const fs::path security = folder / "security";
+  const fs::file_status security_status = fs::status(security, ec);
+  if (unreadable(security_status)) return true;
+  if (!fs::is_directory(security_status)) return false;
+  for (fs::directory_iterator it(security, ec), end; it != end && !ec; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    // What the package ships, and what the service rewrites at every start,
+    // say nothing about this machine.
+    if (is_shipped_security_file(name) || is_regenerated_security_file(name)) continue;
+    return true;
+  }
+  return static_cast<bool>(ec);
+}
 
 }  // namespace paths
 }  // namespace nscp

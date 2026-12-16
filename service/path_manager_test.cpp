@@ -329,6 +329,7 @@ TEST_F(LayoutMigrationTest, RequirePristineRefusesAPopulatedDestination) {
   const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), nscp::paths::destination_policy::require_pristine);
 
   EXPECT_FALSE(report.ok()) << "a pre-existing destination file must abort the first switch, not be adopted";
+  EXPECT_TRUE(report.destination_not_pristine) << "the caller must be able to tell this refusal from a half-finished move";
   EXPECT_TRUE(report.has(nscp::paths::migration_action::failed));
   // Nothing was moved: the real config stays where it is, the planted one is
   // left for the operator to see rather than silently booted.
@@ -360,8 +361,26 @@ TEST_F(LayoutMigrationTest, RequirePristineMigratesIntoAnEmptyDestination) {
   const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), nscp::paths::destination_policy::require_pristine);
 
   ASSERT_TRUE(report.ok());
+  EXPECT_FALSE(report.destination_not_pristine);
   EXPECT_EQ(read(to_ / "nsclient.ini"), "CONFIG");
   EXPECT_EQ(read(to_ / "security" / "agent-state.json"), "IDENTITY");
+}
+
+// What a reinstall looks like: the uninstall kept the operator's configuration
+// in the shared folder and removed boot.ini, and the new package laid its
+// default template into the install folder. The installer adopts the folder
+// (see ExecPrepareLayout for when it may), and the kept configuration wins.
+TEST_F(LayoutMigrationTest, AdoptingALeftoverKeepsTheConfigurationThatWasThere) {
+  write(from_ / "nsclient.ini", "DEFAULT-TEMPLATE");
+  write(to_ / "nsclient.ini", "KEPT-CONFIG");
+  write(to_ / "log" / "nsclient.log", "OLD-LOG");
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), nscp::paths::destination_policy::adopt_existing);
+
+  ASSERT_TRUE(report.ok());
+  EXPECT_FALSE(report.destination_not_pristine);
+  EXPECT_EQ(read(to_ / "nsclient.ini"), "KEPT-CONFIG");
+  EXPECT_EQ(action_for(report, "nsclient.ini"), nscp::paths::migration_action::blocked);
 }
 
 TEST_F(LayoutMigrationTest, IsIdempotent) {

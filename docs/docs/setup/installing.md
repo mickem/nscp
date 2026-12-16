@@ -739,6 +739,19 @@ Leaving the property out keeps the layout the host already has. An upgrade
 therefore never moves an installation that did not ask to move, and never moves
 a modern one back to legacy just because the property was not repeated.
 
+An uninstall keeps `nsclient.ini` in `C:\ProgramData\NSClient++\`, as it does
+in the install folder on the legacy layout, and removes the certificates and
+the fleet identity. Installing again with `LAYOUT=modern` picks that
+configuration up, provided the folder and everything in it is still restricted
+to `SYSTEM` and `Administrators` - only an administrator can then have changed
+it. Delete the folder first for a clean configuration.
+
+The install stops instead, and names the folder in the log, when it already
+holds files and either some of them are owned by or open to another account
+(any local user could have put them there), or the install folder has a
+configuration of its own (a legacy host being switched: the installer will not
+choose between the two). Move the one you do not want aside and install again.
+
 `LAYOUT=legacy` against a host that is already on the modern layout is logged
 and ignored. The installer only ever moves files *into* the protected folder, so
 honouring it would record a layout whose files had not moved. To go back, use
