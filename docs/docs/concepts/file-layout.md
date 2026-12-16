@@ -68,6 +68,60 @@ folder:
 | `ca` of a listener (NRPE, NSCA, NSClient, check_mk) | `${certificate-path}/ca.pem` | Verifying the certificate an **incoming** client presents: mutual TLS, `verify mode = peer-cert`. Yours to provide; nothing reads it while `verify mode` has no `peer`. |
 | `${ca-path}` | the distribution's CA bundle, e.g. `/etc/ssl/certs/ca-certificates.crt` | Verifying the server an **outgoing** connection reaches (`check_http`, the NSCP and check_mk clients, a remote configuration). Belongs to the operating system and is not moved or written by NSClient++. |
 
+#### Expiry and renewal
+
+The certificate NSClient++ generates for itself is self-signed and valid for
+ten years. Versions up to 0.29 made it valid for one year; a certificate one of
+them generated keeps its date until it is replaced (see below). A listener
+whose certificate expires within 30 days logs a warning when it starts, with
+the command that renews it. To be told in time rather than at the next restart,
+monitor the file like any other certificate:
+
+```
+check_certificate file=/etc/nsclient/security/certificate.pem
+```
+
+which warns 30 days and goes critical 10 days before expiry.
+
+Renewing replaces the certificate, and a client that verifies it
+(`verify mode = peer-cert`, with the agent's certificate as its `ca`) trusts
+exactly the old one: copy the new certificate to every such client when you
+renew. A client with the default `verify mode = none` needs nothing.
+
+`nscp nrpe make-cert --renew-within <days>`, run as root, generates the
+certificate when it is missing, replaces it when it expires within that many
+days, and otherwise leaves it alone. It replaces only a certificate
+NSClient++ generated (self-signed, `CN=generated-certificate`, the key in the
+same file) - a certificate you installed is kept whatever its date - and it
+exits 2 when it wrote a certificate, which the service then has to be restarted
+to serve. `--days` sets the validity of what it writes. To replace a one-year
+certificate from an earlier version with a ten-year one:
+
+```
+sudo nscp nrpe make-cert --renew-within 365
+sudo systemctl restart nsclient
+```
+
+The packages also install a systemd timer that runs that renewal once a day,
+with a 60-day window, and restarts the service when it renewed. It is
+**not enabled**, because renewing on its own breaks the clients that pin the
+certificate; enable it where none do, or where the certificate is distributed
+along with the configuration:
+
+```
+sudo systemctl enable --now nsclient-cert-renew.timer
+```
+
+For a shorter cycle than ten years, override the command with a drop-in
+(`sudo systemctl edit nsclient-cert-renew.service`), keeping the window
+shorter than the validity - `make-cert` refuses one that is not:
+
+```
+[Service]
+ExecStart=
+ExecStart=/bin/sh -c '/usr/sbin/nscp nrpe make-cert --days 365 --renew-within 60; rc=$$?; if [ "$$rc" -eq 2 ]; then systemctl try-restart nsclient.service; exit $$?; fi; exit "$$rc"'
+```
+
 <!-- @formatter:off -->
 !!! note "Why writable state is not in the install directory"
     `/usr` has to be mountable read-only, and the package directory is owned by

@@ -4,4 +4,6 @@ set -e
 if [ "$1" = "remove" ]; then
     systemctl stop nsclient || true
     systemctl disable nsclient || true
+    # Installed disabled, but an operator may have enabled it.
+    systemctl disable --now nsclient-cert-renew.timer || true
 fi

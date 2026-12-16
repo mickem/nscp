@@ -1559,6 +1559,162 @@ TEST(GenerateSelfSigned, CarriesTheRequestedCommonNameAndAMatchingKey) {
 }
 
 // =============================================================================
+// Certificate validity and renewal (#1645)
+//
+// The generated certificate used to be valid for a year, and nothing renewed
+// it: clients that verify it refused it a year after the install. It is now
+// valid for ten years, the listeners warn in their start-up log as expiry
+// nears, and `nscp nrpe make-cert --renew-within` replaces a certificate
+// NSClient++ generated - and only such a certificate.
+// =============================================================================
+
+namespace {
+long expiry_days_of(const std::string& path) {
+  std::string error;
+  const boost::optional<socket_helpers::peer_certificate> details = socket_helpers::certificate_file_details(path, error);
+  EXPECT_TRUE(details) << error;
+  if (!details || !details.value().expiry_days) return -100000;
+  return details.value().expiry_days.value();
+}
+// A certificate valid for `days` from now (negative: already expired), written
+// the way write_certs() writes the agent's own: key and certificate in one file.
+void write_dated_certificate(const std::string& path, const std::string& common_name, const int days) {
+  const socket_helpers::generated_certificate generated = socket_helpers::generate_self_signed(common_name, 2048, days, false);
+  socket_helpers::write_private_file(path, generated.key_pem + generated.cert_pem);
+}
+}  // namespace
+
+TEST_F(WriteCertsFixture, TheDefaultValidityIsTenYears) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  // Whole days, floored: a certificate written a moment ago reads the full
+  // period, or one short once the clock has ticked past its second.
+  EXPECT_NEAR(expiry_days_of(cert), socket_helpers::default_certificate_days, 1);
+
+  const std::string ca = path_of("ca.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(ca, true));
+  EXPECT_NEAR(expiry_days_of(ca), socket_helpers::default_certificate_days, 1) << "a CA that expires takes every certificate it issued with it";
+}
+
+TEST_F(WriteCertsFixture, TheValidityCanBeChosen) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false, 90));
+  EXPECT_NEAR(expiry_days_of(cert), 90, 1);
+}
+
+TEST_F(WriteCertsFixture, AValidityOutsideTheRangeIsRefusedAndWritesNothing) {
+  const std::string cert = path_of("certificate.pem");
+  EXPECT_THROW(socket_helpers::write_certs(cert, false, 0), socket_helpers::socket_exception);
+  EXPECT_THROW(socket_helpers::write_certs(cert, false, 36501), socket_helpers::socket_exception);
+  EXPECT_FALSE(boost::filesystem::exists(cert));
+}
+
+TEST_F(WriteCertsFixture, AGeneratedCertificateIsRecognisedAsOneAndACaIsMarked) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  std::string error;
+  const boost::optional<socket_helpers::peer_certificate> details = socket_helpers::certificate_file_details(cert, error);
+  ASSERT_TRUE(details) << error;
+  EXPECT_TRUE(socket_helpers::is_generated_certificate(details.value())) << details.value().subject;
+  EXPECT_FALSE(details.value().is_ca);
+
+  const std::string ca = path_of("ca.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(ca, true));
+  const boost::optional<socket_helpers::peer_certificate> ca_details = socket_helpers::certificate_file_details(ca, error);
+  ASSERT_TRUE(ca_details) << error;
+  EXPECT_TRUE(ca_details.value().is_ca);
+}
+
+TEST_F(WriteCertsFixture, ACertificateWithAnotherNameIsNotOneNSClientGenerated) {
+  const std::string cert = path_of("operator.pem");
+  write_dated_certificate(cert, "agent.example.com", 365);
+  std::string error;
+  const boost::optional<socket_helpers::peer_certificate> details = socket_helpers::certificate_file_details(cert, error);
+  ASSERT_TRUE(details) << error;
+  EXPECT_FALSE(socket_helpers::is_generated_certificate(details.value()));
+}
+
+TEST_F(WriteCertsFixture, CertificateFileDetailsReportsWhatItCouldNotRead) {
+  std::string error;
+  EXPECT_FALSE(socket_helpers::certificate_file_details(path_of("absent.pem"), error));
+  EXPECT_NE(error.find("absent.pem"), std::string::npos) << error;
+
+  const std::string junk = path_of("junk.pem");
+  socket_helpers::write_public_file(junk, "not a certificate");
+  error.clear();
+  EXPECT_FALSE(socket_helpers::certificate_file_details(junk, error));
+  EXPECT_NE(error.find("no PEM certificate"), std::string::npos) << error;
+}
+
+TEST_F(WriteCertsFixture, NoExpiryWarningForACertificateWithTimeLeft) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false));
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  EXPECT_TRUE(list.empty()) << list.front();
+}
+
+TEST_F(WriteCertsFixture, NoExpiryWarningForAMissingOrUnreadableFile) {
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(path_of("absent.pem"), list);
+  socket_helpers::check_certificate_expiry("", list);
+  const std::string junk = path_of("junk.pem");
+  socket_helpers::write_public_file(junk, "not a certificate");
+  socket_helpers::check_certificate_expiry(junk, list);
+  EXPECT_TRUE(list.empty()) << "validate_certificate() reports a missing file; this is only about dates";
+}
+
+TEST_F(WriteCertsFixture, AGeneratedCertificateNearExpiryWarnsWithTheRenewCommand) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false, 10));
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  ASSERT_EQ(list.size(), 1u);
+  const std::string& warning = list.front();
+  EXPECT_EQ(warning.rfind("WARNING: The certificate " + cert + " expires in ", 0), 0u) << warning;
+  EXPECT_TRUE(warning.find(" expires in 9 days,") != std::string::npos || warning.find(" expires in 10 days,") != std::string::npos) << warning;
+  EXPECT_NE(warning.find("nscp nrpe make-cert --certificate \"" + cert + "\" --renew-within 30"), std::string::npos) << warning;
+  EXPECT_NE(warning.find("peer-cert"), std::string::npos) << warning;
+}
+
+TEST_F(WriteCertsFixture, AnExpiredCertificateSaysSo) {
+  const std::string cert = path_of("certificate.pem");
+  write_dated_certificate(cert, socket_helpers::generated_certificate_common_name, -3);
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_NE(list.front().find(" expired "), std::string::npos) << list.front();
+  EXPECT_NE(list.front().find(" days ago"), std::string::npos) << list.front();
+}
+
+TEST_F(WriteCertsFixture, AnOperatorCertificateNearExpiryIsNotOfferedTheRenewCommand) {
+  const std::string cert = path_of("operator.pem");
+  write_dated_certificate(cert, "agent.example.com", 5);
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_EQ(list.front().find("make-cert"), std::string::npos) << "renewing would replace the operator's certificate with a self-signed one";
+  EXPECT_NE(list.front().find("from its issuer"), std::string::npos) << list.front();
+}
+
+TEST_F(WriteCertsFixture, TheWarningWindowIsTheCallers) {
+  const std::string cert = path_of("certificate.pem");
+  ASSERT_NO_THROW(socket_helpers::write_certs(cert, false, 60));
+  std::list<std::string> list;
+  socket_helpers::check_certificate_expiry(cert, list);
+  EXPECT_TRUE(list.empty());
+  socket_helpers::check_certificate_expiry(cert, list, 90);
+  EXPECT_EQ(list.size(), 1u);
+}
+
+TEST(ConnectionInfoValidateExpiry, NothingWhenSslIsOff) {
+  socket_helpers::connection_info info;
+  info.ssl.enabled = false;
+  info.ssl.certificate = "/no/such/certificate.pem";
+  EXPECT_TRUE(info.validate_expiry().empty());
+}
+
+// =============================================================================
 // adopt_file_owner - a generated private key must end up readable by the
 // service account
 //

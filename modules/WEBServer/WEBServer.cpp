@@ -453,6 +453,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     });
 
     socket_helpers::validate_certificate(certificate, errors);
+    socket_helpers::check_certificate_expiry(certificate, errors);
     NSC_LOG_ERROR_LISTS(errors);
     std::string path = get_core()->expand_path("${web-path}");
     if (!boost::filesystem::is_directory(path)) {

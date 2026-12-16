@@ -50,9 +50,26 @@ struct peer_certificate {
   // problem (an internal CA root is one), which is why this is reported rather
   // than judged.
   bool self_signed = false;
+  // The certificate may sign others (basicConstraints CA:TRUE). A CA is not a
+  // listener's identity: replacing one invalidates every certificate it issued.
+  bool is_ca = false;
 };
 
 #ifdef USE_SSL
+// How long a certificate NSClient++ generates for itself is valid, in days:
+// ten years. It is self-signed, so nothing vouches for it but the file itself;
+// a client that checks it (`verify mode = peer-cert`) trusts exactly that
+// certificate, and any replacement - early or on expiry - has to be copied to
+// every such client. An expiry date therefore buys little here and costs an
+// outage when it passes unnoticed, which is what the one-year default did
+// (#1645). `nscp nrpe make-cert --days` picks another period.
+constexpr int default_certificate_days = 3650;
+
+// The common name of a certificate write_certs() generates. With the
+// `O=NSClient++` and the self-signature it is how renewal tells a certificate
+// NSClient++ made from one the operator installed (is_generated_certificate).
+constexpr const char* generated_certificate_common_name = "generated-certificate";
+
 // Generate a self-signed certificate and write it to `cert`.
 //
 // For `ca == false` this is the agent's own identity: the unencrypted private
@@ -64,7 +81,10 @@ struct peer_certificate {
 // out to clients - and the CA private key to ca_key_path(cert) beside it,
 // again readable only by us. Distributing the CA key would let any recipient
 // mint client certificates and walk through `verify mode = peer-cert`.
-NSCP_NET_EXPORT void write_certs(const std::string& cert, bool ca);
+//
+// Valid for `days` from now (default_certificate_days unless the caller says
+// otherwise). Throws socket_exception, also for `days` outside 1..36500.
+NSCP_NET_EXPORT void write_certs(const std::string& cert, bool ca, int days = default_certificate_days);
 
 // Where write_certs() puts the private key belonging to a CA certificate:
 // the same directory and extension with a "-key" suffix on the stem, so
@@ -219,6 +239,22 @@ NSCP_NET_EXPORT std::string chown_repair_hint(const std::string& target, const s
 // (root), as does a folder created for it. Empty `owner_reference` skips the
 // handoff.
 NSCP_NET_EXPORT void validate_certificate(const std::string& certificate, std::list<std::string>& list, const std::string& owner_reference);
+
+// The number of days before expiry at which the listeners start warning about
+// their certificate (check_certificate_expiry).
+constexpr long certificate_expiry_warning_days = 30;
+
+// Append a warning to `list` when the certificate in `path` has expired or
+// expires within `warning_days`. Nothing for a file that is not there or not
+// readable (validate_certificate() reports those): this is only about dates.
+// The warning names the command that renews a certificate NSClient++
+// generated, and the clients that must then get the new file. Without OpenSSL
+// it does nothing.
+//
+// Meant for the listeners, at start and on reload. Not for the clients: the
+// NRPE client validates its connection on every query, and one warning per
+// query is noise, not news.
+NSCP_NET_EXPORT void check_certificate_expiry(const std::string& path, std::list<std::string>& list, long warning_days = certificate_expiry_warning_days);
 
 // Substitute the host name placeholders in `spec`: ${hostname}, ${hostname_lc}
 // and ${hostname_uc} are the system host name as reported; ${host}, ${domain},
@@ -435,6 +471,11 @@ struct connection_info {
 
   NSCP_NET_EXPORT std::list<std::string> validate_ssl() const;
   NSCP_NET_EXPORT std::list<std::string> validate() const;
+  // check_certificate_expiry() for the certificate this listener serves and,
+  // when it verifies its peers, the CA it verifies them against. Empty when
+  // SSL is off. Separate from validate() because the clients call that on
+  // every connection, and an expiry warning belongs in the start-up log.
+  NSCP_NET_EXPORT std::list<std::string> validate_expiry() const;
 #ifdef USE_SSL
   // True when the parsed `verify mode` actually asks for the peer's
   // certificate to be validated. Without verify_peer the handshake accepts
@@ -558,6 +599,19 @@ NSCP_NET_EXPORT boost::optional<peer_certificate> certificate_details(const X509
 // caller must keep distinct from an expired one - see
 // peer_certificate_expiry_days.
 NSCP_NET_EXPORT boost::optional<peer_certificate> peer_certificate_details(SSL* ssl);
+
+// certificate_details() of the first certificate in a PEM file - the file a
+// listener serves, which may also hold the private key (write_certs() puts
+// both in one file). none, with the reason in `error`, when the file cannot be
+// read or holds no PEM certificate.
+NSCP_NET_EXPORT boost::optional<peer_certificate> certificate_file_details(const std::string& path, std::string& error);
+
+// Whether `details` describe a certificate write_certs() generated: self-signed,
+// `CN=generated-certificate` and `O=NSClient++`. Renewal replaces only those -
+// a certificate an operator installed, CA-issued or self-made, is theirs to
+// replace, and overwriting it with a self-signed one would break every client
+// that trusts its issuer.
+NSCP_NET_EXPORT bool is_generated_certificate(const peer_certificate& details);
 
 // OpenSSL's verdict on the chain, as the human-readable string behind
 // SSL_get_verify_result: "ok" when the chain verified, otherwise the reason

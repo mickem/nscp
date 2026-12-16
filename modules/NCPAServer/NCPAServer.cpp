@@ -192,6 +192,7 @@ bool NCPAServer::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode mo
     // manager unload the module for good, so no reload could bring it back.
     std::list<std::string> errors;
     socket_helpers::validate_certificate(certificate, errors);
+    socket_helpers::check_certificate_expiry(certificate, errors);
     NSC_LOG_ERROR_LISTS(errors);
     boost::system::error_code probe;  // an untraversable parent reads as missing instead of failing the load
     const bool cert_missing = !boost::filesystem::is_regular_file(certificate, probe);
