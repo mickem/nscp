@@ -636,7 +636,9 @@ matters.
 
 Pass `true` as `flush` to have the store written to disk before the call returns, for a value that
 must survive the agent being killed. It rewrites the whole file, so keep it for the writes that
-matter rather than every one.
+matter rather than every one. With a flush, `true` means the value is on disk: if the file could not
+be written (a full disk, a read-only data folder) the call returns `false`, and the value is held in
+memory only.
 
 Values are UTF-8 text: a number is stored as its text, and binary data has to be encoded (as hex,
 say) first - a string that is not UTF-8 raises an error. There is no call to delete an entry;
@@ -657,6 +659,11 @@ value = store:get_string(context, key, default)
 
 Read one value. A key that was never stored reads as `default`, or as an empty string when no
 default is given.
+
+The default is only for a key that is not there. If the store could not be read at all, the call
+raises an error (catch it with `pcall`) instead of returning the default, so a script that reads a
+value, changes it and writes it back never overwrites what was stored with its starting value.
+`get_all` does the same.
 
 ```lua
 local store = Storage()

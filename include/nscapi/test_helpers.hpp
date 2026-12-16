@@ -128,7 +128,13 @@ class stub_core {
     query_handler_ = nullptr;
     paths_.clear();
     storage_.clear();
+    storage_fails_ = false;
   }
+
+  // Have the store refuse every request from here on, as a core that could
+  // not serve one does: what a module does when its state cannot be read or
+  // written is otherwise untestable.
+  void fail_storage(bool fail = true) { storage_fails_ = fail; }
 
   // What a ${...} path token expands to (core expand_path, which is also how
   // a module finds ${base-path}). Tokens nothing was configured for are left
@@ -505,6 +511,7 @@ class stub_core {
   // restore its state finds none.
   static NSCAPI::errorReturn storage_query(const char *request, const unsigned int request_len, char **response, unsigned int *response_len) {
     stub_core &self = instance();
+    if (self.storage_fails_) return NSCAPI::api_return_codes::hasFailed;
     PB::Storage::StorageRequestMessage req;
     if (!req.ParseFromArray(request, static_cast<int>(request_len))) return NSCAPI::api_return_codes::hasFailed;
 
@@ -598,6 +605,7 @@ class stub_core {
   // (plugin id, context) -> key -> value.
   typedef std::map<std::pair<int, std::string>, std::map<std::string, std::string> > storage_type;
   storage_type storage_;
+  bool storage_fails_ = false;
 };
 
 }  // namespace test_helpers

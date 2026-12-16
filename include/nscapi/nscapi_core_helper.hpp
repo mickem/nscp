@@ -117,6 +117,12 @@ class NSCAPI_EXPORT core_helper {
   // over on its first read. For a caller whose context is not its own choice
   // of a fixed name: a script.
   storage_map get_storage_strings(std::string context, bool own_only = false);
+  // The same read, for a caller that has to tell a context nothing is stored
+  // in from a store that could not be read: false is the latter (and is
+  // logged), and `entries` is then not to be taken for the context's content.
+  // A caller that reads, changes and writes back needs this one, or a failed
+  // read has it write its starting value over what was stored.
+  bool read_storage(const std::string &context, storage_map &entries, bool own_only = false);
 
   bool load_module(std::string name, std::string alias = "");
   bool unload_module(std::string name);

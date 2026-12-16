@@ -1139,14 +1139,26 @@ std::shared_ptr<script_wrapper::storage_wrapper> script_wrapper::storage_wrapper
   return std::make_shared<storage_wrapper>(get_core(), plugin_id, script_alias);
 }
 
-std::string script_wrapper::storage_wrapper::get_string(std::string context, std::string key, std::string def) {
+// The script's entries in `context`. Throws when the store could not be read
+// (Boost.Python raises it as a RuntimeError) rather than hand back nothing: a
+// script would take that for "never stored", and the usual read-add-write
+// would put its starting value over the real one. Releases the GIL for the
+// call into the core.
+nscapi::core_helper::storage_map script_wrapper::storage_wrapper::read(const std::string &context) {
   nscapi::core_helper::storage_map entries;
+  bool ok;
   {
     thread_unlocker unlocker;
     // own_only: a script names the context, so it must not be able to name
     // one an older agent left entries in and take them over.
-    entries = nscapi::core_helper(core, plugin_id).get_storage_strings(scripts::storage_context(script_alias, context), true);
+    ok = nscapi::core_helper(core, plugin_id).read_storage(scripts::storage_context(script_alias, context), entries, true);
   }
+  if (!ok) throw std::runtime_error("Storage could not be read (see the agent's log); nothing was returned");
+  return entries;
+}
+
+std::string script_wrapper::storage_wrapper::get_string(std::string context, std::string key, std::string def) {
+  const nscapi::core_helper::storage_map entries = read(context);
   const nscapi::core_helper::storage_map::const_iterator it = entries.find(key);
   return it == entries.end() ? def : it->second;
 }
@@ -1164,11 +1176,7 @@ bool script_wrapper::storage_wrapper::set_string(std::string context, std::strin
 }
 
 py::dict script_wrapper::storage_wrapper::get_all(std::string context) {
-  nscapi::core_helper::storage_map entries;
-  {
-    thread_unlocker unlocker;
-    entries = nscapi::core_helper(core, plugin_id).get_storage_strings(scripts::storage_context(script_alias, context), true);
-  }
+  const nscapi::core_helper::storage_map entries = read(context);
   py::dict ret;
   for (const nscapi::core_helper::storage_map::value_type &e : entries) {
     ret[e.first] = e.second;

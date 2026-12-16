@@ -319,8 +319,35 @@ TEST_F(StorageTest, save_into_an_unwritable_location_is_logged_not_thrown) {
   path_->set_overrides({{"data-path", (blocker / "sub").string()}});
   auto store = make_store();
   store->put("plugin", make_entry("ctx", "key", "value"));
-  EXPECT_NO_THROW(store->save());
+  bool saved = true;
+  EXPECT_NO_THROW(saved = store->save());
+  EXPECT_FALSE(saved);
   EXPECT_FALSE(logger_->errors.empty());
+}
+
+// What save() answers is whether the file holds the store: so yes for one
+// that wrote it, and yes for one with nothing to write.
+TEST_F(StorageTest, save_reports_whether_the_file_holds_the_store) {
+  auto store = make_store();
+  EXPECT_TRUE(store->save());
+  EXPECT_FALSE(boost::filesystem::exists(db_file()));
+
+  store->put("plugin", make_entry("ctx", "key", "value"));
+  EXPECT_TRUE(store->save());
+  EXPECT_TRUE(boost::filesystem::exists(db_file()));
+  EXPECT_TRUE(logger_->errors.empty());
+}
+
+TEST_F(StorageTest, try_get_tells_a_read_from_an_empty_context) {
+  auto store = make_store();
+  nsclient::core::storage_manager::entry_list entries;
+  EXPECT_TRUE(store->try_get("plugin", "ctx", entries));
+  EXPECT_TRUE(entries.empty());
+
+  store->put("plugin", make_entry("ctx", "key", "value"));
+  EXPECT_TRUE(store->try_get("plugin", "ctx", entries));
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("value", entries.front().value());
 }
 
 // ===== storage_query_handler ================================================
@@ -403,6 +430,34 @@ TEST_F(StorageQueryHandlerTest, put_with_flush_writes_the_store_to_disk) {
   loaded->load();
   const std::map<std::string, std::string> expected{{"key", "value"}};
   EXPECT_EQ(expected, as_map(loaded->get("plugin", "ctx")));
+}
+
+// A flush is asked for by a module that needs the entry on disk before it
+// goes on. When the file could not be written the put says so: answered OK,
+// it read as "on disk" for an entry that a kill would lose.
+TEST_F(StorageQueryHandlerTest, put_with_a_flush_that_cannot_be_written_is_answered_with_an_error) {
+  // The data path is under a regular file, so nothing can be created there.
+  const auto blocker = dir_ / "blocker";
+  {
+    std::ofstream(blocker.string()) << "x";
+  }
+  path_->set_overrides({{"data-path", (blocker / "sub").string()}});
+
+  PB::Storage::StorageRequestMessage request;
+  add_put(request, "ctx", "key", "value", true);
+  const auto response = run(request);
+
+  ASSERT_EQ(1, response.payload_size());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_ERROR, response.payload(0).result().code());
+  EXPECT_FALSE(response.payload(0).put().error().empty());
+  // Held in memory all the same, where a later save can still write it.
+  const std::map<std::string, std::string> expected{{"key", "value"}};
+  EXPECT_EQ(expected, as_map(store_->get("plugin", "ctx")));
+
+  // Without the flush the same put is fine: nothing was promised about disk.
+  PB::Storage::StorageRequestMessage unflushed;
+  add_put(unflushed, "ctx", "other", "value", false);
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, run(unflushed).payload(0).result().code());
 }
 
 TEST_F(StorageQueryHandlerTest, get_answers_one_payload_with_every_entry_in_the_context) {

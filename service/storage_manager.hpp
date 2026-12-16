@@ -80,6 +80,12 @@ class storage_manager {
   // False when the entry was not taken (the store lock could not be had), so
   // the caller can say so instead of reporting a write that never happened.
   bool put(std::string plugin_name, const ::PB::Storage::Storage_Entry& entry);
+  // The entries of `context`, or false when the store could not be read (its
+  // lock could not be had): an empty list alone would say "nothing stored",
+  // and a caller that then writes its starting value loses what was there.
+  bool try_get(const std::string& plugin_name, const std::string& context, entry_list& entries);
+  // As try_get, for a caller to whom a failed read and an empty context are
+  // the same thing.
   entry_list get(std::string plugin_name, std::string context);
   // Move the legacy entries of `context` to `plugin_name`, and return them -
   // but only when `plugin_name` holds nothing in that context yet, so a module
@@ -87,7 +93,10 @@ class storage_manager {
   // copy. Atomic, so two modules reading the same context at once cannot both
   // claim it. Returns an empty list when there was nothing to claim.
   entry_list claim_legacy(const std::string& plugin_name, const std::string& context);
-  void save();
+  // True when the file holds the store as it is now - written by this call,
+  // or unchanged since nothing was ever put. False when it could not be
+  // written; the reason is logged.
+  bool save();
 
  private:
   logging::logger_instance get_logger() { return logger_; }

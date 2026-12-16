@@ -56,7 +56,13 @@ void storage_query_handler::parse_get(const long long plugin_id, const PB::Stora
     payload->mutable_result()->set_message("Unknown plugin id: " + str::xtos(plugin_id));
     return;
   }
-  storage_manager::entry_list entries = storage_->get(plugin_name, q.context());
+  storage_manager::entry_list entries;
+  if (!storage_->try_get(plugin_name, q.context(), entries)) {
+    // Not an empty answer: the caller would take that for "nothing stored".
+    payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+    payload->mutable_result()->set_message("The store is busy: " + q.context() + " was not read");
+    return;
+  }
   if (entries.empty() && !q.own_only()) {
     // Nothing of its own yet: take over what an older agent stored for this
     // context before entries were kept per module. Not for a caller that
@@ -91,14 +97,20 @@ void storage_query_handler::parse_put(const long long plugin_id, const PB::Stora
     payload->mutable_result()->set_message("The store is busy: " + q.entry().context() + " was not stored");
     return;
   }
-  payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
   // A plugin asking for a flush wants this entry on disk now rather than at
   // the next shutdown, because a kill or a power loss in between would lose
   // it. save() is serialised against other savers and takes only a read lock
-  // on the store, so this is safe to call from a plugin's own thread.
-  if (q.flush()) {
-    storage_->save();
+  // on the store, so this is safe to call from a plugin's own thread. A flush
+  // that did not reach the disk fails the put: the entry is held in memory
+  // and a later save may still write it, but "it is on disk" is what was
+  // asked for and what an OK would be read as.
+  if (q.flush() && !storage_->save()) {
+    payload->mutable_put()->set_error("Not written to disk");
+    payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+    payload->mutable_result()->set_message(q.entry().context() + " is held in memory but could not be written to disk");
+    return;
   }
+  payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
 }
 
 plugin_cache_item storage_query_handler::inventory_plugin_on_disk(nsclient::core::plugin_cache::plugin_cache_list_type &list, std::string plugin) {

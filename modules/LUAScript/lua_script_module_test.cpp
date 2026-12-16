@@ -247,6 +247,34 @@ Registry():simple_function('lua_store_query', store_query, 'Storage from the tes
   EXPECT_NE(message.find("Invalid syntax: get_string(context, key[, default])"), std::string::npos) << message;
 }
 
+// A store that cannot be read is an error in the script, not the default: the
+// usual read-add-write would otherwise store its starting value over the
+// real one. A write that was not stored is a false the script can act on.
+TEST_F(LuaScriptModule, AFailingStoreIsNotTakenForAnEmptyOne) {
+  write_script("store.lua", R"(
+function store_query(command, args)
+  local st = Storage()
+  local get_ok, get_err = pcall(function() return st:get_string('ctx', 'runs', '0') end)
+  local all_ok, all_err = pcall(function() return st:get_all('ctx') end)
+  return 'ok', tostring(get_ok) .. '|' .. tostring(get_err) .. '|' .. tostring(all_ok) .. '|' .. (all_ok and type(all_err) or tostring(all_err))
+    .. '|' .. tostring(st:set_string('ctx', 'runs', '1'))
+end
+Registry():simple_function('lua_store_query', store_query, 'Storage from the test script')
+)");
+  scripts({{"store", "store"}});
+  ASSERT_TRUE(load());
+
+  // Readable, and empty: the default, and no error.
+  EXPECT_EQ(message_of(query("lua_store_query")), "true|0|true|table|true");
+
+  core().fail_storage();
+  const std::string message = message_of(query("lua_store_query"));
+  EXPECT_EQ(message.rfind("false|", 0), 0u) << message;
+  EXPECT_NE(message.find("Storage could not be read"), std::string::npos) << message;
+  EXPECT_NE(message.find("|false|"), std::string::npos) << message;
+  EXPECT_EQ(message.substr(message.size() - 6), "|false") << message;
+}
+
 // Every script the module loads shares the module's store, so the script is
 // part of what an entry is stored under: two scripts that picked the same
 // context and key each keep their own value.

@@ -83,7 +83,8 @@ struct core_provider {
   // A put is held in memory and written at shutdown; with `flush` the core
   // rewrites the file before returning. True only when the core said the
   // entry was stored. Throws when the value is not UTF-8 text, which the
-  // store cannot hold.
+  // store cannot hold. A get throws when the store could not be read, so that
+  // is never mistaken for a context with nothing in it.
   virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush) = 0;
   virtual std::map<std::string, std::string> get_storage(const std::string &context) = 0;
 };

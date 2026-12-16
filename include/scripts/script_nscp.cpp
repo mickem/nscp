@@ -181,9 +181,15 @@ bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, 
 
 std::map<std::string, std::string> scripts::nscp::core_provider_impl::get_storage(const std::string &context) {
   nscapi::core_helper proxy(core_, plugin_id_);
+  std::map<std::string, std::string> entries;
   // own_only: a script names the context, so it must not be able to name one
   // an older agent left entries in and take them over.
-  return proxy.get_storage_strings(context, true);
+  if (!proxy.read_storage(context, entries, true)) {
+    // Not an empty map: a script would take that for "never stored", and the
+    // usual read-add-write would put its starting value over the real one.
+    throw std::runtime_error("Storage could not be read (see the agent's log); nothing was returned");
+  }
+  return entries;
 }
 
 const std::string scripts::nscp::tags::simple_query_tag = "simple:query";

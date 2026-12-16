@@ -1072,9 +1072,11 @@ Store a value, replacing what the key held. Returns `True` when the agent confir
 value and `False` when it did not (the reason is in the agent's log), so check it for a write that
 matters.
 
-Pass `flush=True` to have the store written to disk before the call returns, for a value that must
-survive the agent being killed. It rewrites the whole file, so keep it for the writes that matter
-rather than every one.
+Pass `flush=True` to have the store written to disk before the call returns, for a value that
+must survive the agent being killed. It rewrites the whole file, so keep it for the writes that
+matter rather than every one. With a flush, `True` means the value is on disk: if the file could not
+be written (a full disk, a read-only data folder) the call returns `False`, and the value is held in
+memory only.
 
 Values are text: convert a number with `str()`, and encode binary data (`bytes.hex()`,
 `base64`) first - `bytes` that are not UTF-8 raise a `ValueError`. There is no call to delete an
@@ -1099,6 +1101,11 @@ value = Storage.get_string(context, key, default)
 
 Read one value. A key that was never stored reads as `default`, or as an empty string when no
 default is given.
+
+The default is only for a key that is not there. If the store could not be read at all, the call
+raises a `RuntimeError` instead of returning the default, so a script that reads a
+value, changes it and writes it back never overwrites what was stored with its starting value.
+`get_all` does the same.
 
 ```python
 runs = int(store.get_string("state", "runs", "0")) + 1

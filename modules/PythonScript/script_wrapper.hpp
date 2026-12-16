@@ -267,5 +267,8 @@ struct storage_wrapper {
   // the file before returning. True only when the core said it was stored.
   bool set_string(std::string context, std::string key, std::string value, bool flush = false);
   py::dict get_all(std::string context);
+
+ private:
+  nscapi::core_helper::storage_map read(const std::string &context);
 };
 }  // namespace script_wrapper
