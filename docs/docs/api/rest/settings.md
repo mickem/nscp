@@ -154,6 +154,23 @@ Content-Type: application/json
 { "command": "reload" }   // ask the running service to reload (delayed)
 ```
 
+`save` and `load` answer `{"status":"success"}` once done, and `500` with the
+reason when the store could not be written or read.
+
+`reload` is only queued: the answer comes before anything has been applied,
+and the reload restarts the web server that gave it. So the answer says what
+to wait for instead:
+
+```json
+{ "status": "success", "reload_generation": 4 }
+```
+
+The reload has been applied once `reload.generation` in
+[`GET /api/v2/settings/status`](#status-and-diff) has reached that number.
+Poll for it, and treat a request that fails or is refused while the web server
+restarts as "not yet" rather than as an error. The reload starts a few
+seconds after it is asked for.
+
 ## Status and diff
 
 ```
@@ -161,8 +178,37 @@ GET /api/v2/settings/status
 ```
 
 ```json
-{ "context": "ini://${shared-path}/nsclient.ini", "type": "ini", "has_changed": true }
+{
+  "context": "ini://${shared-path}/nsclient.ini",
+  "type": "ini",
+  "has_changed": true,
+  "reload": {
+    "generation": 4,
+    "requested": 4,
+    "finished": 1765886400,
+    "scope": "service",
+    "success": true,
+    "failed": [],
+    "raced": []
+  }
+}
 ```
+
+`has_changed` says whether the agent holds changes that have not been saved.
+`reload` describes the agent's reloads since it started:
+
+| Field        | Meaning |
+|--------------|---------|
+| `generation` | Reloads that have finished. Only grows; starts at 0 with the agent. |
+| `requested`  | Reloads asked for: the finished ones plus any queued or running. |
+| `finished`   | When the last reload finished, in seconds since the epoch; 0 before the first. |
+| `scope`      | What the last reload covered: `service` (every module), `settings` or a module's name. |
+| `success`    | `false` when the last reload failed as a whole. |
+| `failed`     | Modules that did not load or start with the new settings. After a reload of everything they are no longer running. |
+| `raced`      | Modules that were reloaded while a check was still running inside them. |
+
+`failed` and `raced` are those of the last reload only. Two reloads that
+overlap share them, and can finish out of order.
 
 ```
 GET /api/v2/settings/diff?path=/settings/default&recursive=true

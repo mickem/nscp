@@ -119,6 +119,8 @@ class NSClientT : public nsclient::core::core_interface {
   void set_cli_path_overrides(std::map<std::string, std::string> overrides) { cli_path_overrides_ = std::move(overrides); }
 
   NSCAPI::errorReturn reload(const std::string module);
+  // Runs a reload and records that it finished, and how
+  // (nsclient::core::reload_status).
   bool do_reload(const std::string module);
 
   // Service API
@@ -169,6 +171,8 @@ class NSClientT : public nsclient::core::core_interface {
 
  private:
   void reloadPlugins();
+  // The reload itself; do_reload() is the only caller.
+  bool run_reload(const std::string &module);
   void unloadPlugins();
   // Start the fleet sync thread when the enrollment manifest exists (no-op
   // otherwise, and in builds without OpenSSL).

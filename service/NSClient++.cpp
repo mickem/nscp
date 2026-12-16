@@ -938,6 +938,10 @@ void NSClientT::reloadPlugins() {
   // the same reload, Scheduler's run-on-startup schedules - against a
   // complete agent. Modules loaded here were never started at all before.
   plugins_->post_start_plugins();
+  // A module that refused its reload was removed, and then loaded afresh by
+  // the lines above like any enabled module that is not running. Only the
+  // ones that did not come back are reported as failed.
+  plugins_->get_reload_status()->retain_failed([this](const std::string &module) { return !plugins_->get_plugin_list()->find_by_alias(module); });
   // TODO: a module *disabled* since the last load is still left running; that
   // needs unloading a live plugin, which is a different problem from this one.
   settings_manager::get_core()->set_reload(false);
@@ -951,6 +955,21 @@ void NSClientT::reloadPlugins() {
 }
 
 bool NSClientT::do_reload(const std::string module) {
+  // Counted when it is over, however it ends and whatever it covered: a
+  // caller waiting for its reload (reload_status) has to be let go by one
+  // that threw as much as by one that worked.
+  struct finisher {
+    nsclient::core::reload_status &status;
+    const std::string &scope;
+    bool ok = false;
+    ~finisher() { status.finish(scope, ok); }
+  } done{*plugins_->get_reload_status(), module};
+  done.status.begin();
+  done.ok = run_reload(module);
+  return done.ok;
+}
+
+bool NSClientT::run_reload(const std::string &module) {
   if (module == "settings") {
     try {
       settings_manager::get_settings()->clear_cache();
@@ -1017,12 +1036,21 @@ NSCAPI::errorReturn NSClientT::reload(const std::string module) {
         } else {
           LOG_DEBUG_CORE_STD("Reload of " + request.task + " requested from inside a call into a module: deferring it to the scheduler");
         }
-        scheduler_.add_task(task_scheduler::schedule_metadata::RELOAD, "", request.task);
+        // Counted before it is queued: by the time the caller looks, the
+        // worker may already have run it.
+        plugins_->get_reload_status()->request();
+        try {
+          scheduler_.add_task(task_scheduler::schedule_metadata::RELOAD, "", request.task);
+        } catch (...) {
+          plugins_->get_reload_status()->withdraw();
+          throw;
+        }
         return NSCAPI::api_return_codes::isSuccess;
       case nsclient::core::reload_request::action::run_inline:
         break;
     }
     LOG_TRACE_CORE("Instant reload");
+    plugins_->get_reload_status()->request();
     return do_reload(request.task) ? NSCAPI::api_return_codes::isSuccess : NSCAPI::api_return_codes::hasFailed;
   } catch (const std::exception &e) {
     LOG_ERROR_CORE("Reload failed: " + utf8::utf8_from_native(e.what()));
