@@ -222,11 +222,39 @@ struct destination_container {
     return changed;
   }
 
+  // Apply the header's host entry `key` to a TARGET container: its address is
+  // a url (`nrpe://host:5666`) and its metadata are options for the call.
   void apply(const std::string &key, const PB::Common::Header &header) {
     for (const PB::Common::Host &host : header.hosts()) {
       if (host.id() == key) {
         apply_host(host);
       }
+    }
+  }
+  // Apply the header's host entry `key` to the SENDER container. There the
+  // entry names the host a result speaks for - the Scheduler puts a
+  // schedule's `source =` in its address - so it is a host name, not a url:
+  // net::parse() would cut `2001:db8::7` or `web01:5667` at the first colon.
+  // The entry's `host` wins when set, else its `address`, taken verbatim.
+  void apply_sender(const std::string &key, const PB::Common::Header &header) {
+    for (const PB::Common::Host &host : header.hosts()) {
+      if (host.id() == key) {
+        apply_sender_host(host);
+      }
+    }
+  }
+  void apply_sender_host(const PB::Common::Host &host) {
+    if (!host.host().empty())
+      set_host(host.host());
+    else if (!host.address().empty())
+      set_host(host.address());
+    // Metadata are copied as before. No handler in the tree reads anything
+    // but the host back from the sender and nothing in the tree puts metadata
+    // on a sender entry, so this only keeps what an out-of-tree producer may
+    // rely on. An explicit metadata key still wins over the entry, and goes
+    // through set_string_data() as before (`host` verbatim, `address` as a url).
+    for (const PB::Common::KeyValue &kvp : host.metadata()) {
+      set_string_data(kvp.key(), kvp.value());
     }
   }
   void apply_host(const PB::Common::Host &host) {
@@ -424,6 +452,9 @@ struct configuration : public boost::noncopyable {
 
   void set_path(const std::string &path) { targets.set_path(path); }
 
+  // The host name results are reported under (a module's `hostname` setting).
+  // Kept verbatim: it is a name, not a url, so an IPv6 literal or a
+  // `name:port` style value is not cut at the first colon or slash.
   void set_sender(const std::string &_sender) { default_sender = _sender; }
 
   NSCP_CLIENT_EXPORT destination_container get_target(const std::string &name) const;

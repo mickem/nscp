@@ -152,7 +152,7 @@ TEST(SmtpConnectionData, AnExplicitEhloHostnameWinsOverTheAgentHostname) {
 
 TEST(SmtpConnectionData, AnIpv6AgentHostnameIsKeptWhole) {
   // The setting documents ${address_ipv6}; it must not be cut at the first
-  // colon the way a value routed through set_sender()/net::parse() is.
+  // colon the way a value run through net::parse() is.
   smtp_client::connection_data con = connection_for({{"address", "h"}});
   con.use_agent_hostname("2001:db8::7");
   EXPECT_EQ(con.sender_hostname, "2001:db8::7");

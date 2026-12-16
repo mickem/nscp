@@ -202,10 +202,9 @@ struct smtp_client_handler : client::handler_interface {
   // The module's `hostname` setting, expanded once at module load
   // (SMTPClient::loadModuleEx). It is the ${host} of a result that arrives
   // without a host and, unless `ehlo-hostname` is set, the EHLO name. Held
-  // here rather than pushed through client::configuration::set_sender():
-  // that keeps the value as a url and get_sender() runs it through
-  // net::parse(), which cuts at the first colon - an ${address_ipv6}
-  // expansion would come out as "2001" (see SyslogClient).
+  // here rather than pushed through client::configuration::set_sender(), and
+  // applied only when the request names no host of its own. Kept whole: an
+  // ${address_ipv6} expansion must not come out as "2001" (see SyslogClient).
   std::string hostname;
 
   void set_hostname(std::string value) { hostname = std::move(value); }

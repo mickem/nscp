@@ -329,9 +329,9 @@ TEST(SyslogSubmit, TheDatagramCarriesTheConfiguredHostname) {
 
 TEST(SyslogSubmit, AnIPv6HostnameSurvivesIntact) {
   // The `hostname` setting documents ${address_ipv6}, so the value can be an
-  // IPv6 literal. Handing it to the client machinery's set_sender() would
-  // store it as a url and get_sender() would run net::parse() over it, which
-  // cuts at the first colon - the record would claim to come from "2001".
+  // IPv6 literal. Run through net::parse() - as the client machinery once did
+  // with set_sender() - it was cut at the first colon and the record claimed
+  // to come from "2001".
   syslog_sink sink;
 
   const std::vector<std::string> sent = submit_to(sink, PB::Common::ResultCode::OK, "all good", {}, "", "2001:db8::7");
