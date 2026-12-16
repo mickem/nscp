@@ -4,7 +4,8 @@
 /**
  * `nscp icinga-agent import` — take over the identity of the Icinga 2 agent
  * on the host: its key, its certificate and the Icinga CA into the
- * certificate directory, and the same parent into /settings/Icinga/agent.
+ * certificate directory, and the same parent - or both parents of an HA
+ * zone - into /settings/Icinga/agent.
  *
  * Runs the CLI against a scratch INI and a made-up Icinga data directory laid
  * out the way the agent's own is; no master is involved. What is worth
@@ -26,6 +27,25 @@ jest.setTimeout(120_000);
 const AGENT = "WIN-Host-01.example.com";
 const PARENT = "icinga-master.example.com";
 const SECTION = "/settings/Icinga/agent";
+const PARENT_2 = "icinga-master-2.example.com";
+
+/** zones.conf below a master zone with these endpoints (name -> host, or "" for none). */
+function zonesBelow(masters: Record<string, string>): string {
+  const endpoints = Object.entries(masters)
+    .map(([name, host]) => `object Endpoint "${name}" {${host ? ` host = "${host}"` : ""} }\n`)
+    .join("");
+  const names = Object.keys(masters)
+    .map((n) => `"${n}"`)
+    .join(", ");
+  return (
+    endpoints +
+    `object Zone "master" { endpoints = [ ${names} ] }\n` +
+    `object Endpoint NodeName { }\n` +
+    `object Zone ZoneName { endpoints = [ NodeName ]; parent = "master" }\n`
+  );
+}
+// An HA master zone, as the node wizard writes it.
+const HA_ZONES = zonesBelow({ [PARENT]: "192.0.2.10", [PARENT_2]: "192.0.2.11" });
 
 // zones.conf as `icinga2 node wizard` writes it on an agent.
 const ZONES = `/*
@@ -126,14 +146,70 @@ describe("nscp icinga-agent import", () => {
     expect(fs.existsSync(path.join(target, `${AGENT}.key`))).toBe(false);
   });
 
-  it("asks which parent when the agent has two", async () => {
-    fs.appendFileSync(
+  it("takes both parents of an HA zone", async () => {
+    fs.writeFileSync(path.join(etc, "zones.conf"), HA_ZONES);
+    const r = await nscp.run(["icinga-agent", "import", "--from", icinga, "--dry-run"]);
+    expect(r.all).toContain(`Parent: ${PARENT} at 192.0.2.10:5665`);
+    expect(r.all).toContain(`Second parent: ${PARENT_2} at 192.0.2.11:5665`);
+    expect(fs.existsSync(path.join(target, `${AGENT}.key`))).toBe(false);
+  });
+
+  it("leaves out a second parent it cannot reach, and says so", async () => {
+    // The second master connected to the Icinga agent: no host to connect to.
+    fs.writeFileSync(
       path.join(etc, "zones.conf"),
-      `object Endpoint "icinga-master-2.example.com" { host = "192.0.2.11" }\n`,
+      zonesBelow({ [PARENT]: "192.0.2.10", [PARENT_2]: "" }),
+    );
+    const r = await nscp.run(["icinga-agent", "import", "--from", icinga, "--dry-run"]);
+    expect(r.all).toContain(`Parent: ${PARENT} at 192.0.2.10:5665`);
+    expect(r.all).not.toContain("Second parent:");
+    expect(r.all).toContain(`Note: The parent zone's other endpoint '${PARENT_2}' has no host`);
+    expect(r.all).toContain("--second-parent-host");
+  });
+
+  it("connects to one parent with --single-parent", async () => {
+    fs.writeFileSync(path.join(etc, "zones.conf"), HA_ZONES);
+    const r = await nscp.run([
+      "icinga-agent",
+      "import",
+      "--from",
+      icinga,
+      "--single-parent",
+      "--dry-run",
+    ]);
+    expect(r.all).toContain(`Parent: ${PARENT} at 192.0.2.10:5665`);
+    expect(r.all).not.toContain("Second parent:");
+  });
+
+  it("does not take the master for a second parent below a satellite", async () => {
+    // Three tiers: the agent's parent zone is the satellite's; the master is
+    // in zones.conf as the satellite's parent.
+    fs.writeFileSync(
+      path.join(etc, "zones.conf"),
+      `object Endpoint "${PARENT}" { host = "192.0.2.10" }\n` +
+        `object Zone "master" { endpoints = [ "${PARENT}" ] }\n` +
+        `object Endpoint "satellite-1" { host = "192.0.2.20" }\n` +
+        `object Zone "satellite" { endpoints = [ "satellite-1" ]; parent = "master" }\n` +
+        `object Endpoint NodeName { }\n` +
+        `object Zone ZoneName { endpoints = [ NodeName ]; parent = "satellite" }\n`,
+    );
+    const r = await nscp.run(["icinga-agent", "import", "--from", icinga, "--dry-run"]);
+    expect(r.all).toContain("Parent: satellite-1 at 192.0.2.20:5665");
+    expect(r.all).not.toContain("Second parent:");
+  });
+
+  it("asks which parents when the parent zone has more than two", async () => {
+    fs.writeFileSync(
+      path.join(etc, "zones.conf"),
+      zonesBelow({
+        [PARENT]: "192.0.2.10",
+        [PARENT_2]: "192.0.2.11",
+        "icinga-master-3.example.com": "192.0.2.12",
+      }),
     );
     const r = await refused(icinga);
-    expect(r.all).toContain("has 2 parents");
-    expect(r.all).toContain("--parent-endpoint");
+    expect(r.all).toContain("has 3 endpoints");
+    expect(r.all).toContain("--second-parent-endpoint");
     expect(fs.existsSync(path.join(target, `${AGENT}.key`))).toBe(false);
   });
 
@@ -165,6 +241,18 @@ describe("nscp icinga-agent import", () => {
     expect(setting("parent port")).toBe("5665");
     expect(setting("trust on first use")).toBe("false");
     expect(iniValue(nscp.settingsFile, "/modules", "IcingaAgent")).toBe("enabled");
+    expect(setting("second parent host")).toBeUndefined();
+  });
+
+  it("points the agent at both parents of an HA zone", async () => {
+    fs.writeFileSync(path.join(etc, "zones.conf"), HA_ZONES);
+    const r = await nscp.run(["icinga-agent", "import", "--from", icinga]);
+    expect(r.all).toContain(`Second parent: ${PARENT_2} at 192.0.2.11:5665`);
+    expect(setting("parent endpoint")).toBe(PARENT);
+    expect(setting("parent host")).toBe("192.0.2.10");
+    expect(setting("second parent endpoint")).toBe(PARENT_2);
+    expect(setting("second parent host")).toBe("192.0.2.11");
+    expect(setting("second parent port")).toBe("5665");
   });
 
   it("leaves no staging or backup files behind", () => {
@@ -191,6 +279,9 @@ describe("nscp icinga-agent import", () => {
     ]);
     expect(r.all).toContain(`Imported the Icinga 2 agent '${AGENT}'`);
     expect(setting("parent host")).toBe("master.example.com");
+    // One parent this time: the second one of the import before is gone.
+    expect(setting("second parent endpoint")).toBeUndefined();
+    expect(setting("second parent host")).toBeUndefined();
   });
 
   it("refuses a certificate that is not the agent's own, even with --force", async () => {
@@ -230,7 +321,8 @@ describe("nscp icinga-agent import", () => {
 
   it("takes the folders and the names from the command line when the layout differs", async () => {
     // Certificates and configuration in unrelated places, two keys in the
-    // folder, and a zones.conf with two parents: every default is ambiguous.
+    // folder, and a zones.conf with two endpoints and no zones: every default
+    // is ambiguous.
     const elsewhere = nscp.scratch(`elsewhere-${Date.now()}`);
     const certFolder = path.join(elsewhere, "pki");
     const confFolder = path.join(elsewhere, "conf");
@@ -261,16 +353,38 @@ describe("nscp icinga-agent import", () => {
       );
 
     expect((await run([])).all).toContain("Cannot tell this agent's name");
-    expect((await run(["--endpoint-name", AGENT])).all).toContain("has 2 parents (sat-1, sat-2)");
+    // Nothing says the two share a zone.
+    expect((await run(["--endpoint-name", AGENT])).all).toContain(
+      "2 other Endpoints (sat-1, sat-2) and no Zone objects",
+    );
     const chosen = await run(["--endpoint-name", AGENT, "--parent-endpoint", "sat-2"]);
     expect(chosen.exitCode).toBe(0);
     expect(chosen.all).toContain(`Would import the Icinga 2 agent '${AGENT}' from ${certFolder}`);
     expect(chosen.all).toContain("Parent: sat-2 at sat-2.example.com:5666");
+    expect(chosen.all).not.toContain("Second parent:");
+    const both = await run([
+      "--endpoint-name",
+      AGENT,
+      "--parent-endpoint",
+      "sat-2",
+      "--second-parent-endpoint",
+      "sat-1",
+    ]);
+    expect(both.exitCode).toBe(0);
+    expect(both.all).toContain("Second parent: sat-1 at sat-1.example.com:5665");
   });
 
   it("explains itself with --help and without a subcommand", async () => {
     const help = await nscp.run(["icinga-agent", "import", "--help"]);
-    for (const option of ["from", "endpoint-name", "parent-host", "stop-icinga", "dry-run"]) {
+    for (const option of [
+      "from",
+      "endpoint-name",
+      "parent-host",
+      "second-parent-host",
+      "single-parent",
+      "stop-icinga",
+      "dry-run",
+    ]) {
       expect(help.all).toContain(option);
     }
     const bare = await nscp.run(["icinga-agent"], { allowFailure: true });
@@ -285,6 +399,9 @@ describe("nscp icinga-agent import", () => {
         "parent host": "old-master.example.com",
         "parent port": "15665",
         "parent fingerprint": "AA".repeat(32),
+        "second parent host": "old-master-2.example.com",
+        "second parent endpoint": "old-master-2",
+        "second parent fingerprint": "BB".repeat(32),
       },
     });
     const from = icinga;
@@ -299,6 +416,9 @@ describe("nscp icinga-agent import", () => {
     expect(value("parent host")).toBe("192.0.2.10");
     expect(value("parent port")).toBe("5665");
     expect(value("parent fingerprint") ?? "").toBe("");
+    expect(value("second parent host") ?? "").toBe("");
+    expect(value("second parent endpoint") ?? "").toBe("");
+    expect(value("second parent fingerprint") ?? "").toBe("");
   });
 
   it("says in a dry run that it would stop the Icinga agent", async () => {

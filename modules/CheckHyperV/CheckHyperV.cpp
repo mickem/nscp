@@ -6,7 +6,9 @@
 #include <chrono>
 #include <ctime>
 #include <map>
+#include <nscapi/macros.hpp>
 #include <nscapi/nscapi_metrics_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <str/utf8.hpp>
@@ -63,8 +65,30 @@ bool CheckHyperV::loadModuleEx(const std::string &alias, NSCAPI::moduleLoadMode)
         "created, reconfigured and removed while the agent runs. Nothing is collected while this is off.")
     ;
   // clang-format on
+
+  // [/settings/hyperv/metrics]: the bundle has no sections - the host
+  // counters and the per-VM rows sit side by side - so only the module-wide
+  // level, which a summary applies by label.
+  nscapi::metrics_level::settings_values metrics_levels;
+  // clang-format off
+  settings.alias().add_key_to_settings("metrics")
+    .add_string("default", sh::string_key(&metrics_levels.default_value, "full"), nscapi::metrics_level::default_key_title(),
+        nscapi::metrics_level::whole_key_description(
+            "Summary keeps the host counters (vms.health_ok, vms.health_critical, logical_processors, virtual_processors, partitions) and "
+            "the VM counts (vms.total, vms.running), and drops the per-virtual-machine rows (labelled vm=, except a VM named total, whose "
+            "label reads as an aggregate); it is a strict subset of full - no key moves. The host counters are read and the `vm metrics` "
+            "walk goes on at every level, off included: to stop the walk turn `vm metrics` off."))
+    ;
+  // clang-format on
+
   settings.register_all();
   settings.notify();
+
+  // Swapped whole, on every load: the metrics thread keeps whichever policy
+  // it took for the rest of its round.
+  std::vector<std::string> metrics_errors;
+  metrics_levels_.set(nscapi::metrics_level::make_policy(metrics_levels, settings.alias().get_settings_path("metrics"), metrics_errors));
+  for (const std::string &e : metrics_errors) NSC_LOG_ERROR(e);
 
   // Which fact sets fetchFacts builds is configuration, so it is re-read on
   // every load, a reload included: the core drops a set a producer stops
@@ -172,6 +196,10 @@ void CheckHyperV::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
   using nscapi::metrics::metric;
   using PDH::value_of;
 
+  // One copy for the whole round. The level only decides what is published:
+  // the counters are read and the walk is started below at every level.
+  const std::shared_ptr<const nscapi::metrics_level::policy> levels = metrics_levels_.get();
+
   std::map<std::string, double> host;
   bool have_host = false;
   const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
@@ -194,6 +222,7 @@ void CheckHyperV::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
   const bool have_vms = snap && snap->usable;
   if (!have_host && !have_vms) return;
 
+  const int first = response->bundles_size();
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("hyperv");
   describe(bundle, "Hyper-V host and virtual machines");
@@ -231,4 +260,8 @@ void CheckHyperV::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) 
     metric(bundle, "vms.total").help("Virtual machines on the host").gauge(static_cast<long long>(vms.size()));
     metric(bundle, "vms.running").help("Virtual machines that are running").gauge(running);
   }
+
+  // summary keeps what carries no vm= label: the host counters and the two
+  // VM counts, which are the aggregate the per-VM rows already have.
+  nscapi::metrics_level::apply_whole(levels->default_level(), response, first);
 }

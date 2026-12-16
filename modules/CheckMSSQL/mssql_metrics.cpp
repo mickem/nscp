@@ -53,7 +53,13 @@ void publish_counters(PB::Metrics::MetricsBundle *counters, const check_mssql_co
 
 }  // namespace
 
-void publish(const publication &what, PB::Metrics::MetricsMessage::Response *response) {
+const std::set<std::string> &summarisable_sections() {
+  static const std::set<std::string> sections;
+  return sections;
+}
+
+void publish(const publication &what, PB::Metrics::MetricsMessage::Response *response, const nscapi::metrics_level::policy &levels) {
+  if (!levels.publishes_anything()) return;
   PB::Metrics::MetricsBundle *bundle = response->add_bundles();
   bundle->set_key("mssql");
   describe(bundle, "Microsoft SQL Server, read over the configured connection");
@@ -65,6 +71,7 @@ void publish(const publication &what, PB::Metrics::MetricsMessage::Response *res
   PB::Metrics::MetricsBundle *counters = bundle->add_children();
   counters->set_key("counters");
   publish_counters(counters, *what.data);
+  nscapi::metrics_level::apply(levels, bundle, summarisable_sections());
 }
 
 }  // namespace mssql_metrics

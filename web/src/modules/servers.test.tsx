@@ -257,6 +257,39 @@ describe("Icinga agent page", () => {
     );
   });
 
+  it("connects to a second parent only with its endpoint, and asks for its pin too", async () => {
+    const writes = render(IcingaPage, [
+      { path: P, key: "parent host", value: "master-1.example" },
+      { path: P, key: "parent endpoint", value: "master-1" },
+      { path: P, key: "parent fingerprint", value: "AB:CD" },
+    ]);
+    expect(screen.queryByLabelText("Second parent fingerprint")).not.toBeInTheDocument();
+    await userEvent.type(await screen.findByLabelText("Second parent host"), "master-2.example");
+    expect(
+      screen.getByText(
+        /second parent endpoint \(the CN of the second parent's certificate\) is required/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("The first connection is not verified")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText("Second parent endpoint"), "master-1");
+    expect(screen.getByText(/names the first parent again/)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText("Second parent endpoint"));
+    await userEvent.type(screen.getByLabelText("Second parent endpoint"), "master-2");
+    await userEvent.type(screen.getByLabelText("Second parent fingerprint"), "EF:01");
+    expect(screen.queryByText("The first connection is not verified")).not.toBeInTheDocument();
+    await save();
+    await waitFor(() =>
+      expect(writes).toEqual([
+        `[${P}] second parent host=master-2.example`,
+        `[${P}] second parent endpoint=master-2`,
+        `[${P}] second parent fingerprint=EF:01`,
+        "[/modules] IcingaAgent=enabled",
+      ]),
+    );
+  });
+
   it("leaves the computed endpoint name out of the INI fragment", async () => {
     render(IcingaPage, []);
     await userEvent.click(await screen.findByRole("button", { name: "Show config" }));

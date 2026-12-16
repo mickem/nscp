@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -16,6 +17,10 @@ class Scheduler : public schedules::task_handler, public nscapi::impl::simple_pl
   // Window over which "run on startup" schedules are spread, see the
   // "startup window" setting.
   boost::posix_time::time_duration startup_window_;
+  // Whether fetchMetrics publishes the `scheduler` bundle
+  // ([/settings/scheduler/metrics]). Rebuilt and swapped whole by every load
+  // while the core's metrics thread may be reading it.
+  nscapi::metrics_level::policy_holder metrics_levels_;
   // True once startModule has run, i.e. once every other plugin is loaded and
   // startup runs are safe to fire. Reloads happen after that point and are
   // never followed by another startModule (the core calls it once per plugin

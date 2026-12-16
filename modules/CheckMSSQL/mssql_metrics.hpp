@@ -4,7 +4,10 @@
 #pragma once
 
 #include <chrono>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/protobuf/metrics.hpp>
+#include <set>
+#include <string>
 
 #include "check_mssql_counters.hpp"
 
@@ -62,9 +65,16 @@ struct publication {
   long long last_success_age = -1;
 };
 
-// Append the `mssql` bundle to `response`. A counter the server did not
-// report, or a rate with no previous read to compare with, gets no series:
-// the check's -1 "unavailable" is never published as a value.
-void publish(const publication &what, PB::Metrics::MetricsMessage::Response *response);
+// The sections a summary reduces: none. `counters` describes the server as
+// a whole, so it is published in full at summary.
+const std::set<std::string> &summarisable_sections();
+
+// Append the `mssql` bundle to `response`, at the levels `levels` sets
+// ([/settings/mssql/metrics]); the default publishes everything. A counter
+// the server did not report, or a rate with no previous read to compare
+// with, gets no series: the check's -1 "unavailable" is never published as a
+// value.
+void publish(const publication &what, PB::Metrics::MetricsMessage::Response *response,
+             const nscapi::metrics_level::policy &levels = nscapi::metrics_level::policy());
 
 }  // namespace mssql_metrics

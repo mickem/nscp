@@ -14,7 +14,8 @@ import { useMemo, useState } from "react";
 import CollapsibleCard from "./atoms/CollapsibleCard.tsx";
 import { SettingsDescription, useGetSettingsDescriptionsQuery, useUpdateSettingsMutation } from "../api/api.ts";
 import {
-  defaultLevel,
+  effectiveDefault,
+  gateOn,
   groupMetricsLevels,
   INHERIT,
   LEVELS,
@@ -118,6 +119,18 @@ export default function MetricsLevelsWidget() {
   };
   const busy = (entry: SettingsDescription) => pending[`${entry.path}/${entry.key}`] === true;
 
+  // A module with a switch for collecting metrics at all: `off` is that
+  // switch, so polling stops with it, and a level turns it back on. The level
+  // key keeps what it held, which is what the switch on the module's own page
+  // comes back to.
+  const pickDefault = async (section: LevelSection, value: string) => {
+    const gate = section.gate;
+    if (gate === undefined) return write(section.default, value);
+    if (value === "off") return write(gate, "false");
+    await write(section.default, value);
+    if (!gateOn(section)) await write(gate, "true");
+  };
+
   return (
     // Folded by default, unlike the fact sets: on this page the snapshot
     // below is what most visits are for, and the levels are set once.
@@ -132,7 +145,8 @@ export default function MetricsLevelsWidget() {
       </Typography>
       <Stack divider={<Divider />} sx={{ mt: 1 }}>
         {sections.map((section) => {
-          const fallback = defaultLevel(section.default);
+          const fallback = effectiveDefault(section);
+          const collecting = gateOn(section);
           return (
             <List
               key={section.path}
@@ -156,9 +170,13 @@ export default function MetricsLevelsWidget() {
                 entry={section.default}
                 choices={LEVELS}
                 current={fallback}
-                disabled={busy(section.default)}
-                onPick={(value) => void write(section.default, value)}
-                secondary="every section without a level of its own"
+                disabled={busy(section.default) || (section.gate !== undefined && busy(section.gate))}
+                onPick={(value) => void pickDefault(section, value)}
+                secondary={
+                  collecting
+                    ? "every section without a level of its own"
+                    : "the module is not collecting metrics; pick a level to turn it on"
+                }
               />
               {section.sections.map((entry) => {
                 const current = sectionLevel(entry);
@@ -169,11 +187,15 @@ export default function MetricsLevelsWidget() {
                     entry={entry}
                     choices={[INHERIT, ...LEVELS]}
                     current={current}
-                    disabled={busy(entry)}
+                    // Nothing is published while the module collects nothing,
+                    // so a section's level has no effect to show.
+                    disabled={busy(entry) || !collecting}
                     // Inherit is the empty value, which is what the agent
                     // reads as "no level of its own".
                     onPick={(value) => void write(entry, value === INHERIT ? "" : value)}
-                    secondary={current === INHERIT ? `inherits ${fallback}` : undefined}
+                    secondary={
+                      !collecting ? "off with the module" : current === INHERIT ? `inherits ${fallback}` : undefined
+                    }
                   />
                 );
               })}

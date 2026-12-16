@@ -177,6 +177,48 @@ TEST(MssqlMetricsPublish, WithoutDataOnlyUpAndTheAgeArePublished) {
   EXPECT_EQ(value(response2.bundles(0), "last_success_age"), nullptr);
 }
 
+// --- levels ([/settings/mssql/metrics]) ---------------------------------------------
+
+namespace {
+mssql_metrics::publication some_counters(const counters_info &c) {
+  mssql_metrics::publication what;
+  what.data = &c;
+  what.up = true;
+  what.last_success_age = 3;
+  return what;
+}
+}  // namespace
+
+TEST(MssqlMetricsLevels, TheDefaultPolicyAndSummaryAreTheSameAsBefore) {
+  counters_info c;
+  c.hit_ratio = 99.5;
+  c.page_life_expectancy = 4210;
+  c.batch_requests = 125;
+  PB::Metrics::MetricsMessage::Response before;
+  mssql_metrics::publish(some_counters(c), &before);
+  // The counters describe the server as a whole: nothing for a summary to drop.
+  for (const nscapi::metrics_level::level l : {nscapi::metrics_level::level::full, nscapi::metrics_level::level::summary}) {
+    PB::Metrics::MetricsMessage::Response r;
+    mssql_metrics::publish(some_counters(c), &r, nscapi::metrics_level::policy(l));
+    EXPECT_EQ(r.SerializeAsString(), before.SerializeAsString()) << nscapi::metrics_level::to_string(l);
+  }
+}
+
+TEST(MssqlMetricsLevels, OffPublishesNothingAndCountersOffLeavesUpAndTheAge) {
+  counters_info c;
+  c.page_life_expectancy = 4210;
+  PB::Metrics::MetricsMessage::Response off;
+  mssql_metrics::publish(some_counters(c), &off, nscapi::metrics_level::policy(nscapi::metrics_level::level::off));
+  EXPECT_EQ(off.bundles_size(), 0);
+
+  PB::Metrics::MetricsMessage::Response no_counters;
+  mssql_metrics::publish(some_counters(c), &no_counters,
+                         nscapi::metrics_level::policy(nscapi::metrics_level::level::full, {{"counters", nscapi::metrics_level::level::off}}));
+  ASSERT_EQ(no_counters.bundles_size(), 1);
+  EXPECT_EQ(no_counters.bundles(0).children_size(), 0);
+  EXPECT_NE(value(no_counters.bundles(0), "up"), nullptr);
+}
+
 // --- staleness ---------------------------------------------------------------------
 
 TEST(MssqlMetricsStaleness, TheLastGoodReadStandsForThreeIntervalsThenOnlyUpAndAgeRemain) {

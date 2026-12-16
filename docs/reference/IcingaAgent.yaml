@@ -84,6 +84,39 @@ common:
           description: The parent's cluster port.
           sample: false
           title: PARENT PORT
+        second parent endpoint:
+          advanced: false
+          default_value: ''
+          description: 'The second parent''s endpoint name, the CN of its certificate. Required with `second
+            parent host`, for the same reason as `parent endpoint`. Checks it schedules run as `IcingaAgent:<second
+            parent endpoint>`: a permission policy rule for `IcingaAgent` alone covers both parents, one
+            for `IcingaAgent:<parent endpoint>` only the first.'
+          sample: false
+          title: SECOND PARENT ENDPOINT
+        second parent fingerprint:
+          advanced: false
+          default_value: ''
+          description: 'SHA-256 fingerprint of the second parent''s certificate, pinning it on the first
+            connection the way `parent fingerprint` pins the first parent. Each parent has a certificate
+            of its own, so each has its own pin. Empty (the default): no pin.'
+          sample: false
+          title: SECOND PARENT FINGERPRINT
+        second parent host:
+          advanced: false
+          default_value: ''
+          description: 'Address of the other endpoint in the parent zone, when that zone has two: two
+            masters, or two satellites. The agent keeps a connection to both parents at the same time,
+            as the Icinga agent does: each of them runs the checks it is responsible for, and a check
+            scheduled by a parent the agent is not connected to fails on that parent. Empty (the default):
+            one parent.'
+          sample: false
+          title: SECOND PARENT HOST
+        second parent port:
+          advanced: false
+          default_value: '5665'
+          description: The second parent's cluster port.
+          sample: false
+          title: SECOND PARENT PORT
         threads:
           advanced: false
           default_value: '4'
@@ -98,7 +131,8 @@ common:
             ca sign` on the master. Treat it as a password: it does not expire, and whoever holds it can
             have the master sign a certificate for this endpoint name. The agent sends it to the parent
             on every connect, so on a first connection that is not verified (no `ca.crt`, no `parent fingerprint`)
-            it goes to whoever answers at `parent host`.'
+            it goes to whoever answers at `parent host` - and at `second parent host`, when there are
+            two parents.'
           sample: false
           title: TICKET
         tls version:

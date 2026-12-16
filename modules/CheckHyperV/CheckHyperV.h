@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <nscapi/nscapi_facts_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -27,6 +28,11 @@ class CheckHyperV : public nscapi::impl::simple_plugin {
   // Read by fetchFacts on the core's scheduler thread, written by
   // loadModuleEx on the loading thread; the atomic is that hand-over.
   std::atomic<bool> facts_vms_{false};
+
+  // How much of the `hyperv` bundle fetchMetrics publishes
+  // ([/settings/hyperv/metrics]). Rebuilt and swapped whole by every load
+  // while the core's metrics thread may be reading it.
+  nscapi::metrics_level::policy_holder metrics_levels_;
 
   // The virtual machines fetchMetrics publishes, walked once a minute on a
   // thread of its own. Only while `vm metrics` ([/settings/hyperv], off by

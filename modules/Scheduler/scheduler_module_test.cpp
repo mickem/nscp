@@ -376,6 +376,57 @@ TEST_F(SchedulerModule, MetricsArePublishedUnderTheSchedulerBundle) {
   EXPECT_GT(response.bundles(0).value_size(), 0);
 }
 
+// [/settings/scheduler/metrics]: only the module-wide level, since the
+// bundle has no per-schedule samples a summary could drop.
+TEST_F(SchedulerModule, TheMetricsLevelDefaultsToFull) {
+  ASSERT_TRUE(load());
+  EXPECT_EQ(core().default_for("/settings/scheduler/metrics", "default"), "full");
+}
+
+TEST_F(SchedulerModule, MetricsOffPublishesNoBundle) {
+  core().set_setting("/settings/scheduler/metrics", "default", "off");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  EXPECT_EQ(response.bundles_size(), 0);
+}
+
+TEST_F(SchedulerModule, MetricsSummaryPublishesTheSameAsFull) {
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response full;
+  module_.fetchMetrics(&full);
+  core().set_setting("/settings/scheduler/metrics", "default", "summary");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response summary;
+  module_.fetchMetrics(&summary);
+  ASSERT_EQ(summary.bundles_size(), 1);
+  ASSERT_EQ(summary.bundles(0).value_size(), full.bundles(0).value_size());
+  for (int i = 0; i < summary.bundles(0).value_size(); ++i) EXPECT_EQ(summary.bundles(0).value(i).key(), full.bundles(0).value(i).key());
+}
+
+TEST_F(SchedulerModule, AReloadTurnsMetricsBackOn) {
+  core().set_setting("/settings/scheduler/metrics", "default", "false");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response off;
+  module_.fetchMetrics(&off);
+  EXPECT_EQ(off.bundles_size(), 0);
+  core().set_setting("/settings/scheduler/metrics", "default", "");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response on;
+  module_.fetchMetrics(&on);
+  ASSERT_EQ(on.bundles_size(), 1);
+  EXPECT_EQ(on.bundles(0).key(), "scheduler");
+}
+
+TEST_F(SchedulerModule, AnUnknownMetricsLevelIsLoggedAndPublishesInFull) {
+  core().set_setting("/settings/scheduler/metrics", "default", "some");
+  ASSERT_TRUE(load());
+  EXPECT_TRUE(out_.contains("Invalid metrics level 'some'")) << out_.str();
+  PB::Metrics::MetricsMessage::Response response;
+  module_.fetchMetrics(&response);
+  EXPECT_EQ(response.bundles_size(), 1);
+}
+
 TEST_F(SchedulerModule, PrepareShutdownAndUnloadWithoutStartingAreSafe) {
   schedules({{"cpu", "check_cpu"}});
   ASSERT_TRUE(load());

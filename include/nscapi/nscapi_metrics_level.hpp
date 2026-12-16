@@ -236,6 +236,22 @@ inline void apply(const policy &p, PB::Metrics::MetricsBundle *top, const std::s
   if (kept < children->size()) children->DeleteSubrange(kept, children->size() - kept);
 }
 
+// Applies a module-wide level to the bundles a module publishes whole, with no
+// sections a level could pick out: the Hyper-V bundle, whose per-VM samples sit
+// next to the host counters, and whatever bundles Python scripts return. `first`
+// is the index in `response` of the module's first bundle, so the bundles other
+// modules put there before it are left alone. Off removes the module's bundles;
+// summary reduces each with summarise(), which keeps what has no label or only
+// aggregate ones; full changes nothing.
+inline void apply_whole(const level l, PB::Metrics::MetricsMessage::Response *response, const int first = 0) {
+  if (l == level::full || first < 0 || first >= response->bundles_size()) return;
+  if (l == level::off) {
+    response->mutable_bundles()->DeleteSubrange(first, response->bundles_size() - first);
+    return;
+  }
+  for (int i = first; i < response->bundles_size(); ++i) summarise(response->mutable_bundles(i));
+}
+
 // One key of a module's `metrics` section, for the module's settings loop.
 struct section_key {
   const char *key;
@@ -244,12 +260,27 @@ struct section_key {
 };
 
 inline std::string default_key_title() { return "Metrics level"; }
-inline std::string default_key_description() {
+// `default` of a module with sections. `instances` names what a summary drops,
+// in the module's own words ("per node, per guest").
+inline std::string default_key_description(const std::string &instances) {
   return "How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics "
          "consumer): full (the default) publishes everything; summary keeps each section's totals and drops its per-instance samples "
-         "(per core, per interface, per disk), and is a strict subset of full - no key moves; off publishes nothing. The other keys in this "
+         "(" +
+         instances +
+         "), and is a strict subset of full - no key moves; off publishes nothing. The other keys in this "
          "section override it for one section, and an empty one inherits it. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). "
          "Only what is published changes: collectors keep running and checks see the same data.";
+}
+inline std::string default_key_description() { return default_key_description("per core, per interface, per disk"); }
+
+// `default` of a module that publishes its metrics whole, with no sections to
+// set one by one. `summary` says what a summary does to them.
+inline std::string whole_key_description(const std::string &summary) {
+  return "How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics "
+         "consumer): full (the default) publishes everything and off publishes nothing. " +
+         summary +
+         " Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks "
+         "see the same data.";
 }
 
 }  // namespace metrics_level

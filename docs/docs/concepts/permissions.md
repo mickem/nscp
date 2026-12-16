@@ -67,7 +67,7 @@ modules that have one supply it; modules that don't leave it empty.
 |--------------------------------------|------------------------|---------------------------------------------------------------------|
 | **WEBServer**                        | `WEBServer`            | The authenticated web user from the session cookie (`uid`)          |
 | **NRPEServer**                       | `NRPEServer`           | Verified client cert CN value when `client identity source = cn`    |
-| **IcingaAgent** (experimental)       | `IcingaAgent`          | The verified Icinga parent's endpoint name (`parent endpoint`)      |
+| **IcingaAgent** (experimental)       | `IcingaAgent`          | The verified Icinga parent's endpoint name (`parent endpoint`, or `second parent endpoint` for checks the second parent sends) |
 | **NSClientServer** (legacy check_nt) | `NSClientServer`       | None today                                                          |
 | **NSCAServer**                       | `NSCAServer`           | None today — sender id from the NSCA header is a natural future fit |
 | **Scheduler**                        | `Scheduler`            | None today — schedule alias is a natural future fit                 |
@@ -137,6 +137,24 @@ other than the configured `parent endpoint`, and it runs no checks on the one co
 ```ini
 [/settings/permissions/policies]
 IcingaAgent:icinga-master = CheckSystem.*, CheckDisk.check_drivesize
+```
+
+With two parents (an HA zone, `second parent endpoint` set) a check runs as the parent that sent it. A rule for the
+bare module covers both, since a subject without a principal matches every principal of that module (see
+[pattern syntax](#pattern-syntax)):
+
+```ini
+[/settings/permissions/policies]
+IcingaAgent = CheckSystem.*, CheckDisk.check_drivesize
+```
+
+That grants no more than the two named rules would: the agent runs checks only for the parents it is configured with,
+and only once it has verified each one's certificate. Name the parents when they should be granted different checks:
+
+```ini
+[/settings/permissions/policies]
+IcingaAgent:icinga-master-1 = CheckSystem.*, CheckDisk.check_drivesize
+IcingaAgent:icinga-master-2 = CheckSystem.check_cpu
 ```
 
 The module has no allow-list of its own. Its only command-related switch is `allow arguments` (default `true`, since

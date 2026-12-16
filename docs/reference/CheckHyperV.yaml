@@ -50,6 +50,27 @@ windows:
             and removed while the agent runs. Nothing is collected while this is off.'
           sample: false
           title: HYPER-V VMS FACTS
+    /settings/hyperv/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything
+            and off publishes nothing. Summary keeps the host counters (vms.health_ok, vms.health_critical,
+            logical_processors, virtual_processors, partitions) and the VM counts (vms.total, vms.running),
+            and drops the per-virtual-machine rows (labelled vm=, except a VM named total, whose label
+            reads as an aggregate); it is a strict subset of full - no key moves. The host counters are
+            read and the `vm metrics` walk goes on at every level, off included: to stop the walk turn
+            `vm metrics` off. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what
+            is published changes: collectors keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
   queries:
     check_hyperv_cpu:
       common_fields:

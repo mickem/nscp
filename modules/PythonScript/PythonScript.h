@@ -6,6 +6,7 @@
 #include <boost/filesystem.hpp>
 #include <memory>
 #include <nscapi/nscapi_discovery_helper.hpp>
+#include <nscapi/nscapi_metrics_level.hpp>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/metrics.hpp>
@@ -26,6 +27,10 @@ class PythonScript : public nscapi::impl::simple_plugin {
   // `python_script`, which takes the GIL, and the interpreter is only
   // initialised once the walk has produced the settings `init()` needs.
   std::vector<std::pair<std::string, std::string> > pending_scripts_;
+  // How much of what the scripts return fetchMetrics publishes
+  // ([/settings/python/metrics]). Rebuilt and swapped whole by every load,
+  // a reload included, while the core's metrics thread may be reading it.
+  nscapi::metrics_level::policy_holder metrics_levels_;
 
  public:
   // Discovery probe (module.json "discovery"): the scripts under the
