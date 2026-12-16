@@ -9,13 +9,20 @@
  * conversation and the argument handling; smtp-send.test.ts covers TLS and
  * AUTH against a real server.
  */
-import { FakeSmtpServer, NscpInstance, onWindows, parseMail } from "@fixtures/index";
+import { FakeSmtpServer, NscpInstance, onDarwin, onWindows, parseMail } from "@fixtures/index";
 
 jest.setTimeout(180_000);
 
 const HOST = "alert-host.example.com";
 const RECIPIENTS = ["ops@example.com", "oncall@example.com"];
-const DRIVE = onWindows ? "C:" : "/";
+// The failing check, with a threshold that is always crossed whatever the
+// machine holds. A drive where the agent can read them; macOS has no drive
+// reader yet, so there it is the size of a file of this suite.
+const DISK_CHECK = onDarwin ? "check_files" : "check_drivesize";
+const DISK_COMMAND = onDarwin
+  ? `check_files path=${__dirname}/src pattern=smtp-server.ts "crit=size >= 0"`
+  : `check_drivesize drive=${onWindows ? "C:" : "/"} "crit=used >= 0"`;
+const DISK_METRIC = onDarwin ? "size" : "used";
 
 describe("stand-alone e-mail alerts", () => {
   let nscp: NscpInstance;
@@ -49,10 +56,9 @@ describe("stand-alone e-mail alerts", () => {
         interval: "1h",
         "run on startup": "true",
       },
-      // A threshold that is always crossed, whatever the machine's disk
-      // holds, and a check whose answer is fixed.
+      // A check that always fails and one whose answer is fixed.
       "/settings/scheduler/schedules/disk": {
-        command: `check_drivesize drive=${DRIVE} "crit=used >= 0"`,
+        command: DISK_COMMAND,
       },
       "/settings/scheduler/schedules/backup": {
         command: 'check_warning "message=last backup is 3 days old"',
@@ -124,18 +130,18 @@ describe("stand-alone e-mail alerts", () => {
 
     const [text, html] = parts.map((p) => p.body);
     expect(text).toContain(`disk on ${HOST} is CRITICAL`);
-    expect(text).toContain('check "check_drivesize"');
+    expect(text).toContain(`check "${DISK_CHECK}"`);
     // The check's own words, without the performance data pasted on the end.
     expect(text).toMatch(/CRITICAL/);
     expect(text).not.toContain("|");
     // ... which is listed instead, one metric a line.
-    expect(text).toMatch(/^ {2}.*used.* = [\d.]+/m);
+    expect(text).toMatch(new RegExp(`^ {2}.*${DISK_METRIC}.* = [\\d.]+`, "m"));
 
     expect(html).toContain("<table");
     expect(html).toContain(`disk on ${HOST} is CRITICAL`);
     // The critical colour of the title bar.
     expect(html).toContain("background:#c62828");
-    expect(html).toMatch(/<td[^>]*>[^<]*used[^<]*<\/td>/);
+    expect(html).toMatch(new RegExp(`<td[^>]*>[^<]*${DISK_METRIC}[^<]*</td>`));
   });
 
   it("colours a warning as a warning", async () => {
