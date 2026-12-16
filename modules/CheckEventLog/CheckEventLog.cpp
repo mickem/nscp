@@ -161,7 +161,13 @@ bool CheckEventLog::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode)
     // Only at startup: on a reload bookmarks_ already holds the live positions,
     // and re-reading the stored ones would rewind them.
     nscapi::core_helper core(get_core(), get_id());
-    for (const nscapi::core_helper::storage_map::value_type &e : core.get_storage_strings("eventlog.bookmarks")) {
+    nscapi::core_helper::storage_map stored;
+    if (!core.read_storage("eventlog.bookmarks", stored)) {
+      // Said apart from "no bookmarks yet", which looks the same from here
+      // on: the checks using one start over, and report what they already had.
+      NSC_LOG_ERROR_STD("Failed to restore the event log bookmarks: the stored positions could not be read, so bookmarked checks start from the beginning");
+    }
+    for (const nscapi::core_helper::storage_map::value_type &e : stored) {
       bookmarks_.add(e.first, e.second);
     }
   }

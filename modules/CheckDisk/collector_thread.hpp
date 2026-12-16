@@ -88,6 +88,11 @@ class collector_thread {
   // Storage keys written by save_trends(), so rows for drives that have since
   // aged out can be cleared instead of lingering in nsclient.db forever.
   std::set<std::string> saved_keys_;
+  // Whether load_trends() read the stored history (an empty one counts).
+  // False after a read that failed, which keeps save_trends() from writing
+  // this run's short history over the one it could not see. Only touched on
+  // the collector thread, like saved_keys_.
+  bool trends_loaded_ = false;
 
   // Used bytes per volume over the last hour and day (see used_history.hpp),
   // fed from every disk-free fetch on a monotonic clock. Only the collector

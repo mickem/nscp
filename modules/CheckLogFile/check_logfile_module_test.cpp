@@ -109,6 +109,17 @@ TEST_F(CheckLogFileModule, AnInvalidFileAccessModeIsReported) {
 
 // dontStart builds the monitor but must not start its thread; a reload stops
 // the old one and builds a new one.
+// A store that cannot be read is not the same as one with no bookmarks in it,
+// though the module carries on the same way: it says which of the two it was.
+TEST_F(CheckLogFileModule, BookmarksThatCannotBeReadAreReported) {
+  ASSERT_TRUE(load());
+  EXPECT_FALSE(core().has_logged("Failed to restore the log file bookmarks"));
+
+  core().fail_storage();
+  ASSERT_TRUE(load());
+  EXPECT_TRUE(core().has_logged("Failed to restore the log file bookmarks"));
+}
+
 TEST_F(CheckLogFileModule, ReloadingWithoutStartingIsSafe) {
   ASSERT_TRUE(load());
   ASSERT_TRUE(load());

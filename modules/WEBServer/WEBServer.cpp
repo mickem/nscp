@@ -520,10 +520,21 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
     if (persist_sessions_) {
       try {
         nscapi::core_helper core(get_core(), get_id());
-        const nscapi::core_helper::storage_map stored = core.get_storage_strings(kSessionStorageContext);
-        const auto row = stored.find(kSessionStorageKey);
-        if (row != stored.end()) {
-          session->import_sessions(session_persistence::parse_sessions(row->second));
+        nscapi::core_helper::storage_map stored;
+        if (core.read_storage(kSessionStorageContext, stored)) {
+          const auto row = stored.find(kSessionStorageKey);
+          if (row != stored.end()) {
+            session->import_sessions(session_persistence::parse_sessions(row->second));
+          }
+        } else {
+          // Not the same as no stored sessions. The table was not taken over,
+          // so it is not this run's to hand back: written at the next logout
+          // or shutdown, the empty table of this run would replace the one
+          // that could not be read. Users log in again for now, and the
+          // stored sessions are there for the next start.
+          sessions_loaded_ = false;
+          NSC_LOG_ERROR(
+              "Failed to restore web sessions: the stored sessions could not be read. They are left as they are, and sessions of this run are not kept.");
         }
       } catch (const std::exception &e) {
         NSC_LOG_ERROR("Failed to restore web sessions: " + utf8::utf8_from_native(e.what()));

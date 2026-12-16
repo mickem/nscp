@@ -111,7 +111,13 @@ bool CheckLogFile::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) 
   // position which was retired on an earlier shutdown; it is remembered as a
   // key so it is not written again, but it is not a position.
   nscapi::core_helper core(get_core(), get_id());
-  for (const nscapi::core_helper::storage_map::value_type &e : core.get_storage_strings(bookmark_context)) {
+  nscapi::core_helper::storage_map stored;
+  if (!core.read_storage(bookmark_context, stored)) {
+    // Said apart from "no bookmarks yet", which looks the same from here on:
+    // the checks using one start over, and report what they already had.
+    NSC_LOG_ERROR_STD("Failed to restore the log file bookmarks: the stored positions could not be read, so bookmarked files are read from the start");
+  }
+  for (const nscapi::core_helper::storage_map::value_type &e : stored) {
     if (e.second.empty()) continue;
     persisted_keys_.insert(e.first);
     bookmarks_.add(e.first, e.second);
