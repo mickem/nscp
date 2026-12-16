@@ -6,6 +6,7 @@
 #include <boost/date_time.hpp>
 #include <boost/thread/lock_types.hpp>
 #include <fstream>
+#include <net/socket/socket_helpers.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper.hpp>
@@ -36,14 +37,15 @@ struct simple_string_functor {
     return value;
   }
 };
+// The host the header names (see functions::header_host), or this agent's
+// `hostname` when it names none: a schedule without `source`, a script's
+// simple_submit.
 struct header_host_functor {
-  std::string operator()(const config_object &, const std::string channel, const PB::Common::Header &hdr,
+  std::string operator()(const config_object &config, const std::string, const PB::Common::Header &hdr,
                          const PB::Commands::QueryResponseMessage::Response &) {
-    std::string sender = hdr.sender_id();
-    for (const PB::Common::Host &h : hdr.hosts()) {
-      if (h.id() == sender) return h.host();
-    }
-    return sender;
+    std::string host = nscapi::protobuf::functions::header_host(hdr);
+    if (host.empty()) host = config.hostname;
+    return host;
   }
 };
 struct payload_command_functor {
@@ -152,11 +154,35 @@ bool SimpleFileWriter::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
 
         .add_string("channel", sh::string_key(&channel, "FILE"), "CHANNEL", "The channel to listen to.")
 
+        .add_string("hostname", sh::string_key(&hostname_, "auto"), "HOSTNAME",
+                    "The host name of the monitored computer: the ${host} of a result that does not name a host of its own "
+                    "(a schedule without source, a script's simple_submit).\n"
+                    "Set this to auto (default) to use the windows name of the computer.\n\n"
+                    "auto\tHostname\n"
+                    "${host}\tHostname\n"
+                    "${host_lc}\tHostname in lowercase\n"
+                    "${host_uc}\tHostname in uppercase\n"
+                    "${domain}\tDomainname\n"
+                    "${domain_lc}\tDomainname in lowercase\n"
+                    "${domain_uc}\tDomainname in uppercase\n"
+                    "${address_ipv4}\tIPv4 address of the computer\n"
+                    "${address_ipv6}\tIPv6 address of the computer (lowercase, compressed)\n"
+                    "${address_ipv6_lc}\tIPv6 address in lowercase (compressed)\n"
+                    "${address_ipv6_uc}\tIPv6 address in uppercase (compressed)\n"
+                    "${address_ipv6_lc_comp}\tIPv6 address in lowercase, compressed (2001:db8::7)\n"
+                    "${address_ipv6_lc_uncomp}\tIPv6 address in lowercase, uncompressed (2001:0db8:0000:0000:0000:0000:0000:0007)\n"
+                    "${address_ipv6_uc_comp}\tIPv6 address in uppercase, compressed\n"
+                    "${address_ipv6_uc_uncomp}\tIPv6 address in uppercase, uncompressed\n")
+
         .add_string("time-syntax", sh::string_key(&config.time_format, "%Y-%m-%d %H:%M:%S"), "TIME SYNTAX",
                     "The date format using strftime format flags. This is the time of writing the message as messages currently does not have a source time.");
 
     settings.register_all();
     settings.notify();
+    // Expanded from what notify() just stored, so a reload re-reads the
+    // setting rather than expanding the previous result again; published
+    // with the rest of config below.
+    config.hostname = socket_helpers::expand_hostname(hostname_);
 
     nscapi::core_helper core(get_core(), get_id());
     // A channel changed in the ini replaces the old subscription rather than

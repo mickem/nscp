@@ -5,6 +5,7 @@
 
 #include <boost/thread.hpp>
 #include <map>
+#include <net/socket/socket_helpers.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper.hpp>
@@ -17,6 +18,7 @@
 #include <nscapi/settings/proxy.hpp>
 #include <parsers/expression/expression.hpp>
 #include <str/format.hpp>
+#include <utility>
 #include <vector>
 
 namespace sh = nscapi::settings_helper;
@@ -33,15 +35,22 @@ struct simple_string_functor {
   std::string operator()(const std::string, const PB::Common::Header &, const PB::Commands::QueryResponseMessage::Response &) { return value; }
   std::string operator()(const SimpleCache::cache_query &) { return value; }
 };
+// The host the header names (see functions::header_host), or this agent's
+// `hostname` when it names none: a schedule without `source`, a script's
+// simple_submit. A check_cache query without host= looks up the same local
+// name, so a local result is found the way it is stored.
 struct header_host_functor {
+  std::string hostname;
+  explicit header_host_functor(std::string hostname) : hostname(std::move(hostname)) {}
   std::string operator()(const std::string, const PB::Common::Header &hdr, const PB::Commands::QueryResponseMessage::Response &) {
-    std::string sender = hdr.sender_id();
-    for (int i = 0; i < hdr.hosts_size(); i++) {
-      if (hdr.hosts(i).id() == sender) return hdr.hosts(i).host();
-    }
-    return "";
+    std::string host = nscapi::protobuf::functions::header_host(hdr);
+    if (host.empty()) host = hostname;
+    return host;
   }
-  std::string operator()(const SimpleCache::cache_query &query) { return query.host; }
+  std::string operator()(const SimpleCache::cache_query &query) {
+    if (!query.host.empty()) return query.host;
+    return hostname;
+  }
 };
 struct payload_command_functor {
   std::string operator()(const std::string, const PB::Common::Header &, const PB::Commands::QueryResponseMessage::Response &payload) {
@@ -86,10 +95,34 @@ bool SimpleCache::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
                   "${command} = The command name, ${host} the host, ${channel} the receiving channel, ${alias} the alias for the command, ${alias-or-command} "
                   "= alias if set otherwise command, ${message} = the message data (no escape), ${result} = The result status (number).")
 
-      .add_string("channel", sh::string_key(&channel, "CACHE"), "CHANNEL", "The channel to listen to.");
+      .add_string("channel", sh::string_key(&channel, "CACHE"), "CHANNEL", "The channel to listen to.")
+
+      .add_string("hostname", sh::string_key(&hostname_, "auto"), "HOSTNAME",
+                  "The host name of the monitored computer: the ${host} of a result that does not name a host of its own "
+                  "(a schedule without source, a script's simple_submit), and of a check_cache query without host.\n"
+                  "Set this to auto (default) to use the windows name of the computer.\n\n"
+                  "auto\tHostname\n"
+                  "${host}\tHostname\n"
+                  "${host_lc}\tHostname in lowercase\n"
+                  "${host_uc}\tHostname in uppercase\n"
+                  "${domain}\tDomainname\n"
+                  "${domain_lc}\tDomainname in lowercase\n"
+                  "${domain_uc}\tDomainname in uppercase\n"
+                  "${address_ipv4}\tIPv4 address of the computer\n"
+                  "${address_ipv6}\tIPv6 address of the computer (lowercase, compressed)\n"
+                  "${address_ipv6_lc}\tIPv6 address in lowercase (compressed)\n"
+                  "${address_ipv6_uc}\tIPv6 address in uppercase (compressed)\n"
+                  "${address_ipv6_lc_comp}\tIPv6 address in lowercase, compressed (2001:db8::7)\n"
+                  "${address_ipv6_lc_uncomp}\tIPv6 address in lowercase, uncompressed (2001:0db8:0000:0000:0000:0000:0000:0007)\n"
+                  "${address_ipv6_uc_comp}\tIPv6 address in uppercase, compressed\n"
+                  "${address_ipv6_uc_uncomp}\tIPv6 address in uppercase, uncompressed\n");
 
   settings.register_all();
   settings.notify();
+  // Expanded from what notify() just stored, so a reload re-reads the setting
+  // rather than expanding the previous result again. It reaches the handlers
+  // inside the ${host} functors, which are swapped in under the lock below.
+  const std::string hostname = socket_helpers::expand_hostname(hostname_);
 
   nscapi::core_helper core(get_core(), get_id());
   core.register_channel(channel);
@@ -112,8 +145,8 @@ bool SimpleCache::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
       index_lookup_.push_back(payload_command_functor());
       command_lookup_.push_back(payload_command_functor());
     } else if (e.name == "host") {
-      index_lookup_.push_back(header_host_functor());
-      command_lookup_.push_back(header_host_functor());
+      index_lookup_.push_back(header_host_functor(hostname));
+      command_lookup_.push_back(header_host_functor(hostname));
     } else if (e.name == "channel") {
       index_lookup_.push_back(channel_functor());
       command_lookup_.push_back(channel_functor());
@@ -183,7 +216,7 @@ void SimpleCache::check_cache(const PB::Commands::QueryRequestMessage::Request &
   // clang-format off
 	desc.add_options()
 		("key", po::value<std::string>(&key), "The key (will not be parsed)")
-		("host", po::value<std::string>(&query.host), "The host to look for (translates into the key)")
+		("host", po::value<std::string>(&query.host), "The host to look for (translates into the key), the module's hostname when not given")
 		("command", po::value<std::string>(&query.command), "The command to look for (translates into the key)")
 		("channel", po::value<std::string>(&query.channel), "The channel to look for (translates into the key)")
 		("alias", po::value<std::string>(&query.alias), "The alias to look for (translates into the key)")

@@ -31,5 +31,6 @@ list_cache
 UNKNOWN: srv01-nightly_backup
 ```
 
-Here the writer's `primary index` includes `${host}` while the reader asked for
-the command name alone.
+Here the writer's `primary index` includes `${host}` and the result came from
+`srv01`, while the reader asked for the command name alone - which fills in
+this agent's own `hostname`, not `srv01`. Ask with `host=srv01` instead.

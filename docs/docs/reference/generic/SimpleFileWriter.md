@@ -28,6 +28,7 @@ Section for simple file writer module (SimpleFileWriter.dll).
 | [channel](#channel)                       | FILE                                     | CHANNEL                |
 | [file](#file-to-write-to)                 | output.txt                               | FILE TO WRITE TO       |
 | [host-syntax](#host-message-syntax)       |                                          | HOST MESSAGE SYNTAX    |
+| [hostname](#hostname)                     | auto                                     | HOSTNAME               |
 | [service-syntax](#service-message-syntax) |                                          | SERVICE MESSAGE SYNTAX |
 | [syntax](#message-syntax)                 | ${alias-or-command} ${result} ${message} | MESSAGE SYNTAX         |
 | [time-syntax](#time-syntax)               | %Y-%m-%d %H:%M:%S                        | TIME SYNTAX            |
@@ -38,6 +39,7 @@ Section for simple file writer module (SimpleFileWriter.dll).
 [/settings/writers/file]
 channel=FILE
 file=output.txt
+hostname=auto
 syntax=${alias-or-command} ${result} ${message}
 time-syntax=%Y-%m-%d %H:%M:%S
 ```
@@ -101,6 +103,44 @@ Can be any arbitrary string as well as include any of the following special keyw
 [/settings/writers/file]
 # HOST MESSAGE SYNTAX
 host-syntax=
+```
+
+#### HOSTNAME <a id="/settings/writers/file/hostname"></a>
+
+The host name of the monitored computer: the ${host} of a result that does not name a host of its own (a schedule without source, a script's simple_submit).
+Set this to auto (default) to use the windows name of the computer.
+
+auto	Hostname
+${host}	Hostname
+${host_lc}	Hostname in lowercase
+${host_uc}	Hostname in uppercase
+${domain}	Domainname
+${domain_lc}	Domainname in lowercase
+${domain_uc}	Domainname in uppercase
+${address_ipv4}	IPv4 address of the computer
+${address_ipv6}	IPv6 address of the computer (lowercase, compressed)
+${address_ipv6_lc}	IPv6 address in lowercase (compressed)
+${address_ipv6_uc}	IPv6 address in uppercase (compressed)
+${address_ipv6_lc_comp}	IPv6 address in lowercase, compressed (2001:db8::7)
+${address_ipv6_lc_uncomp}	IPv6 address in lowercase, uncompressed (2001:0db8:0000:0000:0000:0000:0000:0007)
+${address_ipv6_uc_comp}	IPv6 address in uppercase, compressed
+${address_ipv6_uc_uncomp}	IPv6 address in uppercase, uncompressed
+
+
+
+| Key            | Description                                       |
+|----------------|---------------------------------------------------|
+| Path:          | [/settings/writers/file](#/settings/writers/file) |
+| Key:           | hostname                                          |
+| Default value: | `auto`                                            |
+
+
+**Sample:**
+
+```
+[/settings/writers/file]
+# HOSTNAME
+hostname=auto
 ```
 
 #### SERVICE MESSAGE SYNTAX <a id="/settings/writers/file/service-syntax"></a>
