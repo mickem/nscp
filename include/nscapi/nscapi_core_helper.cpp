@@ -27,7 +27,7 @@ inline void add_entry(const ::PB::Storage::StorageResponseMessage::Response::Get
   }
 }
 
-nscapi::core_helper::storage_map nscapi::core_helper::get_storage_strings(std::string context) {
+nscapi::core_helper::storage_map nscapi::core_helper::get_storage_strings(std::string context, bool own_only) {
   storage_map ret;
   PB::Storage::StorageRequestMessage rrm;
   PB::Storage::StorageRequestMessage::Request *payload = rrm.add_payload();
@@ -36,8 +36,12 @@ nscapi::core_helper::storage_map nscapi::core_helper::get_storage_strings(std::s
   // to say who is asking just as a put does.
   payload->set_plugin_id(plugin_id_);
   payload->mutable_get()->set_context(context);
+  payload->mutable_get()->set_own_only(own_only);
   std::string buffer;
-  get_core()->storage_query(rrm.SerializeAsString(), buffer);
+  if (!get_core()->storage_query(rrm.SerializeAsString(), buffer)) {
+    CORE_LOG_ERROR("Failed to read stored data " + context + ": the core refused the request");
+    return ret;
+  }
 
   PB::Storage::StorageResponseMessage resp_msg;
   resp_msg.ParseFromString(buffer);
@@ -63,10 +67,19 @@ bool nscapi::core_helper::put_storage(std::string context, std::string key, std:
   payload->mutable_put()->mutable_entry()->set_binary_data(binary_data);
   payload->mutable_put()->set_flush(flush);
   std::string buffer;
-  get_core()->storage_query(rrm.SerializeAsString(), buffer);
+  if (!get_core()->storage_query(rrm.SerializeAsString(), buffer)) {
+    CORE_LOG_ERROR("Failed to store data " + context + ": the core refused the request");
+    return false;
+  }
 
+  // Stored means the core said so. It answers every put it was handed, so no
+  // answer is a request it could not read (one holding a string that is not
+  // UTF-8 serializes here and does not parse there) and nothing was stored.
   PB::Storage::StorageResponseMessage resp_msg;
-  resp_msg.ParseFromString(buffer);
+  if (!resp_msg.ParseFromString(buffer) || resp_msg.payload_size() == 0) {
+    CORE_LOG_ERROR("Failed to store data " + context + ": the core did not answer the request");
+    return false;
+  }
   bool ret = true;
   for (const ::PB::Storage::StorageResponseMessage::Response &response_payload : resp_msg.payload()) {
     if (response_payload.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {

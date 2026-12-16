@@ -6,10 +6,12 @@
 #include <boost/thread/mutex.hpp>
 #include <boost/thread/shared_mutex.hpp>
 #include <list>
+#include <map>
 #include <memory>
 #include <nscapi/protobuf/storage.hpp>
 #include <nsclient/logger/logger.hpp>
 #include <string>
+#include <tuple>
 
 #include "path_manager.hpp"
 #include "plugins/plugin_interface.hpp"
@@ -48,7 +50,12 @@ class storage_manager {
   // per-module owners.
   static const long long file_version = 2;
 
-  typedef std::map<std::string, storage_item> storage_type;
+  // (owner, context, key). The three parts are kept apart rather than joined
+  // with a separator: any of them may hold whatever the separator is, and as
+  // one string ("app", "db.host") and ("app.db", "host") were the same entry,
+  // each overwriting the other.
+  typedef std::tuple<std::string, std::string, std::string> storage_key;
+  typedef std::map<storage_key, storage_item> storage_type;
   typedef std::list<std::string> key_list_type;
   typedef std::list<PB::Storage::Storage_Entry> entry_list;
 
@@ -70,7 +77,9 @@ class storage_manager {
  public:
   storage_manager(const path_instance& path_, const logging::logger_instance& logger) : path_(path_), logger_(logger), has_read_(false), has_changed_(false) {}
   void load();
-  void put(std::string plugin_name, const ::PB::Storage::Storage_Entry& entry);
+  // False when the entry was not taken (the store lock could not be had), so
+  // the caller can say so instead of reporting a write that never happened.
+  bool put(std::string plugin_name, const ::PB::Storage::Storage_Entry& entry);
   entry_list get(std::string plugin_name, std::string context);
   // Move the legacy entries of `context` to `plugin_name`, and return them -
   // but only when `plugin_name` holds nothing in that context yet, so a module

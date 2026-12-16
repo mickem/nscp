@@ -110,8 +110,13 @@ class NSCAPI_EXPORT core_helper {
   // instead of waiting for the shutdown save. Use it for state that must not
   // be lost if the process is killed; it rewrites nsclient.db, so it is for
   // rare events (a session being revoked), not for every put.
+  // True only when the core answered that the entry was stored.
   bool put_storage(std::string context, std::string key, std::string value, bool private_data, bool binary_data, bool flush = false);
-  storage_map get_storage_strings(std::string context);
+  // With `own_only` the answer never includes entries left in the context by
+  // an agent older than per-module owners, which a module otherwise takes
+  // over on its first read. For a caller whose context is not its own choice
+  // of a fixed name: a script.
+  storage_map get_storage_strings(std::string context, bool own_only = false);
 
   bool load_module(std::string name, std::string alias = "");
   bool unload_module(std::string name);

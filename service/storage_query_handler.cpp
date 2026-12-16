@@ -57,9 +57,10 @@ void storage_query_handler::parse_get(const long long plugin_id, const PB::Stora
     return;
   }
   storage_manager::entry_list entries = storage_->get(plugin_name, q.context());
-  if (entries.empty()) {
+  if (entries.empty() && !q.own_only()) {
     // Nothing of its own yet: take over what an older agent stored for this
-    // context before entries were kept per module.
+    // context before entries were kept per module. Not for a caller that
+    // asked for its own entries only (see own_only in storage.proto).
     entries = storage_->claim_legacy(plugin_name, q.context());
   }
   for (const ::PB::Storage::Storage_Entry &e : entries) {
@@ -79,7 +80,18 @@ void storage_query_handler::parse_put(const long long plugin_id, const PB::Stora
     payload->mutable_result()->set_message("Unknown plugin id: " + str::xtos(plugin_id));
     return;
   }
-  storage_->put(plugin_name, q.entry());
+  // Every put is answered, with what became of it: a put that got no answer
+  // read as a success to the module that sent it, whatever had happened.
+  PB::Storage::StorageResponseMessage::Response *payload = response.add_payload();
+  payload->mutable_put()->set_context(q.entry().context());
+  payload->mutable_put()->set_key(q.entry().key());
+  if (!storage_->put(plugin_name, q.entry())) {
+    payload->mutable_put()->set_error("The store is busy");
+    payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
+    payload->mutable_result()->set_message("The store is busy: " + q.entry().context() + " was not stored");
+    return;
+  }
+  payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_OK);
   // A plugin asking for a flush wants this entry on disk now rather than at
   // the next shutdown, because a kill or a power loss in between would lose
   // it. save() is serialised against other savers and takes only a read lock
