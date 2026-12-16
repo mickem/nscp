@@ -21,8 +21,9 @@ sender = alerts@example.com
 recipient = ops@example.com, oncall@example.com
 ```
 
-That is all a target needs. The subject (`[NSClient++] ${alias} on ${host} is
-${status}`) and the mail itself — the check, its status, its output and its
+That is all a target needs. The subject (`[${kind_title}] ${alias} on ${host}
+is ${status}`, which reads `[NSClient++] ...` for every result unless the target
+sets `notify = changes`) and the mail itself — the check, its status, its output and its
 performance data, as HTML with a plain-text alternative — are built in; set
 `subject`, `template` or `template file` only to change them.
 
@@ -72,8 +73,40 @@ interval = 15m
 channel = SMTP
 ```
 
-Be sparing about which checks you attach: one submitted result is one email, and
-there is no throttling here, so a flapping check sends a lot of mail.
+By default one submitted result is one email, so a check that runs every
+minute sends a mail every minute. Set `notify = changes` on the target to mail
+only what changed:
+
+**Mail when a check breaks, is still broken, and is fixed:**
+
+```ini
+[/settings/smtp/client/targets/mail]
+address = smtp://smtp.example.com:587
+sender = alerts@example.com
+recipient = ops@example.com
+notify = changes
+confirm = 3
+remind every = 4h
+minimum status = critical
+
+[/settings/scheduler/schedules/disk]
+command = check_drivesize
+interval = 5m
+channel = SMTP
+target = mail
+```
+
+The disk check runs every five minutes, but the mail goes out once it has been
+CRITICAL three runs in a row (`[PROBLEM] disk on web01 is CRITICAL`), again
+every four hours while it stays there (`[REMINDER] ...`), and once more when it
+is back to OK (`[RECOVERY] ...`). The reminders and the recovery are replies to
+the problem mail, so a mail client shows the incident as one thread. A WARNING
+alone sends nothing here, since `minimum status` is `critical`.
+
+The scheduler is not held up by a slow or unreachable mail server: these
+mails are queued per target and retried with a growing delay, and the state is
+kept in `${cache-folder}/notifications/smtp-mail.json` so a restart neither
+repeats a problem nor forgets one.
 
 **A password with `security = none` is refused, not sent in the clear:**
 

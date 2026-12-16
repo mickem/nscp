@@ -50,7 +50,9 @@ point for a template of your own.
 `${host}` is the `hostname` setting of the module (`/settings/SMTP/client`),
 which defaults to the computer's name.
 
-`subject` (default `[NSClient++] ${alias} on ${host} is ${status}`) and
+`subject` (default `[${kind_title}] ${alias} on ${host} is ${status}`, which
+reads `[NSClient++] disk on web01 is CRITICAL` for a target that sends every
+result) and
 `template` (a one-line body, sent as plain text in place of the built-in mail)
 are one-line templates. A placeholder is replaced by a field of the result, and can
 be written `${name}`, `%(name)` — the spellings `top-syntax` and
@@ -66,6 +68,12 @@ be written `${name}`, `%(name)` — the spellings `top-syntax` and
 | `output` | The check's text without performance data. |
 | `perfdata` | The performance data alone, in Nagios syntax. |
 | `message` | Both, as the Nagios plugin string — what `%message%` has always been. |
+| `kind` | `problem`, `reminder`, `recovery` or `change` for a target with `notify = changes` (see [Mail on changes only](#mail-on-changes-only)); `result` for every other mail. |
+| `kind_title` | `PROBLEM`, `REMINDER`, `RECOVERY` or `CHANGE`, and `NSClient++` for a `result`: what the default subject puts in brackets. |
+| `previous` | The status before the current one began. Not set for a `result`, nor for a first problem with nothing before it. |
+| `since`, `duration` | When the current status began, local time, and how long ago that was (`45s`, `12m 5s`, `2h 5m`, `3d 4h`). Not set for a `result`. |
+| `count` | Results in the current status, the first included. Not set for a `result`. |
+| `incident` | The id of one problem-to-recovery span: the mails of one incident share it. Not set for a `result`. |
 
 In `template`, `\n` is a line
 break, since an ini value cannot hold one. A placeholder that names no field is
@@ -88,7 +96,9 @@ things a one-line template cannot do — repeat and leave out:
 | `{{! note }}` | A comment. |
 
 Besides the fields above, a template file has `is_ok`, `is_warning`,
-`is_critical`, `is_unknown` and `is_problem` to branch on, `has_perf`, and
+`is_critical`, `is_unknown` and `is_problem` (the status is not OK) to branch
+on, the kind as `is_result`, `is_new_problem`, `is_reminder`, `is_recovery` and
+`is_change`, `has_perf`, and
 `lines`: each line of the result with its `message` and its `perf` list
 (`alias`, `value`, `unit`, `warn`, `crit`, `min`, `max`).
 
@@ -138,6 +148,10 @@ What a target with no template of its own sends. The text:
 {{alias}} on {{host}} is {{status}}
 
 {{output}}
+{{#since}}
+
+{{#previous}}Was {{previous}}; in{{/previous}}{{^previous}}In{{/previous}} this state since {{since}} ({{duration}}).
+{{/since}}
 {{#has_perf}}
 
 {{#lines}}
@@ -162,6 +176,9 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
     <tr><td style="padding:2px 12px 2px 0;color:#666">Host</td><td>{{host}}</td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#666">Check</td><td>{{alias}} <span style="color:#888">({{command}})</span></td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#666">Status</td><td>{{status}}</td></tr>
+{{#since}}
+    <tr><td style="padding:2px 12px 2px 0;color:#666">Since</td><td>{{since}} ({{duration}}){{#previous}}, was {{previous}}{{/previous}}</td></tr>
+{{/since}}
   </table>
   <pre style="background:#f5f5f5;padding:10px;white-space:pre-wrap;margin:0 0 12px">{{output}}</pre>
 {{#has_perf}}
@@ -180,6 +197,78 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
 
 To change the layout, save these as `alert.html` and `alert.txt`, edit them, and
 point `template file` and `text template file` at them.
+
+##### Mail on changes only
+
+By default a target sends every result that reaches it: a check scheduled every
+five minutes is a mail every five minutes. `notify = changes` sends only what
+changed:
+
+```ini
+[/settings/SMTP/client/targets/default]
+address = smtp.example.com:587
+sender = alerts@example.com
+recipient = ops@example.com, oncall@example.com
+notify = changes
+confirm = 2
+remind every = 4h
+minimum status = critical
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `notify` | `all` | `all` sends every result, as it arrives. `changes` sends the mails below. A value that is neither is logged when the module loads and read as `all`. |
+| `confirm` | `1` | How many results in a row a status takes before it counts. A check that changes status more often than that sends nothing. |
+| `remind every` | `0` | How long a problem may last before it is mailed again (`4h`, `30m`, `90s`). `0` never reminds. |
+| `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
+
+With `notify = changes`, per check (per `alias`):
+
+| Mail | Subject | When |
+|------|---------|------|
+| problem | `[PROBLEM] disk on web01 is CRITICAL` | The check has been in a problem status for `confirm` results, and it was not already. This opens an *incident*. |
+| change | `[CHANGE] disk on web01 is WARNING` | During an incident the check counts as another problem status: `WARNING` to `CRITICAL`, or back. |
+| reminder | `[REMINDER] disk on web01 is CRITICAL` | During an incident nothing changed for `remind every`. Sent from the module's own timer, not on the next result. |
+| recovery | `[RECOVERY] disk on web01 is OK` | The check counts as `OK` again. This closes the incident. |
+
+A check whose first result is `OK` sends nothing, and one whose first result is
+a problem sends a problem mail once it is confirmed. A problem below
+`minimum status` opens no incident, so its recovery is not mailed either; once
+an incident is open, a change to a status below the minimum is a `change`, and
+only `OK` ends it. An `UNKNOWN` among the first `confirm` results after the agent
+starts (or the module reloads) is not counted, since some checks answer
+`UNKNOWN` until they have a second sample.
+
+The mails of one incident are one thread in a mail client: the problem mail's
+`Message-ID` is derived from the incident, and the reminders, changes and the
+recovery name it in `In-Reply-To` and `References`.
+
+Mails are sent from a queue, one per target, on a thread of its own. A mail the
+server does not take is retried — after 5 seconds, then 10, 20, and so on up to
+every 5 minutes — until it goes out, and the check's state as the recipient
+knows it only moves once it has. So a problem that happened while the mail
+server was down is still mailed when it comes back, once; and a problem that is
+over before its mail could go out is not mailed at all. The queue holds one mail
+per check, the one that brings the recipient up to date. Past 100 checks waiting
+at once the oldest mail is dropped, with a warning in the log; the next result
+of that check queues it again.
+
+What each target knows is kept in `${cache-folder}/notifications/smtp-<target>.json`,
+so a restart does not repeat a problem that was already mailed or forget to
+send its recovery. A check that stops reporting — a schedule that was removed —
+is forgotten three of its intervals after its last result (a day, when it only
+ever reported once), without a recovery mail. The same rule applies to what the
+file holds when the agent starts: a check whose last result is older than that
+starts afresh. A file that cannot be read is logged and ignored.
+
+Only results that arrive on the module's channel — from a schedule or a
+script — are tracked. `submit_smtp` from the command line or over REST, and
+`nscp smtp test`, always send at once and report what the server answered, with
+`kind = result`.
+
+The module publishes the queues as metrics: `smtp` bundle, `queued` (a gauge),
+`sent`, `failed` and `dropped` (counters since the agent started), one sample
+per target with the label `target`.
 
 ##### What is sent
 
@@ -218,6 +307,6 @@ result names one, otherwise the module's `hostname` setting.
 
 ##### Rate
 
-There is no throttling here: one submitted result is one email. Route a
-flapping check to this target and you will send a lot of mail, so prefer
-attaching it to a small number of deliberately chosen checks.
+With `notify = all` there is no throttling: one submitted result is one email.
+Route a flapping check to such a target and you will send a lot of mail. Use
+`notify = changes`, with a `confirm` of 2 or more for a check that flaps.
