@@ -782,6 +782,7 @@ NSCP_CREATE_TEST(
     scripts_test
     SOURCES
         ${NSCP_INCLUDEDIR}/scripts/script_interface_test.cpp
+        ${NSCP_INCLUDEDIR}/scripts/storage_scope_test.cpp
     LIBRARIES
         GTest::gtest_main
         ${Boost_THREAD_LIBRARY}

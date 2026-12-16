@@ -1030,9 +1030,13 @@ wants back after a restart (a counter, the time of the last run, the position it
 is not configuration and so does not belong in the settings.
 
 Entries are strings, addressed by a **context** and a **key**. The context groups the keys that
-belong together, so give each script its own (`"my_script"`). The agent keeps the store per module:
-a Python script reads and writes what Python scripts stored - all the scripts `PythonScript` loads
-share it, which is why the context matters - and cannot reach the entries of another module.
+belong together (`"state"`, `"seen"`); a script with only a few values can use one for all of them.
+
+Each script has a store of its own: entries are kept under the script alias the `Storage` instance
+was obtained with, so two scripts that both use the context `"state"` do not see or overwrite each
+other's values - and a script whose alias is changed starts from an empty store. Nor can a script
+reach what another module stored: the agent keeps the store per module, and a script is only ever
+handed entries that Python scripts wrote.
 
 A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
 the write asks for it sooner (see `flush` below).
@@ -1040,16 +1044,21 @@ the write asks for it sooner (see `flush` below).
 #### `Storage.get`
 
 ```python
-Storage.get(plugin_id)
+Storage.get(plugin_id, script_alias)
 ```
 
-Obtain a `Storage` instance bound to the calling plugin.
+Obtain a `Storage` instance for the calling script. Pass the `script_alias` that `init` was called
+with: it is what keeps this script's entries apart from those of the other scripts the module
+loads.
 
 ```python
 from NSCP import Storage
 
+store = None
+
 def init(plugin_id, plugin_alias, script_alias):
-    store = Storage.get(plugin_id)
+    global store
+    store = Storage.get(plugin_id, script_alias)
 ```
 
 #### `Storage.set_string`
@@ -1059,7 +1068,9 @@ ok = Storage.set_string(context, key, value)
 ok = Storage.set_string(context, key, value, flush=True)
 ```
 
-Store a value, replacing what the key held. Returns `True` when the agent took it.
+Store a value, replacing what the key held. Returns `True` when the agent confirmed it stored the
+value and `False` when it did not (the reason is in the agent's log), so check it for a write that
+matters.
 
 Pass `flush=True` to have the store written to disk before the call returns, for a value that must
 survive the agent being killed. It rewrites the whole file, so keep it for the writes that matter
@@ -1074,9 +1085,9 @@ import time
 from NSCP import Storage
 
 def init(plugin_id, plugin_alias, script_alias):
-    store = Storage.get(plugin_id)
-    store.set_string("my_script", "last_start", str(int(time.time())))
-    store.set_string("my_script", "acknowledged", "disk C:", flush=True)  # written now
+    store = Storage.get(plugin_id, script_alias)
+    store.set_string("state", "last_start", str(int(time.time())))
+    store.set_string("state", "acknowledged", "disk C:", flush=True)  # written now
 ```
 
 #### `Storage.get_string`
@@ -1090,9 +1101,8 @@ Read one value. A key that was never stored reads as `default`, or as an empty s
 default is given.
 
 ```python
-store = Storage.get(plugin_id)
-runs = int(store.get_string("my_script", "runs", "0")) + 1
-store.set_string("my_script", "runs", str(runs))
+runs = int(store.get_string("state", "runs", "0")) + 1
+store.set_string("state", "runs", str(runs))
 ```
 
 #### `Storage.get_all`
@@ -1108,6 +1118,6 @@ in is an empty `dict`.
 from NSCP import Storage, log
 
 def init(plugin_id, plugin_alias, script_alias):
-    for key, value in Storage.get(plugin_id).get_all("my_script").items():
+    for key, value in Storage.get(plugin_id, script_alias).get_all("state").items():
         log("%s = %s" % (key, value))
 ```

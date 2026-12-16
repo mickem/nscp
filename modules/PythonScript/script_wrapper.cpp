@@ -17,6 +17,7 @@
 #include <nscapi/protobuf/functions_copy.hpp>
 #include <nscapi/protobuf/functions_exec.hpp>
 #include <nscapi/protobuf/functions_submit.hpp>
+#include <scripts/storage_scope.hpp>
 #include <set>
 #include <stdexcept>
 #include <str/format.hpp>
@@ -1134,15 +1135,17 @@ py::tuple script_wrapper::settings_wrapper::query(py::object request) {
   }
 }
 
-std::shared_ptr<script_wrapper::storage_wrapper> script_wrapper::storage_wrapper::create(unsigned int plugin_id) {
-  return std::make_shared<storage_wrapper>(get_core(), plugin_id);
+std::shared_ptr<script_wrapper::storage_wrapper> script_wrapper::storage_wrapper::create(unsigned int plugin_id, std::string script_alias) {
+  return std::make_shared<storage_wrapper>(get_core(), plugin_id, script_alias);
 }
 
 std::string script_wrapper::storage_wrapper::get_string(std::string context, std::string key, std::string def) {
   nscapi::core_helper::storage_map entries;
   {
     thread_unlocker unlocker;
-    entries = nscapi::core_helper(core, plugin_id).get_storage_strings(context);
+    // own_only: a script names the context, so it must not be able to name
+    // one an older agent left entries in and take them over.
+    entries = nscapi::core_helper(core, plugin_id).get_storage_strings(scripts::storage_context(script_alias, context), true);
   }
   const nscapi::core_helper::storage_map::const_iterator it = entries.find(key);
   return it == entries.end() ? def : it->second;
@@ -1150,21 +1153,21 @@ std::string script_wrapper::storage_wrapper::get_string(std::string context, std
 
 bool script_wrapper::storage_wrapper::set_string(std::string context, std::string key, std::string value, bool flush) {
   // The store is protobuf strings. One that is not UTF-8 (a bytes object
-  // converts as it is) serializes but does not parse on the core's side, where
-  // the whole request is then dropped without an error. Boost.Python raises
-  // this as a ValueError.
-  if (!utf8::is_valid(context) || !utf8::is_valid(key) || !utf8::is_valid(value)) {
+  // converts as it is) serializes but does not parse on the core's side,
+  // which put_storage would report as a plain failure: refuse it here, where
+  // the script can be told why. Boost.Python raises this as a ValueError.
+  if (!utf8::is_valid(script_alias) || !utf8::is_valid(context) || !utf8::is_valid(key) || !utf8::is_valid(value)) {
     throw std::invalid_argument("Storage holds UTF-8 text: encode binary data (e.g. as hex) before storing it");
   }
   thread_unlocker unlocker;
-  return nscapi::core_helper(core, plugin_id).put_storage(context, key, value, false, false, flush);
+  return nscapi::core_helper(core, plugin_id).put_storage(scripts::storage_context(script_alias, context), key, value, false, false, flush);
 }
 
 py::dict script_wrapper::storage_wrapper::get_all(std::string context) {
   nscapi::core_helper::storage_map entries;
   {
     thread_unlocker unlocker;
-    entries = nscapi::core_helper(core, plugin_id).get_storage_strings(context);
+    entries = nscapi::core_helper(core, plugin_id).get_storage_strings(scripts::storage_context(script_alias, context), true);
   }
   py::dict ret;
   for (const nscapi::core_helper::storage_map::value_type &e : entries) {

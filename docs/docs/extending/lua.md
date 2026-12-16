@@ -611,9 +611,14 @@ local store = Storage()
 ```
 
 Entries are strings, addressed by a **context** and a **key**. The context groups the keys that
-belong together, so give each script its own (`"my_script"`). The agent keeps the store per module:
-a Lua script reads and writes what Lua scripts stored - all the scripts `LUAScript` loads share it,
-which is why the context matters - and cannot reach the entries of another module.
+belong together (`"state"`, `"seen"`); a script with only a few values can use one for all of them.
+
+Each script has a store of its own. Entries are kept under the alias the script is loaded with (its
+key under `/settings/lua/scripts`), so two scripts that both use the context `"state"` do not see
+or overwrite each other's values - and a script whose alias is changed starts from an empty store.
+A script run with `nscp lua execute` has no alias and is stored under its file name instead. Nor
+can a script reach what another module stored: the agent keeps the store per module, and a script
+is only ever handed entries that Lua scripts wrote.
 
 A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
 the write asks for it sooner (see `flush` below).
@@ -625,7 +630,9 @@ ok = store:set_string(context, key, value)
 ok = store:set_string(context, key, value, flush)
 ```
 
-Store a value, replacing what the key held. Returns `true` when the agent took it.
+Store a value, replacing what the key held. Returns `true` when the agent confirmed it stored the
+value and `false` when it did not (the reason is in the agent's log), so check it for a write that
+matters.
 
 Pass `true` as `flush` to have the store written to disk before the call returns, for a value that
 must survive the agent being killed. It rewrites the whole file, so keep it for the writes that
@@ -637,8 +644,8 @@ store an empty string and treat that as unset.
 
 ```lua
 local store = Storage()
-store:set_string("my_script", "last_run", tostring(os.time()))
-store:set_string("my_script", "acknowledged", "disk C:", true) -- written now
+store:set_string("state", "last_run", tostring(os.time()))
+store:set_string("state", "acknowledged", "disk C:", true) -- written now
 ```
 
 #### `Storage:get_string`
@@ -653,8 +660,8 @@ default is given.
 
 ```lua
 local store = Storage()
-local runs = tonumber(store:get_string("my_script", "runs", "0")) + 1
-store:set_string("my_script", "runs", tostring(runs))
+local runs = tonumber(store:get_string("state", "runs", "0")) + 1
+store:set_string("state", "runs", tostring(runs))
 ```
 
 #### `Storage:get_all`
@@ -667,7 +674,7 @@ Return everything stored in a context, as a table of key to value. A context not
 is an empty table.
 
 ```lua
-for key, value in pairs(Storage():get_all("my_script")) do
+for key, value in pairs(Storage():get_all("state")) do
     nscp.info(key .. " = " .. value)
 end
 ```

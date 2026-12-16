@@ -4,12 +4,13 @@
 #pragma once
 
 #include <memory>
-#include <utility>
-#include <vector>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/settings/proxy.hpp>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "boost_python_wrapper.hpp"
 #ifdef WIN32
@@ -244,22 +245,26 @@ struct settings_wrapper {
   py::tuple query(py::object request);
 };
 
-// The agent's persistent store (nsclient.db), as this module sees it: the core
+// The agent's persistent store (nsclient.db), as one script sees it. The core
 // keeps entries per module, so a script reaches what PythonScript scripts
-// stored and nothing else.
+// stored and nothing else; within that, every context is stored under the
+// script alias the instance was made for (scripts::storage_context), so two
+// scripts using the same context do not share it.
 struct storage_wrapper {
  private:
   nscapi::core_wrapper *core;
   unsigned int plugin_id;
+  std::string script_alias;
 
  public:
-  storage_wrapper(nscapi::core_wrapper *core, unsigned int plugin_id) : core(core), plugin_id(plugin_id) {}
+  storage_wrapper(nscapi::core_wrapper *core, unsigned int plugin_id, std::string script_alias)
+      : core(core), plugin_id(plugin_id), script_alias(std::move(script_alias)) {}
 
-  static std::shared_ptr<storage_wrapper> create(unsigned int plugin_id);
+  static std::shared_ptr<storage_wrapper> create(unsigned int plugin_id, std::string script_alias);
 
   std::string get_string(std::string context, std::string key, std::string def = "");
   // Held in memory and written at shutdown; with `flush` the core rewrites
-  // the file before returning.
+  // the file before returning. True only when the core said it was stored.
   bool set_string(std::string context, std::string key, std::string value, bool flush = false);
   py::dict get_all(std::string context);
 };

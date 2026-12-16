@@ -218,9 +218,10 @@ TEST_F(LuaScriptModule, AQueryRunsTheScriptFunction) {
   EXPECT_EQ(r.lines(0).perf(0).alias(), "value");
 }
 
-// The fake core holds no store, so this is the binding alone: what a script is
-// handed for a key that is not there, and what is refused before the core is
-// asked. Reading back what was written is tests/luascript-api.test.ts.
+// The binding against the stub core's in-memory store: what a script is handed
+// for a key that is not there, what is refused before the core is asked, and
+// that a write is there for the next read. The real store, a flush and a
+// restart are tests/luascript-api.test.ts.
 TEST_F(LuaScriptModule, AScriptReachesTheStorageBinding) {
   write_script("store.lua", R"(
 function store_query(command, args)
@@ -230,7 +231,7 @@ function store_query(command, args)
   local bin_ok, bin_err = pcall(function() return st:set_string('ctx', 'key', '\xff') end)
   local short_ok, short_err = pcall(function() return st:get_string('ctx') end)
   return 'ok', st:get_string('ctx', 'key', 'fallback') .. '|[' .. st:get_string('ctx', 'key') .. ']|' .. n
-    .. '|' .. tostring(st:set_string('ctx', 'key', 'value', true))
+    .. '|' .. tostring(st:set_string('ctx', 'key', 'value', true)) .. '|' .. st:get_string('ctx', 'key', 'fallback')
     .. '|' .. tostring(bin_ok) .. '|' .. tostring(bin_err)
     .. '|' .. tostring(short_ok) .. '|' .. tostring(short_err)
 end
@@ -240,10 +241,36 @@ Registry():simple_function('lua_store_query', store_query, 'Storage from the tes
   ASSERT_TRUE(load());
 
   const std::string message = message_of(query("lua_store_query"));
-  EXPECT_EQ(message.rfind("fallback|[]|0|true|false|", 0), 0u) << message;
+  EXPECT_EQ(message.rfind("fallback|[]|0|true|value|false|", 0), 0u) << message;
   EXPECT_NE(message.find("Storage holds UTF-8 text"), std::string::npos) << message;
   EXPECT_NE(message.find("|false|"), std::string::npos) << message;
   EXPECT_NE(message.find("Invalid syntax: get_string(context, key[, default])"), std::string::npos) << message;
+}
+
+// Every script the module loads shares the module's store, so the script is
+// part of what an entry is stored under: two scripts that picked the same
+// context and key each keep their own value.
+TEST_F(LuaScriptModule, TwoScriptsUsingTheSameContextDoNotShareIt) {
+  const std::string body = R"(
+local function q(command, args)
+  local st = Storage()
+  if args[1] then st:set_string('state', 'who', args[1]) end
+  return 'ok', st:get_string('state', 'who', 'unset')
+end
+Registry():simple_function('lua_store_NAME', q, 'Storage from the test script')
+)";
+  for (const std::string name : {"one", "two"}) {
+    std::string script = body;
+    script.replace(script.find("NAME"), 4, name);
+    write_script(name + ".lua", script);
+  }
+  scripts({{"one", "one"}, {"two", "two"}});
+  ASSERT_TRUE(load());
+
+  EXPECT_EQ(message_of(query("lua_store_one", {"first"})), "first");
+  EXPECT_EQ(message_of(query("lua_store_two")), "unset");
+  EXPECT_EQ(message_of(query("lua_store_two", {"second"})), "second");
+  EXPECT_EQ(message_of(query("lua_store_one")), "first");
 }
 
 // The core asks for a command's parameters with a lone help-pb; a simple

@@ -700,6 +700,18 @@ describeWithModules("PythonScript")("PythonScript API", () => {
         expect(messageOf(r)).toBe("get=unset all=");
       });
 
+      it("each script alias has a store of its own", async () => {
+        const other = await executeQuery(key, "py_storage", {
+          as: "another-script",
+          set: "colour:red",
+          get: "colour",
+        });
+        expect(messageOf(other)).toBe("wrote=True get=red all=colour=red");
+        // What this script stored under the same context and key is untouched.
+        const mine = await executeQuery(key, "py_storage", { get: "colour" });
+        expect(messageOf(mine)).toBe("get=green all=colour=green,shape=round");
+      });
+
       it("a flush writes the store to disk while the agent runs", async () => {
         const r = await executeQuery(key, "py_storage", {
           context: "pyapi-flush",
@@ -714,6 +726,9 @@ describeWithModules("PythonScript")("PythonScript API", () => {
         // only the flush can have put the value in the file.
         const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
         expect(db).toContain("on-disk-before-shutdown");
+        // Stored under the script's alias, so another script's "pyapi-flush"
+        // is another context.
+        expect(db).toContain("pyapi/pyapi-flush");
       });
 
       it("refuses what is not UTF-8 text, and keeps a NUL and multi-byte text whole", async () => {

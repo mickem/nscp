@@ -14,6 +14,7 @@
 #include <nscapi/protobuf/functions_copy.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
 #include <scripts/script_nscp.hpp>
+#include <scripts/storage_scope.hpp>
 
 const std::string lua::lua_traits::user_data_tag = "nscp.userdata.info";
 
@@ -607,6 +608,15 @@ const std::string StorageData::tag = "storage";
 // object with a destructor is alive.
 static const char *storage_arg(lua_State *L, int pos, std::size_t &len) { return luaL_checklstring(L, pos, &len); }
 
+// The context the calling script's entries are stored under. The scripts of a
+// module share its store, so the script is part of it: the alias it was loaded
+// under, or - for one run with `nscp lua execute`, which has none - its file
+// name. Reads the script's registry, so call it with the GIL held.
+static std::string storage_context(lua::lua_wrapper &instance, const std::string &context) {
+  const auto info = lua::lua_traits::get_info(instance);
+  return scripts::storage_context(info->script_alias.empty() ? boost::filesystem::path(info->script).stem().string() : info->script_alias, context);
+}
+
 int lua::storage_wrapper::get_string(lua_State *L) {
   lua_wrapper lua_instance(L);
   lua_instance.get_user_object_instance<StorageData>();
@@ -616,7 +626,7 @@ int lua::storage_wrapper::get_string(lua_State *L) {
   const char *key_ptr = storage_arg(L, 3, key_len);
   const char *def_ptr = luaL_optlstring(L, 4, "", &def_len);
   try {
-    const std::string context(context_ptr, context_len);
+    const std::string context = storage_context(lua_instance, std::string(context_ptr, context_len));
     const std::string key(key_ptr, key_len);
     const std::map<std::string, std::string> entries = get_core(lua_instance)->get_storage(context);
     const std::map<std::string, std::string>::const_iterator it = entries.find(key);
@@ -636,8 +646,9 @@ int lua::storage_wrapper::set_string(lua_State *L) {
   const char *value_ptr = storage_arg(L, 4, value_len);
   const bool flush = lua_toboolean(L, 5) != 0;
   try {
-    lua_instance.push_boolean(
-        get_core(lua_instance)->put_storage(std::string(context_ptr, context_len), std::string(key_ptr, key_len), std::string(value_ptr, value_len), flush));
+    lua_instance.push_boolean(get_core(lua_instance)
+                                  ->put_storage(storage_context(lua_instance, std::string(context_ptr, context_len)), std::string(key_ptr, key_len),
+                                                std::string(value_ptr, value_len), flush));
   } catch (...) {
     return lua_instance.error(current_exception_text());
   }
@@ -650,7 +661,8 @@ int lua::storage_wrapper::get_all(lua_State *L) {
   std::size_t context_len = 0;
   const char *context_ptr = storage_arg(L, 2, context_len);
   try {
-    const std::map<std::string, std::string> entries = get_core(lua_instance)->get_storage(std::string(context_ptr, context_len));
+    const std::map<std::string, std::string> entries =
+        get_core(lua_instance)->get_storage(storage_context(lua_instance, std::string(context_ptr, context_len)));
     lua_createtable(L, 0, static_cast<int>(entries.size()));
     for (const std::map<std::string, std::string>::value_type &e : entries) {
       lua_pushlstring(L, e.first.c_str(), e.first.size());

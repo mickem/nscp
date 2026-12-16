@@ -170,8 +170,8 @@ void scripts::nscp::core_provider_impl::log(NSCAPI::log_level::level level, cons
 
 bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush) {
   // The store is protobuf strings. One that is not UTF-8 serializes but does
-  // not parse on the core's side, where the whole request is then dropped
-  // without an error: refuse it here, where the script can be told.
+  // not parse on the core's side, which put_storage would report as a plain
+  // failure: refuse it here, where the script can be told why.
   if (!utf8::is_valid(context) || !utf8::is_valid(key) || !utf8::is_valid(value)) {
     throw std::invalid_argument("Storage holds UTF-8 text: encode binary data (e.g. as hex) before storing it");
   }
@@ -181,7 +181,9 @@ bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, 
 
 std::map<std::string, std::string> scripts::nscp::core_provider_impl::get_storage(const std::string &context) {
   nscapi::core_helper proxy(core_, plugin_id_);
-  return proxy.get_storage_strings(context);
+  // own_only: a script names the context, so it must not be able to name one
+  // an older agent left entries in and take them over.
+  return proxy.get_storage_strings(context, true);
 }
 
 const std::string scripts::nscp::tags::simple_query_tag = "simple:query";

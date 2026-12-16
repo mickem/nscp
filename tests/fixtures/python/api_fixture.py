@@ -239,9 +239,12 @@ def py_settings_bad(args):
 # --- Storage -------------------------------------------------------------------------
 
 def py_storage(args):
-    """set=<key>:<value> (flush=true to have it written at once), then what the context holds."""
-    st = Storage.get(plugin_id)
+    """set=<key>:<value> (flush=true to have it written at once), then what the context holds.
+
+    as=<alias> reads and writes as another script would, to show each has its own.
+    """
     o = kv(args)
+    st = Storage.get(plugin_id, o.get('as', my_alias))
     ctx = o.get('context', 'pyapi')
     wrote = ''
     if 'set' in o:
@@ -259,7 +262,7 @@ def py_storage(args):
 
 def py_storage_edge(args):
     """What the store refuses, and what it keeps whole."""
-    st = Storage.get(plugin_id)
+    st = Storage.get(plugin_id, my_alias)
     try:
         st.set_string('pyapi-edge', 'bin', b'\xff\xfe')
         binary = 'stored'

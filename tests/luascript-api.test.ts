@@ -620,6 +620,9 @@ describeWithModules("LUAScript")("LUAScript API", () => {
         // only the flush can have put the value in the file.
         const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
         expect(db).toContain("on-disk-before-shutdown");
+        // Stored under the script's alias, so another script's "luaapi-flush"
+        // is another context.
+        expect(db).toContain("luaapi/luaapi-flush");
       });
 
       it("refuses what is not UTF-8 text, and keeps a NUL and multi-byte text whole", async () => {
