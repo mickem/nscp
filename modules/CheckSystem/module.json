@@ -39,6 +39,7 @@
 		"check_swap_io"		: "Check system paging (swap) I/O rates: pages/bytes paged in and out per second.",
 		"check_network"		: "Check network interface status." ,
 		"check_temperature"	: "Check ACPI thermal zone temperatures." ,
+		"check_sensors"	: { "description": "Check the motherboard's hardware sensors: fan speeds, voltages and clocks, as published by LibreHardwareMonitor or OpenHardwareMonitor.", "experimental": true },
 		"check_cpu_frequency"	: "Check CPU clock frequency (current vs max) per processor." ,
 		"check_battery"		: "Check battery status including charge level, power source, and battery health." ,
 		"check_os_updates"	: "Check for available Windows updates via the Windows Update Agent (WUA) API.",

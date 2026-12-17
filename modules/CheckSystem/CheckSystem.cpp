@@ -55,6 +55,7 @@
 #include "check_process.hpp"
 #include "check_process_history.hpp"
 #include "check_registry.hpp"
+#include "check_sensors.hpp"
 #include "check_service.h"
 #include "check_swap_io.hpp"
 #include "check_temperature.hpp"
@@ -1470,6 +1471,10 @@ void CheckSystem::check_load(const PB::Commands::QueryRequestMessage::Request &r
 
 void CheckSystem::check_hardware(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   hardware_check::check(request, response);
+}
+
+void CheckSystem::check_sensors(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  sensors_check::check_sensors(request, response);
 }
 
 void CheckSystem::check_hostname(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
