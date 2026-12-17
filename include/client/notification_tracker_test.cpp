@@ -341,12 +341,14 @@ struct queue_fixture {
   int ids = 0;
   std::unique_ptr<nf::notifier<std::string>> q;
 
-  explicit queue_fixture(const nf::policy &p, const std::string &file = std::string(), const std::size_t max_queued = 100) {
+  explicit queue_fixture(const nf::policy &p, const std::string &file = std::string(), const std::size_t max_queued = 100,
+                         const std::size_t max_tracked = 5000) {
     nf::notifier<std::string>::options o;
     o.name = "default";
     o.rules = p;
     o.state_file = file;
     o.max_queued = max_queued;
+    o.max_tracked = max_tracked;
     q.reset(new nf::notifier<std::string>(
         o,
         [this](const nf::message<std::string> &m, std::string &error) {
@@ -643,6 +645,71 @@ TEST(NotificationQueue, AnIncidentForgottenWithoutARecoveryIsAWarning) {
   EXPECT_NE(f.warnings[0].find("disk"), std::string::npos) << f.warnings[0];
   EXPECT_NE(f.warnings[0].find("no recovery"), std::string::npos) << f.warnings[0];
   EXPECT_NE(f.warnings[0].find("report"), std::string::npos) << f.warnings[0];
+}
+
+TEST(NotificationQueue, TheChecksTrackedAreBoundedToo) {
+  // A peer that can submit to the channel and varies the alias (or the
+  // source, which is part of the key) makes a new check of every result.
+  queue_fixture f(changes());
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  for (int i = 0; i < 6000; ++i) f.q->observe("flood-" + std::to_string(i), status::ok, "r", at(1 + i / 100));
+  EXPECT_LE(f.q->tracked(), 5000u);
+  EXPECT_TRUE(f.q->find("disk")) << "the check with an open incident is kept";
+  EXPECT_TRUE(f.q->find("flood-5999")) << "the newest is tracked";
+  EXPECT_FALSE(f.q->find("flood-0")) << "the oldest without an incident made room";
+  const std::size_t before = f.warnings.size();
+  f.q->run_once(at(100));
+  ASSERT_EQ(f.warnings.size(), before + 1) << "one warning for the pass, not one per check forgotten";
+  EXPECT_NE(f.warnings.back().find("1001"), std::string::npos) << f.warnings.back();
+  f.q->run_once(at(101));
+  EXPECT_EQ(f.warnings.size(), before + 1);
+
+  // A key is bounded in length, and two long ones stay apart.
+  const std::string a(100000, 'a');
+  const std::string b = a + "b";
+  f.q->observe(a, status::critical, "r", at(200));
+  f.q->observe(b, status::ok, "r", at(200));
+  const std::string ka = nf::notifier<std::string>::key_of(a);
+  const std::string kb = nf::notifier<std::string>::key_of(b);
+  EXPECT_LE(ka.size(), 256u);
+  EXPECT_NE(ka, kb);
+  EXPECT_EQ(f.q->find(ka).value().current.value(), status::critical);
+  EXPECT_EQ(f.q->find(kb).value().current.value(), status::ok);
+  EXPECT_EQ(nf::notifier<std::string>::key_of("disk@web01"), "disk@web01") << "a key of a sensible length is kept as it is";
+}
+
+TEST(NotificationQueue, TheMostAreKeptWhenEveryCheckHasAnIncidentOpen) {
+  queue_fixture f(changes(), std::string(), 100, 3);
+  for (const char *alias : {"a", "b", "c"}) f.q->observe(alias, status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  ASSERT_EQ(f.kinds().size(), 3u);
+  f.q->observe("a", status::critical, "r", at(10));
+  f.q->observe("d", status::critical, "r", at(20));
+  EXPECT_EQ(f.q->tracked(), 3u);
+  EXPECT_FALSE(f.q->find("b")) << "the open incident heard from longest ago made room";
+  EXPECT_TRUE(f.q->find("a"));
+  EXPECT_TRUE(f.q->find("d"));
+}
+
+TEST(NotificationQueue, SavedStateBeyondTheBoundIsNotLoaded) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  const std::string file = (dir / "state.json").string();
+  {
+    queue_fixture f(changes(), file);
+    for (int i = 0; i < 5; ++i) f.q->observe("c" + std::to_string(i), status::ok, "r", at(i));
+    f.q->observe("open", status::critical, "r", at(0));
+    f.q->run_once(at(5));
+  }
+  queue_fixture g(changes(), file, 100, 3);
+  g.q->load(at(10));
+  EXPECT_EQ(g.q->tracked(), 3u);
+  EXPECT_TRUE(g.q->find("open"));
+  EXPECT_TRUE(g.q->find("c4"));
+  EXPECT_TRUE(g.q->find("c3"));
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
 }
 
 TEST(NotificationQueue, TheQueueIsBoundedAndDropsTheOldest) {

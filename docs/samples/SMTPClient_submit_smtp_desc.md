@@ -287,6 +287,16 @@ starts afresh. A file that cannot be read is logged and ignored. Time the
 agent did not live through — a suspended host, a clock set forward — is not
 counted as silence, so an open incident survives it.
 
+A target tracks at most 5000 checks. A new check past that makes room by
+forgetting the one heard from longest ago that has no incident open and no
+mail owed (failing that, the one heard from longest ago), with one warning in
+the log per pass that says how many were forgotten. A check whose alias and
+host together are longer than 256 bytes is tracked under the start of that
+name and a hash of all of it, and the result kept for a check's next mail is
+cut to 64 KiB (its output, marked as cut, without performance data), so a
+sender that varies its names or sends huge results cannot grow the agent's
+memory or the state file without limit.
+
 A target whose name is not just lower-case letters, digits, `.`, `-` and `_`
 has the other characters replaced by `_` in the file name and a hash of the
 name added (`smtp-ops_team~1f3a….json`), so no two targets share a file.

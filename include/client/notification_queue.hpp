@@ -91,6 +91,16 @@ inline std::string random_incident() {
   return ss.str();
 }
 
+// FNV-1a, 64 bit: the same on every platform, unlike std::hash.
+inline unsigned long long fnv1a(const std::string &text) {
+  unsigned long long hash = 14695981039346656037ULL;
+  for (const char c : text) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 1099511628211ULL;
+  }
+  return hash;
+}
+
 // The file name a target keeps its state under: `<prefix><name>.json`, with
 // the target's name as it is where that is safe - lower case letters, digits,
 // '.', '-' and '_', not starting with a '.'. Any other name has its other
@@ -109,14 +119,8 @@ inline std::string state_file_name(const std::string &prefix, const std::string 
   }
   if (as_written) return prefix + safe + ".json";
   if (!safe.empty() && safe[0] == '.') safe[0] = '_';
-  // FNV-1a, 64 bit: the same on every platform, unlike std::hash.
-  unsigned long long hash = 14695981039346656037ULL;
-  for (const char c : target) {
-    hash ^= static_cast<unsigned char>(c);
-    hash *= 1099511628211ULL;
-  }
   std::ostringstream ss;
-  ss << prefix << safe << "~" << std::hex << hash << ".json";
+  ss << prefix << safe << "~" << std::hex << fnv1a(target) << ".json";
   return ss.str();
 }
 
@@ -138,6 +142,10 @@ class notifier {
     // Empty keeps the state in memory only.
     std::string state_file;
     std::size_t max_queued = 100;
+    // The checks tracked at most. A new one past it makes room by
+    // forgetting the one heard from longest ago that has no incident open
+    // and no mail owed, or failing that the one heard from longest ago.
+    std::size_t max_tracked = 5000;
     std::chrono::seconds first_retry{5};
     std::chrono::seconds max_retry{300};
     std::chrono::seconds save_every{30};
@@ -167,10 +175,12 @@ class notifier {
   // to whichever notifier replaced this one.
   bool observe(const std::string &alias, const status s, Payload payload) { return observe(alias, s, std::move(payload), clock_()); }
 
-  bool observe(const std::string &alias, const status s, Payload payload, const time_point now) {
+  bool observe(const std::string &name, const status s, Payload payload, const time_point now) {
+    const std::string alias = key_of(name);
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (closed_) return false;
+      if (entries_.find(alias) == entries_.end()) make_room((std::max)(opts_.max_tracked, std::size_t(1)) - 1);
       entry &e = entries_[alias];
       const bool counted = notify::observe(e, s, now, opts_.rules);
       // The mail shows the latest result in the status it reports, not one
@@ -198,6 +208,14 @@ class notifier {
   time_point run_once(const time_point now) {
     std::unique_lock<std::mutex> lock(mutex_);
     time_point at = now;
+    if (forgotten_for_room_ > 0) {
+      // Once a pass, however many there were: a flood of new checks must
+      // not turn into a flood of log lines.
+      log(log_level::warning, "forgot " + std::to_string(forgotten_for_room_) + " checks (" + std::to_string(incidents_forgotten_for_room_) +
+                                  " of them with an incident open) to make room: at most " + std::to_string(opts_.max_tracked) + " are tracked per target");
+      forgotten_for_room_ = 0;
+      incidents_forgotten_for_room_ = 0;
+    }
     for (auto it = entries_.begin(); it != entries_.end();) {
       if (is_stale(it->second, now)) {
         const std::string silent = std::to_string(stale_after(it->second).count());
@@ -403,6 +421,8 @@ class notifier {
       entry_map loaded = deserialize(text, now);
       std::lock_guard<std::mutex> lock(mutex_);
       entries_ = std::move(loaded);
+      // A file from a build with a larger bound, or edited by hand.
+      make_room(opts_.max_tracked);
       last_save_ = now;
     } catch (const std::exception &e) {
       log(log_level::warning, "ignoring the saved notification state in " + opts_.state_file + ": " + e.what());
@@ -439,6 +459,20 @@ class notifier {
     const auto it = entries_.find(alias);
     if (it == entries_.end()) return boost::none;
     return it->second;
+  }
+  // What a check is tracked (and saved) under: the alias as given, or for
+  // one longer than max_key_length its start and a hash of the whole, so a
+  // peer cannot make the state as large as it likes with long names.
+  static std::string key_of(const std::string &alias) {
+    if (alias.size() <= max_key_length()) return alias;
+    std::ostringstream ss;
+    ss << alias.substr(0, max_key_length() - 17) << "~" << std::hex << fnv1a(alias);
+    return ss.str();
+  }
+  static std::size_t max_key_length() { return 256; }
+  std::size_t tracked() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return entries_.size();
   }
   std::size_t queued() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -539,6 +573,30 @@ class notifier {
     for (auto &kv : entries_) kv.second.last_seen += gap;
     if (!entries_.empty()) dirty_ = true;
   }
+  // Forget checks until at most `keep` are left. Caller holds mutex_.
+  void make_room(const std::size_t keep) {
+    if (entries_.size() <= keep) return;
+    std::set<std::string> queued;
+    for (const auto &i : queue_) queued.insert(i.alias);
+    while (!entries_.empty() && entries_.size() > keep) {
+      auto victim = entries_.end();
+      bool victim_owed = true;
+      for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+        const bool owed = it->second.notified || queued.count(it->first) != 0;
+        if (victim == entries_.end() || (victim_owed && !owed) || (owed == victim_owed && it->second.last_seen < victim->second.last_seen)) {
+          victim = it;
+          victim_owed = owed;
+        }
+      }
+      ++forgotten_for_room_;
+      if (victim->second.notified) ++incidents_forgotten_for_room_;
+      erase_item(victim->first);
+      payloads_.erase(victim->first);
+      evicted_.erase(victim->first);
+      entries_.erase(victim);
+      dirty_ = true;
+    }
+  }
   void erase_item(const std::string &alias) {
     const auto it = find_item(alias);
     if (it != queue_.end()) queue_.erase(it);
@@ -627,6 +685,9 @@ class notifier {
   std::deque<item> queue_;
   // The aliases whose mail was dropped from a full queue and is not back.
   std::set<std::string> evicted_;
+  // Checks forgotten to make room since the last pass said so.
+  unsigned long long forgotten_for_room_ = 0;
+  unsigned long long incidents_forgotten_for_room_ = 0;
   unsigned long long generation_ = 0;
   bool dirty_ = false;
   time_point last_save_;

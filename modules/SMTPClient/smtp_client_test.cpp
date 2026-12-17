@@ -1028,3 +1028,29 @@ TEST(SmtpNotification, TheProblemMailStartsTheThreadAndTheOthersReplyToIt) {
   EXPECT_EQ(result.message_id, "");
   EXPECT_EQ(result.in_reply_to, "");
 }
+
+TEST(SmtpNotification, AResultKeptForALaterMailIsBounded) {
+  // A result of a sensible size is kept as it is, performance data and all.
+  const PB::Commands::QueryResponseMessage::Response sample = smtp_client::sample_result();
+  EXPECT_EQ(smtp_client::held_result(sample).SerializeAsString(), sample.SerializeAsString());
+
+  // One a peer made as large as it likes is not.
+  PB::Commands::QueryResponseMessage::Response huge;
+  huge.set_command(std::string(100000, 'c'));
+  huge.set_alias("disk");
+  huge.set_result(PB::Common::ResultCode::CRITICAL);
+  for (int i = 0; i < 50; ++i) {
+    PB::Commands::QueryResponseMessage::Response::Line *line = huge.add_lines();
+    line->set_message("line " + std::to_string(i) + " " + std::string(100000, 'x'));
+    nscapi::protobuf::functions::parse_performance_data(line, "'C: used'=91%;85;95;0;100");
+  }
+  const PB::Commands::QueryResponseMessage::Response held = smtp_client::held_result(huge);
+  EXPECT_LE(held.ByteSizeLong(), 64u * 1024u);
+  EXPECT_EQ(held.alias(), "disk");
+  EXPECT_EQ(held.result(), PB::Common::ResultCode::CRITICAL);
+  EXPECT_EQ(held.command().size(), 1024u);
+  ASSERT_EQ(held.lines_size(), 1);
+  EXPECT_EQ(held.lines(0).message().find("line 0 xxx"), 0u);
+  EXPECT_NE(held.lines(0).message().find("(cut: the result was larger than 64 KiB)"), std::string::npos);
+  EXPECT_EQ(held.lines(0).perf_size(), 0);
+}

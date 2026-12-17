@@ -1,0 +1,32 @@
+---
+title: "SMTP client: bounded state for targets that mail changes only"
+fixed_in: next
+severity: "Low"
+modules: [SMTPClient]
+action: none
+---
+`notify = changes`, new in this release, makes an SMTP target remember every
+check it is sent results for: its state is held in memory and saved to
+`${cache-folder}/notifications/smtp-<target>.json`, keyed by the result's
+alias and the host it names. Before the release only the mail queue was
+bounded. A peer that can submit results to the module's channel (a relayed
+passive result, a script) could vary the alias or the source and make the
+agent track a new check with every result, each kept for days with a copy of
+its result, growing memory and the state file without limit. This hardens the
+feature before it first ships:
+
+- **At most 5000 checks are tracked per target.** A new check past that makes
+  room by forgetting the one heard from longest ago that has no incident open
+  and no mail owed, or failing that the one heard from longest ago. What was
+  forgotten is logged as one warning per pass of the target's thread, with a
+  count, not one line per check. A state file holding more is cut to the
+  bound when it is read.
+- **A check's name is bounded.** An alias (with its host) longer than 256
+  bytes is tracked and saved under its start and a hash of the whole name.
+- **The result kept for a mail is bounded.** A result larger than 64 KiB is
+  kept with its output cut to that size and marked as cut, without its
+  performance data, and with its command, alias, source and arguments cut to
+  a kilobyte each.
+
+**What to do:** nothing. A target with `notify = all`, the default, keeps no
+state and is unaffected.

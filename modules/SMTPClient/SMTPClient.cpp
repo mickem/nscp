@@ -396,7 +396,7 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
       // that replaced it. Bounded: reloads do not come back to back forever.
       bool taken = false;
       for (int attempt = 0; attempt < 3 && n && !taken; ++attempt) {
-        taken = n->observe(key, client::notify::to_status(static_cast<int>(p.result())), notification_payload{p, s, d});
+        taken = n->observe(key, client::notify::to_status(static_cast<int>(p.result())), notification_payload{smtp_client::held_result(p), s, d});
         if (!taken) n = notifier_for(t.configured, t.rules);
       }
       if (!taken) {

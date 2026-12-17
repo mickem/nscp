@@ -273,6 +273,40 @@ inline PB::Commands::QueryResponseMessage::Response sample_result() {
   return result;
 }
 
+// What a target with `notify = changes` keeps of a result until its mail goes
+// out, one per check: the result as it is, when it is at most `max_bytes`.
+// A larger one - a peer that submits to the channel decides its size - keeps
+// its output up to that size, marked as cut, and no performance data, and
+// its names and arguments are cut to a kilobyte each.
+inline PB::Commands::QueryResponseMessage::Response held_result(const PB::Commands::QueryResponseMessage::Response& p,
+                                                                const std::size_t max_bytes = 64 * 1024) {
+  if (p.ByteSizeLong() <= max_bytes) return p;
+  const std::size_t name_bytes = 1024;
+  PB::Commands::QueryResponseMessage::Response held;
+  held.set_id(p.id());
+  held.set_result(p.result());
+  held.set_source(p.source().substr(0, name_bytes));
+  held.set_command(p.command().substr(0, name_bytes));
+  held.set_alias(p.alias().substr(0, name_bytes));
+  std::size_t argument_bytes = 0;
+  for (const std::string& a : p.arguments()) {
+    if (argument_bytes + a.size() > name_bytes) break;
+    argument_bytes += a.size();
+    held.add_arguments(a);
+  }
+  const std::string marker = "\n... (cut: the result was larger than " + std::to_string(max_bytes / 1024) + " KiB)";
+  const std::size_t room = max_bytes > held.ByteSizeLong() + marker.size() + 16 ? max_bytes - held.ByteSizeLong() - marker.size() - 16 : 0;
+  std::string text;
+  for (const auto& line : p.lines()) {
+    if (!text.empty()) text += "\n";
+    text += line.message().substr(0, room + 1);
+    if (text.size() > room) break;
+  }
+  if (text.size() > room) text.resize(room);
+  held.add_lines()->set_message(text + marker);
+  return held;
+}
+
 struct smtp_client_handler : client::handler_interface {
   // The agent's trusted CA bundle, resolved once from ${ca-path} at module
   // load (SMTPClient::loadModuleEx). The `ca` target setting carries the same
