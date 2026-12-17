@@ -148,7 +148,7 @@ What a target with no template of its own sends. The text:
 {{alias}} on {{host}} is {{status}}
 
 {{#is_removed}}
-This check has not reported for {{duration}} and is no longer tracked: no recovery will be mailed for this incident. If it should still be running, check its schedule.
+This check has not reported for {{duration}} and is no longer tracked{{#incident}}: no recovery will be mailed for this incident{{/incident}}. If it should still be running, check its schedule.
 
 Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:
 {{/is_removed}}
@@ -186,7 +186,7 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
 {{/since}}
   </table>
 {{#is_removed}}
-  <p style="margin:0 0 12px">This check has not reported for {{duration}} and is no longer tracked: no recovery will be mailed for this incident. If it should still be running, check its schedule.</p>
+  <p style="margin:0 0 12px">This check has not reported for {{duration}} and is no longer tracked{{#incident}}: no recovery will be mailed for this incident{{/incident}}. If it should still be running, check its schedule.</p>
   <div style="color:#666;margin:0 0 4px">Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:</div>
 {{/is_removed}}
   <pre style="background:#f5f5f5;padding:10px;white-space:pre-wrap;margin:0 0 12px">{{output}}</pre>
@@ -233,7 +233,7 @@ notify removed = true
 | `remind every` | `0` | How long a problem may last before it is mailed again (`4h`, `30m`, `90s`). `0` never reminds. |
 | `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
 | `forget after` | `48h` | How long a check may go without a result before it counts as removed and is forgotten (`48h`, `8d`). Set it longer than the longest interval of the checks the target is sent. `0` never forgets: only the bound of 5000 checks per target does. A value that is not a time is logged when the module loads and read as `48h`. |
-| `notify removed` | `false` | When a check with an open incident is forgotten, mail it once more as `removed`. Off, the log says so as a warning instead. |
+| `notify removed` | `false` | Mail every tracked check that stops reporting once more, as `removed`, before it is forgotten - whatever it last said. Off, only a check with an incident open is mentioned, as a warning in the log. Removing many schedules at once sends one mail per check. |
 
 !!! warning "The schedule must report every status"
     A target with `notify = changes` decides what to mail from the results it
@@ -257,7 +257,7 @@ with `source`):
 | change | `[CHANGE] disk on web01 is WARNING` | During an incident the check counts as another problem status: `WARNING` to `CRITICAL`, or back. |
 | reminder | `[REMINDER] disk on web01 is CRITICAL` | During an incident nothing changed for `remind every`. Sent from the module's own timer, not on the next result. |
 | recovery | `[RECOVERY] disk on web01 is OK` | The check counts as `OK` again. This closes the incident. |
-| removed | `[REMOVED] disk on web01 is UNKNOWN` | During an incident the check has not reported for `forget after`, and `notify removed` is set. It is forgotten, and this closes the incident. |
+| removed | `[REMOVED] disk on web01 is UNKNOWN` | The check has not reported for `forget after`, and `notify removed` is set: sent for every tracked check, whatever it last said. It is forgotten, and an open incident is closed. |
 
 A check whose first result is `OK` sends nothing, and one whose first result is
 a problem sends a problem mail once it is confirmed. A problem is confirmed by
@@ -276,7 +276,8 @@ starts (or the module reloads) is not counted, since some checks answer
 
 The mails of one incident are one thread in a mail client: the problem mail's
 `Message-ID` is derived from the incident, and the reminders, changes, the
-recovery and a removal name it in `In-Reply-To` and `References`.
+recovery and a removal name it in `In-Reply-To` and `References`. A removal
+of a check with no incident open is a mail of its own.
 
 Mails are sent from a queue, one per target, on a thread of its own. A mail the
 server does not take is retried — after 5 seconds, then 10, 20, and so on up to
@@ -328,25 +329,38 @@ that runs less often than `forget after` is forgotten between its runs and
 starts afresh with every result, so set `forget after` above the longest
 interval you use (`200h` for a weekly check).
 
-A check forgotten while it was `OK`, or whose problem was never mailed (not
-yet confirmed, or below `minimum status`), is forgotten quietly. One with an
-incident open gets no recovery, since none came:
+No recovery is mailed for a check that is forgotten with an incident open,
+since none came.
 
-- With `notify removed = false` (the default) the log has a warning naming the
-  check. Reminders go on until it is forgotten.
-- With `notify removed = true` it is mailed once more, as kind `removed`, in
-  the incident's thread: `[REMOVED] disk on web01 is UNKNOWN`, saying that the
-  check has not reported for that long and is no longer tracked, with the last
-  output that was seen (labelled as such, without performance data). The mail
-  goes through the queue and is retried like any other; the check is only
+- With `notify removed = false` (the default) a check with an incident open
+  is named in the log as a warning, and reminders go on until it is
+  forgotten. Any other check is forgotten quietly.
+- With `notify removed = true` **every tracked check that stops reporting** is
+  mailed once more before it is forgotten, as kind `removed` - one that was
+  `OK`, one whose problem was never mailed (not yet confirmed, or below
+  `minimum status`), and one with an incident open:
+  `[REMOVED] disk on web01 is UNKNOWN`, saying that the check has not
+  reported for that long and is no longer tracked, with the last output that
+  was seen (labelled as such, and with the status it was in, without
+  performance data). With an incident open the mail is in its thread and
+  says no recovery will come; otherwise it is a mail of its own. It goes
+  through the queue and is retried like any other; the check is only
   forgotten once it is sent. A result of the check that arrives meanwhile
-  cancels it: the check is alive, and its incident carries on.
+  cancels it: the check is alive, and carries on as it was.
 
-The last result is kept in memory for the mail; for a check with an open
-incident a short summary of it — names, status, host and up to 1 KiB of
-output, at most 4 KiB in all — is also saved in the state file, so a check
-removed by the restart or settings reload that dropped it can still be mailed
-about.
+!!! warning "Removing many schedules at once sends one mail per check"
+    With `notify removed = true`, deleting 200 schedules is 200 `removed`
+    mails, `forget after` later. They do not push other mails out of the
+    queue: past the 100 it holds they wait their turn (with one warning in
+    the log) and go out as it empties. Checks the target forgets to stay
+    within 5000 send nothing.
+
+The last result is kept in memory for the mail. With `notify removed = true`
+a short summary of it is also saved in the state file, so a check removed by
+the restart or settings reload that dropped it can still be mailed about:
+names, status, host and the start of the output, at most 512 bytes, or 1 KiB
+for a check with an incident open. With the bound of 5000 checks that keeps
+a target's state file under 8 MiB (under 5 MiB with no incident open).
 
 ###### When the agent is not running
 

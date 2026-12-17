@@ -12,7 +12,7 @@ action: none
 | `remind every` | `0` | How often to mail again while a problem lasts (`4h`, `30m`). `0` sends no reminders. |
 | `minimum status` | `warning` | The least severe status that is a problem: `warning`, `unknown` or `critical`. A recovery is mailed only for a problem that was. |
 | `forget after` | `48h` | How long a check may go without a result before it counts as removed and is forgotten. Set it above the longest interval of the checks the target is sent (`200h` for a weekly check). `0` never forgets. |
-| `notify removed` | `false` | Mail a check that is forgotten with an incident open once more, as `[REMOVED] ... is UNKNOWN` in the incident's thread. Off, a warning in the log says so. |
+| `notify removed` | `false` | Mail every tracked check that stops reporting once more, as `[REMOVED] ... is UNKNOWN` (in its incident's thread when one is open), before it is forgotten. Removing many schedules at once sends one mail per check. Off, only a check with an incident open is mentioned, as a warning in the log. |
 
 Nothing assumes how often a check runs: a check is forgotten only after `forget after` without a result, and time the agent was not running does not count. An agent that is down sends nothing, for any check, until it is running again.
 

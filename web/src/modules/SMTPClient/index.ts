@@ -126,7 +126,7 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       label: "Mail a removed check",
       kind: "bool",
       builtIn: "false",
-      help: "With changes, mail a check that is forgotten while a problem is open once more, as REMOVED and UNKNOWN in the problem's thread. Off only logs a warning.",
+      help: "With changes, mail every tracked check that stops reporting once more before it is forgotten, as REMOVED and UNKNOWN (in the problem's thread when one is open). Removing many schedules at once sends one mail per check. Off only logs a warning for an open problem.",
     },
     "allow recipient override": {
       label: "Let a request choose From and To",

@@ -27,9 +27,14 @@ feature before it first ships:
 - **The result kept for a mail is bounded.** A result larger than 64 KiB is
   kept with its output cut to that size and marked as cut, without its
   performance data, and with its command, alias, source and arguments cut to
-  a kilobyte each. What is saved of it in the state file, for a check with an
-  incident open (so a `removed` mail can be sent after a restart), is at most
-  4 KiB.
+  a kilobyte each. What is saved of it in the state file, only when the
+  target sets `notify removed` (so a `removed` mail can be sent after a
+  restart), is at most 512 bytes, or 1 KiB for a check with an incident
+  open: a target's state file stays under 8 MiB at the bound of 5000
+  checks.
+- **The bound does not send mail.** A check forgotten to make room sends no
+  `removed` mail, so a flood of names cannot be turned into a flood of mail;
+  and removal mails never push other mails out of the queue.
 - **A name cannot make the state file unreadable.** Names are saved as valid
   UTF-8, with `?` for bytes that are not, so a peer submitting an alias in
   another encoding cannot make the agent lose the state of every check of the

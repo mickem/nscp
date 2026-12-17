@@ -127,8 +127,11 @@ A check is forgotten once it has not reported for `forget after`, so for a
 weekly check it is set above a week. If the `certs` schedule is deleted while
 its problem is open, 200 hours after its last result the target mails
 `[REMOVED] certs on web01 is UNKNOWN` in the incident's thread, saying it is
-no longer tracked, instead of leaving the incident open for ever. The hours the
-agent itself was stopped do not count towards the 200.
+no longer tracked, instead of leaving the incident open for ever. Had it been
+OK when it was deleted, the same mail goes out as a mail of its own: every
+tracked check that stops reporting is mailed about, so deleting many schedules
+at once sends one mail each. The hours the agent itself was stopped do not
+count towards the 200.
 
 **A password with `security = none` is refused, not sent in the clear:**
 
