@@ -306,11 +306,11 @@ void lua::lua_wrapper::log_stack() {
 
 int lua::lua_wrapper::error(std::string s) {
   NSC_LOG_ERROR_STD("Lua raised an error: " + s);
-  // The message is data, not a format: it routinely quotes something the
-  // script passed in (a channel or command name), and luaL_error runs it
-  // through lua_pushvfstring. A % in there consumed an argument that was
-  // never pushed, so `Submissions():get("mrpe%s")` read a wild pointer.
-  return luaL_error(L, "%s", s.c_str());
+  // Thrown, not raised here: lua_error longjmps, which skips the destructor of
+  // every C++ object between it and the script - this message, and whatever
+  // the binding still held - so each error leaked them. guarded_call(), which
+  // every binding is registered behind, raises it once they are gone.
+  throw lua_exception(s);
 }
 
 lua::lua_wrapper::stack_trace lua::lua_wrapper::get_stack_trace(int level) {
@@ -395,6 +395,47 @@ void *lua::lua_wrapper::get_raw_userdata(std::string id) {
 }
 
 namespace {
+// Every C function a script can call runs behind this: the binding is the
+// closure's upvalue. A binding reports an error by throwing (see
+// lua_wrapper::error()), which unwinds its frames and runs their destructors;
+// the error is raised into the script only here, once no C++ object is left
+// above the longjmp lua_error does. An exception a binding did not catch
+// becomes a script error too, rather than unwinding through the Lua runtime.
+//
+// What it does not cover: a luaL_check* in a binding still raises from where
+// it is, so those stay ahead of any object with a destructor.
+int guarded_call(lua_State *L) {
+  const lua_CFunction binding = lua_tocfunction(L, lua_upvalueindex(1));
+  try {
+    return binding(L);
+  } catch (const std::exception &e) {
+    luaL_where(L, 1);
+    lua_pushstring(L, e.what());
+  } catch (...) {
+    luaL_where(L, 1);
+    lua_pushstring(L, "Unknown exception");
+  }
+  lua_concat(L, 2);
+  return lua_error(L);
+}
+
+void push_guarded(lua_State *L, lua_CFunction binding) {
+  lua_pushcfunction(L, binding);
+  lua_pushcclosure(L, &guarded_call, 1);
+}
+
+// luaL_setfuncs, with each function behind guarded_call.
+void set_guarded_functions(lua_State *L, const luaL_Reg *list) {
+  for (const luaL_Reg *p = list; p && p->name != nullptr; ++p) {
+    if (p->func == nullptr) {
+      lua_pushboolean(L, 0);  // a placeholder, as luaL_setfuncs treats it
+    } else {
+      push_guarded(L, p->func);
+    }
+    lua_setfield(L, -2, p->name);
+  }
+}
+
 // Helper that mirrors luaL_newlib but works with a pointer (the macro form
 // uses sizeof which is wrong on a decayed pointer and emits C4309).
 void create_lib_from_pointer(lua_State *L, const luaL_Reg *list) {
@@ -402,7 +443,7 @@ void create_lib_from_pointer(lua_State *L, const luaL_Reg *list) {
   for (const luaL_Reg *p = list; p && p->name != nullptr; ++p) ++count;
   luaL_checkversion(L);
   lua_createtable(L, 0, count);
-  luaL_setfuncs(L, list, 0);
+  set_guarded_functions(L, list);
 }
 }  // namespace
 
@@ -417,14 +458,14 @@ void lua::lua_wrapper::setup_class(const std::string name, const luaL_Reg *ctors
     lua_pushcfunction(L, gc_fn);
     lua_setfield(L, -2, "__gc");
   }
-  luaL_setfuncs(L, functions, 0);
+  set_guarded_functions(L, functions);
   create_lib_from_pointer(L, ctors);
   lua_setglobal(L, name.c_str());
   lua_pop(L, 1);
 }
 
 void lua::lua_wrapper::setup_global_function(const std::string name, const lua_CFunction function) {
-  lua_pushcfunction(L, function);
+  push_guarded(L, function);
   lua_setglobal(L, name.c_str());
 }
 
