@@ -26,13 +26,15 @@ static const char *const subject = "[${kind_title}] ${alias} on ${host} is ${sta
 // loops are spelled one tag a line: the output has no blank lines for them.
 //
 // A `removed` mail has no result of its own: its status is UNKNOWN, it says
-// what happened, and the output is the last one seen, labelled as such.
+// what happened, and the output is the last one seen, labelled as such. Only
+// one about an open incident (which has an `incident` to thread on) says
+// that no recovery will come.
 static const char *const text_template =
     "{{alias}} on {{host}} is {{status}}\n"
     "\n"
     "{{#is_removed}}\n"
-    "This check has not reported for {{duration}} and is no longer tracked: no recovery will be mailed for this incident. "
-    "If it should still be running, check its schedule.\n"
+    "This check has not reported for {{duration}} and is no longer tracked{{#incident}}: no recovery will be mailed for this "
+    "incident{{/incident}}. If it should still be running, check its schedule.\n"
     "\n"
     "Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:\n"
     "{{/is_removed}}\n"
@@ -70,8 +72,8 @@ static const char *const html_template =
     "{{/since}}\n"
     "  </table>\n"
     "{{#is_removed}}\n"
-    "  <p style=\"margin:0 0 12px\">This check has not reported for {{duration}} and is no longer tracked: no recovery will be mailed for this "
-    "incident. If it should still be running, check its schedule.</p>\n"
+    "  <p style=\"margin:0 0 12px\">This check has not reported for {{duration}} and is no longer tracked{{#incident}}: no recovery will be "
+    "mailed for this incident{{/incident}}. If it should still be running, check its schedule.</p>\n"
     "  <div style=\"color:#666;margin:0 0 4px\">Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:</div>\n"
     "{{/is_removed}}\n"
     "  <pre style=\"background:#f5f5f5;padding:10px;white-space:pre-wrap;margin:0 0 12px\">{{output}}</pre>\n"

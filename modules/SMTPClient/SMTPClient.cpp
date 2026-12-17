@@ -198,9 +198,9 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
   opts.rules = rules;
   if (!state_folder_.empty()) opts.state_file = (boost::filesystem::path(state_folder_) / client::notify::state_file_name("smtp-", target)).string();
   // What a `removed` mail needs after a restart, when the check's result is
-  // gone: the result's names, status and output, and the host it was about.
-  // The target and the sender are the configured ones.
-  opts.keep = [](const notification_payload &p) { return smtp_client::keep_for_removal(p.result, p.sender.get_host()); };
+  // gone: the result's names, status and the start of its output, and the
+  // host it was about. The target and the sender are the configured ones.
+  opts.keep = [](const notification_payload &p, const std::size_t most) { return smtp_client::keep_for_removal(p.result, p.sender.get_host(), most); };
   opts.restore = [this, target](const std::string &kept, notification_payload &out) {
     PB::Commands::QueryResponseMessage::Response result;
     std::string host;

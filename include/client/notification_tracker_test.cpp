@@ -9,6 +9,7 @@
 #include <client/notification_tracker.hpp>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -213,20 +214,23 @@ TEST(NotificationTracker, ACheckIsForgottenAfterForgetAfterWhateverItsRhythm) {
   EXPECT_FALSE(nf::is_forgotten(e, p, at(365LL * 24 * 3600)));
 }
 
-TEST(NotificationTracker, ARemovalIsOwedOnlyForAnIncidentTheRecipientWasToldAbout) {
+TEST(NotificationTracker, ARemovalIsOwedForEveryCheckWhenAskedFor) {
   nf::policy p = changes();
   p.notify_removed = true;
   nf::entry ok;
   run(ok, p, {status::ok});
-  EXPECT_FALSE(nf::removal_owed(ok, p));
+  EXPECT_TRUE(nf::removal_owed(ok, p)) << "an OK check is tracked like any other";
   nf::entry pending;
-  nf::observe(pending, status::critical, at(0), p);
-  EXPECT_FALSE(nf::removal_owed(pending, p)) << "the problem was not mailed yet";
+  nf::observe(pending, status::critical, at(0), changes(2));
+  EXPECT_TRUE(nf::removal_owed(pending, p)) << "a problem that was never mailed";
   nf::entry open;
   run(open, p, {status::critical});
   EXPECT_TRUE(nf::removal_owed(open, p));
+  EXPECT_EQ(nf::removal_thread(open), open.incident) << "an open incident's removal is in its thread";
+  EXPECT_EQ(nf::removal_thread(ok), "") << "any other is a mail of its own";
   p.notify_removed = false;
   EXPECT_FALSE(nf::removal_owed(open, p));
+  EXPECT_FALSE(nf::removal_owed(ok, p));
   // Sent: the incident is over.
   nf::sent(open, kind::removed, status::unknown, open.incident, at(100));
   EXPECT_FALSE(open.notified);
@@ -313,9 +317,10 @@ TEST(NotificationTracker, StateSurvivesARoundTrip) {
   EXPECT_EQ(b.kept, e.kept);
   EXPECT_EQ(b.seen_since_start, 0) << "a restart is a restart";
 
-  // What was kept is saved only while an incident is open.
+  // What was kept is saved whatever the check's status: the notifier only
+  // keeps anything for a target that mails removals, and bounds it.
   m["disk"].notified.reset();
-  EXPECT_TRUE(nf::deserialize(nf::serialize(m), at(200)).at("disk").kept.empty());
+  EXPECT_EQ(nf::deserialize(nf::serialize(m), at(200)).at("disk").kept, e.kept);
 }
 
 TEST(NotificationTracker, SilentStateIsReadBackForTheNotifierToDecide) {
@@ -373,7 +378,7 @@ struct queue_fixture {
     o.max_queued = max_queued;
     o.max_tracked = max_tracked;
     if (keeps) {
-      o.keep = [](const std::string &payload) { return payload; };
+      o.keep = [](const std::string &payload, std::size_t) { return payload; };
       o.restore = [](const std::string &kept, std::string &payload) {
         payload = "kept: " + kept;
         return true;
@@ -1274,8 +1279,35 @@ TEST(NotificationForget, ResultArrivesWhileRemovalIsOwed) {
   EXPECT_EQ(f.server.sent[1].incident, incident);
 }
 
+namespace {
+// One standalone `removed` mail for `alias`, the last thing heard being
+// `last`, after which the check is gone.
+void expect_one_standalone_removal(queue_fixture &f, const std::string &alias, const std::string &last) {
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"removed:" + alias}));
+  const nf::message<std::string> &m = f.server.sent[0];
+  EXPECT_EQ(m.told, status::unknown);
+  EXPECT_EQ(m.incident, "") << "no incident to thread on: a mail of its own";
+  EXPECT_EQ(m.about.kind, "removed");
+  EXPECT_EQ(m.about.incident, "");
+  EXPECT_EQ(m.about.previous, last);
+  EXPECT_EQ(m.about.duration, "2d");
+  EXPECT_FALSE(f.q->find(alias)) << "gone once the mail is sent";
+}
+}  // namespace
+
 TEST(NotificationForget, CheckRemovedWhileOk) {
   queue_fixture f(forgetting(changes(), 48 * hour, true));
+  f.q->observe("disk", status::ok, "fine", at(0));
+  passes(f, 0, 48 * hour);
+  EXPECT_TRUE(f.server.sent.empty());
+  f.q->run_once(at(48 * hour + 1));
+  ASSERT_NO_FATAL_FAILURE(expect_one_standalone_removal(f, "disk", "OK"));
+  EXPECT_EQ(f.server.sent[0].payload, "fine");
+  EXPECT_TRUE(f.warnings.empty());
+}
+
+TEST(NotificationForget, CheckRemovedWhileOkMailNotWanted) {
+  queue_fixture f(forgetting(changes(), 48 * hour, false));
   f.q->observe("disk", status::ok, "r", at(0));
   passes(f, 0, 48 * hour + 600);
   EXPECT_FALSE(f.q->find("disk"));
@@ -1285,10 +1317,137 @@ TEST(NotificationForget, CheckRemovedWhileOk) {
 
 TEST(NotificationForget, ProblemNeverMailed) {
   queue_fixture f(forgetting(changes(2), 48 * hour, true));
-  f.q->observe("disk", status::critical, "r", at(0));
-  passes(f, 0, 48 * hour + 600);
-  EXPECT_FALSE(f.q->find("disk"));
+  f.q->observe("disk", status::critical, "broken", at(0));
+  passes(f, 0, 48 * hour);
+  EXPECT_TRUE(f.server.sent.empty()) << "one CRITICAL is not confirmed with confirm = 2";
+  f.q->run_once(at(48 * hour + 1));
+  ASSERT_NO_FATAL_FAILURE(expect_one_standalone_removal(f, "disk", "CRITICAL"));
+  EXPECT_EQ(f.server.sent[0].payload, "broken") << "said with the result that was not counted yet";
+}
+
+TEST(NotificationForget, BelowTheMinimum) {
+  queue_fixture f(forgetting(changes(1, 0, status::critical), 48 * hour, true));
+  f.q->observe("disk", status::warning, "meh", at(0));
+  passes(f, 0, 48 * hour);
   EXPECT_TRUE(f.server.sent.empty());
+  f.q->run_once(at(48 * hour + 1));
+  ASSERT_NO_FATAL_FAILURE(expect_one_standalone_removal(f, "disk", "WARNING"));
+}
+
+TEST(NotificationForget, RemovedOkCheckAfterARestart) {
+  boost::filesystem::path dir;
+  const std::string file = temp_state_file(dir);
+  const nf::policy p = forgetting(changes(), 48 * hour, true);
+  {
+    queue_fixture f(p, file, 100, 5000, true);
+    f.q->observe("disk", status::ok, "fine", at(0));
+    f.now = at(hour);
+    f.q->save_now(at(hour));
+  }
+  {
+    queue_fixture f(p, file, 100, 5000, true);
+    f.now = at(73 * hour);
+    f.q->load(at(73 * hour));
+    passes(f, 73 * hour, 120 * hour);
+    EXPECT_TRUE(f.server.sent.empty());
+    f.q->run_once(at(120 * hour + 1));
+    ASSERT_NO_FATAL_FAILURE(expect_one_standalone_removal(f, "disk", "OK"));
+    EXPECT_EQ(f.server.sent[0].payload, "kept: fine") << "built from what was kept";
+  }
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationForget, EvictedByTheBound) {
+  // The bound on the checks tracked is what keeps a flood of names from
+  // growing memory: it must not turn the flood into mail.
+  queue_fixture f(forgetting(changes(), 48 * hour, true), std::string(), 100, 3);
+  for (int i = 0; i < 10; ++i) f.q->observe("c" + std::to_string(i), status::ok, "r", at(i));
+  EXPECT_EQ(f.q->tracked(), 3u);
+  passes(f, 0, 48 * hour);
+  EXPECT_TRUE(f.server.sent.empty()) << "the checks that made room sent nothing";
+  f.q->run_once(at(48 * hour + 600));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"removed:c7", "removed:c8", "removed:c9"}));
+  EXPECT_EQ(f.q->tracked(), 0u);
+}
+
+TEST(NotificationForget, ManyRemovedAtOnce) {
+  // One configuration change removes 200 schedules: 200 mails, through a
+  // queue of 100. A removal waits for room rather than pushing out what is
+  // queued (a problem mail would be the first to go), so nothing is
+  // dropped: they go out over the next passes, and each check is forgotten
+  // as its mail is sent.
+  queue_fixture f(forgetting(changes(), 48 * hour, true));
+  for (int i = 0; i < 200; ++i) f.q->observe("c" + std::to_string(i), status::ok, "r", at(0));
+  f.q->run_once(at(48 * hour + 1));
+  EXPECT_EQ(f.server.sent.size(), 100u);
+  EXPECT_EQ(f.q->tracked(), 100u) << "the others still owe their mail";
+  ASSERT_EQ(f.warnings.size(), 1u) << "said once, not per check";
+  EXPECT_NE(f.warnings[0].find("100 removal mails wait"), std::string::npos) << f.warnings[0];
+  f.q->run_once(at(48 * hour + 2));
+  EXPECT_EQ(f.server.sent.size(), 200u);
+  EXPECT_EQ(f.q->tracked(), 0u) << "nothing lingers";
+  EXPECT_EQ(f.stats->dropped, 0u) << "nothing dropped";
+  EXPECT_EQ(f.warnings.size(), 1u);
+
+  // With the server down the queue fills with removals and waits; a problem
+  // mail that arrives meanwhile still gets in, at the cost of a removal,
+  // which is counted as dropped and queued again once there is room.
+  queue_fixture g(forgetting(changes(), 48 * hour, true));
+  g.server.up = false;
+  for (int i = 0; i < 150; ++i) g.q->observe("c" + std::to_string(i), status::ok, "r", at(0));
+  g.q->run_once(at(48 * hour + 1));
+  EXPECT_EQ(g.q->queued(), 100u);
+  g.q->observe("disk", status::critical, "r", at(48 * hour + 2));
+  EXPECT_EQ(g.q->queued_for("disk"), kind::problem);
+  EXPECT_EQ(g.stats->dropped, 1u);
+  g.server.up = true;
+  for (long long t = 48 * hour + 3; t < 48 * hour + 3600; t += 60) g.q->run_once(at(t));
+  EXPECT_EQ(g.server.sent.size(), 151u) << "150 removals and the problem, each once";
+  EXPECT_EQ(g.q->tracked(), 1u) << "only the check that is still reporting";
+}
+
+TEST(NotificationForget, WhatIsKeptIsBounded) {
+  // Kept only when the target mails removals, and at most kept_bytes for a
+  // check, or kept_bytes_open for one with an incident open.
+  {
+    queue_fixture f(forgetting(changes(), 48 * hour, false), std::string(), 100, 5000, true);
+    f.q->observe("disk", status::critical, "r", at(0));
+    EXPECT_TRUE(f.q->find("disk").value().kept.empty()) << "nothing to mail a removal for";
+  }
+  queue_fixture f(forgetting(changes(), 48 * hour, true), std::string(), 100, 5000, true);
+  f.q->observe("ok", status::ok, std::string(400, 'o'), at(0));
+  EXPECT_EQ(f.q->find("ok").value().kept.size(), 400u);
+  f.q->observe("big", status::ok, std::string(600, 'o'), at(0));
+  EXPECT_TRUE(f.q->find("big").value().kept.empty()) << "over 512 bytes: not kept";
+  f.q->observe("open", status::critical, std::string(1000, 'x'), at(0));
+  EXPECT_EQ(f.q->find("open").value().kept.size(), 1000u) << "an incident may keep up to 1 KiB";
+  f.q->observe("huge", status::critical, std::string(1100, 'x'), at(0));
+  EXPECT_TRUE(f.q->find("huge").value().kept.empty());
+
+  // The worst a state file can be: every check at the bound, with the
+  // longest key and the most kept.
+  nf::entry_map m;
+  for (int i = 0; i < 5000; ++i) {
+    std::string key = std::to_string(i);
+    key += std::string(256 - key.size(), 'k');
+    nf::entry &e = m[key];
+    run(e, changes(), {status::warning, status::critical});
+    e.candidate = status::ok;
+    e.kept = std::string(1024, 'x');
+  }
+  const std::size_t size = nf::serialize(m, at(1000)).size();
+  std::cout << "worst-case state file: " << size << " bytes" << std::endl;
+  EXPECT_LE(size, 8u * 1024u * 1024u) << size;
+  // ... and with no incident open, so 512 bytes kept.
+  for (auto &kv : m) {
+    kv.second.notified.reset();
+    kv.second.incident.clear();
+    kv.second.kept = std::string(512, 'x');
+  }
+  const std::size_t quiet = nf::serialize(m, at(1000)).size();
+  std::cout << "worst-case state file, no incident: " << quiet << " bytes" << std::endl;
+  EXPECT_LE(quiet, 5u * 1024u * 1024u) << quiet;
 }
 
 TEST(NotificationForget, AgentDown) {

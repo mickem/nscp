@@ -320,34 +320,40 @@ inline PB::Commands::QueryResponseMessage::Response removed_result(const PB::Com
   return r;
 }
 
-// What a target with `notify = changes` saves of a check's result, so that it
-// can still mail the check's removal after a restart (the result itself is
-// not saved): the alias, the command, the status, the host the mail is about
-// and the start of the output. At most 4 KiB, since it is saved for every
-// open incident: the output goes first, then everything, when it is larger.
-inline std::string keep_for_removal(const PB::Commands::QueryResponseMessage::Response& r, const std::string& host) {
-  const auto make = [&](const bool with_output) {
+// What a target with `notify = changes` and `notify removed` saves of a
+// check's result, so that it can still mail the check's removal after a
+// restart (the result itself is not saved): the alias, the command, the
+// status, the host the mail is about and the start of the output, in at most
+// `most` bytes - the notifier allows 512 for most checks and 1 KiB for one
+// with an incident open. The output is cut first, then the names; empty
+// when even the names do not fit.
+inline std::string keep_for_removal(const PB::Commands::QueryResponseMessage::Response& r, const std::string& host, const std::size_t most) {
+  std::string output;
+  for (const auto& line : r.lines()) {
+    if (!output.empty()) output += "\n";
+    output += line.message();
+    if (output.size() > most) break;
+  }
+  const auto make = [&](const std::size_t name_bytes, const std::size_t output_bytes) {
     boost::json::object o;
-    o["alias"] = client::notify::utf8_safe(client::notify::utf8_prefix(r.alias(), 256));
-    o["command"] = client::notify::utf8_safe(client::notify::utf8_prefix(r.command(), 256));
-    o["host"] = client::notify::utf8_safe(client::notify::utf8_prefix(host, 256));
+    o["alias"] = client::notify::utf8_safe(client::notify::utf8_prefix(r.alias(), name_bytes));
+    o["command"] = client::notify::utf8_safe(client::notify::utf8_prefix(r.command(), name_bytes));
+    o["host"] = client::notify::utf8_safe(client::notify::utf8_prefix(host, name_bytes));
     o["status"] = static_cast<int>(r.result());
-    if (with_output) {
-      std::string output;
-      for (const auto& line : r.lines()) {
-        if (!output.empty()) output += "\n";
-        output += line.message();
-        if (output.size() > 1024) break;
-      }
-      o["output"] = client::notify::utf8_safe(client::notify::utf8_prefix(output, 1024));
-    }
+    if (output_bytes > 0) o["output"] = client::notify::utf8_safe(client::notify::utf8_prefix(output, output_bytes));
     return boost::json::serialize(o);
   };
-  const std::size_t most = 4 * 1024;
-  std::string kept = make(true);
-  if (kept.size() > most) kept = make(false);
-  if (kept.size() > most) kept.clear();
-  return kept;
+  // Names as long as a key may be, then shorter; the output halved until it
+  // fits (JSON can make a byte of it six).
+  for (const std::size_t name_bytes : {std::size_t(256), std::size_t(64)}) {
+    for (std::size_t output_bytes = most; output_bytes >= 16; output_bytes /= 2) {
+      const std::string kept = make(name_bytes, output_bytes);
+      if (kept.size() <= most) return kept;
+    }
+    const std::string kept = make(name_bytes, 0);
+    if (kept.size() <= most) return kept;
+  }
+  return std::string();
 }
 
 // keep_for_removal() back into a result, and the host it was about. False for

@@ -17,9 +17,10 @@
 //   recovery   an incident is open and the check is OK again: it ends
 //   reminder   an incident is open, nothing changed, and `remind every` has
 //              passed since the last mail
-//   removed    an incident is open and the check has been silent for
-//              `forget after`: it is no longer tracked (only with
-//              `notify removed`)
+//   removed    the check has been silent for `forget after` and is no
+//              longer tracked, whatever it last said (only with `notify
+//              removed`): in the incident's thread when one is open, a mail
+//              of its own otherwise
 //
 // The rules, in the order they apply to a result:
 //
@@ -48,9 +49,10 @@
 //     seconds or once a week, and the gap between two results says nothing
 //     about the next one. An alias that has been silent for longer than
 //     `forget after` counts as removed and is forgotten (never, with 0).
-//     One with an incident open is mailed about once more, as `removed`,
-//     when `notify removed` is set; otherwise it is forgotten with a warning
-//     in the log. Either way no recovery is sent for it.
+//     With `notify removed` every check is mailed about once more first, as
+//     `removed`, whatever it last said; without it, one with an incident
+//     open is forgotten with a warning in the log. Either way no recovery is
+//     sent for it.
 //   - Time the agent was not running does not count as silence: what is
 //     saved carries the time it was saved, and what is read back has its
 //     clocks moved on by the time the agent was down (time_stands_still()).
@@ -266,16 +268,27 @@ struct entry {
 
   // What the client keeps of the latest result (notifier::options::keep), so
   // a `removed` mail can be sent after a restart that lost the result
-  // itself. Saved only while an incident is open.
+  // itself. Only set for a target that mails removals, and bounded by the
+  // notifier (kept_bytes, kept_bytes_open).
   std::string kept;
 };
 
 // Silent for longer than `forget after`: the check counts as removed.
 inline bool is_forgotten(const entry &e, const policy &p, const time_point now) { return p.forget_after.count() > 0 && now - e.last_seen > p.forget_after; }
 
-// Whether a check that is forgotten is owed a `removed` mail: only for an
-// incident the recipient was told about.
-inline bool removal_owed(const entry &e, const policy &p) { return p.notify_removed && e.notified && e.current && !e.incident.empty(); }
+// Whether a check that is forgotten is owed a `removed` mail: every check is,
+// when the target asks for them - one that was OK, one whose problem was
+// never mailed, one with an incident open. The state tracks them all, and
+// "it stopped reporting" is news whatever it said last.
+inline bool removal_owed(const entry &, const policy &p) { return p.notify_removed; }
+
+// The incident a `removed` mail threads on: the open one, or none (a mail of
+// its own) when the recipient was never told of a problem.
+inline std::string removal_thread(const entry &e) { return e.notified ? e.incident : std::string(); }
+
+// The status a check was last in, for a `removed` mail: the counted one, or
+// while none was counted yet the one being counted.
+inline boost::optional<status> last_status(const entry &e) { return e.current ? e.current : e.candidate; }
 
 // Take a result into account. False when the result was not counted (an
 // UNKNOWN right after a restart).
@@ -366,7 +379,8 @@ inline notification::state describe(const entry &e, const kind k, const std::str
   notification::state st;
   st.kind = kind_name(k);
   if (k == kind::removed) {
-    if (e.current) st.previous = status_name(e.current.value());
+    const boost::optional<status> last = last_status(e);
+    if (last) st.previous = status_name(last.value());
     st.duration = notification::format_duration(std::chrono::duration_cast<std::chrono::seconds>(now - e.last_seen).count());
     st.incident = incident;
     return st;
@@ -504,7 +518,7 @@ inline std::string serialize(const entry_map &entries, const time_point saved_at
     detail::put_status(o, "notified", e.notified);
     o["incident"] = utf8_safe(e.incident);
     o["last_sent"] = detail::seconds_of(e.last_sent);
-    if (e.notified && !e.kept.empty()) o["kept"] = utf8_safe(e.kept);
+    if (!e.kept.empty()) o["kept"] = utf8_safe(e.kept);
     aliases[utf8_safe(kv.first)] = std::move(o);
   }
   boost::json::object root;

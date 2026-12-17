@@ -25,12 +25,25 @@
 // then it stays out, so a full queue is not churned by the mails it dropped.
 //
 // A check silent for longer than the target's `forget after` is forgotten by
-// this thread. With `notify removed` and an incident open it is first mailed
-// about once more (kind `removed`), through the same queue and retries, and
-// is only forgotten once that mail went out; a result that arrives meanwhile
-// cancels it. The mail is said with the check's latest result, or after a
-// restart with what `keep` made of it (and `restore` makes back), since the
-// result itself is not saved.
+// this thread. With `notify removed` every such check is first mailed about
+// once more (kind `removed`; in its incident's thread when one is open),
+// through the same queue and retries, and is only forgotten once that mail
+// went out; a result that arrives meanwhile cancels it. The mail is said with
+// the check's latest result, or after a restart with what `keep` made of it
+// (and `restore` makes back), since the result itself is not saved. A check
+// forgotten to make room (max_tracked) sends nothing: the bound is there to
+// stop a flood of names, and must not turn it into a flood of mail.
+//
+// Removals do not push other mails out of a full queue: past `max_queued` a
+// removal waits for room, its check still tracked, and is queued by a later
+// pass (one warning when they start waiting). Many schedules removed at once
+// are mailed over a few passes, one mail each, rather than dropped.
+//
+// What is kept is at most kept_bytes per check (kept_bytes_open with an
+// incident open). With the bounds as they are - 5000 checks, keys of 256
+// bytes, 1 KiB kept - the state file of a target stays under 8 MiB (7.3 MiB
+// measured, NotificationForget.WhatIsKeptIsBounded), and under 5 MiB when no
+// incident is open.
 //
 // Time is the wall clock, which can move: a host that was suspended, or a
 // clock stepped forward, would make every alias look silent for the time
@@ -161,12 +174,16 @@ class notifier {
     std::chrono::seconds max_retry{300};
     std::chrono::seconds save_every{30};
     // What of a result is saved, so a `removed` mail can still be sent after
-    // a restart, and how it is made back into one. Either empty keeps
-    // nothing: a check removed across a restart is then forgotten with a
-    // warning rather than mailed about. Called with the notifier's lock
-    // held: they must not call back into it.
-    std::function<std::string(const Payload &)> keep;
+    // a restart, and how it is made back into one; only used when the rules
+    // say `notify removed`. `keep` is told the most it may return, and what
+    // is longer is not kept. Either empty keeps nothing: a check removed
+    // across a restart is then forgotten (with a warning, if an incident is
+    // open) rather than mailed about. Called with the notifier's lock held:
+    // they must not call back into it.
+    std::function<std::string(const Payload &, std::size_t)> keep;
     std::function<bool(const std::string &, Payload &)> restore;
+    std::size_t kept_bytes = 512;
+    std::size_t kept_bytes_open = 1024;
   };
 
   notifier(options opts, send_function send, log_function log, std::shared_ptr<counters> stats, clock_function clock = &clock_type::now,
@@ -202,9 +219,15 @@ class notifier {
       entry &e = entries_[alias];
       const bool counted = notify::observe(e, s, now, opts_.rules);
       // The mail shows the latest result in the status it reports, not one
-      // that is still being counted.
-      if (counted && e.current && e.current.value() == s) {
-        if (opts_.keep && opts_.restore) e.kept = keep(payload);
+      // that is still being counted. Until a status was counted, it is the
+      // latest result (or the first, if it was not counted): what a removal
+      // of a check that never got that far is said with.
+      if ((counted && (!e.current || e.current.value() == s)) || payloads_.count(alias) == 0) {
+        if (opts_.keep && opts_.restore && opts_.rules.notify_removed) {
+          const std::size_t most = e.notified || wanted(e, opts_.rules) == kind::problem ? opts_.kept_bytes_open : opts_.kept_bytes;
+          e.kept = keep(payload, most);
+          if (e.kept.size() > most) e.kept.clear();
+        }
         payloads_[alias] = std::move(payload);
       }
       dirty_ = true;
@@ -231,6 +254,7 @@ class notifier {
     std::unique_lock<std::mutex> lock(mutex_);
     time_point at = now;
     unsigned long long incidents_forgotten = 0;
+    std::size_t removals_waiting = 0;
     if (forgotten_for_room_ > 0) {
       // Once a pass, however many there were: a flood of new checks must
       // not turn into a flood of log lines.
@@ -244,13 +268,18 @@ class notifier {
         const std::string silent = notification::format_duration(opts_.rules.forget_after.count());
         if (removal_owed(it->second, opts_.rules) && has_payload(it->first)) {
           // Kept until the mail is sent or no longer owed. It takes the place
-          // of whatever was queued (a reminder backing off), and its backoff.
+          // of whatever was queued (a reminder backing off), and its backoff;
+          // with nothing queued it waits for room rather than push another
+          // mail out.
           auto item = find_item(it->first);
           if (item == queue_.end()) {
-            push_item(it->first, kind::removed, it->second.incident, now);
+            if (queue_.size() < opts_.max_queued)
+              push_item(it->first, kind::removed, removal_thread(it->second), now);
+            else
+              ++removals_waiting;
           } else if (item->what != kind::removed) {
             item->what = kind::removed;
-            item->incident = it->second.incident;
+            item->incident = removal_thread(it->second);
             item->generation = ++generation_;
             item->sending = false;
           }
@@ -286,6 +315,11 @@ class notifier {
     if (incidents_forgotten > 5)
       log(log_level::warning,
           "forgot " + std::to_string(incidents_forgotten - 5) + " more checks with an incident still open: no recovery will be mailed for them either");
+    // Said when removals start waiting, not on every pass while they do.
+    if (removals_waiting > 0 && removals_waiting_ == 0)
+      log(log_level::warning, std::to_string(removals_waiting) + " removal mails wait for room in the queue (at most " + std::to_string(opts_.max_queued) +
+                                  " mails are queued); they are sent as it empties");
+    removals_waiting_ = removals_waiting;
 
     bool sent_any = false;
     while (!stopping_) {
@@ -294,7 +328,7 @@ class notifier {
       if (due == queue_.end()) break;
       const auto pit = payloads_.find(due->alias);
       const auto eit = entries_.find(due->alias);
-      if (pit == payloads_.end() || eit == entries_.end() || !eit->second.current) {
+      if (pit == payloads_.end() || eit == entries_.end() || (!eit->second.current && due->what != kind::removed)) {
         // Nothing to say it with (a reminder after a restart, before the
         // first result): wait for one.
         queue_.erase(due);
@@ -395,6 +429,8 @@ class notifier {
       }
     }
     if (dirty_ && !opts_.state_file.empty() && !save) next = (std::min)(next, last_save_ + opts_.save_every);
+    // Removals waiting for room: the queue may have emptied in this pass.
+    if (removals_waiting_ > 0) next = (std::min)(next, now + std::chrono::seconds(1));
     lock.unlock();
     if (save) save_now(now);
     return (std::max)(next, now);
@@ -483,6 +519,10 @@ class notifier {
       ss << in.rdbuf();
       text = ss.str();
       entry_map loaded = deserialize(text, now);
+      // Kept for removals this target no longer mails.
+      if (!opts_.rules.notify_removed) {
+        for (auto &kv : loaded) kv.second.kept.clear();
+      }
       std::lock_guard<std::mutex> lock(mutex_);
       entries_ = std::move(loaded);
       // A file from a build with a larger bound, or edited by hand.
@@ -654,9 +694,9 @@ class notifier {
     return true;
   }
   // What a result keeps. Caller holds mutex_.
-  std::string keep(const Payload &p) const {
+  std::string keep(const Payload &p, const std::size_t most) const {
     try {
-      return opts_.keep(p);
+      return opts_.keep(p, most);
     } catch (const std::exception &) {
       return std::string();
     }
@@ -780,6 +820,8 @@ class notifier {
   // Checks forgotten to make room since the last pass said so.
   unsigned long long forgotten_for_room_ = 0;
   unsigned long long incidents_forgotten_for_room_ = 0;
+  // Removal mails that waited for room in the queue on the last pass.
+  std::size_t removals_waiting_ = 0;
   unsigned long long generation_ = 0;
   bool dirty_ = false;
   time_point last_save_;

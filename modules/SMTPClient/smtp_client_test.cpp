@@ -1079,8 +1079,26 @@ TEST(SmtpNotification, TheRemovedMailSaysTheCheckStoppedReporting) {
   EXPECT_EQ(notification_for(about("problem")).body.find("no longer tracked"), std::string::npos);
 }
 
+TEST(SmtpNotification, ARemovedCheckThatWasOkIsAMailOfItsOwn) {
+  notification::state st;
+  st.kind = "removed";
+  st.previous = "OK";
+  st.duration = "2d";
+  PB::Commands::QueryResponseMessage::Response fine = disk_result("C: 12GB/39.3GB used");
+  fine.set_result(PB::Common::ResultCode::OK);
+  const smtp::message msg = notification_for(st, {}, smtp_client::removed_result(fine));
+  EXPECT_EQ(msg.subject, "[REMOVED] disk_c on web01 is UNKNOWN");
+  EXPECT_EQ(msg.message_id, "") << "a random id of its own, made by send()";
+  EXPECT_EQ(msg.in_reply_to, "") << "no incident to answer";
+  EXPECT_NE(msg.body.find("This check has not reported for 2d and is no longer tracked. If it should"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.body.find("recovery"), std::string::npos) << "there is no incident to recover from: " << msg.body;
+  EXPECT_NE(msg.body.find("Last output seen, when it was OK:\nC: 12GB/39.3GB used\n"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.html.find("recovery"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("Last output seen, when it was OK:"), std::string::npos) << msg.html;
+}
+
 TEST(SmtpNotification, WhatIsKeptForARemovalIsSmallAndComesBack) {
-  const std::string kept = smtp_client::keep_for_removal(disk_result(), "web01");
+  const std::string kept = smtp_client::keep_for_removal(disk_result(), "web01", 512);
   PB::Commands::QueryResponseMessage::Response back;
   std::string host;
   ASSERT_TRUE(smtp_client::restore_for_removal(kept, back, host));
@@ -1095,7 +1113,20 @@ TEST(SmtpNotification, WhatIsKeptForARemovalIsSmallAndComesBack) {
   // Bounded, whatever the result: it is saved for every open incident.
   PB::Commands::QueryResponseMessage::Response huge = disk_result(std::string(100000, 'x'));
   huge.set_alias(std::string(100000, 'a'));
-  EXPECT_LE(smtp_client::keep_for_removal(huge, std::string(100000, 'h')).size(), 5u * 1024u);
+  for (const std::size_t most : {std::size_t(512), std::size_t(1024)}) {
+    const std::string cut = smtp_client::keep_for_removal(huge, std::string(100000, 'h'), most);
+    EXPECT_LE(cut.size(), most);
+    ASSERT_TRUE(smtp_client::restore_for_removal(cut, back, host)) << "still enough to mail the removal with";
+    EXPECT_EQ(back.alias().find("aaaa"), 0u);
+    EXPECT_FALSE(back.lines(0).message().empty()) << "some of the output";
+  }
+  // More room keeps more of the output.
+  EXPECT_GT(smtp_client::keep_for_removal(huge, "web01", 1024).size(), smtp_client::keep_for_removal(huge, "web01", 512).size());
+  // Output that escapes badly in JSON is cut until it fits, or left out.
+  const std::string controls = smtp_client::keep_for_removal(disk_result(std::string(1000, '\x01')), "web01", 512);
+  EXPECT_LE(controls.size(), 512u);
+  EXPECT_FALSE(controls.empty());
+  EXPECT_EQ(smtp_client::keep_for_removal(disk_result(), "web01", 20), "") << "too little room: nothing";
 
   EXPECT_FALSE(smtp_client::restore_for_removal("not json", back, host));
   EXPECT_FALSE(smtp_client::restore_for_removal("[1]", back, host));

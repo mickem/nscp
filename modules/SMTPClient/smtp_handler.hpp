@@ -154,9 +154,9 @@ struct smtp_target_object : nscapi::targets::target_object {
                     "forgotten between its runs. 0 never forgets. Time the agent was not running does not count.")
 
         .add_bool("notify removed", sh::bool_fun_key([this](auto value) { this->set_property_bool("notify removed", value); }, false), "NOTIFY REMOVED",
-                  "With `notify = changes`: when a check with an open incident is forgotten (see `forget after`), mail it once more, as kind "
-                  "`removed` with status UNKNOWN, in the incident's thread. Off (default) only logs a warning. Nothing is sent for a check that was "
-                  "OK, or whose problem was never mailed.");
+                  "With `notify = changes`: mail every tracked check that stops reporting (see `forget after`) once more before it is forgotten, "
+                  "as kind `removed` with status UNKNOWN - in its incident's thread when one is open, as a mail of its own otherwise. Removing many "
+                  "schedules at once sends one mail per check. Off (default) only logs a warning for a check with an incident open.");
 
     // Without these the keys above are declared but never registered or read:
     // the core reported them as "not used by any loaded module" and every
