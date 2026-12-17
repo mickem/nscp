@@ -9,6 +9,7 @@
 #include <settings/settings_core.hpp>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace settings {
 
@@ -77,10 +78,17 @@ class core_lifetime {
     std::lock_guard<std::mutex> lock(mutex_);
     return std::move(core_);
   }
-  // Heap-allocated and never freed, so the core stays reachable and
-  // LeakSanitizer sees a deliberate leak rather than a lost pointer.
+  // Kept in a list that a static pointer reaches, so the core stays
+  // reachable and LeakSanitizer sees a deliberate leak rather than a lost
+  // pointer: a bare `new lease(...)` whose result was dropped was reported as
+  // a direct leak. Neither the list nor its mutex is ever destroyed, as this
+  // can run from a static destructor.
   static void leak(lease core) {
-    if (core) new lease(std::move(core));
+    if (!core) return;
+    static std::mutex *const kept_mutex = new std::mutex();
+    static std::vector<lease> *const kept = new std::vector<lease>();
+    std::lock_guard<std::mutex> lock(*kept_mutex);
+    kept->push_back(std::move(core));
   }
 
   std::mutex mutex_;
