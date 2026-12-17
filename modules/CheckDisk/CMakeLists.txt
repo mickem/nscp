@@ -21,6 +21,7 @@ set(SRCS
     check_uncpath.cpp
     check_storagepool.cpp
     check_shadowcopy.cpp
+    check_fsrm_quota.cpp
     check_share.cpp
     check_smb_client.cpp
     check_smart.cpp
@@ -72,6 +73,7 @@ if(WIN32)
         check_uncpath.hpp
         check_storagepool.hpp
         check_shadowcopy.hpp
+        check_fsrm_quota.hpp
         check_share.hpp
         check_smb_client.hpp
         check_smart.hpp
@@ -175,6 +177,7 @@ if(WIN32)
             check_uncpath_test.cpp
             check_storagepool_test.cpp
             check_shadowcopy_test.cpp
+            check_fsrm_quota_test.cpp
             check_share_test.cpp
             check_smb_client_test.cpp
             check_smart_test.cpp
@@ -196,6 +199,7 @@ if(WIN32)
             check_uncpath.cpp
             check_storagepool.cpp
             check_shadowcopy.cpp
+            check_fsrm_quota.cpp
             check_share.cpp
             # Without its source: the test drives check_smb_client_from().
             check_smb_client.cpp
@@ -289,6 +293,8 @@ else()
             # flag/status decoding and the rendering are ordinary C++ that the
             # win32 build shares - and it was going untested on this platform
             # only because the test target it lived in is if(WIN32).
+            check_fsrm_quota.cpp
+            check_fsrm_quota_test.cpp
             check_shadowcopy.cpp
             check_shadowcopy_test.cpp
             check_share.cpp

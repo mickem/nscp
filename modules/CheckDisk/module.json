@@ -17,6 +17,7 @@
 		"check_uncpath"		: { "description" : "Check free space on a UNC path (server share), with optional alternate credentials.", "experimental" : true },
 		"check_storagepool"	: { "description" : "Check Storage Spaces pool health and capacity. Windows only.", "experimental" : true },
 		"check_shadowcopy"	: { "description" : "Check VSS shadow-copy (Volume Shadow Copy) recency, count and shadow-storage usage per volume. Windows only.", "experimental" : true },
+		"check_fsrm_quota"	: { "description" : "Check File Server Resource Manager (FSRM) quota usage per folder: a volume can have free space while a user or department quota on it is full. Windows only.", "experimental" : true },
 		"check_share"		: { "description" : "Check Windows SMB shares: list them, or verify that specific required shares exist. Windows only.", "experimental" : true },
 		"check_smb_client"	: { "description" : "Check the SMB client side of remote shares: read/write latency, credit stalls and queued requests per share, from the SMB Client Shares performance counters. Windows only.", "experimental" : true },
 		"check_smart"		: { "description" : "Check SMART health and predictive-failure attributes of physical drives (reallocated/pending sectors, uncorrectable errors, SSD wear, temperature).", "experimental" : true },

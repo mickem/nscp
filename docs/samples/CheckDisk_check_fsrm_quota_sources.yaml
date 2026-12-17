@@ -1,0 +1,8 @@
+windows:
+- source: WMI `MSFT_FSRMQuota` (`root\Microsoft\Windows\FSRM`)
+  provides: path, size, used, peak usage, soft limit, disabled, template, description and the configured notification threshold percentages per quota
+  without: 'Without the FSRM role service the namespace or class is missing: no quotas, so the check returns its empty state (OK by default). Any other WMI error is reported as UNKNOWN.'
+  requires:
+  - Windows Management Instrumentation (`Winmgmt`) service
+  - File Server Resource Manager role service (`FS-Resource-Manager`), which provides the `root\Microsoft\Windows\FSRM` namespace
+  - File Server Resource Manager service (`SrmSvc`)
