@@ -30,10 +30,14 @@
 // The fields that describe a change of state (kind, previous, since, ...)
 // arrive with the state tracking; nothing here knows the previous result.
 
+#include <boost/date_time/c_local_time_adjustor.hpp>
+#include <boost/date_time/posix_time/posix_time.hpp>
+#include <ctime>
 #include <mustache/mustache.hpp>
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
+#include <str/format.hpp>
 #include <str/xtos.hpp>
 #include <string>
 
@@ -50,6 +54,39 @@ inline std::string status_name(const PB::Common::ResultCode code) {
     default:
       return "UNKNOWN";
   }
+}
+
+// What a mail is about, beyond the result it carries. Default-constructed it
+// is a plain result: every result sent as it arrives.
+struct state {
+  std::string kind = "result";
+  std::string previous;
+  std::string since;
+  std::string duration;
+  long long count = 0;
+  std::string incident;
+};
+
+// A span of time as a person reads it: the two largest units, no zeros at
+// the end. 45s, 12m, 2h 5m, 3d 4h.
+inline std::string format_duration(long long seconds) {
+  if (seconds < 0) seconds = 0;
+  const long long d = seconds / 86400, h = (seconds % 86400) / 3600, m = (seconds % 3600) / 60, s = seconds % 60;
+  const auto pair = [](const long long a, const char *ua, const long long b, const char *ub) {
+    std::string out = std::to_string(a) + ua;
+    if (b > 0) out += " " + std::to_string(b) + ub;
+    return out;
+  };
+  if (d > 0) return pair(d, "d", h, "h");
+  if (h > 0) return pair(h, "h", m, "m");
+  if (m > 0) return pair(m, "m", s, "s");
+  return std::to_string(s) + "s";
+}
+
+// A point in time as `time` spells it: local time, to the second.
+inline std::string format_local_time(const std::time_t t) {
+  const boost::posix_time::ptime utc = boost::posix_time::from_time_t(t);
+  return str::format::format_date(boost::date_time::c_local_adjustor<boost::posix_time::ptime>::utc_to_local(utc));
 }
 
 namespace detail {
