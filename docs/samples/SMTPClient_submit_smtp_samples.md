@@ -108,6 +108,28 @@ mails are queued per target and retried with a growing delay, and the state is
 kept in `${cache-folder}/notifications/smtp-mail.json` so a restart neither
 repeats a problem nor forgets one.
 
+**Say so when a check stops reporting, for a weekly check too:**
+
+```ini
+[/settings/smtp/client/targets/mail]
+notify = changes
+forget after = 200h
+notify removed = true
+
+[/settings/scheduler/schedules/certs]
+command = check_certificate
+interval = 7d
+channel = SMTP
+target = mail
+```
+
+A check is forgotten once it has not reported for `forget after`, so for a
+weekly check it is set above a week. If the `certs` schedule is deleted while
+its problem is open, 200 hours after its last result the target mails
+`[REMOVED] certs on web01 is UNKNOWN` in the incident's thread, saying it is
+no longer tracked, instead of leaving the incident open for ever. The hours the
+agent itself was stopped do not count towards the 200.
+
 **A password with `security = none` is refused, not sent in the clear:**
 
 ```

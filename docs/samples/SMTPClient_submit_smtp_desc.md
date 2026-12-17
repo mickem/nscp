@@ -68,11 +68,11 @@ be written `${name}`, `%(name)` — the spellings `top-syntax` and
 | `output` | The check's text without performance data. |
 | `perfdata` | The performance data alone, in Nagios syntax. |
 | `message` | Both, as the Nagios plugin string — what `%message%` has always been. |
-| `kind` | `problem`, `reminder`, `recovery` or `change` for a target with `notify = changes` (see [Mail on changes only](#mail-on-changes-only)); `result` for every other mail. |
-| `kind_title` | `PROBLEM`, `REMINDER`, `RECOVERY` or `CHANGE`, and `NSClient++` for a `result`: what the default subject puts in brackets. |
-| `previous` | The status before the current one began. Not set for a `result`, nor for a first problem with nothing before it. |
-| `since`, `duration` | When the current status began, local time, and how long ago that was (`45s`, `12m 5s`, `2h 5m`, `3d 4h`). Not set for a `result`. |
-| `count` | Results in the current status, the first included. Not set for a `result`. |
+| `kind` | `problem`, `reminder`, `recovery`, `change` or `removed` for a target with `notify = changes` (see [Mail on changes only](#mail-on-changes-only)); `result` for every other mail. |
+| `kind_title` | `PROBLEM`, `REMINDER`, `RECOVERY`, `CHANGE` or `REMOVED`, and `NSClient++` for a `result`: what the default subject puts in brackets. |
+| `previous` | The status before the current one began; for `removed`, the status the check was last in. Not set for a `result`, nor for a first problem with nothing before it. |
+| `since`, `duration` | When the current status began, local time, and how long ago that was (`45s`, `12m 5s`, `2h 5m`, `3d 4h`). Not set for a `result`. For `removed`, `since` is not set and `duration` is how long the check has not reported. |
+| `count` | Results in the current status, the first included. Not set for a `result` or `removed`. |
 | `incident` | The id of one problem-to-recovery span: the mails of one incident share it. Not set for a `result`. |
 
 In `template`, `\n` is a line
@@ -97,8 +97,8 @@ things a one-line template cannot do — repeat and leave out:
 
 Besides the fields above, a template file has `is_ok`, `is_warning`,
 `is_critical`, `is_unknown` and `is_problem` (the status is not OK) to branch
-on, the kind as `is_result`, `is_new_problem`, `is_reminder`, `is_recovery` and
-`is_change`, `has_perf`, and
+on, the kind as `is_result`, `is_new_problem`, `is_reminder`, `is_recovery`,
+`is_change` and `is_removed`, `has_perf`, and
 `lines`: each line of the result with its `message` and its `perf` list
 (`alias`, `value`, `unit`, `warn`, `crit`, `min`, `max`).
 
@@ -147,6 +147,11 @@ What a target with no template of its own sends. The text:
 ```mustache
 {{alias}} on {{host}} is {{status}}
 
+{{#is_removed}}
+This check has not reported for {{duration}} and is no longer tracked: no recovery will be mailed for this incident. If it should still be running, check its schedule.
+
+Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:
+{{/is_removed}}
 {{output}}
 {{#since}}
 
@@ -180,6 +185,10 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
     <tr><td style="padding:2px 12px 2px 0;color:#666">Since</td><td>{{since}} ({{duration}}){{#previous}}, was {{previous}}{{/previous}}</td></tr>
 {{/since}}
   </table>
+{{#is_removed}}
+  <p style="margin:0 0 12px">This check has not reported for {{duration}} and is no longer tracked: no recovery will be mailed for this incident. If it should still be running, check its schedule.</p>
+  <div style="color:#666;margin:0 0 4px">Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:</div>
+{{/is_removed}}
   <pre style="background:#f5f5f5;padding:10px;white-space:pre-wrap;margin:0 0 12px">{{output}}</pre>
 {{#has_perf}}
   <table style="border-collapse:collapse;font-size:13px">
@@ -213,6 +222,8 @@ notify = changes
 confirm = 2
 remind every = 4h
 minimum status = critical
+forget after = 48h
+notify removed = true
 ```
 
 | Key | Default | Meaning |
@@ -221,6 +232,8 @@ minimum status = critical
 | `confirm` | `1` | How many results in a row a status takes before it counts. A check that changes status more often than that sends nothing. To open an incident any problem at or above `minimum status` counts, so a check alternating between `WARNING` and `CRITICAL` is a problem after `confirm` results. |
 | `remind every` | `0` | How long a problem may last before it is mailed again (`4h`, `30m`, `90s`). `0` never reminds. |
 | `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
+| `forget after` | `48h` | How long a check may go without a result before it counts as removed and is forgotten (`48h`, `8d`). Set it longer than the longest interval of the checks the target is sent. `0` never forgets: only the bound of 5000 checks per target does. A value that is not a time is logged when the module loads and read as `48h`. |
+| `notify removed` | `false` | When a check with an open incident is forgotten, mail it once more as `removed`. Off, the log says so as a warning instead. |
 
 !!! warning "The schedule must report every status"
     A target with `notify = changes` decides what to mail from the results it
@@ -228,10 +241,11 @@ minimum status = critical
     the scheduler's default. A schedule with `report = critical,warning` (or
     any `report` without `ok`) never delivers the `OK` that ends an incident:
     no recovery is mailed, reminders go on while the check is fine again, and
-    the incident is only forgotten once the check has been silent for three of
-    its intervals (eight days, if it only ever reported once). When that happens the log says so, as a warning naming the
-    check, since it cannot be told from a schedule that was removed. Filter
-    with `minimum status` instead, which still lets the recovery through.
+    the incident only ends when the check is forgotten, `forget after` after
+    the last problem it reported - as if its schedule had been removed, which
+    is all the target can tell. The log says so as a warning naming the check
+    (or, with `notify removed`, a `removed` mail says it). Filter with
+    `minimum status` instead, which still lets the recovery through.
 
 With `notify = changes`, per check (per `alias`, and per host for a result
 that names the host it is from, such as a relayed passive result or a schedule
@@ -243,6 +257,7 @@ with `source`):
 | change | `[CHANGE] disk on web01 is WARNING` | During an incident the check counts as another problem status: `WARNING` to `CRITICAL`, or back. |
 | reminder | `[REMINDER] disk on web01 is CRITICAL` | During an incident nothing changed for `remind every`. Sent from the module's own timer, not on the next result. |
 | recovery | `[RECOVERY] disk on web01 is OK` | The check counts as `OK` again. This closes the incident. |
+| removed | `[REMOVED] disk on web01 is UNKNOWN` | During an incident the check has not reported for `forget after`, and `notify removed` is set. It is forgotten, and this closes the incident. |
 
 A check whose first result is `OK` sends nothing, and one whose first result is
 a problem sends a problem mail once it is confirmed. A problem is confirmed by
@@ -260,8 +275,8 @@ starts (or the module reloads) is not counted, since some checks answer
 `UNKNOWN` until they have a second sample.
 
 The mails of one incident are one thread in a mail client: the problem mail's
-`Message-ID` is derived from the incident, and the reminders, changes and the
-recovery name it in `In-Reply-To` and `References`.
+`Message-ID` is derived from the incident, and the reminders, changes, the
+recovery and a removal name it in `In-Reply-To` and `References`.
 
 Mails are sent from a queue, one per target, on a thread of its own. A mail the
 server does not take is retried — after 5 seconds, then 10, 20, and so on up to
@@ -275,17 +290,7 @@ owed: a result of that check queues it again once the queue has room.
 
 What each target knows is kept in `${cache-folder}/notifications/smtp-<target>.json`,
 so a restart does not repeat a problem that was already mailed or forget to
-send its recovery. A check that stops reporting — a schedule that was removed —
-is forgotten three of its intervals after its last result (and never sooner
-than a minute), without a recovery mail. Until a check has reported twice its
-interval is not known, and it is kept for eight days, so a check that runs once
-a day or once a week finds its first result when the second arrives. A check
-that runs less often than weekly starts afresh with every result: each problem
-result is a new problem, and its recovery is not mailed. The same rule applies to what the
-file holds when the agent starts: a check whose last result is older than that
-starts afresh. A file that cannot be read is logged and ignored. Time the
-agent did not live through — a suspended host, a clock set forward — is not
-counted as silence, so an open incident survives it.
+send its recovery. A file that cannot be read is logged and ignored.
 
 A target tracks at most 5000 checks. A new check past that makes room by
 forgetting the one heard from longest ago that has no incident open and no
@@ -295,7 +300,9 @@ host together are longer than 256 bytes is tracked under the start of that
 name and a hash of all of it, and the result kept for a check's next mail is
 cut to 64 KiB (its output, marked as cut, without performance data), so a
 sender that varies its names or sends huge results cannot grow the agent's
-memory or the state file without limit.
+memory or the state file without limit. A name that is not valid UTF-8 is
+saved with `?` for the bytes that are not, so it cannot make the file
+unreadable.
 
 A target whose name is not just lower-case letters, digits, `.`, `-` and `_`
 has the other characters replaced by `_` in the file name and a hash of the
@@ -309,6 +316,55 @@ script — are tracked. `submit_smtp` from the command line or over REST, and
 The module publishes the queues as metrics: `smtp` bundle, `queued` (a gauge),
 `sent`, `failed` and `dropped` (counters since the agent started), one sample
 per target with the label `target`.
+
+###### A check that stops reporting
+
+Nothing about a check's schedule is assumed: one check runs every few seconds,
+another once a week, and how long it was between two results says nothing
+about the next. The target only knows when it last heard from a check. A check
+that has not reported for `forget after` (default `48h`) counts as **removed**
+— its schedule was deleted, or it stopped running — and is forgotten. A check
+that runs less often than `forget after` is forgotten between its runs and
+starts afresh with every result, so set `forget after` above the longest
+interval you use (`200h` for a weekly check).
+
+A check forgotten while it was `OK`, or whose problem was never mailed (not
+yet confirmed, or below `minimum status`), is forgotten quietly. One with an
+incident open gets no recovery, since none came:
+
+- With `notify removed = false` (the default) the log has a warning naming the
+  check. Reminders go on until it is forgotten.
+- With `notify removed = true` it is mailed once more, as kind `removed`, in
+  the incident's thread: `[REMOVED] disk on web01 is UNKNOWN`, saying that the
+  check has not reported for that long and is no longer tracked, with the last
+  output that was seen (labelled as such, without performance data). The mail
+  goes through the queue and is retried like any other; the check is only
+  forgotten once it is sent. A result of the check that arrives meanwhile
+  cancels it: the check is alive, and its incident carries on.
+
+The last result is kept in memory for the mail; for a check with an open
+incident a short summary of it — names, status, host and up to 1 KiB of
+output, at most 4 KiB in all — is also saved in the state file, so a check
+removed by the restart or settings reload that dropped it can still be mailed
+about.
+
+###### When the agent is not running
+
+Time the agent did not live through does not count as silence. The state file
+says when it was saved, and when the agent starts again every check's clocks
+— when it was last heard from, and when the recipient was last told, which is
+what reminders count from — are moved on by the time it was down: a check that
+was 1 hour from its next reminder when the agent stopped is 1 hour from it
+when the agent is back, however long that took. When the problem began is
+not moved, so `since` and `duration` stay true. The same goes for a host that
+was suspended or a clock set forward while the agent ran. A file without that
+time (from an earlier build), or one saved in the future or more than a year
+ago, moves nothing.
+
+An agent that is down sends nothing: no problem, no reminder, no recovery and
+no removal, for any check, until it runs again. That is a limit of mailing
+from the monitored host itself, not something a setting can change; watch the
+agent from somewhere else if that matters.
 
 ##### What is sent
 

@@ -456,7 +456,7 @@ lines, and a fifth argument, a Lua table of metadata about the submission:
 | `alias`   | The result's alias: for a scheduled check, the schedule's alias. The command name when it has none.        |
 | `command` | The originating command name, the same as the second argument.                                             |
 | `source`  | The system the result is about, when the result itself names one. Absent (`nil`) otherwise.                |
-| `kind`, `previous`, `since`, `incident` | What changed, when the producer of the result tracked it: `kind` is `problem`, `reminder`, `recovery` or `change`, `previous` the status before this one, `since` when this status began (local time) and `incident` the id of the problem-to-recovery span. Read from the result's `nscp.notification.*` header metadata; absent (`nil`) when it has none, which is the case for a plain scheduled result. |
+| `kind`, `previous`, `since`, `incident` | What changed, when the producer of the result tracked it: `kind` is `problem`, `reminder`, `recovery`, `change` or `removed`, `previous` the status before this one, `since` when this status began (local time) and `incident` the id of the problem-to-recovery span. Read from the result's `nscp.notification.*` header metadata; absent (`nil`) when it has none, which is the case for a plain scheduled result. |
 
 A schedule's alias is the name of its section, unless the section sets an `alias` key of its own. Several
 schedules that run the same command therefore differ only in `alias`, as long as they are not given the

@@ -11,8 +11,9 @@ check it is sent results for: its state is held in memory and saved to
 alias and the host it names. Before the release only the mail queue was
 bounded. A peer that can submit results to the module's channel (a relayed
 passive result, a script) could vary the alias or the source and make the
-agent track a new check with every result, each kept for days with a copy of
-its result, growing memory and the state file without limit. This hardens the
+agent track a new check with every result, each kept until it had been silent
+for `forget after` (two days by default, never with `0`) with a copy of its
+result, growing memory and the state file without limit. This hardens the
 feature before it first ships:
 
 - **At most 5000 checks are tracked per target.** A new check past that makes
@@ -26,7 +27,13 @@ feature before it first ships:
 - **The result kept for a mail is bounded.** A result larger than 64 KiB is
   kept with its output cut to that size and marked as cut, without its
   performance data, and with its command, alias, source and arguments cut to
-  a kilobyte each.
+  a kilobyte each. What is saved of it in the state file, for a check with an
+  incident open (so a `removed` mail can be sent after a restart), is at most
+  4 KiB.
+- **A name cannot make the state file unreadable.** Names are saved as valid
+  UTF-8, with `?` for bytes that are not, so a peer submitting an alias in
+  another encoding cannot make the agent lose the state of every check of the
+  target at its next start.
 
 **What to do:** nothing. A target with `notify = all`, the default, keeps no
 state and is unaffected.
