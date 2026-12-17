@@ -141,6 +141,19 @@ describe("e-mail alerts on changes only", () => {
         interval: "1h",
         "run on startup": "true",
       },
+      // Forgets a check silent for 3s, and mails its removal.
+      "/settings/SMTP/client/targets/removal": {
+        "forget after": "3s",
+        "notify removed": "true",
+        recipient: "removed@example.com",
+      },
+      // Runs once, at startup, and then not for an hour: as good as removed.
+      "/settings/scheduler/schedules/gone": {
+        command: "check_critical",
+        target: "removal",
+        interval: "1h",
+        "run on startup": "true",
+      },
     });
     nscp.start();
   });
@@ -266,5 +279,29 @@ describe("e-mail alerts on changes only", () => {
     expect(problem.rcptTo).toEqual(["ops@example.com"]);
     await sleep(2_000);
     expect(allFor(server, "once")).toHaveLength(1);
+  });
+
+  it("mails a check that stopped reporting as removed, in its incident's thread", async () => {
+    const problem = parseMail((await waitForMail(server, "PROBLEM", "gone")).data ?? "");
+    const removedMail = await waitForMail(server, "REMOVED", "gone");
+    const removed = parseMail(removedMail.data ?? "");
+
+    expect(removedMail.rcptTo).toEqual(["removed@example.com"]);
+    expect(removed.headers["subject"]).toBe(`[REMOVED] gone on ${HOST} is UNKNOWN`);
+    expect(removed.headers["in-reply-to"]).toBe(problem.headers["message-id"]);
+    expect(removed.headers["references"]).toBe(problem.headers["message-id"]);
+    expect(removed.parts[0].body).toMatch(/has not reported for \d+s and is no longer tracked/);
+    expect(removed.parts[0].body).toContain("Last output seen, when it was CRITICAL:");
+
+    // Told once, then forgotten: nothing more about it.
+    await sleep(6_000);
+    expect(allFor(server, "gone")).toHaveLength(2);
+    const file = path.join(cache, "notifications", "smtp-removal.json");
+    const state = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      saved_at?: number;
+      aliases: Record<string, unknown>;
+    };
+    expect(state.aliases["gone"]).toBeUndefined();
+    expect(state.saved_at).toBeGreaterThan(0);
   });
 });
