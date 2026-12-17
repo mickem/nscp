@@ -166,8 +166,9 @@ TEST(NotificationTracker, AReminderIsDueOnlyWhileTheIncidentIsUnchanged) {
 TEST(NotificationTracker, AnAliasThatStopsReportingGoesStaleAfterThreeIntervals) {
   nf::entry e;
   nf::observe(e, status::critical, at(0), changes());
-  EXPECT_FALSE(nf::is_stale(e, at(23 * 3600))) << "one result: the interval is not known, a day";
-  EXPECT_TRUE(nf::is_stale(e, at(24 * 3600 + 1)));
+  EXPECT_FALSE(nf::is_stale(e, at(7 * 24 * 3600 + 3600))) << "one result: the interval is not known, so a weekly check is waited for";
+  EXPECT_FALSE(nf::is_stale(e, at(8 * 24 * 3600)));
+  EXPECT_TRUE(nf::is_stale(e, at(8 * 24 * 3600 + 1)));
   nf::observe(e, status::critical, at(300), changes());
   EXPECT_EQ(e.interval, std::chrono::seconds(300));
   EXPECT_FALSE(nf::is_stale(e, at(300 + 900)));
@@ -481,6 +482,37 @@ TEST(NotificationQueue, AnExtraRunOfTheCheckDoesNotMailTheProblemAgain) {
   f.q->observe("disk", status::critical, "r", at(900));
   f.q->run_once(at(900));
   EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+}
+
+namespace {
+// Results at `times` (seconds), with a pass of the thread every ten minutes in
+// between, as the notifier's own thread would run them.
+void feed_slowly(queue_fixture &f, const std::string &alias, const std::vector<std::pair<long long, status>> &results) {
+  long long t = 0;
+  for (const auto &r : results) {
+    for (; t < r.first; t += 600) f.q->run_once(at(t));
+    f.q->observe(alias, r.second, "r", at(r.first));
+    f.q->run_once(at(r.first));
+    t = r.first + 1;
+  }
+}
+}  // namespace
+
+TEST(NotificationQueue, ADailyCheckIsNotForgottenBetweenItsRuns) {
+  // A backup checked once a day, a couple of minutes late each time (the
+  // schedule's randomness, the time the check takes). With confirm = 2 the
+  // second result confirms the problem, and two more confirm the recovery.
+  const long long day = 24 * 3600;
+  queue_fixture f(changes(2));
+  feed_slowly(f, "backup", {{0, status::critical}, {day + 120, status::critical}, {2 * day + 240, status::ok}, {3 * day + 360, status::ok}});
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:backup", "recovery:backup"}));
+}
+
+TEST(NotificationQueue, AWeeklyCheckIsNotForgottenBetweenItsRuns) {
+  const long long week = 7 * 24 * 3600;
+  queue_fixture f(changes());
+  feed_slowly(f, "certs", {{0, status::critical}, {week + 3600, status::critical}, {2 * week + 7200, status::ok}});
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:certs", "recovery:certs"}));
 }
 
 TEST(NotificationQueue, ARecoveryBeforeTheProblemWentOutCancelsBoth) {

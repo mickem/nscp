@@ -35,8 +35,12 @@
 //   - What the recipient was told moves only when a mail went out
 //     (notification_queue.hpp): a mail lost to an outage is still owed.
 //   - An alias that stops reporting is forgotten, silently, three of its
-//     intervals after its last result (24 hours while only one result was
-//     ever seen): a schedule removed in a problem status sends no recovery.
+//     intervals after its last result, and never sooner than a minute. While
+//     only one result was ever seen the interval is not known, and the alias
+//     is kept for eight days, so a check that runs daily or weekly still
+//     finds its first result when the second arrives; one that runs less
+//     often than that starts afresh with every result. A schedule removed in
+//     a problem status sends no recovery.
 //     The same rule decides whether state saved before a restart is still
 //     worth anything. The interval follows a longer gap at once and a
 //     shorter one only gradually, so an extra run of the check does not
@@ -212,9 +216,15 @@ struct entry {
   time_point last_sent;
 };
 
-// How long an alias may go without a result before it is forgotten.
+// How long an alias whose interval is not known yet (one result seen) is kept
+// waiting for its second: a weekly check, a day late.
+inline std::chrono::seconds unknown_interval_grace() { return std::chrono::hours(8 * 24); }
+
+// How long an alias may go without a result before it is forgotten: three of
+// its intervals, at least a minute; eight days while only one result was
+// seen, so the second result of a daily or weekly check finds the first.
 inline std::chrono::seconds stale_after(const entry &e) {
-  if (e.interval.count() <= 0) return std::chrono::hours(24);
+  if (e.interval.count() <= 0) return unknown_interval_grace();
   return (std::max)(std::chrono::seconds(60), e.interval * 3);
 }
 

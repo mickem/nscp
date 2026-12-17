@@ -258,8 +258,12 @@ owed: a result of that check queues it again once the queue has room.
 What each target knows is kept in `${cache-folder}/notifications/smtp-<target>.json`,
 so a restart does not repeat a problem that was already mailed or forget to
 send its recovery. A check that stops reporting — a schedule that was removed —
-is forgotten three of its intervals after its last result (a day, when it only
-ever reported once), without a recovery mail. The same rule applies to what the
+is forgotten three of its intervals after its last result (and never sooner
+than a minute), without a recovery mail. Until a check has reported twice its
+interval is not known, and it is kept for eight days, so a check that runs once
+a day or once a week finds its first result when the second arrives. A check
+that runs less often than weekly starts afresh with every result: each problem
+result is a new problem, and its recovery is not mailed. The same rule applies to what the
 file holds when the agent starts: a check whose last result is older than that
 starts afresh. A file that cannot be read is logged and ignored. Time the
 agent did not live through — a suspended host, a clock set forward — is not
