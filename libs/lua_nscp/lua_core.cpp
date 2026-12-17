@@ -4,6 +4,7 @@
 #include <boost/optional/optional.hpp>
 #include <lua/lua_core.hpp>
 #include <lua/lua_cpp.hpp>
+#include <notification/metadata.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_plugin_wrapper.hpp>
@@ -158,7 +159,8 @@ void lua::lua_runtime::on_exec(std::string command, script_information *informat
 }
 
 void lua::lua_runtime::on_submit(std::string channel, script_information *information, lua::lua_traits::function_type function, bool simple,
-                                 const PB::Commands::QueryResponseMessage::Response &request, PB::Commands::SubmitResponseMessage::Response *response) {
+                                 const PB::Commands::QueryResponseMessage::Response &request, PB::Commands::SubmitResponseMessage::Response *response,
+                                 const PB::Common::Header &header) {
   lua_gil::guard gil;
   call_state call(information);
   lua_wrapper lua(prep_function(call.L, function));
@@ -184,7 +186,7 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
     // check: the Scheduler puts the schedule's name in the payload's alias.
     // A table, so a field added later does not need yet another argument;
     // handlers written for the four arguments simply never look at it.
-    lua_createtable(lua.L, 0, 3);
+    lua_createtable(lua.L, 0, 7);
     lua.push_string(request.alias().empty() ? request.command() : request.alias());
     lua_setfield(lua.L, -2, "alias");
     lua.push_string(request.command());
@@ -192,6 +194,12 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
     if (!request.source().empty()) {
       lua.push_string(request.source());
       lua_setfield(lua.L, -2, "source");
+    }
+    // kind, previous, since and incident, when whoever put the result on the
+    // channel knew them (notification/metadata.hpp); absent otherwise.
+    for (const auto &field : notification::metadata::read(header)) {
+      lua.push_string(field.second);
+      lua_setfield(lua.L, -2, field.first.c_str());
     }
     if (lua.pcall(cmd_args + 5, 2, 0) != 0) {
       // Answered, not just logged: with no payload the caller could only
