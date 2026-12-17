@@ -407,12 +407,16 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
     });
   }
 
-  /** Boot the module and run one script command via the client-query path. */
-  async function query(command: string) {
+  /** Boot the module and run one script command via the client-query path.
+   *  `timeout` is how long the harness lets the client run (default 30s):
+   *  it must exceed the script timeout, or the client is killed before it
+   *  can report the timeout. */
+  async function query(command: string, timeout?: number) {
     const r = await nscp.run(
       ["client", "--module", "CheckExternalScripts", "--boot", "--query", command],
       {
         allowFailure: true,
+        timeout,
       },
     );
     return { out: r.all ?? `${r.stdout}\n${r.stderr}`, code: r.exitCode };
@@ -492,7 +496,9 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
     fs.writeFileSync(script("spawner-timeout.ps1"), spawnerScript(pidFile));
     await configure({ check_spawner: powershell(script("spawner-timeout.ps1")) }, "30", true);
 
-    const { out } = await query("check_spawner");
+    // The harness must outlast the 30s script timeout plus boot and the
+    // tree kill; its own default is also 30s, which killed the client first.
+    const { out } = await query("check_spawner", 90_000);
 
     expect(out).toMatch(/did.?n.?t terminate|timeout/i);
     const pid = readPid(pidFile);
