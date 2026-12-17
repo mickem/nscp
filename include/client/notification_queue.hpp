@@ -156,18 +156,21 @@ class notifier {
   notifier(const notifier &) = delete;
   notifier &operator=(const notifier &) = delete;
 
-  ~notifier() { stop(); }
+  ~notifier() { close(); }
 
   const options &get_options() const { return opts_; }
   const std::shared_ptr<counters> &stats() const { return stats_; }
 
   // --- the channel side ------------------------------------------------------
 
-  void observe(const std::string &alias, const status s, Payload payload) { observe(alias, s, std::move(payload), clock_()); }
+  // False when the notifier is closed: the result was not taken, and belongs
+  // to whichever notifier replaced this one.
+  bool observe(const std::string &alias, const status s, Payload payload) { return observe(alias, s, std::move(payload), clock_()); }
 
-  void observe(const std::string &alias, const status s, Payload payload, const time_point now) {
+  bool observe(const std::string &alias, const status s, Payload payload, const time_point now) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      if (closed_) return false;
       entry &e = entries_[alias];
       const bool counted = notify::observe(e, s, now, opts_.rules);
       // The mail shows the latest result in the status it reports, not one
@@ -178,6 +181,7 @@ class notifier {
       wake_ = true;
     }
     wake_cv_.notify_all();
+    return true;
   }
 
   // --- the sending side ------------------------------------------------------
@@ -313,6 +317,7 @@ class notifier {
     stop();
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      if (closed_) return;
       stopping_ = false;
     }
     thread_ = threads::start_guarded_thread("notifications for " + opts_.name, [this]() { this->loop(); }, report);
@@ -336,6 +341,25 @@ class notifier {
       save = dirty_ && !opts_.state_file.empty();
     }
     if (save) save_now(clock_());
+  }
+
+  // Stops the thread for good and saves the state one last time: what the
+  // owner does when it lets go of the notifier (an unload, a settings
+  // reload). From the moment it is called observe() refuses results, so one
+  // that raced the close is handed to the notifier that replaces this one
+  // rather than kept where nothing will send or save it; and once it has
+  // returned the state file is never written again, so whatever still holds
+  // this notifier cannot write over its successor's state. The destructor
+  // closes, and is a no-op on a notifier that was closed already.
+  void close() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (closed_) return;
+      closed_ = true;
+    }
+    stop();
+    std::lock_guard<std::mutex> lock(mutex_);
+    retired_ = true;
   }
 
   bool running() const { return static_cast<bool>(thread_); }
@@ -380,6 +404,9 @@ class notifier {
     std::string text;
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      // Closed and saved: the file belongs to the notifier that replaced
+      // this one.
+      if (retired_) return false;
       text = serialize(entries_);
       dirty_ = false;
       last_save_ = now;
@@ -580,6 +607,10 @@ class notifier {
   std::condition_variable wake_cv_;
   bool wake_ = false;
   bool stopping_ = false;
+  // close() was called: no results are taken and the thread does not start.
+  bool closed_ = false;
+  // close() has saved for the last time: nothing is written any more.
+  bool retired_ = false;
   std::map<std::string, entry> entries_;
   std::map<std::string, Payload> payloads_;
   std::deque<item> queue_;

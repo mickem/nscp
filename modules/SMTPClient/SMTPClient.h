@@ -38,9 +38,12 @@ class SMTPClient : public nscapi::impl::simple_plugin {
   typedef client::notify::notifier<notification_payload> notifier_type;
 
   // One notifier per target with `notify = changes`, created by the first
-  // result for it and stopped by unloadModule() (and so by every reload,
+  // result for it and closed by unloadModule() (and so by every reload,
   // which re-reads the policy). `accepting_` is false outside a load, so a
-  // result that arrives mid-reload does not start a thread nobody stops.
+  // result that arrives mid-reload does not start a thread nobody stops. A
+  // closed notifier refuses results and never writes its state file again,
+  // so one still held by a result in flight cannot lose that result or
+  // overwrite its successor's state.
   std::mutex notifiers_mutex_;
   bool accepting_ = false;
   std::map<std::string, std::shared_ptr<notifier_type> > notifiers_;

@@ -901,6 +901,36 @@ TEST(NotificationQueue, TheThreadSendsAndStopsAndStartsAgain) {
   // The destructor stops it.
 }
 
+TEST(NotificationQueue, AClosedNotifierRefusesResultsAndNeverWritesItsStateAgain) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  const std::string file = (dir / "state.json").string();
+  const auto read = [&file]() {
+    std::ifstream in(file, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  {
+    queue_fixture f(changes(), file);
+    f.q->observe("disk", status::critical, "r", at(0));
+    // What a settings reload does to the notifier a result is still holding.
+    f.q->close();
+    ASSERT_NE(read().find("\"disk\""), std::string::npos) << "saved when it was closed";
+    // The result that raced the reload is refused, so the caller hands it to
+    // the notifier that replaced this one instead of losing it here.
+    EXPECT_FALSE(f.q->observe("late", status::critical, "r", at(1)));
+    EXPECT_FALSE(f.q->find("late"));
+    // The notifier that replaced it has saved its own state since.
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << "the next notifier's state";
+    f.q->run_once(at(60));
+    EXPECT_FALSE(f.q->save_now(at(61)));
+    f.q->start([](const std::string &) {});
+    EXPECT_FALSE(f.q->running()) << "a closed notifier does not start again";
+    // ... and the old one is let go of.
+  }
+  EXPECT_EQ(read(), "the next notifier's state") << "a stopped notifier wrote over its successor's state";
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
 TEST(NotificationQueue, ASendThatThrowsCountsAsAFailure) {
   nf::notifier<std::string>::options o;
   o.name = "default";

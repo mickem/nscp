@@ -168,9 +168,12 @@ bool SMTPClient::unloadModule() {
   return true;
 }
 
-// Stops every notifier, which saves its state; a mail in flight is waited
-// for. Joined outside the lock, so a result arriving meanwhile is not held up
-// behind a send.
+// Closes every notifier, which saves its state for the last time; a mail in
+// flight is waited for. Joined outside the lock, so a result arriving
+// meanwhile is not held up behind a send. A result that got hold of one of
+// these notifiers before the swap is refused by it once it is closed, and
+// handleNotification() takes it to the notifier that replaces it; nothing
+// that still holds a closed notifier writes its state file again.
 void SMTPClient::stop_notifiers() {
   std::map<std::string, std::shared_ptr<notifier_type> > stopping;
   {
@@ -178,7 +181,7 @@ void SMTPClient::stop_notifiers() {
     accepting_ = false;
     stopping.swap(notifiers_);
   }
-  for (const auto &kv : stopping) kv.second->stop();
+  for (const auto &kv : stopping) kv.second->close();
 }
 
 std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::string &target, const client::notify::policy &rules) {
@@ -367,7 +370,7 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
     client_.do_submit(one, *response_message);
   }
   for (const tracked_target &t : tracked) {
-    const std::shared_ptr<notifier_type> n = notifier_for(t.configured, t.rules);
+    std::shared_ptr<notifier_type> n = notifier_for(t.configured, t.rules);
     client::destination_container d = client_.get_target(t.name);
     d.apply(t.name, header);
     client::destination_container s = client_.get_sender();
@@ -382,12 +385,19 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
       // (a local schedule without `source`) is keyed on the alias alone.
       const std::string &from = p.source().empty() ? header.sender_id() : p.source();
       const std::string key = from.empty() ? alias : alias + "@" + from;
-      if (!n) {
+      // A settings reload can close the notifier between the lookup and the
+      // observe(); it then refuses the result, which goes to the notifier
+      // that replaced it. Bounded: reloads do not come back to back forever.
+      bool taken = false;
+      for (int attempt = 0; attempt < 3 && n && !taken; ++attempt) {
+        taken = n->observe(key, client::notify::to_status(static_cast<int>(p.result())), notification_payload{p, s, d});
+        if (!taken) n = notifier_for(t.configured, t.rules);
+      }
+      if (!taken) {
         nscapi::protobuf::functions::append_simple_submit_response_payload(response_message->add_payload(), alias, false,
                                                                            "SMTPClient is reloading; the result was not tracked");
         continue;
       }
-      n->observe(key, client::notify::to_status(static_cast<int>(p.result())), notification_payload{p, s, d});
       nscapi::protobuf::functions::append_simple_submit_response_payload(response_message->add_payload(), alias, true,
                                                                          "Tracked by SMTP target " + t.configured);
     }
