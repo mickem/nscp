@@ -91,6 +91,38 @@ TEST(NotificationTracker, AChangeIsConfirmedLikeAnyOtherStatus) {
             (std::vector<kind>{kind::none, kind::problem, kind::none, kind::none, kind::none, kind::change}));
 }
 
+TEST(NotificationTracker, AProblemThatAlternatesBetweenWarningAndCriticalIsConfirmed) {
+  nf::entry e;
+  // Two problem results in a row open the incident, whichever problems they
+  // are; it is reported in the status of the result that confirmed it.
+  EXPECT_EQ(run(e, changes(2), {status::warning, status::critical, status::warning, status::critical, status::warning}),
+            (std::vector<kind>{kind::none, kind::problem, kind::none, kind::none, kind::none}));
+  EXPECT_EQ(e.notified.value(), status::critical);
+  EXPECT_EQ(e.since, at(0)) << "in a problem since the first problem result";
+  // Once open, a change of severity still needs its own confirmation, so the
+  // alternation sends nothing more; a recovery needs two OKs in a row.
+  EXPECT_EQ(run(e, changes(2), {status::ok, status::critical, status::ok, status::ok}, 600),
+            (std::vector<kind>{kind::none, kind::none, kind::none, kind::recovery}));
+
+  nf::entry f;
+  EXPECT_EQ(run(f, changes(3), {status::ok, status::ok, status::ok, status::warning, status::critical, status::warning}),
+            (std::vector<kind>{kind::none, kind::none, kind::none, kind::none, kind::none, kind::problem}));
+  EXPECT_EQ(f.notified.value(), status::warning);
+  EXPECT_EQ(f.previous.value(), status::ok);
+  EXPECT_EQ(f.since, at(180));
+  EXPECT_EQ(f.count, 3) << "three results in a problem";
+}
+
+TEST(NotificationTracker, AnAlternationThatDipsBelowTheMinimumIsNotConfirmed) {
+  // minimum status = critical: a WARNING is not a problem worth a mail, so
+  // CRITICAL, WARNING, CRITICAL is not two qualifying results in a row.
+  nf::entry e;
+  const std::vector<kind> out =
+      run(e, changes(2, 0, status::critical), {status::warning, status::critical, status::warning, status::critical, status::warning});
+  for (const kind k : out) EXPECT_EQ(k, kind::none);
+  EXPECT_EQ(run(e, changes(2, 0, status::critical), {status::critical, status::critical}, 600), (std::vector<kind>{kind::none, kind::problem}));
+}
+
 TEST(NotificationTracker, MinimumStatusFiltersProblemsAndARecoveryNeedsANotifiedProblem) {
   nf::entry e;
   // A warning is below the minimum: no incident, and so no recovery either.
@@ -246,6 +278,8 @@ TEST(NotificationTracker, StateSurvivesARoundTrip) {
   e.candidate = status::ok;
   e.candidate_count = 1;
   e.candidate_since = at(150);
+  e.streak = 2;
+  e.streak_since = at(60);
 
   const nf::entry_map back = nf::deserialize(nf::serialize(m), at(200));
   ASSERT_EQ(back.count("disk"), 1u);
@@ -257,6 +291,8 @@ TEST(NotificationTracker, StateSurvivesARoundTrip) {
   EXPECT_EQ(b.candidate.value(), status::ok);
   EXPECT_EQ(b.candidate_count, 1);
   EXPECT_EQ(b.candidate_since, at(150));
+  EXPECT_EQ(b.streak, 2);
+  EXPECT_EQ(b.streak_since, at(60));
   EXPECT_EQ(b.last_seen, e.last_seen);
   EXPECT_EQ(b.interval, e.interval);
   EXPECT_EQ(b.notified.value(), status::critical);

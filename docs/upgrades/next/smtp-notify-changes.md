@@ -8,7 +8,7 @@ action: none
 | Setting (on the target) | Default | What it does |
 |-------------------------|---------|--------------|
 | `notify` | `all` | `all` mails every result, as before. `changes` mails only problems, reminders, changes and recoveries. |
-| `confirm` | `1` | How many results in a row a new status needs before it counts. `3` stops a check that fails once from sending a mail. |
+| `confirm` | `1` | How many results in a row a new status needs before it counts. `3` stops a check that fails once from sending a mail. Any problem at or above `minimum status` counts towards opening an incident, so `WARNING` and `CRITICAL` in turn are a problem. |
 | `remind every` | `0` | How often to mail again while a problem lasts (`4h`, `30m`). `0` sends no reminders. |
 | `minimum status` | `warning` | The least severe status that is a problem: `warning`, `unknown` or `critical`. A recovery is mailed only for a problem that was. |
 

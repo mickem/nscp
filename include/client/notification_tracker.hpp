@@ -26,6 +26,13 @@
 //   - A status counts once it has been seen `confirm` times in a row. A
 //     result in the counted status resets a status that was being counted,
 //     so a check that flaps faster than that sends nothing.
+//   - A problem counts, too, once `confirm` results in a row were problems
+//     at or above `minimum status`, whichever problems they were: a check
+//     alternating between WARNING and CRITICAL opens an incident, in the
+//     status of the result that confirmed it. A result below the minimum
+//     (a WARNING with minimum status = critical) breaks that run. Inside an
+//     incident a change of severity still needs `confirm` results of the
+//     new status, so the same alternation sends no change mails.
 //   - The first counted status of an alias is compared with OK: an alias
 //     that starts OK sends nothing, one that starts in a problem opens an
 //     incident.
@@ -204,6 +211,12 @@ struct entry {
   boost::optional<status> candidate;
   long long candidate_count = 0;
   time_point candidate_since;
+  // Results in a row that were a problem at or above `minimum status`,
+  // whichever problem each was, and when the first of them arrived: what
+  // opens an incident for a check that alternates between WARNING and
+  // CRITICAL.
+  long long streak = 0;
+  time_point streak_since;
   time_point last_seen;
   std::chrono::seconds interval{0};
   // Results since this process started tracking the alias. Not saved: it is
@@ -232,6 +245,8 @@ inline bool is_stale(const entry &e, const time_point now) { return now - e.last
 
 // Take a result into account. False when the result was not counted (an
 // UNKNOWN right after a restart).
+inline bool qualifies(const status s, const policy &p) { return is_problem(s) && severity(s) >= severity(p.minimum); }
+
 inline bool observe(entry &e, const status s, const time_point now, const policy &p) {
   ++e.seen_since_start;
   if (e.last_seen != time_point() && now > e.last_seen) {
@@ -246,6 +261,11 @@ inline bool observe(entry &e, const status s, const time_point now, const policy
   }
   e.last_seen = now;
   if (s == status::unknown && e.seen_since_start <= p.confirm) return false;
+  if (qualifies(s, p)) {
+    if (e.streak++ == 0) e.streak_since = now;
+  } else {
+    e.streak = 0;
+  }
   if (e.current && e.current.value() == s) {
     ++e.count;
     e.candidate.reset();
@@ -264,6 +284,17 @@ inline bool observe(entry &e, const status s, const time_point now, const policy
     e.current = s;
     e.since = e.candidate_since;
     e.count = e.candidate_count;
+    e.candidate.reset();
+    e.candidate_count = 0;
+  } else if (e.streak >= p.confirm && !(e.current && qualifies(e.current.value(), p))) {
+    // Not yet a problem worth a mail, but `confirm` results in a row have
+    // been: a check alternating between WARNING and CRITICAL is a problem,
+    // even though neither status was seen `confirm` times in a row. It
+    // counts in the status of this result, the one the mail shows.
+    e.previous = e.current;
+    e.current = s;
+    e.since = e.streak_since;
+    e.count = e.streak;
     e.candidate.reset();
     e.candidate_count = 0;
   }
@@ -356,6 +387,8 @@ inline std::string serialize(const entry_map &entries) {
     detail::put_status(o, "candidate", e.candidate);
     o["candidate_count"] = e.candidate_count;
     o["candidate_since"] = detail::seconds_of(e.candidate_since);
+    o["streak"] = e.streak;
+    o["streak_since"] = detail::seconds_of(e.streak_since);
     o["last_seen"] = detail::seconds_of(e.last_seen);
     o["interval"] = static_cast<long long>(e.interval.count());
     detail::put_status(o, "notified", e.notified);
@@ -387,6 +420,8 @@ inline entry_map deserialize(const std::string &text, const time_point now) {
     e.candidate = detail::get_status(o, "candidate");
     e.candidate_count = detail::get_int(o, "candidate_count");
     e.candidate_since = detail::at_seconds(detail::get_int(o, "candidate_since"));
+    e.streak = detail::get_int(o, "streak");
+    e.streak_since = detail::at_seconds(detail::get_int(o, "streak_since"));
     e.last_seen = detail::at_seconds(detail::get_int(o, "last_seen"));
     e.interval = std::chrono::seconds(detail::get_int(o, "interval"));
     e.notified = detail::get_status(o, "notified");

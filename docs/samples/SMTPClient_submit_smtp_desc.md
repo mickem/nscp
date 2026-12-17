@@ -218,7 +218,7 @@ minimum status = critical
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `notify` | `all` | `all` sends every result, as it arrives. `changes` sends the mails below. A value that is neither is logged when the module loads and read as `all`. |
-| `confirm` | `1` | How many results in a row a status takes before it counts. A check that changes status more often than that sends nothing. |
+| `confirm` | `1` | How many results in a row a status takes before it counts. A check that changes status more often than that sends nothing. To open an incident any problem at or above `minimum status` counts, so a check alternating between `WARNING` and `CRITICAL` is a problem after `confirm` results. |
 | `remind every` | `0` | How long a problem may last before it is mailed again (`4h`, `30m`, `90s`). `0` never reminds. |
 | `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
 
@@ -234,7 +234,14 @@ with `source`):
 | recovery | `[RECOVERY] disk on web01 is OK` | The check counts as `OK` again. This closes the incident. |
 
 A check whose first result is `OK` sends nothing, and one whose first result is
-a problem sends a problem mail once it is confirmed. A problem below
+a problem sends a problem mail once it is confirmed. A problem is confirmed by
+`confirm` problem results in a row, whichever problems they are: `WARNING`,
+`CRITICAL`, `WARNING` with `confirm = 3` is a problem, mailed in the status of
+the last of them. Only results at or above `minimum status` count towards it,
+so with `minimum status = critical` a `WARNING` in between starts the count
+again. Once an incident is open a change of severity needs `confirm` results of
+the new status, and a recovery `confirm` results of `OK`, so a check that keeps
+alternating sends one problem mail and nothing more until it recovers. A problem below
 `minimum status` opens no incident, so its recovery is not mailed either; once
 an incident is open, a change to a status below the minimum is a `change`, and
 only `OK` ends it. An `UNKNOWN` among the first `confirm` results after the agent
