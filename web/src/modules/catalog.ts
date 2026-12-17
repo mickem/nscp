@@ -307,6 +307,7 @@ const CHECKS: Record<string, Entry> = {
   check_rds_licenses: ["rds"],
   check_rds_sessions: ["rds", "users"],
   check_rds_session_load: ["rds"],
+  check_rds_experience: ["rds", "network"],
   check_rds_broker: ["rds"],
   // Clients: checks answered by another agent, and results sent on.
   check_nrpe: ["remote"],

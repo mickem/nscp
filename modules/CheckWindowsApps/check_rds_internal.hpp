@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,99 @@ inline std::string keypack_type_name(const long long type) {
 // session (console or RDP); the "Services" instance is the aggregate for
 // session 0 / system processes, not a user session.
 inline bool is_session_instance(const std::string &instance) { return instance != "Services"; }
+
+// One remote session's transport and graphics quality, decoupled from PDH so
+// the merge of the two counter sets can be unit tested without a session host.
+struct experience_record {
+  std::string session;
+  // "RemoteFX Network" (the set kept its name when the RemoteFX vGPU was
+  // removed; it is the RDP transport's counter set on current Windows).
+  bool has_network = false;
+  double tcp_rtt = 0.0;  // ms
+  double udp_rtt = 0.0;
+  double base_tcp_rtt = 0.0;
+  double base_udp_rtt = 0.0;
+  double tcp_bandwidth = 0.0;  // kbit/s
+  double udp_bandwidth = 0.0;
+  double loss_rate = 0.0;  // %
+  double retransmission_rate = 0.0;
+  double fec_rate = 0.0;
+  long long sent_bytes = 0;
+  long long received_bytes = 0;
+  // "RemoteFX Graphics"
+  bool has_graphics = false;
+  double encoding_time = 0.0;          // ms
+  double frame_quality = 0.0;          // % of source fidelity
+  double frames_skipped_client = 0.0;  // frames/s
+  double frames_skipped_network = 0.0;
+  double frames_skipped_server = 0.0;
+  double input_fps = 0.0;
+  double output_fps = 0.0;
+  double source_fps = 0.0;
+  double compression_ratio = 0.0;
+
+  // A session runs over one transport at a time and the other one reads 0,
+  // so the higher of the two is the round trip the user is actually on.
+  double rtt() const { return (std::max)(tcp_rtt, udp_rtt); }
+  double base_rtt() const { return (std::max)(base_tcp_rtt, base_udp_rtt); }
+  double bandwidth() const { return (std::max)(tcp_bandwidth, udp_bandwidth); }
+  double frames_skipped() const { return frames_skipped_client + frames_skipped_network + frames_skipped_server; }
+
+  std::string show() const { return session + " (rtt " + std::to_string(rtt()) + "ms)"; }
+};
+
+typedef std::map<std::string, std::map<std::string, double> > instance_values;
+
+inline double counter_value(const std::map<std::string, double> &values, const std::string &counter) {
+  const auto it = values.find(counter);
+  return it == values.end() ? 0.0 : it->second;
+}
+
+// Join the per-session instances of the network and the graphics counter
+// sets into one record per session. A session only one of the sets knows
+// (the graphics set has no instance until the session has drawn something,
+// and is absent on some SKUs) still gets a record, flagged through
+// has_network / has_graphics so a threshold can tell "0" from "not measured".
+inline std::vector<experience_record> merge_experience(const instance_values &network, const instance_values &graphics) {
+  std::map<std::string, experience_record> merged;
+  for (const auto &entry : network) {
+    experience_record &r = merged[entry.first];
+    const auto &v = entry.second;
+    r.has_network = true;
+    r.tcp_rtt = counter_value(v, "Current TCP RTT");
+    r.udp_rtt = counter_value(v, "Current UDP RTT");
+    r.base_tcp_rtt = counter_value(v, "Base TCP RTT");
+    r.base_udp_rtt = counter_value(v, "Base UDP RTT");
+    r.tcp_bandwidth = counter_value(v, "Current TCP Bandwidth");
+    r.udp_bandwidth = counter_value(v, "Current UDP Bandwidth");
+    r.loss_rate = counter_value(v, "Loss rate");
+    r.retransmission_rate = counter_value(v, "Retransmission rate");
+    r.fec_rate = counter_value(v, "FEC rate");
+    r.sent_bytes = static_cast<long long>(counter_value(v, "Total Sent Bytes"));
+    r.received_bytes = static_cast<long long>(counter_value(v, "Total Received Bytes"));
+  }
+  for (const auto &entry : graphics) {
+    experience_record &r = merged[entry.first];
+    const auto &v = entry.second;
+    r.has_graphics = true;
+    r.encoding_time = counter_value(v, "Average Encoding Time");
+    r.frame_quality = counter_value(v, "Frame Quality");
+    r.frames_skipped_client = counter_value(v, "Frames Skipped/Second - Insufficient Client Resources");
+    r.frames_skipped_network = counter_value(v, "Frames Skipped/Second - Insufficient Network Resources");
+    r.frames_skipped_server = counter_value(v, "Frames Skipped/Second - Insufficient Server Resources");
+    r.input_fps = counter_value(v, "Input Frames/Second");
+    r.output_fps = counter_value(v, "Output Frames/Second");
+    r.source_fps = counter_value(v, "Source Frames/Second");
+    r.compression_ratio = counter_value(v, "Graphics Compression ratio");
+  }
+  std::vector<experience_record> out;
+  out.reserve(merged.size());
+  for (auto &entry : merged) {
+    entry.second.session = entry.first;
+    out.push_back(entry.second);
+  }
+  return out;
+}
 
 }  // namespace check_rds_internal
 }  // namespace check_rds

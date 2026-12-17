@@ -37,3 +37,59 @@ TEST(CheckRdsLicenses, KeyPackDefaultsAreEmpty) {
   EXPECT_EQ(pack.available, 0);
   EXPECT_TRUE(pack.description.empty());
 }
+
+namespace {
+instance_values network_sample() {
+  instance_values v;
+  v["RDP-Tcp 3"]["Current UDP RTT"] = 42;
+  v["RDP-Tcp 3"]["Base UDP RTT"] = 30;
+  v["RDP-Tcp 3"]["Current UDP Bandwidth"] = 18000;
+  v["RDP-Tcp 3"]["Total Sent Bytes"] = 123456;
+  v["RDP-Tcp 7"]["Current TCP RTT"] = 180;
+  v["RDP-Tcp 7"]["Current TCP Bandwidth"] = 900;
+  return v;
+}
+}  // namespace
+
+TEST(CheckRdsExperience, JoinsTheTwoCounterSetsBySession) {
+  instance_values graphics;
+  graphics["RDP-Tcp 3"]["Frame Quality"] = 85;
+  graphics["RDP-Tcp 3"]["Average Encoding Time"] = 12;
+  graphics["RDP-Tcp 3"]["Frames Skipped/Second - Insufficient Network Resources"] = 2;
+  graphics["RDP-Tcp 3"]["Frames Skipped/Second - Insufficient Server Resources"] = 1;
+
+  const std::vector<experience_record> records = merge_experience(network_sample(), graphics);
+  ASSERT_EQ(records.size(), 2u);
+  const experience_record &udp = records[0];
+  EXPECT_EQ(udp.session, "RDP-Tcp 3");
+  EXPECT_TRUE(udp.has_network);
+  EXPECT_TRUE(udp.has_graphics);
+  EXPECT_DOUBLE_EQ(udp.rtt(), 42);
+  EXPECT_DOUBLE_EQ(udp.base_rtt(), 30);
+  EXPECT_DOUBLE_EQ(udp.bandwidth(), 18000);
+  EXPECT_EQ(udp.sent_bytes, 123456);
+  EXPECT_DOUBLE_EQ(udp.frame_quality, 85);
+  EXPECT_DOUBLE_EQ(udp.encoding_time, 12);
+  EXPECT_DOUBLE_EQ(udp.frames_skipped(), 3);
+
+  // No graphics instance: flagged rather than read as "quality 0".
+  const experience_record &tcp = records[1];
+  EXPECT_EQ(tcp.session, "RDP-Tcp 7");
+  EXPECT_FALSE(tcp.has_graphics);
+  EXPECT_DOUBLE_EQ(tcp.rtt(), 180);
+  EXPECT_DOUBLE_EQ(tcp.bandwidth(), 900);
+  EXPECT_DOUBLE_EQ(tcp.frame_quality, 0);
+}
+
+TEST(CheckRdsExperience, ASessionOnlyTheGraphicsSetKnowsStillGetsARecord) {
+  instance_values graphics;
+  graphics["RDP-Tcp 9"]["Frame Quality"] = 60;
+  const std::vector<experience_record> records = merge_experience(instance_values(), graphics);
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_EQ(records[0].session, "RDP-Tcp 9");
+  EXPECT_FALSE(records[0].has_network);
+  EXPECT_TRUE(records[0].has_graphics);
+  EXPECT_DOUBLE_EQ(records[0].rtt(), 0);
+}
+
+TEST(CheckRdsExperience, NoSessionsIsAnEmptyResult) { EXPECT_TRUE(merge_experience(instance_values(), instance_values()).empty()); }
