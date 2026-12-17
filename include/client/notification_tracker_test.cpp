@@ -647,6 +647,20 @@ TEST(NotificationQueue, AnIncidentForgottenWithoutARecoveryIsAWarning) {
   EXPECT_NE(f.warnings[0].find("report"), std::string::npos) << f.warnings[0];
 }
 
+TEST(NotificationQueue, ManyIncidentsForgottenAtOnceAreNotALineEach) {
+  queue_fixture f(changes());
+  for (int i = 0; i < 20; ++i) {
+    f.q->observe("c" + std::to_string(i), status::critical, "r", at(0));
+    f.q->observe("c" + std::to_string(i), status::critical, "r", at(60));
+  }
+  f.q->run_once(at(60));
+  ASSERT_EQ(f.kinds().size(), 20u);
+  f.q->run_once(at(1000));
+  EXPECT_EQ(f.q->tracked(), 0u);
+  ASSERT_EQ(f.warnings.size(), 6u) << "five by name, then one for the rest";
+  EXPECT_NE(f.warnings.back().find("15 more"), std::string::npos) << f.warnings.back();
+}
+
 TEST(NotificationQueue, TheChecksTrackedAreBoundedToo) {
   // A peer that can submit to the channel and varies the alias (or the
   // source, which is part of the key) makes a new check of every result.

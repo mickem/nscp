@@ -208,6 +208,7 @@ class notifier {
   time_point run_once(const time_point now) {
     std::unique_lock<std::mutex> lock(mutex_);
     time_point at = now;
+    unsigned long long incidents_forgotten = 0;
     if (forgotten_for_room_ > 0) {
       // Once a pass, however many there were: a flood of new checks must
       // not turn into a flood of log lines.
@@ -223,10 +224,12 @@ class notifier {
           // Either the schedule was removed, or it never reports OK (a
           // `report` that leaves ok out): there is no telling which from
           // here, and the second leaves the recipient with an incident
-          // that never ends.
-          log(log_level::warning, "forgetting " + it->first + " with its " + status_name(it->second.notified.value()) + " incident still open: no result for " +
-                                      silent +
-                                      "s, so no recovery will be mailed. If its schedule still runs, make sure it reports every status (report = all)");
+          // that never ends. Named one by one up to a handful a pass, then
+          // counted.
+          if (++incidents_forgotten <= 5)
+            log(log_level::warning, "forgetting " + it->first + " with its " + status_name(it->second.notified.value()) +
+                                        " incident still open: no result for " + silent +
+                                        "s, so no recovery will be mailed. If its schedule still runs, make sure it reports every status (report = all)");
         } else {
           log(log_level::debug, "forgetting " + it->first + ": no result for " + silent + "s");
         }
@@ -241,6 +244,9 @@ class notifier {
         push_item(it->first, kind::reminder, it->second.incident, now);
       ++it;
     }
+    if (incidents_forgotten > 5)
+      log(log_level::warning,
+          "forgot " + std::to_string(incidents_forgotten - 5) + " more checks with an incident still open: no recovery will be mailed for them either");
 
     bool sent_any = false;
     while (!stopping_) {
