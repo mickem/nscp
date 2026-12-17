@@ -351,14 +351,20 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
   };
   std::vector<tracked_target> tracked;
   std::vector<std::string> direct;
+  // A target is told about a result once, however many of the names resolve
+  // to it: `default` twice, or a name that is not a target and so is the
+  // default one. Counted twice, one result would confirm a problem alone.
+  std::set<std::string> tracked_names;
   for (const std::string &t : str::utils::split_lst(names, std::string(","))) {
     const client::destination_container d = client_.get_target(t);
     std::string problems;
     const client::notify::policy rules = policy_of(d, problems);
-    if (rules.tracks())
-      tracked.push_back(tracked_target{t, d.configured_target.empty() ? t : d.configured_target, rules});
-    else
+    if (rules.tracks()) {
+      const std::string configured = d.configured_target.empty() ? t : d.configured_target;
+      if (tracked_names.insert(configured).second) tracked.push_back(tracked_target{t, configured, rules});
+    } else {
       direct.push_back(t);
+    }
   }
   if (tracked.empty()) {
     client_.do_submit(request_message, *response_message);

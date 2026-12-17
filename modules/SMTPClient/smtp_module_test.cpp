@@ -335,6 +335,26 @@ TEST_F(SmtpModuleChannel, TheSameAliasFromTwoHostsIsTwoChecks) {
   EXPECT_NE(saved.find("\"disk@web02\":"), std::string::npos) << saved;
 }
 
+TEST_F(SmtpModuleChannel, TwoNamesForOneTargetCountAResultOnce) {
+  // `nosuch` is not a target, so it is the default one; so is `default`
+  // named twice. One result is one result towards `confirm`.
+  core().set_setting("notify", "changes");
+  core().set_setting("confirm", "2");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("disk", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default,nosuch,default");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+  ASSERT_EQ(response.payload_size(), 1) << "one target, one answer";
+  EXPECT_EQ(response.payload(0).result().message(), "Tracked by SMTP target default");
+
+  module_.unloadModule();
+  std::ifstream in((cache_ / "notifications" / "smtp-default.json").string());
+  const std::string saved((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  EXPECT_EQ(saved.find("\"current\""), std::string::npos) << "one CRITICAL is not yet confirmed with confirm = 2: " << saved;
+  EXPECT_NE(saved.find("\"candidate_count\":1"), std::string::npos) << saved;
+}
+
 TEST_F(SmtpModuleChannel, AReloadStopsTheQueueAndTheNextResultStartsItAgain) {
   core().set_setting("notify", "changes");
   ASSERT_TRUE(load());
