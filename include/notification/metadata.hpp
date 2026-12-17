@@ -10,7 +10,7 @@
 // they are not - nothing in the core sets them, and a plain scheduled result
 // has none.
 //
-//   nscp.notification.kind      problem, reminder, recovery or change
+//   nscp.notification.kind      problem, reminder, recovery, change or removed
 //   nscp.notification.previous  the status before the current one began
 //   nscp.notification.since     when the current status began, local time
 //   nscp.notification.incident  the id of the problem-to-recovery span

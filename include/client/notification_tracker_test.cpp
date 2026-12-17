@@ -195,42 +195,54 @@ TEST(NotificationTracker, AReminderIsDueOnlyWhileTheIncidentIsUnchanged) {
   EXPECT_FALSE(nf::reminder_due(e, p, at(20000))) << "a recovery is owed, not a reminder";
 }
 
-TEST(NotificationTracker, AnAliasThatStopsReportingGoesStaleAfterThreeIntervals) {
+TEST(NotificationTracker, ACheckIsForgottenAfterForgetAfterWhateverItsRhythm) {
+  nf::policy p = changes();
+  p.forget_after = std::chrono::hours(48);
   nf::entry e;
-  nf::observe(e, status::critical, at(0), changes());
-  EXPECT_FALSE(nf::is_stale(e, at(7 * 24 * 3600 + 3600))) << "one result: the interval is not known, so a weekly check is waited for";
-  EXPECT_FALSE(nf::is_stale(e, at(8 * 24 * 3600)));
-  EXPECT_TRUE(nf::is_stale(e, at(8 * 24 * 3600 + 1)));
-  nf::observe(e, status::critical, at(300), changes());
-  EXPECT_EQ(e.interval, std::chrono::seconds(300));
-  EXPECT_FALSE(nf::is_stale(e, at(300 + 900)));
-  EXPECT_TRUE(nf::is_stale(e, at(300 + 901)));
-
+  nf::observe(e, status::critical, at(0), p);
+  EXPECT_FALSE(nf::is_forgotten(e, p, at(48 * 3600)));
+  EXPECT_TRUE(nf::is_forgotten(e, p, at(48 * 3600 + 1)));
+  // A check that reports every second is given the same 48 hours.
   nf::entry fast;
-  nf::observe(fast, status::ok, at(0), changes());
-  nf::observe(fast, status::ok, at(1), changes());
-  EXPECT_FALSE(nf::is_stale(fast, at(60))) << "never sooner than a minute";
-  EXPECT_TRUE(nf::is_stale(fast, at(62)));
+  for (long long t = 0; t <= 10; ++t) nf::observe(fast, status::ok, at(t), p);
+  EXPECT_FALSE(nf::is_forgotten(fast, p, at(10 + 3600)));
+  EXPECT_FALSE(nf::is_forgotten(fast, p, at(10 + 48 * 3600)));
+  EXPECT_TRUE(nf::is_forgotten(fast, p, at(10 + 48 * 3600 + 1)));
+  // 0 never forgets.
+  p.forget_after = std::chrono::seconds(0);
+  EXPECT_FALSE(nf::is_forgotten(e, p, at(365LL * 24 * 3600)));
 }
 
-TEST(NotificationTracker, OneExtraRunDoesNotShortenTheInterval) {
+TEST(NotificationTracker, ARemovalIsOwedOnlyForAnIncidentTheRecipientWasToldAbout) {
+  nf::policy p = changes();
+  p.notify_removed = true;
+  nf::entry ok;
+  run(ok, p, {status::ok});
+  EXPECT_FALSE(nf::removal_owed(ok, p));
+  nf::entry pending;
+  nf::observe(pending, status::critical, at(0), p);
+  EXPECT_FALSE(nf::removal_owed(pending, p)) << "the problem was not mailed yet";
+  nf::entry open;
+  run(open, p, {status::critical});
+  EXPECT_TRUE(nf::removal_owed(open, p));
+  p.notify_removed = false;
+  EXPECT_FALSE(nf::removal_owed(open, p));
+  // Sent: the incident is over.
+  nf::sent(open, kind::removed, status::unknown, open.incident, at(100));
+  EXPECT_FALSE(open.notified);
+  EXPECT_TRUE(open.incident.empty());
+}
+
+TEST(NotificationTracker, ARemovedMailIsAboutTheSilence) {
   nf::entry e;
-  for (long long t = 0; t <= 600; t += 300) nf::observe(e, status::critical, at(t), changes());
-  // Run by hand two seconds after the scheduled run.
-  nf::observe(e, status::critical, at(602), changes());
-  EXPECT_GE(e.interval, std::chrono::seconds(200));
-  EXPECT_FALSE(nf::is_stale(e, at(900))) << "still known when the next scheduled result arrives";
-  nf::observe(e, status::critical, at(900), changes());
-  EXPECT_EQ(e.interval, std::chrono::seconds(298)) << "a longer gap is taken at once";
-
-  // A schedule that really was shortened gets there within a few results.
-  for (long long t = 960; t <= 960 + 60 * 10; t += 60) nf::observe(e, status::critical, at(t), changes());
-  EXPECT_EQ(e.interval, std::chrono::seconds(60));
-
-  // ... and what is saved is what is read back.
-  nf::entry_map m;
-  m["disk"] = e;
-  EXPECT_EQ(nf::deserialize(nf::serialize(m), e.last_seen).at("disk").interval, std::chrono::seconds(60));
+  run(e, changes(), {status::warning, status::critical});
+  const notification::state st = nf::describe(e, kind::removed, e.incident, at(60 + 48 * 3600));
+  EXPECT_EQ(st.kind, "removed");
+  EXPECT_EQ(st.previous, "CRITICAL") << "the status it was last in";
+  EXPECT_EQ(st.duration, "2d") << "silent since its last result";
+  EXPECT_TRUE(st.since.empty());
+  EXPECT_EQ(st.count, 0);
+  EXPECT_EQ(st.incident, e.incident);
 }
 
 // --- the settings -----------------------------------------------------------------
@@ -280,6 +292,7 @@ TEST(NotificationTracker, StateSurvivesARoundTrip) {
   e.candidate_since = at(150);
   e.streak = 2;
   e.streak_since = at(60);
+  e.kept = "what to mail a removal with";
 
   const nf::entry_map back = nf::deserialize(nf::serialize(m), at(200));
   ASSERT_EQ(back.count("disk"), 1u);
@@ -294,21 +307,29 @@ TEST(NotificationTracker, StateSurvivesARoundTrip) {
   EXPECT_EQ(b.streak, 2);
   EXPECT_EQ(b.streak_since, at(60));
   EXPECT_EQ(b.last_seen, e.last_seen);
-  EXPECT_EQ(b.interval, e.interval);
   EXPECT_EQ(b.notified.value(), status::critical);
   EXPECT_EQ(b.incident, e.incident);
   EXPECT_EQ(b.last_sent, e.last_sent);
+  EXPECT_EQ(b.kept, e.kept);
   EXPECT_EQ(b.seen_since_start, 0) << "a restart is a restart";
+
+  // What was kept is saved only while an incident is open.
+  m["disk"].notified.reset();
+  EXPECT_TRUE(nf::deserialize(nf::serialize(m), at(200)).at("disk").kept.empty());
 }
 
-TEST(NotificationTracker, StaleStateIsNotReplayed) {
+TEST(NotificationTracker, SilentStateIsReadBackForTheNotifierToDecide) {
+  // Reading does not drop a check that was silent before the agent stopped:
+  // whether it is forgotten (or mailed about as removed) is the target's
+  // `forget after`, which the notifier applies on its next pass.
   nf::entry_map m;
   run(m["fresh"], changes(), {status::critical, status::critical});
   run(m["old"], changes(), {status::critical, status::critical});
   m["old"].last_seen = at(-100000);
   const nf::entry_map back = nf::deserialize(nf::serialize(m), at(200));
   EXPECT_EQ(back.count("fresh"), 1u);
-  EXPECT_EQ(back.count("old"), 0u);
+  EXPECT_EQ(back.count("old"), 1u);
+  EXPECT_EQ(back.at("old").last_seen, at(-100000));
 }
 
 TEST(NotificationTracker, StateThatIsNotOursIsRefused) {
@@ -339,16 +360,25 @@ struct queue_fixture {
   std::vector<std::string> warnings;
   std::shared_ptr<nf::counters> stats = std::make_shared<nf::counters>();
   int ids = 0;
+  // What the notifier's own clock says: when it saves on stop.
+  nf::time_point now = t0;
   std::unique_ptr<nf::notifier<std::string>> q;
 
-  explicit queue_fixture(const nf::policy &p, const std::string &file = std::string(), const std::size_t max_queued = 100,
-                         const std::size_t max_tracked = 5000) {
+  explicit queue_fixture(const nf::policy &p, const std::string &file = std::string(), const std::size_t max_queued = 100, const std::size_t max_tracked = 5000,
+                         const bool keeps = false) {
     nf::notifier<std::string>::options o;
     o.name = "default";
     o.rules = p;
     o.state_file = file;
     o.max_queued = max_queued;
     o.max_tracked = max_tracked;
+    if (keeps) {
+      o.keep = [](const std::string &payload) { return payload; };
+      o.restore = [](const std::string &kept, std::string &payload) {
+        payload = "kept: " + kept;
+        return true;
+      };
+    }
     q.reset(new nf::notifier<std::string>(
         o,
         [this](const nf::message<std::string> &m, std::string &error) {
@@ -365,7 +395,7 @@ struct queue_fixture {
           logged.push_back(text);
           if (level != nf::log_level::debug) warnings.push_back(text);
         },
-        stats, []() { return t0; }, [this]() { return "incident-" + std::to_string(++ids); }));
+        stats, [this]() { return now; }, [this]() { return "incident-" + std::to_string(++ids); }));
   }
   std::vector<std::string> kinds() const {
     std::vector<std::string> out;
@@ -494,6 +524,8 @@ TEST(NotificationQueue, AnOverdueReminderWithNothingToSayItWithDoesNotSpin) {
     f.q->observe("disk", status::critical, "r", at(0));
     f.q->run_once(at(0));
     ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+    // Stopped at 400 and started again at once: no time to stand still.
+    f.now = at(400);
   }
   {
     // After a restart the incident is open and the reminder overdue, but
@@ -551,8 +583,12 @@ TEST(NotificationQueue, ADailyCheckIsNotForgottenBetweenItsRuns) {
 }
 
 TEST(NotificationQueue, AWeeklyCheckIsNotForgottenBetweenItsRuns) {
+  // Kept for as long as `forget after` says, which a weekly check needs set
+  // to more than a week.
   const long long week = 7 * 24 * 3600;
-  queue_fixture f(changes());
+  nf::policy p = changes();
+  p.forget_after = std::chrono::hours(200);
+  queue_fixture f(p);
   feed_slowly(f, "certs", {{0, status::critical}, {week + 3600, status::critical}, {2 * week + 7200, status::ok}});
   EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:certs", "recovery:certs"}));
 }
@@ -613,13 +649,15 @@ TEST(NotificationQueue, RemindersComeFromTheTimerAndThreadTheIncident) {
 }
 
 TEST(NotificationQueue, AScheduleRemovedInAProblemIsDroppedSilently) {
-  queue_fixture f(changes(1, 60));
+  nf::policy p = changes(1, 60);
+  p.forget_after = std::chrono::seconds(60);
+  queue_fixture f(p);
   f.q->observe("gone", status::critical, "r", at(0));
   f.q->observe("gone", status::critical, "r", at(10));
   f.q->run_once(at(10));
   f.q->run_once(at(70));
   EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:gone", "reminder:gone"}));
-  // Three intervals of 10s, but at least a minute: then it is forgotten.
+  // Silent for longer than forget after: then it is forgotten.
   f.q->run_once(at(71));
   f.q->run_once(at(200));
   EXPECT_FALSE(f.q->find("gone"));
@@ -631,7 +669,9 @@ TEST(NotificationQueue, AnIncidentForgottenWithoutARecoveryIsAWarning) {
   // A schedule with `report = critical,warning` never delivers the OK: the
   // incident goes silent instead of recovering. That cannot be told from a
   // schedule that was removed, but it is worth more than a debug line.
-  queue_fixture f(changes());
+  nf::policy p = changes();
+  p.forget_after = std::chrono::seconds(600);
+  queue_fixture f(p);
   f.q->observe("disk", status::critical, "r", at(0));
   f.q->observe("disk", status::critical, "r", at(60));
   f.q->run_once(at(60));
@@ -648,7 +688,9 @@ TEST(NotificationQueue, AnIncidentForgottenWithoutARecoveryIsAWarning) {
 }
 
 TEST(NotificationQueue, ManyIncidentsForgottenAtOnceAreNotALineEach) {
-  queue_fixture f(changes());
+  nf::policy p = changes();
+  p.forget_after = std::chrono::seconds(600);
+  queue_fixture f(p);
   for (int i = 0; i < 20; ++i) {
     f.q->observe("c" + std::to_string(i), status::critical, "r", at(0));
     f.q->observe("c" + std::to_string(i), status::critical, "r", at(60));
@@ -839,14 +881,17 @@ TEST(NotificationQueue, AMailIsStampedWithWhenItWentOutNotWhenThePassBegan) {
 }
 
 TEST(NotificationQueue, TimeNobodyWasRunningIsNotCountedAgainstTheChecks) {
-  queue_fixture f(changes());
+  nf::policy p = changes();
+  p.forget_after = std::chrono::seconds(900);
+  queue_fixture f(p);
   f.q->observe("disk", status::critical, "r", at(0));
   f.q->observe("disk", status::critical, "r", at(300));
   f.q->run_once(at(300));
   ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
 
   // The host slept for an hour (or the clock was set an hour ahead). Left
-  // alone, the alias is three intervals silent and its incident forgotten.
+  // alone, the alias is silent for longer than forget after and its incident
+  // forgotten.
   f.q->skip(std::chrono::seconds(3600));
   f.q->run_once(at(3900));
   ASSERT_TRUE(f.q->find("disk")) << "still known: nobody was there to report";
@@ -914,9 +959,13 @@ TEST(NotificationQueue, StateIsSavedAndReadBackAndACorruptFileIsIgnored) {
     EXPECT_EQ(f.server.sent[0].incident, "incident-1");
   }
   {
+    // The agent was down for a day: that is not silence, and the check is
+    // still known as it was when it stopped (OK, nothing open).
     queue_fixture f(changes(), file);
     f.q->load(at(100000));
-    EXPECT_FALSE(f.q->find("disk")) << "too old: unknown, not replayed";
+    ASSERT_TRUE(f.q->find("disk"));
+    EXPECT_EQ(f.q->find("disk").value().current.value(), status::ok);
+    EXPECT_FALSE(f.q->find("disk").value().notified);
   }
   {
     std::ofstream(file, std::ios::trunc) << "{\"version\":1,\"alia";
@@ -1106,6 +1155,352 @@ TEST(NotificationQueue, AStateFileThatCouldNotBeWrittenIsSavedOnceItCanBe) {
   boost::filesystem::remove_all(dir, ec);
 }
 
+// --- forget after, notify removed, and time the agent was down ---------------------
+//
+// No rule depends on how often a check reports: a check is forgotten once it
+// has been silent for `forget after`, and the time the agent was not running
+// is not silence.
+
+namespace {
+const long long hour = 3600;
+const long long day = 24 * hour;
+
+nf::policy forgetting(nf::policy p, const long long forget_after, const bool notify_removed = false) {
+  p.forget_after = std::chrono::seconds(forget_after);
+  p.notify_removed = notify_removed;
+  return p;
+}
+
+// A pass of the notifier's thread every ten minutes from `from` to `to`, both
+// included.
+void passes(queue_fixture &f, const long long from, const long long to) {
+  for (long long t = from; t <= to; t += 600) f.q->run_once(at(t));
+}
+
+std::string temp_state_file(boost::filesystem::path &dir) {
+  dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  return (dir / "state.json").string();
+}
+}  // namespace
+
+TEST(NotificationForget, SlowCheckSurvives) {
+  queue_fixture f(forgetting(changes(), 48 * hour));
+  feed_slowly(f, "backup", {{0, status::critical}, {day, status::critical}, {2 * day, status::ok}});
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:backup", "recovery:backup"}));
+}
+
+TEST(NotificationForget, WeeklyCheck) {
+  const long long week = 7 * day;
+  queue_fixture f(forgetting(changes(), 200 * hour));
+  feed_slowly(f, "certs", {{0, status::critical}, {week, status::ok}});
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:certs", "recovery:certs"}));
+}
+
+TEST(NotificationForget, CheckRemovedIncidentOpen) {
+  queue_fixture f(forgetting(changes(1, 4 * hour), 48 * hour, false));
+  f.q->observe("disk", status::critical, "r", at(0));
+  passes(f, 0, 48 * hour);
+  ASSERT_TRUE(f.q->find("disk")) << "silent for exactly forget after: still tracked";
+  std::vector<std::string> expected{"problem:disk"};
+  for (int i = 0; i < 12; ++i) expected.push_back("reminder:disk");
+  EXPECT_EQ(f.kinds(), expected) << "reminders every 4h until it is forgotten";
+  f.q->run_once(at(48 * hour + 1));
+  EXPECT_FALSE(f.q->find("disk"));
+  ASSERT_EQ(f.warnings.size(), 1u);
+  EXPECT_NE(f.warnings[0].find("disk"), std::string::npos) << f.warnings[0];
+  EXPECT_NE(f.warnings[0].find("report = all"), std::string::npos) << f.warnings[0];
+  passes(f, 49 * hour, 60 * hour);
+  EXPECT_EQ(f.kinds(), expected) << "no mail about the removal";
+}
+
+TEST(NotificationForget, CheckRemovedMailWanted) {
+  queue_fixture f(forgetting(changes(), 48 * hour, true));
+  f.q->observe("disk", status::critical, "last words", at(0));
+  passes(f, 0, 48 * hour);
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  ASSERT_TRUE(f.q->find("disk"));
+  f.q->run_once(at(48 * hour + 1));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "removed:disk"}));
+  const nf::message<std::string> &removed = f.server.sent[1];
+  EXPECT_EQ(removed.told, status::unknown);
+  EXPECT_EQ(removed.incident, f.server.sent[0].incident) << "in the incident's thread";
+  EXPECT_EQ(removed.about.kind, "removed");
+  EXPECT_EQ(removed.about.incident, f.server.sent[0].incident);
+  EXPECT_EQ(removed.about.previous, "CRITICAL") << "the status it was last in";
+  EXPECT_EQ(removed.about.duration, "2d") << "how long it has been silent";
+  EXPECT_EQ(removed.payload, "last words");
+  EXPECT_FALSE(f.q->find("disk")) << "gone once the mail is sent";
+  passes(f, 49 * hour, 60 * hour);
+  EXPECT_EQ(f.server.sent.size(), 2u);
+}
+
+TEST(NotificationForget, RemovalMailFailsThenSucceeds) {
+  queue_fixture f(forgetting(changes(), 48 * hour, true));
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  f.server.up = false;
+  f.q->run_once(at(48 * hour + 1));
+  EXPECT_EQ(f.server.attempts, 2);
+  EXPECT_TRUE(f.q->find("disk")) << "kept while the mail is owed";
+  EXPECT_EQ(f.q->queued_for("disk"), kind::removed);
+  f.q->run_once(at(48 * hour + 3));
+  EXPECT_EQ(f.server.attempts, 2) << "backing off";
+  f.server.up = true;
+  f.q->run_once(at(48 * hour + 6));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "removed:disk"}));
+  EXPECT_FALSE(f.q->find("disk"));
+  passes(f, 49 * hour, 60 * hour);
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "removed:disk"})) << "exactly one";
+}
+
+TEST(NotificationForget, ResultArrivesWhileRemovalIsOwed) {
+  queue_fixture f(forgetting(changes(), 48 * hour, true));
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  const std::string incident = f.q->find("disk").value().incident;
+  f.server.up = false;
+  passes(f, 600, 48 * hour + 600);
+  ASSERT_EQ(f.q->queued_for("disk"), kind::removed);
+  f.q->observe("disk", status::critical, "back", at(49 * hour));
+  EXPECT_EQ(f.q->queued_for("disk"), kind::none) << "the removal is cancelled";
+  f.server.up = true;
+  passes(f, 49 * hour, 50 * hour);
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"})) << "no removed mail, and no second problem mail";
+  ASSERT_TRUE(f.q->find("disk"));
+  EXPECT_EQ(f.q->find("disk").value().incident, incident) << "the incident continues";
+  f.q->observe("disk", status::ok, "ok", at(50 * hour));
+  f.q->run_once(at(50 * hour));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "recovery:disk"}));
+  EXPECT_EQ(f.server.sent[1].incident, incident);
+}
+
+TEST(NotificationForget, CheckRemovedWhileOk) {
+  queue_fixture f(forgetting(changes(), 48 * hour, true));
+  f.q->observe("disk", status::ok, "r", at(0));
+  passes(f, 0, 48 * hour + 600);
+  EXPECT_FALSE(f.q->find("disk"));
+  EXPECT_TRUE(f.server.sent.empty());
+  EXPECT_TRUE(f.warnings.empty());
+}
+
+TEST(NotificationForget, ProblemNeverMailed) {
+  queue_fixture f(forgetting(changes(2), 48 * hour, true));
+  f.q->observe("disk", status::critical, "r", at(0));
+  passes(f, 0, 48 * hour + 600);
+  EXPECT_FALSE(f.q->find("disk"));
+  EXPECT_TRUE(f.server.sent.empty());
+}
+
+TEST(NotificationForget, AgentDown) {
+  boost::filesystem::path dir;
+  const std::string file = temp_state_file(dir);
+  const nf::policy p = forgetting(changes(1, 4 * hour), 48 * hour);
+  {
+    queue_fixture f(p, file);
+    f.q->observe("disk", status::critical, "r", at(0));
+    f.q->run_once(at(0));
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+    // Saved and stopped an hour later.
+    f.now = at(hour);
+    f.q->save_now(at(hour));
+  }
+  {
+    queue_fixture f(p, file);
+    f.now = at(73 * hour);
+    f.q->load(at(73 * hour));
+    ASSERT_TRUE(f.q->find("disk")) << "72 hours down ages nothing";
+    const nf::entry e = f.q->find("disk").value();
+    EXPECT_EQ(e.notified.value(), status::critical) << "the incident is still open";
+    EXPECT_EQ(e.since, at(0)) << "it really began then";
+    EXPECT_FALSE(nf::reminder_due(e, p, at(76 * hour - 1)));
+    EXPECT_TRUE(nf::reminder_due(e, p, at(76 * hour))) << "the next reminder is 3h after the load, not overdue";
+    f.q->observe("disk", status::critical, "r", at(75 * hour));
+    f.q->run_once(at(75 * hour));
+    f.q->run_once(at(76 * hour - 1));
+    EXPECT_TRUE(f.server.sent.empty());
+    f.q->run_once(at(76 * hour));
+    EXPECT_EQ(f.kinds(), (std::vector<std::string>{"reminder:disk"}));
+    EXPECT_EQ(f.server.sent[0].incident, "incident-1");
+  }
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationForget, AgentDownCheckThenRemoved) {
+  boost::filesystem::path dir;
+  const std::string file = temp_state_file(dir);
+  const nf::policy p = forgetting(changes(), 48 * hour);
+  {
+    queue_fixture f(p, file);
+    f.q->observe("disk", status::critical, "r", at(0));
+    f.q->run_once(at(0));
+    f.now = at(hour);
+    f.q->save_now(at(hour));
+  }
+  {
+    queue_fixture f(p, file);
+    f.now = at(73 * hour);
+    f.q->load(at(73 * hour));
+    passes(f, 73 * hour, 120 * hour);
+    EXPECT_TRUE(f.q->find("disk")) << "47 hours after the load it has been silent for 48";
+    f.q->run_once(at(120 * hour + 1));
+    EXPECT_FALSE(f.q->find("disk"));
+  }
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationForget, NoPeriodAssumed) {
+  queue_fixture f(forgetting(changes(), 48 * hour));
+  for (long long t = 0; t <= 2 * day; t += 60) f.q->observe("fast", status::critical, "r", at(t));
+  for (long long t = 0; t <= 2 * day; t += day) f.q->observe("slow", status::critical, "r", at(t));
+  f.q->run_once(at(2 * day));
+  f.q->run_once(at(2 * day + 48 * hour));
+  EXPECT_TRUE(f.q->find("fast"));
+  EXPECT_TRUE(f.q->find("slow"));
+  f.q->run_once(at(2 * day + 48 * hour + 1));
+  EXPECT_FALSE(f.q->find("fast"));
+  EXPECT_FALSE(f.q->find("slow"));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:fast", "problem:slow"}));
+}
+
+TEST(NotificationForget, ForgetAfterZero) {
+  queue_fixture f(forgetting(changes(), 0, true));
+  f.q->observe("disk", status::critical, "r", at(0));
+  for (long long t = 0; t <= 30 * day; t += hour) f.q->run_once(at(t));
+  EXPECT_TRUE(f.q->find("disk"));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+}
+
+TEST(NotificationForget, OldStateFile) {
+  // Written before saved_at existed, with the interval it no longer keeps.
+  const std::string old =
+      "{\"version\":1,\"aliases\":{\"disk\":{\"current\":2,\"since\":1800000000,\"count\":3,\"last_seen\":1800000600,\"interval\":300,"
+      "\"notified\":2,\"incident\":\"abc\",\"last_sent\":1800000000}}}";
+  const nf::entry_map m = nf::deserialize(old, at(100000));
+  ASSERT_EQ(m.count("disk"), 1u);
+  EXPECT_EQ(m.at("disk").last_seen, at(600)) << "no saved_at: shifted by nothing";
+  EXPECT_EQ(m.at("disk").last_sent, at(0));
+  EXPECT_EQ(m.at("disk").incident, "abc");
+  // A saved_at ahead of now (a clock set back) shifts by nothing either.
+  const std::string ahead = "{\"version\":1,\"saved_at\":1900000000,\"aliases\":{\"disk\":{\"current\":2,\"since\":1800000000,\"last_seen\":1800000600}}}";
+  EXPECT_EQ(nf::deserialize(ahead, at(100000)).at("disk").last_seen, at(600));
+}
+
+TEST(NotificationForget, BadValue) {
+  std::string problems;
+  const nf::policy p = nf::parse_policy("changes", "1", "0", "warning", "banana", "", problems);
+  EXPECT_EQ(p.forget_after, std::chrono::hours(48)) << "the default is kept";
+  EXPECT_NE(problems.find("forget after = banana"), std::string::npos) << problems;
+  EXPECT_FALSE(p.notify_removed);
+}
+
+// --- around the spec ---------------------------------------------------------------
+
+TEST(NotificationForget, ThePolicyReadsForgetAfterAndNotifyRemoved) {
+  std::string problems;
+  const nf::policy d = nf::parse_policy("changes", "", "", "", "", "", problems);
+  EXPECT_EQ(d.forget_after, std::chrono::hours(48));
+  EXPECT_FALSE(d.notify_removed);
+  const nf::policy p = nf::parse_policy("changes", "", "", "", "200h", "true", problems);
+  EXPECT_EQ(p.forget_after, std::chrono::hours(200));
+  EXPECT_TRUE(p.notify_removed);
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "0", "false", problems).forget_after.count(), 0);
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "5s", "", problems).forget_after, std::chrono::seconds(5));
+  EXPECT_TRUE(problems.empty()) << problems;
+  nf::parse_policy("changes", "", "", "", "", "maybe", problems);
+  EXPECT_NE(problems.find("notify removed = maybe"), std::string::npos) << problems;
+  EXPECT_NE(p, d);
+}
+
+TEST(NotificationForget, TimeStandsStillWhileTheAgentIsDown) {
+  nf::entry_map m;
+  nf::entry &e = m["disk"];
+  run(e, changes(), {status::critical});
+  ASSERT_TRUE(e.notified);
+  // Saved at 100s, read back an hour later.
+  const nf::entry b = nf::deserialize(nf::serialize(m, at(100)), at(100 + hour)).at("disk");
+  EXPECT_EQ(b.last_seen, e.last_seen + std::chrono::hours(1));
+  EXPECT_EQ(b.last_sent, e.last_sent + std::chrono::hours(1));
+  EXPECT_EQ(b.since, e.since) << "since is when it really began";
+  // Read back at the moment it was saved: nothing moves.
+  EXPECT_EQ(nf::deserialize(nf::serialize(m, at(100)), at(100)).at("disk").last_seen, e.last_seen);
+}
+
+TEST(NotificationForget, ARemovalAfterARestartIsMailedWithWhatWasKept) {
+  // The result a mail is said with is not saved, but what the client keeps
+  // of it is, for an open incident: a check removed by the restart (or the
+  // settings reload) that dropped it can still be mailed about.
+  boost::filesystem::path dir;
+  const std::string file = temp_state_file(dir);
+  const nf::policy p = forgetting(changes(), 48 * hour, true);
+  {
+    queue_fixture f(p, file, 100, 5000, true);
+    f.q->observe("disk", status::critical, "last words", at(0));
+    f.q->run_once(at(0));
+  }
+  {
+    queue_fixture f(p, file, 100, 5000, true);
+    f.q->load(at(hour));
+    passes(f, hour, 50 * hour);
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"removed:disk"}));
+    EXPECT_EQ(f.server.sent[0].payload, "kept: last words");
+    EXPECT_EQ(f.server.sent[0].incident, "incident-1");
+    EXPECT_FALSE(f.q->find("disk"));
+  }
+  {
+    // Without a way to keep it, the removal cannot be mailed: it is logged.
+    queue_fixture f(p, file);
+    f.q->observe("disk", status::critical, "r", at(0));
+    f.q->run_once(at(0));
+  }
+  {
+    queue_fixture f(p, file);
+    f.q->load(at(hour));
+    passes(f, hour, 50 * hour);
+    EXPECT_TRUE(f.server.sent.empty());
+    EXPECT_FALSE(f.q->find("disk"));
+    ASSERT_EQ(f.warnings.size(), 1u);
+    EXPECT_NE(f.warnings[0].find("disk"), std::string::npos) << f.warnings[0];
+  }
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationForget, AnOwedRemovalThatIsBackingOffDoesNotSpin) {
+  queue_fixture f(forgetting(changes(1, 4 * hour), 48 * hour, true));
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  f.server.up = false;
+  // A reminder is backing off when the check is forgotten: the removal takes
+  // its place, and its backoff.
+  f.q->run_once(at(48 * hour));
+  ASSERT_EQ(f.q->queued_for("disk"), kind::reminder);
+  EXPECT_EQ(f.q->run_once(at(48 * hour + 1)), at(48 * hour + 5));
+  EXPECT_EQ(f.q->queued_for("disk"), kind::removed);
+  EXPECT_EQ(f.q->run_once(at(48 * hour + 2)), at(48 * hour + 5)) << "the removal is past due, its next attempt is what is due";
+  f.server.up = true;
+  f.q->run_once(at(48 * hour + 5));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "removed:disk"})) << "the reminder that never went out is not sent after it";
+  EXPECT_FALSE(f.q->find("disk"));
+}
+
+TEST(NotificationForget, AResultDuringTheRemovalMailMakesItANewIncident) {
+  // The mail went out, so the recipient was told the check is gone; the
+  // result that arrived while it did means it is not. It stays tracked, and
+  // a problem it is still in is a new incident.
+  queue_fixture f(forgetting(changes(), 48 * hour, true));
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->run_once(at(0));
+  f.server.during_send = [&f]() { f.q->observe("disk", status::critical, "back", at(48 * hour + 1)); };
+  f.q->run_once(at(48 * hour + 1));
+  f.server.during_send = nullptr;
+  ASSERT_TRUE(f.q->find("disk"));
+  f.q->run_once(at(48 * hour + 2));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "removed:disk", "problem:disk"}));
+  EXPECT_NE(f.server.sent[2].incident, f.server.sent[0].incident);
+}
+
 TEST(NotificationTracker, AStateFileIsValidUtf8WhateverTheChecksAreCalled) {
   // Boost.JSON writes any bytes and reads back only UTF-8: one bad alias
   // used to make the whole file unreadable, and the state of every check
@@ -1114,12 +1509,14 @@ TEST(NotificationTracker, AStateFileIsValidUtf8WhateverTheChecksAreCalled) {
   run(m["caf\xC3\xA9"], changes(), {status::critical});
   run(m["latin1 caf\xE9"], changes(), {status::critical});
   run(m["cut \xE2\x82"], changes(), {status::critical});
+  m["latin1 caf\xE9"].kept = "output \xFF";
   nf::entry_map back;
   ASSERT_NO_THROW(back = nf::deserialize(nf::serialize(m), at(100)));
   EXPECT_EQ(back.size(), 3u);
   EXPECT_EQ(back.count("caf\xC3\xA9"), 1u) << "valid UTF-8 is kept as it is";
   EXPECT_EQ(back.count("latin1 caf?"), 1u);
   EXPECT_EQ(back.count("cut ??"), 1u);
+  EXPECT_EQ(back.at("latin1 caf?").kept, "output ?");
 
   EXPECT_EQ(nf::utf8_safe("\xF0\x9F\x98\x80 \xED\xA0\x80 \xC0\xAF"), "\xF0\x9F\x98\x80 ??? ??") << "no surrogates, no overlong forms";
   EXPECT_EQ(nf::utf8_prefix("a\xC3\xA9", 2), "a");

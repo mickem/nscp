@@ -201,15 +201,19 @@ TEST(NotificationDocument, AChangeCarriesWhatItWasAndSinceWhen) {
 }
 
 TEST(NotificationDocument, EachKindHasATitleAndAFlag) {
-  for (const auto &k : std::vector<std::pair<std::string, std::string> >{
-           {"problem", "PROBLEM"}, {"reminder", "REMINDER"}, {"recovery", "RECOVERY"}, {"change", "CHANGE"}, {"result", "NSClient++"}}) {
+  for (const auto &k : std::vector<std::pair<std::string, std::string> >{{"problem", "PROBLEM"},
+                                                                         {"reminder", "REMINDER"},
+                                                                         {"recovery", "RECOVERY"},
+                                                                         {"change", "CHANGE"},
+                                                                         {"removed", "REMOVED"},
+                                                                         {"result", "NSClient++"}}) {
     notification::state st;
     st.kind = k.first;
     const mustache::value doc = notification::build_document(drive_result(), "web01", "now", st);
     EXPECT_EQ(notification::render_line("${kind_title}", doc), k.second);
     const std::string flags = mustache::render(
         "{{#is_new_problem}}problem{{/is_new_problem}}{{#is_reminder}}reminder{{/is_reminder}}{{#is_recovery}}recovery{{/is_recovery}}"
-        "{{#is_change}}change{{/is_change}}{{#is_result}}result{{/is_result}}",
+        "{{#is_change}}change{{/is_change}}{{#is_removed}}removed{{/is_removed}}{{#is_result}}result{{/is_result}}",
         doc);
     EXPECT_EQ(flags, k.first);
   }

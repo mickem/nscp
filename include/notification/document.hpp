@@ -30,18 +30,21 @@
 // What the mail is about, from the client's state tracking
 // (client/notification_tracker.hpp), or `result` where there is none:
 //
-//   kind        problem, reminder, recovery or change; result for a client
-//               that sends every result (notify = all, and every command
-//               line or REST submission)
-//   kind_title  PROBLEM, REMINDER, RECOVERY or CHANGE, and NSClient++ for a
-//               result: what the default subject puts in brackets
-//   is_result, is_new_problem, is_reminder, is_recovery, is_change
-//               the kind as flags, so a template can branch without
+//   kind        problem, reminder, recovery, change or removed; result for a
+//               client that sends every result (notify = all, and every
+//               command line or REST submission)
+//   kind_title  PROBLEM, REMINDER, RECOVERY, CHANGE or REMOVED, and
+//               NSClient++ for a result: what the default subject puts in
+//               brackets
+//   is_result, is_new_problem, is_reminder, is_recovery, is_change,
+//   is_removed  the kind as flags, so a template can branch without
 //               comparing (is_problem is taken: it is about the status)
 //   previous    the status before the current one began; absent when there
-//               was none
-//   since       when the current status began, local time
-//   duration    how long ago that was: 45s, 12m, 2h 5m, 3d 4h
+//               was none. For removed, the status the check was last in.
+//   since       when the current status began, local time; absent for
+//               removed
+//   duration    how long ago that was: 45s, 12m, 2h 5m, 3d 4h. For removed,
+//               how long the check has not reported
 //   count       results in the current status, the first included
 //   incident    the id of one problem-to-recovery span; the mails of one
 //               incident share it
@@ -89,6 +92,7 @@ inline std::string kind_title(const std::string &kind) {
   if (kind == "reminder") return "REMINDER";
   if (kind == "recovery") return "RECOVERY";
   if (kind == "change") return "CHANGE";
+  if (kind == "removed") return "REMOVED";
   // A result has no kind worth a word: the bracket says who sent it, as the
   // subject always has.
   return "NSClient++";
@@ -193,6 +197,7 @@ inline mustache::value build_document(const PB::Commands::QueryResponseMessage::
   doc.set("is_reminder", about.kind == "reminder");
   doc.set("is_recovery", about.kind == "recovery");
   doc.set("is_change", about.kind == "change");
+  doc.set("is_removed", about.kind == "removed");
   // Left out rather than set empty: `${since}` in a one-line template then
   // stays as written for a result, the way an unknown name does, and a
   // Mustache section on it is simply false.

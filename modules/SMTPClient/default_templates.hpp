@@ -19,14 +19,23 @@ namespace defaults {
 
 // kind_title is NSClient++ for a target that sends every result (notify =
 // all), which keeps the subject such a target has always sent, and PROBLEM,
-// REMINDER, RECOVERY or CHANGE for one that sends only changes.
+// REMINDER, RECOVERY, CHANGE or REMOVED for one that sends only changes.
 static const char *const subject = "[${kind_title}] ${alias} on ${host} is ${status}";
 
 // A section tag alone on its line takes the line with it, which is why the
 // loops are spelled one tag a line: the output has no blank lines for them.
+//
+// A `removed` mail has no result of its own: its status is UNKNOWN, it says
+// what happened, and the output is the last one seen, labelled as such.
 static const char *const text_template =
     "{{alias}} on {{host}} is {{status}}\n"
     "\n"
+    "{{#is_removed}}\n"
+    "This check has not reported for {{duration}} and is no longer tracked: no recovery will be mailed for this incident. "
+    "If it should still be running, check its schedule.\n"
+    "\n"
+    "Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:\n"
+    "{{/is_removed}}\n"
     "{{output}}\n"
     "{{#since}}\n"
     "\n"
@@ -60,6 +69,11 @@ static const char *const html_template =
     "    <tr><td style=\"padding:2px 12px 2px 0;color:#666\">Since</td><td>{{since}} ({{duration}}){{#previous}}, was {{previous}}{{/previous}}</td></tr>\n"
     "{{/since}}\n"
     "  </table>\n"
+    "{{#is_removed}}\n"
+    "  <p style=\"margin:0 0 12px\">This check has not reported for {{duration}} and is no longer tracked: no recovery will be mailed for this "
+    "incident. If it should still be running, check its schedule.</p>\n"
+    "  <div style=\"color:#666;margin:0 0 4px\">Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:</div>\n"
+    "{{/is_removed}}\n"
     "  <pre style=\"background:#f5f5f5;padding:10px;white-space:pre-wrap;margin:0 0 12px\">{{output}}</pre>\n"
     "{{#has_perf}}\n"
     "  <table style=\"border-collapse:collapse;font-size:13px\">\n"

@@ -973,12 +973,13 @@ notification::state about(const std::string &kind, const std::string &incident =
   st.incident = incident;
   return st;
 }
-smtp::message notification_for(const notification::state &st, std::map<std::string, std::string> options = {}) {
+smtp::message notification_for(const notification::state &st, std::map<std::string, std::string> options = {},
+                               const PB::Commands::QueryResponseMessage::Response &result = disk_result()) {
   options["address"] = "h";
   options["sender"] = "alerts@example.com";
   client::destination_container sender;
   sender.set_host("web01");
-  return smtp_client::build_message(smtp_client::connection_data(configured_target(options), sender), disk_result(), "2026-12-15 10:00:00", st);
+  return smtp_client::build_message(smtp_client::connection_data(configured_target(options), sender), result, "2026-12-15 10:00:00", st);
 }
 }  // namespace
 
@@ -1053,4 +1054,49 @@ TEST(SmtpNotification, AResultKeptForALaterMailIsBounded) {
   EXPECT_EQ(held.lines(0).message().find("line 0 xxx"), 0u);
   EXPECT_NE(held.lines(0).message().find("(cut: the result was larger than 64 KiB)"), std::string::npos);
   EXPECT_EQ(held.lines(0).perf_size(), 0);
+}
+
+TEST(SmtpNotification, TheRemovedMailSaysTheCheckStoppedReporting) {
+  notification::state st;
+  st.kind = "removed";
+  st.previous = "CRITICAL";
+  st.duration = "2d";
+  st.incident = "abc123";
+  const smtp::message msg = notification_for(st, {}, smtp_client::removed_result(disk_result()));
+  EXPECT_EQ(msg.subject, "[REMOVED] disk_c on web01 is UNKNOWN");
+  EXPECT_EQ(msg.message_id, "");
+  EXPECT_EQ(msg.in_reply_to, "<nscp-incident-abc123@example.com>") << "in the incident's thread";
+  EXPECT_NE(msg.body.find("disk_c on web01 is UNKNOWN\n\nThis check has not reported for 2d and is no longer tracked"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.body.find("Last output seen, when it was CRITICAL:\nC: 37.4GB/39.3GB used\n"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.body.find("C: used ="), std::string::npos) << "no stale performance data: " << msg.body;
+  EXPECT_EQ(msg.body.find("this state since"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find("has not reported for 2d and is no longer tracked"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("Last output seen, when it was CRITICAL:"), std::string::npos) << msg.html;
+  EXPECT_EQ(msg.html.find(">Metric<"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("#616161"), std::string::npos) << "grey, as an UNKNOWN is";
+
+  // Every other mail is as it was.
+  EXPECT_EQ(notification_for(about("problem")).body.find("no longer tracked"), std::string::npos);
+}
+
+TEST(SmtpNotification, WhatIsKeptForARemovalIsSmallAndComesBack) {
+  const std::string kept = smtp_client::keep_for_removal(disk_result(), "web01");
+  PB::Commands::QueryResponseMessage::Response back;
+  std::string host;
+  ASSERT_TRUE(smtp_client::restore_for_removal(kept, back, host));
+  EXPECT_EQ(host, "web01");
+  EXPECT_EQ(back.alias(), "disk_c");
+  EXPECT_EQ(back.command(), "check_drivesize");
+  EXPECT_EQ(back.result(), PB::Common::ResultCode::CRITICAL);
+  ASSERT_EQ(back.lines_size(), 1);
+  EXPECT_EQ(back.lines(0).message(), "C: 37.4GB/39.3GB used");
+  EXPECT_EQ(back.lines(0).perf_size(), 0);
+
+  // Bounded, whatever the result: it is saved for every open incident.
+  PB::Commands::QueryResponseMessage::Response huge = disk_result(std::string(100000, 'x'));
+  huge.set_alias(std::string(100000, 'a'));
+  EXPECT_LE(smtp_client::keep_for_removal(huge, std::string(100000, 'h')).size(), 5u * 1024u);
+
+  EXPECT_FALSE(smtp_client::restore_for_removal("not json", back, host));
+  EXPECT_FALSE(smtp_client::restore_for_removal("[1]", back, host));
 }

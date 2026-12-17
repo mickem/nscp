@@ -5,7 +5,9 @@
 
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
+#include <boost/json.hpp>
 #include <client/command_line_parser.hpp>
+#include <client/notification_tracker.hpp>
 #include <fstream>
 #include <net/socket/socket_helpers.hpp>
 #include <notification/document.hpp>
@@ -305,6 +307,69 @@ inline PB::Commands::QueryResponseMessage::Response held_result(const PB::Comman
   if (text.size() > room) text.resize(room);
   held.add_lines()->set_message(text + marker);
   return held;
+}
+
+// What a `removed` mail is said with: the check's last result, as UNKNOWN -
+// nobody knows what it would say now - and without its performance data,
+// whose figures are no longer current. The built-in mail labels the output
+// as the last one seen.
+inline PB::Commands::QueryResponseMessage::Response removed_result(const PB::Commands::QueryResponseMessage::Response& last) {
+  PB::Commands::QueryResponseMessage::Response r = last;
+  r.set_result(PB::Common::ResultCode::UNKNOWN);
+  for (auto& line : *r.mutable_lines()) line.clear_perf();
+  return r;
+}
+
+// What a target with `notify = changes` saves of a check's result, so that it
+// can still mail the check's removal after a restart (the result itself is
+// not saved): the alias, the command, the status, the host the mail is about
+// and the start of the output. At most 4 KiB, since it is saved for every
+// open incident: the output goes first, then everything, when it is larger.
+inline std::string keep_for_removal(const PB::Commands::QueryResponseMessage::Response& r, const std::string& host) {
+  const auto make = [&](const bool with_output) {
+    boost::json::object o;
+    o["alias"] = client::notify::utf8_safe(client::notify::utf8_prefix(r.alias(), 256));
+    o["command"] = client::notify::utf8_safe(client::notify::utf8_prefix(r.command(), 256));
+    o["host"] = client::notify::utf8_safe(client::notify::utf8_prefix(host, 256));
+    o["status"] = static_cast<int>(r.result());
+    if (with_output) {
+      std::string output;
+      for (const auto& line : r.lines()) {
+        if (!output.empty()) output += "\n";
+        output += line.message();
+        if (output.size() > 1024) break;
+      }
+      o["output"] = client::notify::utf8_safe(client::notify::utf8_prefix(output, 1024));
+    }
+    return boost::json::serialize(o);
+  };
+  const std::size_t most = 4 * 1024;
+  std::string kept = make(true);
+  if (kept.size() > most) kept = make(false);
+  if (kept.size() > most) kept.clear();
+  return kept;
+}
+
+// keep_for_removal() back into a result, and the host it was about. False for
+// anything that is not what it wrote.
+inline bool restore_for_removal(const std::string& kept, PB::Commands::QueryResponseMessage::Response& r, std::string& host) {
+  boost::system::error_code ec;
+  const boost::json::value v = boost::json::parse(kept, ec);
+  if (ec || !v.is_object()) return false;
+  const boost::json::object& o = v.as_object();
+  const auto text = [&o](const char* key) {
+    const boost::json::value* f = o.if_contains(key);
+    return f != nullptr && f->is_string() ? std::string(f->as_string().c_str()) : std::string();
+  };
+  const boost::json::value* status = o.if_contains("status");
+  if (status == nullptr || !status->is_int64() || status->as_int64() < 0 || status->as_int64() > 3) return false;
+  r.Clear();
+  r.set_alias(text("alias"));
+  r.set_command(text("command"));
+  r.set_result(static_cast<PB::Common::ResultCode>(status->as_int64()));
+  r.add_lines()->set_message(text("output"));
+  host = text("host");
+  return true;
 }
 
 struct smtp_client_handler : client::handler_interface {

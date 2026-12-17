@@ -32,11 +32,12 @@ SMTPClient::SMTPClient()
 SMTPClient::~SMTPClient() { stop_notifiers(); }
 
 namespace {
-// The notification policy of a configured target: its four keys as the
+// The notification policy of a configured target: its six keys as the
 // settings have them, never as a request does.
 client::notify::policy policy_of(const client::destination_container &target, std::string &problems) {
   return client::notify::parse_policy(target.get_string_data("notify"), target.get_string_data("confirm"), target.get_string_data("remind every"),
-                                      target.get_string_data("minimum status"), problems);
+                                      target.get_string_data("minimum status"), target.get_string_data("forget after"),
+                                      target.get_string_data("notify removed"), problems);
 }
 }  // namespace
 
@@ -196,10 +197,25 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
   opts.name = "SMTP target " + target;
   opts.rules = rules;
   if (!state_folder_.empty()) opts.state_file = (boost::filesystem::path(state_folder_) / client::notify::state_file_name("smtp-", target)).string();
+  // What a `removed` mail needs after a restart, when the check's result is
+  // gone: the result's names, status and output, and the host it was about.
+  // The target and the sender are the configured ones.
+  opts.keep = [](const notification_payload &p) { return smtp_client::keep_for_removal(p.result, p.sender.get_host()); };
+  opts.restore = [this, target](const std::string &kept, notification_payload &out) {
+    PB::Commands::QueryResponseMessage::Response result;
+    std::string host;
+    if (!smtp_client::restore_for_removal(kept, result, host)) return false;
+    client::destination_container sender = client_.get_sender();
+    if (!host.empty()) sender.set_host(host);
+    out = notification_payload{result, sender, client_.get_target(target)};
+    return true;
+  };
   const std::shared_ptr<smtp_client::smtp_client_handler> handler = handler_;
   const auto n = std::make_shared<notifier_type>(
       opts,
       [handler](const notifier_type::message_type &m, std::string &error) {
+        if (m.what == client::notify::kind::removed)
+          return handler->send_notification(m.payload.sender, m.payload.target, smtp_client::removed_result(m.payload.result), m.about, error);
         return handler->send_notification(m.payload.sender, m.payload.target, m.payload.result, m.about, error);
       },
       [](const client::notify::log_level level, const std::string &text) {

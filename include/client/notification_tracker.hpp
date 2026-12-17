@@ -17,6 +17,9 @@
 //   recovery   an incident is open and the check is OK again: it ends
 //   reminder   an incident is open, nothing changed, and `remind every` has
 //              passed since the last mail
+//   removed    an incident is open and the check has been silent for
+//              `forget after`: it is no longer tracked (only with
+//              `notify removed`)
 //
 // The rules, in the order they apply to a result:
 //
@@ -41,17 +44,16 @@
 //     only ever sent for a problem that was sent.
 //   - What the recipient was told moves only when a mail went out
 //     (notification_queue.hpp): a mail lost to an outage is still owed.
-//   - An alias that stops reporting is forgotten, silently, three of its
-//     intervals after its last result, and never sooner than a minute. While
-//     only one result was ever seen the interval is not known, and the alias
-//     is kept for eight days, so a check that runs daily or weekly still
-//     finds its first result when the second arrives; one that runs less
-//     often than that starts afresh with every result. A schedule removed in
-//     a problem status sends no recovery.
-//     The same rule decides whether state saved before a restart is still
-//     worth anything. The interval follows a longer gap at once and a
-//     shorter one only gradually, so an extra run of the check does not
-//     shorten it.
+//   - Nothing depends on how often a check reports: checks run every few
+//     seconds or once a week, and the gap between two results says nothing
+//     about the next one. An alias that has been silent for longer than
+//     `forget after` counts as removed and is forgotten (never, with 0).
+//     One with an incident open is mailed about once more, as `removed`,
+//     when `notify removed` is set; otherwise it is forgotten with a warning
+//     in the log. Either way no recovery is sent for it.
+//   - Time the agent was not running does not count as silence: what is
+//     saved carries the time it was saved, and what is read back has its
+//     clocks moved on by the time the agent was down (time_stands_still()).
 //
 // The decisions are free functions over an `entry` and the time, so they are
 // tested without a clock, a thread or a file.
@@ -79,7 +81,7 @@ enum class mode { all, changes };
 // Nagios codes, so a PB::Common::ResultCode converts by value.
 enum class status { ok = 0, warning = 1, critical = 2, unknown = 3 };
 
-enum class kind { none, problem, reminder, recovery, change };
+enum class kind { none, problem, reminder, recovery, change, removed };
 
 inline const char *kind_name(const kind k) {
   switch (k) {
@@ -91,6 +93,8 @@ inline const char *kind_name(const kind k) {
       return "recovery";
     case kind::change:
       return "change";
+    case kind::removed:
+      return "removed";
     default:
       return "none";
   }
@@ -148,22 +152,33 @@ inline boost::optional<status> parse_status(const std::string &value) {
   return boost::none;
 }
 
+// How long a check may be silent before it counts as removed, when the
+// target does not say: two days, so a daily check that misses one run is
+// still the same check.
+inline std::chrono::seconds default_forget_after() { return std::chrono::hours(48); }
+
 struct policy {
   mode notify = mode::all;
   long long confirm = 1;
   std::chrono::seconds remind_every{0};
   status minimum = status::warning;
+  // 0 never forgets: only the bound on the checks tracked does.
+  std::chrono::seconds forget_after = default_forget_after();
+  bool notify_removed = false;
 
   bool tracks() const { return notify == mode::changes; }
-  bool operator==(const policy &o) const { return notify == o.notify && confirm == o.confirm && remind_every == o.remind_every && minimum == o.minimum; }
+  bool operator==(const policy &o) const {
+    return notify == o.notify && confirm == o.confirm && remind_every == o.remind_every && minimum == o.minimum && forget_after == o.forget_after &&
+           notify_removed == o.notify_removed;
+  }
   bool operator!=(const policy &o) const { return !(*this == o); }
 };
 
-// The four target keys as written, into a policy. A value that does not
+// The six target keys as written, into a policy. A value that does not
 // parse keeps that key's default and says so in `problems`: a typo in
 // `notify` must not leave a target silent, so it reads as `all`.
 inline policy parse_policy(const std::string &notify, const std::string &confirm, const std::string &remind_every, const std::string &minimum,
-                           std::string &problems) {
+                           const std::string &forget_after, const std::string &notify_removed, std::string &problems) {
   policy p;
   const auto complain = [&problems](const std::string &what) {
     if (!problems.empty()) problems += "; ";
@@ -197,7 +212,29 @@ inline policy parse_policy(const std::string &notify, const std::string &confirm
     else
       p.minimum = m.value();
   }
+  if (!forget_after.empty()) {
+    try {
+      const long long seconds = str::format::stox_as_time_sec<long long>(forget_after, "s");
+      if (seconds < 0) throw std::out_of_range("forget after");
+      p.forget_after = std::chrono::seconds(seconds);
+    } catch (const std::exception &) {
+      complain("forget after = " + forget_after + " is not a time (48h, 7d, 0); using 48h");
+    }
+  }
+  if (!notify_removed.empty()) {
+    const std::string r = lower(notify_removed);
+    if (r == "true" || r == "1" || r == "yes" || r == "on")
+      p.notify_removed = true;
+    else if (r != "false" && r != "0" && r != "no" && r != "off")
+      complain("notify removed = " + notify_removed + " is neither true nor false; using false");
+  }
   return p;
+}
+
+// The first four keys alone, the other two at their defaults.
+inline policy parse_policy(const std::string &notify, const std::string &confirm, const std::string &remind_every, const std::string &minimum,
+                           std::string &problems) {
+  return parse_policy(notify, confirm, remind_every, minimum, std::string(), std::string(), problems);
 }
 
 // One alias of one target.
@@ -218,7 +255,6 @@ struct entry {
   long long streak = 0;
   time_point streak_since;
   time_point last_seen;
-  std::chrono::seconds interval{0};
   // Results since this process started tracking the alias. Not saved: it is
   // what "after a restart" means.
   long long seen_since_start = 0;
@@ -227,21 +263,19 @@ struct entry {
   boost::optional<status> notified;
   std::string incident;
   time_point last_sent;
+
+  // What the client keeps of the latest result (notifier::options::keep), so
+  // a `removed` mail can be sent after a restart that lost the result
+  // itself. Saved only while an incident is open.
+  std::string kept;
 };
 
-// How long an alias whose interval is not known yet (one result seen) is kept
-// waiting for its second: a weekly check, a day late.
-inline std::chrono::seconds unknown_interval_grace() { return std::chrono::hours(8 * 24); }
+// Silent for longer than `forget after`: the check counts as removed.
+inline bool is_forgotten(const entry &e, const policy &p, const time_point now) { return p.forget_after.count() > 0 && now - e.last_seen > p.forget_after; }
 
-// How long an alias may go without a result before it is forgotten: three of
-// its intervals, at least a minute; eight days while only one result was
-// seen, so the second result of a daily or weekly check finds the first.
-inline std::chrono::seconds stale_after(const entry &e) {
-  if (e.interval.count() <= 0) return unknown_interval_grace();
-  return (std::max)(std::chrono::seconds(60), e.interval * 3);
-}
-
-inline bool is_stale(const entry &e, const time_point now) { return now - e.last_seen > stale_after(e); }
+// Whether a check that is forgotten is owed a `removed` mail: only for an
+// incident the recipient was told about.
+inline bool removal_owed(const entry &e, const policy &p) { return p.notify_removed && e.notified && e.current && !e.incident.empty(); }
 
 // Take a result into account. False when the result was not counted (an
 // UNKNOWN right after a restart).
@@ -249,16 +283,6 @@ inline bool qualifies(const status s, const policy &p) { return is_problem(s) &&
 
 inline bool observe(entry &e, const status s, const time_point now, const policy &p) {
   ++e.seen_since_start;
-  if (e.last_seen != time_point() && now > e.last_seen) {
-    // A longer gap is taken at once; a shorter one only takes a quarter off
-    // per result. One extra run of the check (by hand, seconds after the
-    // schedule's) would otherwise make the interval those seconds, and an
-    // open incident would be forgotten before the next scheduled result and
-    // mailed again as a new problem. A schedule that really was shortened
-    // settles on its new interval within a handful of results.
-    const std::chrono::seconds gap = std::chrono::duration_cast<std::chrono::seconds>(now - e.last_seen);
-    e.interval = e.interval.count() <= 0 ? gap : (std::max)(gap, e.interval - e.interval / 4);
-  }
   e.last_seen = now;
   if (s == status::unknown && e.seen_since_start <= p.confirm) return false;
   if (qualifies(s, p)) {
@@ -325,7 +349,8 @@ inline void sent(entry &e, const kind k, const status told, const std::string &i
     e.incident = incident;
   } else if (k == kind::change) {
     e.notified = told;
-  } else if (k == kind::recovery) {
+  } else if (k == kind::recovery || k == kind::removed) {
+    // A removed check is told about once, and that ends its incident.
     e.notified.reset();
     e.incident.clear();
   }
@@ -333,10 +358,19 @@ inline void sent(entry &e, const kind k, const status told, const std::string &i
 
 inline std::time_t to_time_t(const time_point t) { return clock_type::to_time_t(t); }
 
-// The document fields of a mail of kind `k` about this entry.
+// The document fields of a mail of kind `k` about this entry. A `removed`
+// mail is about the silence: `previous` is the status the check was last in,
+// `duration` how long it has been silent, and there is no `since` or `count`
+// (the mail's status, UNKNOWN, did not begin with a result).
 inline notification::state describe(const entry &e, const kind k, const std::string &incident, const time_point now) {
   notification::state st;
   st.kind = kind_name(k);
+  if (k == kind::removed) {
+    if (e.current) st.previous = status_name(e.current.value());
+    st.duration = notification::format_duration(std::chrono::duration_cast<std::chrono::seconds>(now - e.last_seen).count());
+    st.incident = incident;
+    return st;
+  }
   if (e.previous) st.previous = status_name(e.previous.value());
   if (e.current) {
     st.since = notification::format_local_time(to_time_t(e.since));
@@ -349,9 +383,12 @@ inline notification::state describe(const entry &e, const kind k, const std::str
 
 // --- saved state -------------------------------------------------------------
 //
-// One JSON object per target: {"version": 1, "aliases": {"<alias>": {...}}},
-// times as seconds since the epoch. What is saved is what survives a
-// restart; seen_since_start is deliberately not in it.
+// One JSON object per target: {"version": 1, "saved_at": <when>, "aliases":
+// {"<alias>": {...}}}, times as seconds since the epoch. What is saved is
+// what survives a restart; seen_since_start is deliberately not in it. A file
+// written before saved_at existed, or with the `interval` an older build
+// kept, reads the same way: the interval is ignored, and no saved_at shifts
+// nothing.
 
 // `text` as valid UTF-8: every byte that does not start a well-formed
 // sequence (RFC 3629: no overlong forms, no surrogates, nothing past
@@ -428,7 +465,28 @@ inline long long get_int(const boost::json::object &o, const char *key) {
 
 typedef std::map<std::string, entry> entry_map;
 
-inline std::string serialize(const entry_map &entries) {
+// The time the agent was down, from when the state was saved to `now`: what
+// the clocks of a check are moved on by when it is read back, so that being
+// down ages nothing. Nothing when it is not known (no saved_at), negative (a
+// clock set back), or more than a year (a clock that was wrong, or a file
+// from another life): those age the checks as the clock says.
+inline std::chrono::seconds time_stands_still(const time_point saved_at, const time_point now) {
+  if (saved_at == time_point() || now <= saved_at) return std::chrono::seconds(0);
+  const std::chrono::seconds down = std::chrono::duration_cast<std::chrono::seconds>(now - saved_at);
+  if (down > std::chrono::hours(24 * 366)) return std::chrono::seconds(0);
+  return down;
+}
+
+// Move the clocks of a check on by `down`: when it was last heard from, and
+// when the recipient was last told (what reminders count from). `since` is
+// left alone - the incident really began then.
+inline void shift(entry &e, const std::chrono::seconds down) {
+  if (down.count() <= 0) return;
+  if (e.last_seen != time_point()) e.last_seen += down;
+  if (e.last_sent != time_point()) e.last_sent += down;
+}
+
+inline std::string serialize(const entry_map &entries, const time_point saved_at = time_point()) {
   boost::json::object aliases;
   for (const auto &kv : entries) {
     const entry &e = kv.second;
@@ -443,25 +501,28 @@ inline std::string serialize(const entry_map &entries) {
     o["streak"] = e.streak;
     o["streak_since"] = detail::seconds_of(e.streak_since);
     o["last_seen"] = detail::seconds_of(e.last_seen);
-    o["interval"] = static_cast<long long>(e.interval.count());
     detail::put_status(o, "notified", e.notified);
     o["incident"] = utf8_safe(e.incident);
     o["last_sent"] = detail::seconds_of(e.last_sent);
+    if (e.notified && !e.kept.empty()) o["kept"] = utf8_safe(e.kept);
     aliases[utf8_safe(kv.first)] = std::move(o);
   }
   boost::json::object root;
   root["version"] = 1;
+  if (saved_at != time_point()) root["saved_at"] = detail::seconds_of(saved_at);
   root["aliases"] = std::move(aliases);
   return boost::json::serialize(root);
 }
 
-// The saved state, without the aliases that went stale while the agent was
-// not looking at them. Throws std::exception on anything that is not a file
-// this wrote.
+// The saved state, as of `now`: every check's clocks moved on by the time the
+// agent was down. Whether a check has been silent too long is for the
+// notifier to decide, with the target's `forget after`. Throws
+// std::exception on anything that is not a file this wrote.
 inline entry_map deserialize(const std::string &text, const time_point now) {
   const boost::json::value root = boost::json::parse(text);
   const boost::json::object &r = root.as_object();
   if (detail::get_int(r, "version") != 1) throw std::runtime_error("unknown version");
+  const std::chrono::seconds down = time_stands_still(detail::at_seconds(detail::get_int(r, "saved_at")), now);
   entry_map out;
   for (const auto &kv : r.at("aliases").as_object()) {
     const boost::json::object &o = kv.value().as_object();
@@ -476,13 +537,13 @@ inline entry_map deserialize(const std::string &text, const time_point now) {
     e.streak = detail::get_int(o, "streak");
     e.streak_since = detail::at_seconds(detail::get_int(o, "streak_since"));
     e.last_seen = detail::at_seconds(detail::get_int(o, "last_seen"));
-    e.interval = std::chrono::seconds(detail::get_int(o, "interval"));
     e.notified = detail::get_status(o, "notified");
     if (const boost::json::value *inc = o.if_contains("incident")) e.incident = std::string(inc->as_string().c_str());
     e.last_sent = detail::at_seconds(detail::get_int(o, "last_sent"));
+    if (const boost::json::value *kept = o.if_contains("kept")) e.kept = std::string(kept->as_string().c_str());
     // An open incident without an id cannot be threaded or closed sensibly.
     if (e.notified && e.incident.empty()) e.notified.reset();
-    if (is_stale(e, now)) continue;
+    shift(e, down);
     out[std::string(kv.key())] = e;
   }
   return out;

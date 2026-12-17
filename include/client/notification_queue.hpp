@@ -24,17 +24,28 @@
 // result of its alias (or its reminder timer) once the queue has room; until
 // then it stays out, so a full queue is not churned by the mails it dropped.
 //
+// A check silent for longer than the target's `forget after` is forgotten by
+// this thread. With `notify removed` and an incident open it is first mailed
+// about once more (kind `removed`), through the same queue and retries, and
+// is only forgotten once that mail went out; a result that arrives meanwhile
+// cancels it. The mail is said with the check's latest result, or after a
+// restart with what `keep` made of it (and `restore` makes back), since the
+// result itself is not saved.
+//
 // Time is the wall clock, which can move: a host that was suspended, or a
 // clock stepped forward, would make every alias look silent for the time
 // nobody was running. The thread notices that it woke far later than it asked
-// to and does not count that time against the aliases (skip()).
+// to and does not count that time against the aliases (skip()). The time the
+// agent was not running at all is not counted either: the state file says
+// when it was saved, and load() moves the clocks on by the time since.
 //
 // Reminders are due on this thread's clock, not on the next result.
 //
 // The state is saved to `state_file` (written to a temporary file and renamed
 // over it, so a crash leaves the old file or the new one), right after a mail
-// went out and otherwise at most every `save_every`. A file that cannot be
-// read is logged and ignored: the worst it costs is a problem mailed twice.
+// went out, otherwise at most every `save_every`, and when the thread stops.
+// A file that cannot be read is logged and ignored: the worst it costs is a
+// problem mailed twice.
 
 #include <atomic>
 #include <boost/filesystem.hpp>
@@ -149,6 +160,13 @@ class notifier {
     std::chrono::seconds first_retry{5};
     std::chrono::seconds max_retry{300};
     std::chrono::seconds save_every{30};
+    // What of a result is saved, so a `removed` mail can still be sent after
+    // a restart, and how it is made back into one. Either empty keeps
+    // nothing: a check removed across a restart is then forgotten with a
+    // warning rather than mailed about. Called with the notifier's lock
+    // held: they must not call back into it.
+    std::function<std::string(const Payload &)> keep;
+    std::function<bool(const std::string &, Payload &)> restore;
   };
 
   notifier(options opts, send_function send, log_function log, std::shared_ptr<counters> stats, clock_function clock = &clock_type::now,
@@ -185,7 +203,10 @@ class notifier {
       const bool counted = notify::observe(e, s, now, opts_.rules);
       // The mail shows the latest result in the status it reports, not one
       // that is still being counted.
-      if (counted && e.current && e.current.value() == s) payloads_[alias] = std::move(payload);
+      if (counted && e.current && e.current.value() == s) {
+        if (opts_.keep && opts_.restore) e.kept = keep(payload);
+        payloads_[alias] = std::move(payload);
+      }
       dirty_ = true;
       refresh(alias, now);
       wake_ = true;
@@ -196,8 +217,9 @@ class notifier {
 
   // --- the sending side ------------------------------------------------------
 
-  // Everything that is due at `now`: forget what went stale, queue the
-  // reminders, send what is queued, save. The time the next thing falls due.
+  // Everything that is due at `now`: forget the checks silent for longer than
+  // `forget after` (or queue their `removed` mail), queue the reminders, send
+  // what is queued, save. The time the next thing falls due.
   //
   // `now` is when the pass began and decides what is due in it, so a mail is
   // tried at most once a pass. A send can take as long as the target's
@@ -218,8 +240,23 @@ class notifier {
       incidents_forgotten_for_room_ = 0;
     }
     for (auto it = entries_.begin(); it != entries_.end();) {
-      if (is_stale(it->second, now)) {
-        const std::string silent = std::to_string(stale_after(it->second).count());
+      if (is_forgotten(it->second, opts_.rules, now)) {
+        const std::string silent = notification::format_duration(opts_.rules.forget_after.count());
+        if (removal_owed(it->second, opts_.rules) && has_payload(it->first)) {
+          // Kept until the mail is sent or no longer owed. It takes the place
+          // of whatever was queued (a reminder backing off), and its backoff.
+          auto item = find_item(it->first);
+          if (item == queue_.end()) {
+            push_item(it->first, kind::removed, it->second.incident, now);
+          } else if (item->what != kind::removed) {
+            item->what = kind::removed;
+            item->incident = it->second.incident;
+            item->generation = ++generation_;
+            item->sending = false;
+          }
+          ++it;
+          continue;
+        }
         if (it->second.notified) {
           // Either the schedule was removed, or it never reports OK (a
           // `report` that leaves ok out): there is no telling which from
@@ -229,9 +266,11 @@ class notifier {
           if (++incidents_forgotten <= 5)
             log(log_level::warning, "forgetting " + it->first + " with its " + status_name(it->second.notified.value()) +
                                         " incident still open: no result for " + silent +
-                                        "s, so no recovery will be mailed. If its schedule still runs, make sure it reports every status (report = all)");
+                                        (opts_.rules.notify_removed ? ", and nothing to mail its removal with since the agent restarted"
+                                                                    : ", so it counts as removed and no recovery will be mailed") +
+                                        ". If its schedule still runs, make sure it reports every status (report = all)");
         } else {
-          log(log_level::debug, "forgetting " + it->first + ": no result for " + silent + "s");
+          log(log_level::debug, "forgetting " + it->first + ": no result for " + silent);
         }
         erase_item(it->first);
         payloads_.erase(it->first);
@@ -264,7 +303,8 @@ class notifier {
       message_type msg;
       msg.alias = due->alias;
       msg.what = due->what;
-      msg.told = eit->second.current.value();
+      // A removed check's status is not known any more.
+      msg.told = due->what == kind::removed ? status::unknown : eit->second.current.value();
       msg.incident = due->incident;
       msg.about = describe(eit->second, due->what, due->incident, at);
       msg.payload = pit->second;
@@ -297,6 +337,16 @@ class notifier {
         ++stats_->sent;
         sent_any = true;
         const auto e = entries_.find(msg.alias);
+        if (current && msg.what == kind::removed) {
+          // Told: forgotten. A result that arrived during the send would have
+          // cancelled the mail (and so made it no longer current): that
+          // check is alive, and below its incident is closed by the mail
+          // that did go out, so its next problem is a new one.
+          forget(msg.alias);
+          dirty_ = true;
+          update_queued();
+          continue;
+        }
         if (e != entries_.end()) sent(e->second, msg.what, msg.told, msg.incident, at);
         if (current) queue_.erase(item);
         dirty_ = true;
@@ -328,7 +378,12 @@ class notifier {
       if (!i.sending) next = (std::min)(next, i.next_attempt);
     }
     for (const auto &kv : entries_) {
-      next = (std::min)(next, kv.second.last_seen + stale_after(kv.second) + std::chrono::seconds(1));
+      // Only an expiry still to come: one that is past is a removal mail
+      // waiting in the queue, whose next attempt is counted above.
+      if (opts_.rules.forget_after.count() > 0) {
+        const time_point expires = kv.second.last_seen + opts_.rules.forget_after + std::chrono::seconds(1);
+        if (expires > now) next = (std::min)(next, expires);
+      }
       // Only a reminder still to come. One that is already due and was not
       // queued above is waiting for something that wakes us anyway: the mail
       // queued for the alias (its next attempt is counted above) or a result
@@ -373,7 +428,9 @@ class notifier {
     bool save = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      save = dirty_ && !opts_.state_file.empty();
+      // Saved even when nothing changed, so the file says when the agent
+      // stopped: the time until it starts again is not counted as silence.
+      save = !opts_.state_file.empty() && (dirty_ || !entries_.empty());
     }
     if (save) save_now(clock_());
   }
@@ -411,8 +468,9 @@ class notifier {
 
   // --- state -------------------------------------------------------------------
 
-  // Read the saved state, if there is any. Aliases that went stale meanwhile
-  // are left out; a file that cannot be read is logged and ignored.
+  // Read the saved state, if there is any, with its clocks moved on by the
+  // time the agent was down (time_stands_still()); a file that cannot be
+  // read is logged and ignored.
   void load(const time_point now) {
     if (opts_.state_file.empty()) return;
     boost::system::error_code ec;
@@ -444,7 +502,7 @@ class notifier {
       // Closed and saved: the file belongs to the notifier that replaced
       // this one.
       if (retired_) return false;
-      text = serialize(entries_);
+      text = serialize(entries_, now);
       dirty_ = false;
       last_save_ = now;
     }
@@ -569,16 +627,46 @@ class notifier {
     return queue_.end();
   }
   // How much later than asked the thread may wake before the time is taken
-  // as not having been lived through. A wait is at most a few seconds, and
-  // no alias goes stale in under a minute.
+  // as not having been lived through. A wait is at most a few seconds.
   static std::chrono::seconds overslept_after() { return std::chrono::seconds(30); }
   // Caller holds mutex_.
   void skip_locked(const std::chrono::seconds gap) {
     if (gap.count() <= 0) return;
     log(log_level::warning, "the clock moved " + std::to_string(gap.count()) + "s ahead of this agent (a suspended host, or a clock that was set); " +
                                 "not counting it against the checks");
-    for (auto &kv : entries_) kv.second.last_seen += gap;
+    for (auto &kv : entries_) shift(kv.second, gap);
     if (!entries_.empty()) dirty_ = true;
+  }
+  // Whether there is a result to say a mail about `alias` with, restoring
+  // one from what was kept when there is not. Caller holds mutex_.
+  bool has_payload(const std::string &alias) {
+    if (payloads_.count(alias) != 0) return true;
+    const auto e = entries_.find(alias);
+    if (e == entries_.end() || e->second.kept.empty() || !opts_.restore) return false;
+    Payload p;
+    try {
+      if (!opts_.restore(e->second.kept, p)) return false;
+    } catch (const std::exception &ex) {
+      log(log_level::warning, "could not restore the result kept for " + alias + ": " + ex.what());
+      return false;
+    }
+    payloads_[alias] = std::move(p);
+    return true;
+  }
+  // What a result keeps. Caller holds mutex_.
+  std::string keep(const Payload &p) const {
+    try {
+      return opts_.keep(p);
+    } catch (const std::exception &) {
+      return std::string();
+    }
+  }
+  // Forget everything about `alias`. Caller holds mutex_.
+  void forget(const std::string &alias) {
+    erase_item(alias);
+    payloads_.erase(alias);
+    evicted_.erase(alias);
+    entries_.erase(alias);
   }
   // Forget checks until at most `keep` are left. Caller holds mutex_.
   void make_room(const std::size_t keep) {
@@ -597,10 +685,7 @@ class notifier {
       }
       ++forgotten_for_room_;
       if (victim->second.notified) ++incidents_forgotten_for_room_;
-      erase_item(victim->first);
-      payloads_.erase(victim->first);
-      evicted_.erase(victim->first);
-      entries_.erase(victim);
+      forget(victim->first);
       dirty_ = true;
     }
   }

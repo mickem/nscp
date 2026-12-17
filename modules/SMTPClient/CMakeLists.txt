@@ -111,6 +111,8 @@ NSCP_CREATE_TEST(
     LIBRARIES
         GTest::gtest_main
         ${NSCP_DEF_PLUGIN_LIB}
+        # keep_for_removal() writes JSON.
+        ${Boost_JSON_LIBRARY}
         ${Boost_THREAD_LIBRARY}
         ${Boost_DATE_TIME_LIBRARY}
         ${EXTRA_LIBS}
