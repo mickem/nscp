@@ -80,11 +80,17 @@ struct experience_record {
   double source_fps = 0.0;
   double compression_ratio = 0.0;
 
-  // A session runs over one transport at a time and the other one reads 0,
-  // so the higher of the two is the round trip the user is actually on.
-  double rtt() const { return (std::max)(tcp_rtt, udp_rtt); }
-  double base_rtt() const { return (std::max)(base_tcp_rtt, base_udp_rtt); }
-  double bandwidth() const { return (std::max)(tcp_bandwidth, udp_bandwidth); }
+  // RDP keeps its TCP connection open when it moves the session onto UDP, so
+  // both sets of counters can carry values at once and neither "the higher"
+  // nor "the lower" names the transport in use. A session that has UDP
+  // figures is on UDP - that is the path RDP prefers and the one carrying the
+  // graphics - and one without them fell back to TCP. The three combined
+  // values always come from that one transport, never a mix.
+  bool on_udp() const { return udp_rtt > 0 || udp_bandwidth > 0 || base_udp_rtt > 0; }
+  std::string transport() const { return !has_network ? "" : on_udp() ? "udp" : "tcp"; }
+  double rtt() const { return on_udp() ? udp_rtt : tcp_rtt; }
+  double base_rtt() const { return on_udp() ? base_udp_rtt : base_tcp_rtt; }
+  double bandwidth() const { return on_udp() ? udp_bandwidth : tcp_bandwidth; }
   double frames_skipped() const { return frames_skipped_client + frames_skipped_network + frames_skipped_server; }
 
   std::string show() const { return session + " (rtt " + std::to_string(rtt()) + "ms)"; }

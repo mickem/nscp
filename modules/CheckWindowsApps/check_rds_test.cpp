@@ -64,6 +64,7 @@ TEST(CheckRdsExperience, JoinsTheTwoCounterSetsBySession) {
   EXPECT_EQ(udp.session, "RDP-Tcp 3");
   EXPECT_TRUE(udp.has_network);
   EXPECT_TRUE(udp.has_graphics);
+  EXPECT_EQ(udp.transport(), "udp");
   EXPECT_DOUBLE_EQ(udp.rtt(), 42);
   EXPECT_DOUBLE_EQ(udp.base_rtt(), 30);
   EXPECT_DOUBLE_EQ(udp.bandwidth(), 18000);
@@ -76,6 +77,7 @@ TEST(CheckRdsExperience, JoinsTheTwoCounterSetsBySession) {
   const experience_record &tcp = records[1];
   EXPECT_EQ(tcp.session, "RDP-Tcp 7");
   EXPECT_FALSE(tcp.has_graphics);
+  EXPECT_EQ(tcp.transport(), "tcp");
   EXPECT_DOUBLE_EQ(tcp.rtt(), 180);
   EXPECT_DOUBLE_EQ(tcp.bandwidth(), 900);
   EXPECT_DOUBLE_EQ(tcp.frame_quality, 0);
@@ -89,7 +91,28 @@ TEST(CheckRdsExperience, ASessionOnlyTheGraphicsSetKnowsStillGetsARecord) {
   EXPECT_EQ(records[0].session, "RDP-Tcp 9");
   EXPECT_FALSE(records[0].has_network);
   EXPECT_TRUE(records[0].has_graphics);
+  EXPECT_EQ(records[0].transport(), "");
   EXPECT_DOUBLE_EQ(records[0].rtt(), 0);
+}
+
+// The TCP connection stays open under a UDP session: when both transports
+// publish figures the combined keywords follow UDP for all three values,
+// even where the idle TCP side reads higher (rtt) or lower (bandwidth).
+TEST(CheckRdsExperience, ASessionWithBothTransportsReportsTheUdpOne) {
+  instance_values network;
+  network["RDP-Tcp 4"]["Current TCP RTT"] = 250;
+  network["RDP-Tcp 4"]["Base TCP RTT"] = 200;
+  network["RDP-Tcp 4"]["Current TCP Bandwidth"] = 90000;
+  network["RDP-Tcp 4"]["Current UDP RTT"] = 35;
+  network["RDP-Tcp 4"]["Base UDP RTT"] = 20;
+  network["RDP-Tcp 4"]["Current UDP Bandwidth"] = 1200;
+  const std::vector<experience_record> records = merge_experience(network, instance_values());
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_EQ(records[0].transport(), "udp");
+  EXPECT_DOUBLE_EQ(records[0].rtt(), 35);
+  EXPECT_DOUBLE_EQ(records[0].base_rtt(), 20);
+  EXPECT_DOUBLE_EQ(records[0].bandwidth(), 1200);
+  EXPECT_DOUBLE_EQ(records[0].tcp_rtt, 250);
 }
 
 TEST(CheckRdsExperience, NoSessionsIsAnEmptyResult) { EXPECT_TRUE(merge_experience(instance_values(), instance_values()).empty()); }

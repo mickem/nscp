@@ -7,6 +7,8 @@
 #include <boost/program_options.hpp>
 #include <map>
 #include <memory>
+#include <nscapi/macros.hpp>
+#include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
@@ -192,21 +194,20 @@ struct filter_obj_handler : public native_context {
     using parsers::where::type_bool;
     using parsers::where::type_int;
     registry_.add_string_var("session", [](auto obj) { return obj->session; }, "Counter instance name of the remote session (RDP-Tcp <n>)");
+    registry_.add_string_var(
+        "transport", [](auto obj) { return obj->transport(); },
+        "Transport that rtt, base_rtt and bandwidth are read from: udp when the session has UDP figures, otherwise tcp");
     registry_
         .add_float(
             "rtt", [](auto obj) { return obj->rtt(); },
-            "Current round-trip time in milliseconds on the transport the session uses (the higher of tcp_rtt and udp_rtt)")
+            "Current round-trip time in milliseconds on the transport the session uses (udp_rtt or tcp_rtt, see transport)")
         .add_float_perf("ms", "", "_rtt");
-    registry_.add_float(
-                 "tcp_rtt", [](auto obj) { return obj->tcp_rtt; }, "Current TCP round-trip time in milliseconds (0 when the session runs over UDP)")
-        .add_float_perf("ms", "", "_tcp_rtt");
-    registry_.add_float(
-                 "udp_rtt", [](auto obj) { return obj->udp_rtt; }, "Current UDP round-trip time in milliseconds (0 when the session runs over TCP)")
-        .add_float_perf("ms", "", "_udp_rtt");
+    registry_.add_float("tcp_rtt", [](auto obj) { return obj->tcp_rtt; }, "Current TCP round-trip time in milliseconds").add_float_perf("ms", "", "_tcp_rtt");
+    registry_.add_float("udp_rtt", [](auto obj) { return obj->udp_rtt; }, "Current UDP round-trip time in milliseconds").add_float_perf("ms", "", "_udp_rtt");
     registry_
         .add_float(
             "base_rtt", [](auto obj) { return obj->base_rtt(); },
-            "Base (best observed) round-trip time in milliseconds (the higher of base_tcp_rtt and base_udp_rtt)")
+            "Base (best observed) round-trip time in milliseconds (base_udp_rtt or base_tcp_rtt, see transport)")
         .add_float_perf("ms", "", "_base_rtt");
     registry_.add_float(
                  "base_tcp_rtt", [](auto obj) { return obj->base_tcp_rtt; }, "Base TCP round-trip time in milliseconds")
@@ -217,7 +218,7 @@ struct filter_obj_handler : public native_context {
     registry_
         .add_float(
             "bandwidth", [](auto obj) { return obj->bandwidth(); },
-            "Bandwidth the transport currently detects, in kbit/s (the higher of tcp_bandwidth and udp_bandwidth)")
+            "Bandwidth the transport currently detects, in kbit/s (udp_bandwidth or tcp_bandwidth, see transport)")
         .add_float_perf("", "", "_bandwidth");
     registry_.add_float(
                  "tcp_bandwidth", [](auto obj) { return obj->tcp_bandwidth; }, "Bandwidth detected on the TCP transport, in kbit/s")
@@ -318,12 +319,11 @@ void check_rds_experience(const PB::Commands::QueryRequestMessage::Request &requ
   if (!filter_helper.build_filter(f)) return;
   f.add_manual_perf("rtt");
 
-  // Either set may be missing on its own: the graphics set is not registered
-  // on every SKU, and a host can have it without the network one. Only both
-  // missing means there is nothing to report on.
+  // The transport set is what the check is about: without it every session
+  // would read rtt 0 and no rtt threshold could fire, so that is UNKNOWN even
+  // when the graphics set answers.
   PDH::object_instance_values network;
   PDH::object_instance_values graphics;
-  std::string network_error;
   try {
     network =
         PDH::gather_object_instances(kNetwork,
@@ -331,7 +331,7 @@ void check_rds_experience(const PB::Commands::QueryRequestMessage::Request &requ
                                       "Loss rate", "Retransmission rate", "FEC rate", "Total Sent Bytes", "Total Received Bytes"},
                                      averages);
   } catch (const PDH::pdh_exception &e) {
-    network_error = counters_error(kNetwork, e);
+    return nscapi::protobuf::functions::set_response_bad(*response, counters_error(kNetwork, e));
   }
   try {
     // The network gather has already slept through the sample interval, but
@@ -341,8 +341,11 @@ void check_rds_experience(const PB::Commands::QueryRequestMessage::Request &requ
                                              "Frames Skipped/Second - Insufficient Network Resources", "Frames Skipped/Second - Insufficient Server Resources",
                                              "Input Frames/Second", "Output Frames/Second", "Source Frames/Second", "Graphics Compression ratio"},
                                             averages);
-  } catch (const PDH::pdh_exception &) {
-    if (!network_error.empty()) return nscapi::protobuf::functions::set_response_bad(*response, network_error);
+  } catch (const PDH::pdh_exception &e) {
+    // The transport half is still worth reporting, and has_graphics=false
+    // marks every record as not measured - but say why, or a frame_quality
+    // threshold goes quiet with nothing to explain it.
+    NSC_LOG_ERROR(counters_error(kGraphics, e) + " - check_rds_experience reports the transport keywords only");
   }
 
   for (const filter_obj &record : check_rds_internal::merge_experience(network, graphics)) {

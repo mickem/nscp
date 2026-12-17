@@ -13,15 +13,20 @@ RemoteFX vGPU feature was disabled and removed in 2020 (KB4570006), but the
 counter sets stayed and are what the RDP transport and graphics pipeline
 publish on current Windows. Nothing needs to be enabled for them.
 
-A session runs over either UDP or TCP, and the counters of the transport it is
-not using read 0. `rtt`, `base_rtt` and `bandwidth` therefore take the higher
-of the two, so a threshold does not have to know which transport a session
-ended up on; `tcp_rtt`, `udp_rtt` and so on are there when it matters. Round
-trips are in milliseconds and bandwidth in kbit/s, as Windows reports them.
+RDP prefers UDP and falls back to TCP, and it keeps the TCP connection open
+under a UDP session, so both transports can show figures at once. `rtt`,
+`base_rtt` and `bandwidth` are read from one transport, never a mix: UDP when
+the session has UDP figures, TCP otherwise. The `transport` keyword says which
+(`udp` or `tcp`), and `tcp_rtt`, `udp_rtt` and so on are there when you want a
+specific one. Round trips are in milliseconds and bandwidth in kbit/s, as
+Windows reports them.
 
 The two sets are joined on the session's instance name (`RDP-Tcp <n>`). A
 session that only one set knows still gets a record; `has_network` and
-`has_graphics` say which half was measured. This matters for thresholds on
+`has_graphics` say which half was measured. If the graphics counter set cannot
+be read at all the check still reports the transport keywords, with
+`has_graphics` false on every record and the reason in the agent's log; if the
+network set cannot be read the check is UNKNOWN. This matters for thresholds on
 values where low is bad: write `frame_quality < 50 and has_graphics` rather
 than `frame_quality < 50`, or a session without graphics counters reads as
 quality 0 and alerts.

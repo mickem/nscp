@@ -1,9 +1,9 @@
 windows:
   - source: 'PDH counters `RemoteFX Network` (Current/Base TCP and UDP RTT, Current TCP/UDP Bandwidth, Loss rate, Retransmission rate, FEC rate, Total Sent/Received Bytes)'
-    provides: 'one row per connected RDP session (RDP-Tcp <n>): rtt, base_rtt, bandwidth and their tcp_/udp_ variants, loss_rate, retransmission_rate, fec_rate, sent_bytes, received_bytes, has_network'
+    provides: 'one row per connected RDP session (RDP-Tcp <n>): transport, rtt, base_rtt, bandwidth and their tcp_/udp_ variants, loss_rate, retransmission_rate, fec_rate, sent_bytes, received_bytes, has_network'
     note: 'The set kept the RemoteFX name after the RemoteFX vGPU was removed (KB4570006); it is the RDP transport counter set. A counter the host lacks is skipped as long as one counter of the object resolves.'
-    without: 'A missing counter set leaves has_network false and the transport keywords at 0; when the graphics set is missing too the check returns UNKNOWN "Remote Desktop Services counters (RemoteFX Network) not available - is the role installed on this host? (...)"'
+    without: 'A missing counter set returns UNKNOWN "Remote Desktop Services counters (RemoteFX Network) not available - is the role installed on this host? (...)", whether or not the graphics set answers'
   - source: 'PDH counters `RemoteFX Graphics` (Average Encoding Time, Frame Quality, Frames Skipped/Second - Insufficient Client/Network/Server Resources, Input/Output/Source Frames/Second, Graphics Compression ratio)'
     provides: 'frame_quality, encoding_time, frames_skipped and its _client/_network/_server parts, input_fps, output_fps, source_fps, compression_ratio, has_graphics'
     note: 'The per-second counters need a second sample, taken one second later only with averages=true; otherwise they read 0.'
-    without: 'A missing counter set, or a session without an instance in it, leaves has_graphics false and the graphics keywords at 0'
+    without: 'A missing counter set is logged as an error and leaves has_graphics false and the graphics keywords at 0 on every session; so does a session without an instance in the set, without the log line'
