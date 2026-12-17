@@ -200,7 +200,18 @@ class notifier {
     time_point at = now;
     for (auto it = entries_.begin(); it != entries_.end();) {
       if (is_stale(it->second, now)) {
-        log(log_level::debug, "forgetting " + it->first + ": no result for " + std::to_string(stale_after(it->second).count()) + "s");
+        const std::string silent = std::to_string(stale_after(it->second).count());
+        if (it->second.notified) {
+          // Either the schedule was removed, or it never reports OK (a
+          // `report` that leaves ok out): there is no telling which from
+          // here, and the second leaves the recipient with an incident
+          // that never ends.
+          log(log_level::warning, "forgetting " + it->first + " with its " + status_name(it->second.notified.value()) + " incident still open: no result for " +
+                                      silent +
+                                      "s, so no recovery will be mailed. If its schedule still runs, make sure it reports every status (report = all)");
+        } else {
+          log(log_level::debug, "forgetting " + it->first + ": no result for " + silent + "s");
+        }
         erase_item(it->first);
         payloads_.erase(it->first);
         evicted_.erase(it->first);

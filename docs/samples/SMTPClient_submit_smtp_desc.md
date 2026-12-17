@@ -222,6 +222,17 @@ minimum status = critical
 | `remind every` | `0` | How long a problem may last before it is mailed again (`4h`, `30m`, `90s`). `0` never reminds. |
 | `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
 
+!!! warning "The schedule must report every status"
+    A target with `notify = changes` decides what to mail from the results it
+    is given, so the schedules that feed it must send them all: `report = all`,
+    the scheduler's default. A schedule with `report = critical,warning` (or
+    any `report` without `ok`) never delivers the `OK` that ends an incident:
+    no recovery is mailed, reminders go on while the check is fine again, and
+    the incident is only forgotten once the check has been silent for three of
+    its intervals (eight days, if it only ever reported once). When that happens the log says so, as a warning naming the
+    check, since it cannot be told from a schedule that was removed. Filter
+    with `minimum status` instead, which still lets the recovery through.
+
 With `notify = changes`, per check (per `alias`, and per host for a result
 that names the host it is from, such as a relayed passive result or a schedule
 with `source`):

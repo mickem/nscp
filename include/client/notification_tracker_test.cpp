@@ -336,6 +336,7 @@ struct fake_server {
 struct queue_fixture {
   fake_server server;
   std::vector<std::string> logged;
+  std::vector<std::string> warnings;
   std::shared_ptr<nf::counters> stats = std::make_shared<nf::counters>();
   int ids = 0;
   std::unique_ptr<nf::notifier<std::string>> q;
@@ -358,8 +359,11 @@ struct queue_fixture {
           server.sent.push_back(m);
           return true;
         },
-        [this](nf::log_level, const std::string &text) { logged.push_back(text); }, stats, []() { return t0; },
-        [this]() { return "incident-" + std::to_string(++ids); }));
+        [this](nf::log_level level, const std::string &text) {
+          logged.push_back(text);
+          if (level != nf::log_level::debug) warnings.push_back(text);
+        },
+        stats, []() { return t0; }, [this]() { return "incident-" + std::to_string(++ids); }));
   }
   std::vector<std::string> kinds() const {
     std::vector<std::string> out;
@@ -619,6 +623,26 @@ TEST(NotificationQueue, AScheduleRemovedInAProblemIsDroppedSilently) {
   EXPECT_FALSE(f.q->find("gone"));
   f.q->run_once(at(5000));
   EXPECT_EQ(f.server.sent.size(), 2u) << "no reminder and no phantom recovery";
+}
+
+TEST(NotificationQueue, AnIncidentForgottenWithoutARecoveryIsAWarning) {
+  // A schedule with `report = critical,warning` never delivers the OK: the
+  // incident goes silent instead of recovering. That cannot be told from a
+  // schedule that was removed, but it is worth more than a debug line.
+  queue_fixture f(changes());
+  f.q->observe("disk", status::critical, "r", at(0));
+  f.q->observe("disk", status::critical, "r", at(60));
+  f.q->run_once(at(60));
+  f.q->observe("quiet", status::ok, "r", at(0));
+  f.q->observe("quiet", status::ok, "r", at(60));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+  f.q->run_once(at(1000));
+  ASSERT_FALSE(f.q->find("disk"));
+  ASSERT_FALSE(f.q->find("quiet"));
+  ASSERT_EQ(f.warnings.size(), 1u) << "only the open incident is worth a warning";
+  EXPECT_NE(f.warnings[0].find("disk"), std::string::npos) << f.warnings[0];
+  EXPECT_NE(f.warnings[0].find("no recovery"), std::string::npos) << f.warnings[0];
+  EXPECT_NE(f.warnings[0].find("report"), std::string::npos) << f.warnings[0];
 }
 
 TEST(NotificationQueue, TheQueueIsBoundedAndDropsTheOldest) {
