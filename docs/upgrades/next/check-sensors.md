@@ -10,7 +10,7 @@ which reports one row per fan (`rpm`), voltage rail (`voltage`) and clock
 rail can be alerted on:
 
 ```
-check_sensors "warning=rpm < 500 and label like 'cpu'" "critical=voltage < 11.4 and label = '+12V'"
+check_sensors "warning=rpm < 500 and label like 'cpu'" "critical=fault = 1 or (voltage < 11.4 and label = '+12V')"
 ```
 
 On Linux the readings come from the kernel's hwmon class
@@ -25,6 +25,7 @@ agent does not install or start it. macOS has no reader.
 The only default threshold is `critical=fault = 1` (the chip reports the
 sensor itself as failed). No reading is wrong on every board — an unpopulated
 fan header reads 0 RPM — so the thresholds on `rpm` and `voltage` are yours to
-set. A host without sensors (a virtual machine, Windows without the helper) is
+set; keep `or fault = 1` in a `critical` of your own, since it replaces the
+default. A host without sensors (a virtual machine, Windows without the helper) is
 `UNKNOWN: No hardware sensors found: <why>`, never a quiet OK. See
 [check_sensors](../reference/check/CheckSystem.md#check_sensors).

@@ -38,8 +38,8 @@ So the useful shape is: look at what the host reports (`check_sensors
 show-all=true`), then pin the sensors that matter by `label` or `name`.
 
 ```
-check_sensors "filter=type = 'fan' and rpm > 0" "warning=rpm < 600" "critical=rpm < 300"
-check_sensors "filter=label = '+12V'" "warning=voltage < 11.6 or voltage > 12.4" "critical=voltage < 11.4 or voltage > 12.6"
+check_sensors "filter=type = 'fan' and (rpm > 0 or fault = 1)" "warning=rpm < 600" "critical=rpm < 300 or fault = 1"
+check_sensors "filter=label = '+12V'" "warning=voltage < 11.6 or voltage > 12.4" "critical=voltage < 11.4 or voltage > 12.6 or fault = 1"
 ```
 
 The first filters the empty headers out and then holds every fan that is
@@ -47,21 +47,36 @@ turning to a floor. A fan that stops altogether drops out of that filter, so
 pin the ones that must turn by name instead when that is the failure you are
 after: `critical=label = 'fan1' and rpm < 300`.
 
+Two things to carry into every threshold of your own:
+
+- **Your `critical` replaces the default**, it does not add to it. Keep
+  `or fault = 1` in it, as above, or a sensor the chip reports as failed goes
+  unnoticed again.
+- **A failed sensor may have no reading at all.** It is then reported with
+  `value` `unknown` and no `rpm`, `voltage` or `clock`, and no comparison on
+  those is true of it — neither `rpm < 300` nor `rpm > 0`. That is why the
+  filter above says `rpm > 0 or fault = 1`: a filter on the reading alone
+  would drop exactly the fan that died. Such a sensor has no perfdata; nothing
+  is invented for it.
+
 ##### Limits and alarms (Linux)
 
 Where the hwmon driver publishes them, the chip's limits are `low_limit` and
 `high_limit` (in the sensor's own unit; they render as `none` and match no
-numeric comparison when the chip has none). Three keywords put them to work:
+numeric comparison when the chip has none). They are the warning limits
+(`_min`, `_max`); on a chip that only has critical limits (`_lcrit`, `_crit`),
+as many power-supply and PMBus drivers do, they are those. Three keywords put them to work:
 
 - `alarm` is 1 when the **chip** flags the reading as outside its limits (one
   of `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm` or `_crit_alarm` is
   set).
 - `limit_state` is the **agent's** comparison of the reading with `low_limit`
   and `high_limit`: `low`, `high` or `ok`. It is for chips that publish limits
-  but no alarm flag, and is `ok` when the chip has no limits.
+  but no alarm flag, and is `ok` when the chip has no limits and `unknown`
+  when the sensor has no reading.
 - `fault` is 1 when the chip reports the sensor as failed (`_fault`). A
-  faulted channel is reported even when its reading cannot be read; the
-  reading is then 0.
+  faulted channel is reported even when its reading cannot be read; it then
+  has no reading (see above).
 
 The filter engine does not compare the reading with another keyword, so
 `voltage < low_limit` is not something you can write — `limit_state = 'low'`

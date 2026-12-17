@@ -8,8 +8,8 @@
 //
 //   fan<N>_input   RPM          in<N>_input   millivolts     freq<N>_input   Hz
 //
-// each with optional _label, _min, _max, _alarm, _min_alarm, _max_alarm,
-// _lcrit_alarm, _crit_alarm and _fault siblings. The temp<N> channels are
+// each with optional _label, _min, _max, _lcrit, _crit, _alarm, _min_alarm,
+// _max_alarm, _lcrit_alarm, _crit_alarm and _fault siblings. The temp<N> channels are
 // check_temperature's.
 
 #include <algorithm>
@@ -134,16 +134,15 @@ void read_device(const fs::path &dir, const std::string &chip, unique_names &nam
     const std::string stem = std::string(f.kind->prefix) + f.num;
     const bool fault = flag_set(dir / (stem + "_fault"));
     long long raw = 0;
+    const bool readable = read_number(dir / (stem + "_input"), raw);
     // A channel that cannot be read is left out, unless the chip says why:
-    // a failed sensor is exactly what the check is for.
-    if (!read_number(dir / (stem + "_input"), raw)) {
-      if (!fault) continue;
-      raw = 0;
-    }
+    // a failed sensor is exactly what the check is for. It is reported
+    // without a reading rather than with a made-up 0.
+    if (!readable && !fault) continue;
 
     sensor s;
     s.type = f.kind->type;
-    s.value = static_cast<double>(raw) / f.kind->divisor;
+    if (readable) s.value = static_cast<double>(raw) / f.kind->divisor;
     s.chip = chip;
     if (!read_attr(dir / (stem + "_label"), s.label) || s.label.empty()) s.label = stem;
     s.id = dir.filename().string() + "/" + stem;
@@ -151,9 +150,22 @@ void read_device(const fs::path &dir, const std::string &chip, unique_names &nam
     s.source = "hwmon";
     s.fault = fault;
 
+    // The warning limits, or the critical ones on a chip that has only
+    // those (many PMBus and PSU drivers), so that limit_state is never "ok"
+    // on a reading the chip's own _lcrit_alarm / _crit_alarm would flag.
     long long limit = 0;
-    if (read_number(dir / (stem + "_min"), limit)) s.low_limit = static_cast<double>(limit) / f.kind->divisor;
-    if (read_number(dir / (stem + "_max"), limit)) s.high_limit = static_cast<double>(limit) / f.kind->divisor;
+    for (const char *attr : {"_min", "_lcrit"}) {
+      if (read_number(dir / (stem + attr), limit)) {
+        s.low_limit = static_cast<double>(limit) / f.kind->divisor;
+        break;
+      }
+    }
+    for (const char *attr : {"_max", "_crit"}) {
+      if (read_number(dir / (stem + attr), limit)) {
+        s.high_limit = static_cast<double>(limit) / f.kind->divisor;
+        break;
+      }
+    }
 
     for (const char *flag : {"_alarm", "_min_alarm", "_max_alarm", "_lcrit_alarm", "_crit_alarm"}) {
       if (flag_set(dir / (stem + flag))) s.alarm = true;

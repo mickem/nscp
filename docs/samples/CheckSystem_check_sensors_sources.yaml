@@ -13,10 +13,10 @@ windows:
       - OpenHardwareMonitor running on the host
     without: 'With neither helper publishing a fan, voltage or clock sensor the check is UNKNOWN "No hardware sensors found: LibreHardwareMonitor ..., OpenHardwareMonitor ... (the sensors are read through the WMI provider of one of them)"'
 linux:
-  - source: '`/sys/class/hwmon/hwmon*/`: `name`, `fan*_input`, `in*_input`, `freq*_input` and their `_label`, `_min`, `_max`, `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm`, `_crit_alarm` and `_fault` attributes'
+  - source: '`/sys/class/hwmon/hwmon*/`: `name`, `fan*_input`, `in*_input`, `freq*_input` and their `_label`, `_min`, `_max`, `_lcrit`, `_crit`, `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm`, `_crit_alarm` and `_fault` attributes'
     provides: fan (RPM), voltage (millivolts, reported in volts) and clock (hertz, reported in MHz) sensor records with the chip's limits and alarm flags
     privilege: none
-    note: Read when the check runs. The attributes are world-readable.
+    note: Read when the check runs. The attributes are world-readable. A channel whose `_input` cannot be read is left out, unless its `_fault` is set; it is then reported without a reading.
     requires:
       - a loaded hwmon driver for the monitoring chip (`sensors-detect` from `lm-sensors` finds it); VMs and cloud instances usually have none
     without: 'No fan, voltage or frequency channel gives UNKNOWN "No hardware sensors found: ..." naming what is missing (no `/sys/class/hwmon`, no hwmon device, or no such channel on the devices there)'

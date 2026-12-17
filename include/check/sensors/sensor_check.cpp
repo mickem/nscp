@@ -64,11 +64,11 @@ int decimals_for(const sensor_type type) {
 }
 }  // namespace
 
-std::string sensor::get_value_text() const { return format_number(value, decimals_for(type)); }
+std::string sensor::get_value_text() const { return value ? format_number(value.value(), decimals_for(type)) : "unknown"; }
 
 boost::optional<long long> sensor::get_rpm() const {
-  if (type != sensor_type::fan) return boost::none;
-  return static_cast<long long>(std::llround(value));
+  if (type != sensor_type::fan || !value) return boost::none;
+  return static_cast<long long>(std::llround(value.value()));
 }
 boost::optional<double> sensor::get_voltage() const {
   if (type != sensor_type::voltage) return boost::none;
@@ -82,8 +82,9 @@ std::string sensor::get_low_limit_text() const { return low_limit ? format_numbe
 std::string sensor::get_high_limit_text() const { return high_limit ? format_number(high_limit.value(), decimals_for(type)) : "none"; }
 
 std::string sensor::get_limit_state() const {
-  if (low_limit && value < low_limit.value()) return "low";
-  if (high_limit && value > high_limit.value()) return "high";
+  if (!value) return "unknown";
+  if (low_limit && value.value() < low_limit.value()) return "low";
+  if (high_limit && value.value() > high_limit.value()) return "high";
   return "ok";
 }
 
@@ -102,32 +103,39 @@ filter_obj_handler::filter_obj_handler() {
       .add_string_var("type", &sensor::get_type, "What the sensor measures: fan, voltage or clock")
       .add_string_var("unit", &sensor::get_unit, "The unit of the reading: RPM for a fan, V for a voltage, MHz for a clock")
       .add_string_var("limit_state", &sensor::get_limit_state,
-                      "The reading against the chip's limits: low (below low_limit), high (above high_limit) or ok (within them, or the chip has none)")
+                      "The reading against the chip's limits: low (below low_limit), high (above high_limit), ok (within them, or the chip has none) or "
+                      "unknown (no reading)")
       .add_string_var("source", &sensor::get_source, "Where the reading comes from: hwmon, LibreHardwareMonitor or OpenHardwareMonitor");
 
   registry_
       .add_optional_float_var(
           "value", [](obj o) { return o->get_value(); }, [](obj o) { return o->get_value_text(); },
-          "The reading, in the sensor's own unit (see unit). Compare it together with type, or use rpm, voltage or clock")
+          "The reading, in the sensor's own unit (see unit); unknown when the chip has none to give. Compare it together with type, or use rpm, voltage or "
+          "clock")
       .no_perf()
       .add_optional_int_var(
-          "rpm", [](obj o) { return o->get_rpm(); }, "none", "Fan speed in revolutions per minute; has no value on a sensor that is not a fan")
+          "rpm", [](obj o) { return o->get_rpm(); }, "none",
+          "Fan speed in revolutions per minute; has no value on a sensor that is not a fan, or has no reading")
       .add_int_perf("rpm")
       .add_optional_float_var(
           "voltage", [](obj o) { return o->get_voltage(); }, [](obj o) { return o->get_value_text(); }, "none",
-          "Voltage in volts; has no value on a sensor that is not a voltage")
+          "Voltage in volts; has no value on a sensor that is not a voltage, or has no reading")
       .add_float_perf("V")
       .add_optional_float_var(
           "clock", [](obj o) { return o->get_clock(); }, [](obj o) { return o->get_value_text(); }, "none",
-          "Clock frequency in MHz; has no value on a sensor that is not a clock")
+          "Clock frequency in MHz; has no value on a sensor that is not a clock, or has no reading")
       .add_float_perf("MHz")
       .add_optional_float_var(
           "low_limit", [](obj o) { return o->get_low_limit(); }, [](obj o) { return o->get_low_limit_text(); }, "none",
-          "The lower limit configured in the chip, in the sensor's unit; has no value when the chip has none (always on Windows)")
+          "The lower limit configured in the chip, in the sensor's unit (the warning limit, or the critical one when that is all the chip has); has no value "
+          "when "
+          "the chip has none (always on Windows)")
       .no_perf()
       .add_optional_float_var(
           "high_limit", [](obj o) { return o->get_high_limit(); }, [](obj o) { return o->get_high_limit_text(); }, "none",
-          "The upper limit configured in the chip, in the sensor's unit; has no value when the chip has none (always on Windows)")
+          "The upper limit configured in the chip, in the sensor's unit (the warning limit, or the critical one when that is all the chip has); has no value "
+          "when "
+          "the chip has none (always on Windows)")
       .no_perf();
 
   registry_

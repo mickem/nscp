@@ -136,6 +136,31 @@ TEST(CheckSensors, LimitStateComparesTheReadingWithTheChipsLimits) {
   EXPECT_EQ(s.get_limit_state(), "ok");
 }
 
+// A failed sensor without a reading: nothing numeric matches it, so a filter
+// on the reading has to let the fault through by name, and it is not perfdata.
+TEST(CheckSensors, SensorWithoutAReadingHasNoNumberAnywhere) {
+  readout data = board();
+  sensor dead = make("psu", "fan1", sensor_type::fan, 0);
+  dead.value = boost::none;
+  dead.fault = true;
+  data.sensors.push_back(dead);
+  EXPECT_FALSE(dead.get_rpm());
+  EXPECT_EQ(dead.get_limit_state(), "unknown");
+
+  const result r = run(data, {});
+  EXPECT_EQ(r.code, PB::Common::ResultCode::CRITICAL);
+  EXPECT_EQ(r.message, "CRITICAL: psu_fan1: unknown RPM");
+  EXPECT_EQ(r.perf.count("psu_fan1"), 0u);
+  EXPECT_EQ(r.perf.size(), 5u);
+
+  // Neither `rpm > 0` nor `rpm < 300` is true of it...
+  EXPECT_EQ(run(data, {"filter=type = 'fan' and rpm > 0", "critical=rpm < 300 or fault = 1"}).code, PB::Common::ResultCode::OK);
+  // ...so the documented recipe keeps faulted sensors in the filter.
+  const result kept = run(data, {"filter=type = 'fan' and (rpm > 0 or fault = 1)", "critical=rpm < 300 or fault = 1"});
+  EXPECT_EQ(kept.code, PB::Common::ResultCode::CRITICAL);
+  EXPECT_EQ(kept.message, "CRITICAL: psu_fan1: unknown RPM");
+}
+
 TEST(CheckSensors, AlarmIsAvailableButNotADefault) {
   readout data = board();
   data.sensors.back().alarm = true;

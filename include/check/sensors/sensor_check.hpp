@@ -36,7 +36,10 @@ struct sensor {
   std::string chip;   // the chip or device the sensor sits on
   std::string label;  // the sensor's label on that chip
   sensor_type type;
-  double value;  // RPM, V or MHz
+  // RPM, V or MHz. Unset when the chip has no reading to give - a channel it
+  // reports as failed - so that no number is made up for it: every numeric
+  // comparison on such a sensor is false and it has no perfdata.
+  boost::optional<double> value;
   // The limits configured in the chip, when it has any. hwmon only: the
   // Min/Max the WMI providers publish are the extremes seen since the helper
   // started, not limits.
@@ -46,7 +49,7 @@ struct sensor {
   bool fault;          // the chip reports the sensor itself as failed
   std::string source;  // "hwmon", "LibreHardwareMonitor" or "OpenHardwareMonitor"
 
-  sensor() : type(sensor_type::fan), value(0.0), alarm(false), fault(false) {}
+  sensor() : type(sensor_type::fan), alarm(false), fault(false) {}
 
   std::string get_name() const { return name; }
   std::string get_id() const { return id; }
@@ -64,9 +67,10 @@ struct sensor {
   boost::optional<double> get_high_limit() const { return high_limit; }
   std::string get_low_limit_text() const;
   std::string get_high_limit_text() const;
-  // "low" or "high" when the reading is outside the chip's limits, else "ok"
-  // (also when the chip has no limits). The agent's own comparison, for the
-  // chips that publish limits but no alarm flag.
+  // "low" or "high" when the reading is outside the chip's limits, "unknown"
+  // when there is no reading, else "ok" (also when the chip has no limits).
+  // The agent's own comparison, for the chips that publish limits but no
+  // alarm flag.
   std::string get_limit_state() const;
   long long get_alarm() const { return alarm ? 1 : 0; }
   long long get_fault() const { return fault ? 1 : 0; }

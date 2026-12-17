@@ -36,9 +36,23 @@ OK: nct6798_fan1: 1180 RPM, nct6798_fan2: 742 RPM, nct6798_fan3: 0 RPM, nct6798_
 
 **A floor for every fan that is turning:**
 
+`rpm > 0` leaves the empty headers out. `or fault = 1` is in the filter and in
+`critical` on purpose: your `critical` replaces the default one, and a fan the
+chip reports as failed may have no reading for `rpm > 0` to match.
+
 ```
-check_sensors "filter=type = 'fan' and rpm > 0" "warning=rpm < 700" "critical=rpm < 300"
+check_sensors "filter=type = 'fan' and (rpm > 0 or fault = 1)" "warning=rpm < 700" "critical=rpm < 300 or fault = 1"
 WARNING: corsairpsu_psu_fan: 612 RPM|'nct6798_fan1'=1180rpm;700;300 'nct6798_fan2'=742rpm;700;300 'corsairpsu_psu_fan'=612rpm;700;300
+```
+
+**The same check when the power supply's fan has failed:**
+
+The driver flags the fan and has no reading for it, so the check reports
+`unknown` rather than a number, and writes no perfdata for it.
+
+```
+check_sensors "filter=type = 'fan' and (rpm > 0 or fault = 1)" "warning=rpm < 700" "critical=rpm < 300 or fault = 1"
+CRITICAL: corsairpsu_psu_fan: unknown RPM|'nct6798_fan1'=1180rpm;700;300 'nct6798_fan2'=742rpm;700;300
 ```
 
 **A fan that must never stop:**
@@ -48,14 +62,14 @@ you are watching for. `rpm` has no value on a voltage or a clock, so those
 rows cannot trip the threshold.
 
 ```
-check_sensors "critical=label = 'fan3' and rpm < 300"
+check_sensors "critical=label = 'fan3' and rpm < 300 or fault = 1"
 CRITICAL: nct6798_fan3: 0 RPM
 ```
 
 **A voltage rail held to a tolerance (ATX allows ±5% on +12V):**
 
 ```
-check_sensors "filter=label = '+12V'" "warning=voltage < 11.6 or voltage > 12.4" "critical=voltage < 11.4 or voltage > 12.6"
+check_sensors "filter=label = '+12V'" "warning=voltage < 11.6 or voltage > 12.4" "critical=voltage < 11.4 or voltage > 12.6 or fault = 1"
 CRITICAL: corsairpsu_+12V: 11.35 V|'corsairpsu_+12V'=11.35V;11.6;11.4
 ```
 
@@ -93,6 +107,6 @@ OK: amdgpu_sclk: 300 MHz|'amdgpu_sclk'=300MHz;2000
 **Over NRPE against a remote host:**
 
 ```
-check_nrpe --host 192.168.56.103 --command check_sensors --arguments "filter=type = 'fan' and rpm > 0" "critical=rpm < 300"
+check_nrpe --host 192.168.56.103 --command check_sensors --arguments "filter=type = 'fan' and (rpm > 0 or fault = 1)" "critical=rpm < 300 or fault = 1"
 OK: All 3 sensor(s) seem ok.|'nct6798_fan1'=1180rpm;;300 'nct6798_fan2'=742rpm;;300 'corsairpsu_psu_fan'=612rpm;;300
 ```

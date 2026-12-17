@@ -66,7 +66,7 @@ TEST(CheckSensorsWin, RowsBecomeSensorsNamedAfterTheirHardware) {
 
   const sensor &fan = s.at("Nuvoton NCT6798D Fan #1");
   EXPECT_EQ(fan.type, sensor_type::fan);
-  EXPECT_DOUBLE_EQ(fan.value, 1180.0);
+  EXPECT_DOUBLE_EQ(fan.value.value(), 1180.0);
   EXPECT_EQ(fan.chip, "Nuvoton NCT6798D");
   EXPECT_EQ(fan.label, "Fan #1");
   EXPECT_EQ(fan.id, "/lpc/nct6798d/fan/0");
@@ -78,8 +78,8 @@ TEST(CheckSensorsWin, RowsBecomeSensorsNamedAfterTheirHardware) {
   EXPECT_FALSE(fan.fault);
 
   // A 32-bit float's noise is cut at the millivolt.
-  EXPECT_DOUBLE_EQ(s.at("Nuvoton NCT6798D Vcore").value, 1.248);
-  EXPECT_DOUBLE_EQ(s.at("Intel Core i7-9700K CPU Core #1").value, 4700.035);
+  EXPECT_DOUBLE_EQ(s.at("Nuvoton NCT6798D Vcore").value.value(), 1.248);
+  EXPECT_DOUBLE_EQ(s.at("Intel Core i7-9700K CPU Core #1").value.value(), 4700.035);
 }
 
 TEST(CheckSensorsWin, RowsWithoutAReadingAreLeftOut) {
@@ -94,7 +94,7 @@ TEST(CheckSensorsWin, RowsWithoutAReadingAreLeftOut) {
   // An unknown parent names the sensor after the parent's identifier, and a
   // stopped fan is a reading like any other.
   EXPECT_EQ(s.front().name, "/lpc/x Fan #2");
-  EXPECT_DOUBLE_EQ(s.front().value, 0.0);
+  EXPECT_DOUBLE_EQ(s.front().value.value(), 0.0);
 }
 
 TEST(CheckSensorsWin, SameNamedSensorsStayDistinctInIdentifierOrder) {
@@ -107,6 +107,6 @@ TEST(CheckSensorsWin, SameNamedSensorsStayDistinctInIdentifierOrder) {
 
   const std::map<std::string, sensor> s = by_name(sensors_check::sensors_from_rows(rows, h, "LibreHardwareMonitor"));
   ASSERT_EQ(s.size(), 2u);
-  EXPECT_DOUBLE_EQ(s.at("NVIDIA GeForce RTX 3080 GPU Fan").value, 800.0);
-  EXPECT_DOUBLE_EQ(s.at("NVIDIA GeForce RTX 3080 GPU Fan-1").value, 900.0);
+  EXPECT_DOUBLE_EQ(s.at("NVIDIA GeForce RTX 3080 GPU Fan").value.value(), 800.0);
+  EXPECT_DOUBLE_EQ(s.at("NVIDIA GeForce RTX 3080 GPU Fan-1").value.value(), 900.0);
 }
