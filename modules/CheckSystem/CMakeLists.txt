@@ -18,6 +18,9 @@ set(SRCS
     pdh_counter_set.cpp
     check_network.cpp
     check_temperature.cpp
+    check_sensors.cpp
+    sensors_source_win.cpp
+    ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.cpp
     check_cpu_frequency.cpp
     check_battery.cpp
     check_os_updates.cpp
@@ -93,6 +96,8 @@ if(WIN32)
         check_network.hpp
         check_service.h
         check_temperature.hpp
+        check_sensors.hpp
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.hpp
         check_cpu_frequency.hpp
         check_battery.hpp
         check_os_updates.hpp
@@ -200,12 +205,17 @@ NSCP_CREATE_TEST(
         pdh_objects_test.cpp
         check_network_test.cpp
         check_temperature_test.cpp
+        sensors_source_win_test.cpp
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check_test.cpp
         check_service_test.cpp
         ${_check_system_test_extra_sources}
         check_system_test.cpp
         tick_count.cpp
         check_cpu_frequency.cpp
         check_temperature.cpp
+        check_sensors.cpp
+        sensors_source_win.cpp
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.cpp
         check_service.cpp
         check_network.cpp
         check_battery.cpp

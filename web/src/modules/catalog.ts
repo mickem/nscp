@@ -280,6 +280,7 @@ const CHECKS: Record<string, Entry> = {
   check_hardware: ["hardware"],
   check_gpu: ["hardware"],
   check_temperature: { tags: ["hardware"], icon: ThermostatIcon },
+  check_sensors: ["hardware"],
   check_battery: { tags: ["hardware"], icon: BatteryFullIcon },
   check_os_updates: ["updates"],
   check_patch_age: ["updates"],
