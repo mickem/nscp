@@ -116,3 +116,19 @@ TEST(CheckRdsExperience, ASessionWithBothTransportsReportsTheUdpOne) {
 }
 
 TEST(CheckRdsExperience, NoSessionsIsAnEmptyResult) { EXPECT_TRUE(merge_experience(instance_values(), instance_values()).empty()); }
+
+// A session that started on UDP and fell back keeps a base UDP RTT; that
+// leftover must not pin the combined keywords to the dead transport.
+TEST(CheckRdsExperience, ALeftoverBaseUdpRttDoesNotMeanTheSessionIsOnUdp) {
+  instance_values network;
+  network["RDP-Tcp 5"]["Base UDP RTT"] = 20;
+  network["RDP-Tcp 5"]["Current TCP RTT"] = 320;
+  network["RDP-Tcp 5"]["Base TCP RTT"] = 280;
+  network["RDP-Tcp 5"]["Current TCP Bandwidth"] = 700;
+  const std::vector<experience_record> records = merge_experience(network, instance_values());
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_EQ(records[0].transport(), "tcp");
+  EXPECT_DOUBLE_EQ(records[0].rtt(), 320);
+  EXPECT_DOUBLE_EQ(records[0].base_rtt(), 280);
+  EXPECT_DOUBLE_EQ(records[0].bandwidth(), 700);
+}

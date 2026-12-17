@@ -86,7 +86,9 @@ struct experience_record {
   // figures is on UDP - that is the path RDP prefers and the one carrying the
   // graphics - and one without them fell back to TCP. The three combined
   // values always come from that one transport, never a mix.
-  bool on_udp() const { return udp_rtt > 0 || udp_bandwidth > 0 || base_udp_rtt > 0; }
+  // Only the current figures decide: the base RTT is the best round trip
+  // ever seen and may outlive a UDP path the session has since fallen off.
+  bool on_udp() const { return udp_rtt > 0 || udp_bandwidth > 0; }
   std::string transport() const { return !has_network ? "" : on_udp() ? "udp" : "tcp"; }
   double rtt() const { return on_udp() ? udp_rtt : tcp_rtt; }
   double base_rtt() const { return on_udp() ? base_udp_rtt : base_tcp_rtt; }
