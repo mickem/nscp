@@ -142,6 +142,35 @@ TEST(NotificationDocument, AThresholdWrittenAsARangeIsKeptAsWritten) {
   EXPECT_EQ(mustache::render("{{#lines}}{{#perf}}{{warn}} {{crit}}{{/perf}}{{/lines}}", doc, plain), "10:20 @0:90");
 }
 
+TEST(NotificationDocument, TheThresholdUnitIsSetOnlyForAPlainNumber) {
+  mustache::options plain;
+  plain.escape = nullptr;
+  const std::string tpl = "{{#lines}}{{#perf}}[{{warn}}{{warn_unit}}] [{{crit}}{{crit_unit}}]{{/perf}}{{/lines}}";
+
+  // A number: the unit of the value.
+  EXPECT_EQ(mustache::render(tpl, drive_document(), plain), "[33.4GB] [37.3GB]");
+
+  // A range: as written, no unit.
+  PB::Commands::QueryResponseMessage::Response ranged = drive_result();
+  auto *value = ranged.mutable_lines(0)->mutable_perf(0)->mutable_float_value();
+  value->set_warning_range("10:20");
+  value->set_critical_range("@0:90");
+  EXPECT_EQ(mustache::render(tpl, notification::build_document(ranged, "h", "t"), plain), "[10:20] [@0:90]");
+
+  // No threshold: nothing, not the unit on its own.
+  PB::Commands::QueryResponseMessage::Response bare = drive_result();
+  value = bare.mutable_lines(0)->mutable_perf(0)->mutable_float_value();
+  value->clear_warning();
+  value->clear_critical();
+  EXPECT_EQ(mustache::render(tpl, notification::build_document(bare, "h", "t"), plain), "[] []");
+
+  // A string value has no unit for either.
+  PB::Commands::QueryResponseMessage::Response text;
+  text.set_command("c");
+  text.add_lines()->add_perf()->mutable_string_value()->set_value("0.29.0");
+  EXPECT_EQ(mustache::render(tpl, notification::build_document(text, "h", "t"), plain), "[] []");
+}
+
 TEST(NotificationDocument, AResultWithoutPerformanceDataSaysSo) {
   PB::Commands::QueryResponseMessage::Response r;
   r.set_command("check_service");
