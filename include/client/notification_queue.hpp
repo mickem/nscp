@@ -472,7 +472,8 @@ class notifier {
   static std::string key_of(const std::string &alias) {
     if (alias.size() <= max_key_length()) return alias;
     std::ostringstream ss;
-    ss << alias.substr(0, max_key_length() - 17) << "~" << std::hex << fnv1a(alias);
+    // Not cut in the middle of a character: the key is saved as JSON.
+    ss << utf8_prefix(alias, max_key_length() - 17) << "~" << std::hex << fnv1a(alias);
     return ss.str();
   }
   static std::size_t max_key_length() { return 256; }

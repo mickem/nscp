@@ -1105,3 +1105,30 @@ TEST(NotificationQueue, AStateFileThatCouldNotBeWrittenIsSavedOnceItCanBe) {
   boost::system::error_code ec;
   boost::filesystem::remove_all(dir, ec);
 }
+
+TEST(NotificationTracker, AStateFileIsValidUtf8WhateverTheChecksAreCalled) {
+  // Boost.JSON writes any bytes and reads back only UTF-8: one bad alias
+  // used to make the whole file unreadable, and the state of every check
+  // of the target was lost at the next start.
+  nf::entry_map m;
+  run(m["caf\xC3\xA9"], changes(), {status::critical});
+  run(m["latin1 caf\xE9"], changes(), {status::critical});
+  run(m["cut \xE2\x82"], changes(), {status::critical});
+  nf::entry_map back;
+  ASSERT_NO_THROW(back = nf::deserialize(nf::serialize(m), at(100)));
+  EXPECT_EQ(back.size(), 3u);
+  EXPECT_EQ(back.count("caf\xC3\xA9"), 1u) << "valid UTF-8 is kept as it is";
+  EXPECT_EQ(back.count("latin1 caf?"), 1u);
+  EXPECT_EQ(back.count("cut ??"), 1u);
+
+  EXPECT_EQ(nf::utf8_safe("\xF0\x9F\x98\x80 \xED\xA0\x80 \xC0\xAF"), "\xF0\x9F\x98\x80 ??? ??") << "no surrogates, no overlong forms";
+  EXPECT_EQ(nf::utf8_prefix("a\xC3\xA9", 2), "a");
+  EXPECT_EQ(nf::utf8_prefix("a\xC3\xA9", 3), "a\xC3\xA9");
+
+  // A long alias is cut on a character, so its key is saved as it is and
+  // found again after a restart.
+  std::string alias;
+  for (int i = 0; i < 200; ++i) alias += "\xC3\xA9";
+  const std::string key = nf::notifier<std::string>::key_of(alias);
+  EXPECT_EQ(nf::utf8_safe(key), key);
+}

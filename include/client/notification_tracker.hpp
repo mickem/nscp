@@ -353,6 +353,59 @@ inline notification::state describe(const entry &e, const kind k, const std::str
 // times as seconds since the epoch. What is saved is what survives a
 // restart; seen_since_start is deliberately not in it.
 
+// `text` as valid UTF-8: every byte that does not start a well-formed
+// sequence (RFC 3629: no overlong forms, no surrogates, nothing past
+// U+10FFFF) becomes '?'. The state file is JSON, which is UTF-8: Boost.JSON
+// writes whatever bytes it is given and then refuses to read the file back,
+// so one alias cut in the middle of a character, or printed in a legacy code
+// page, would cost the state of every check of the target.
+inline std::string utf8_safe(const std::string &text) {
+  std::string out;
+  out.reserve(text.size());
+  const std::size_t n = text.size();
+  for (std::size_t i = 0; i < n;) {
+    const auto b = [&text](const std::size_t at) { return static_cast<unsigned char>(text[at]); };
+    const unsigned char c = b(i);
+    std::size_t len = 0;
+    unsigned char lo = 0x80, hi = 0xBF;
+    if (c < 0x80) {
+      len = 1;
+    } else if (c >= 0xC2 && c <= 0xDF) {
+      len = 2;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      len = 3;
+      if (c == 0xE0) lo = 0xA0;
+      if (c == 0xED) hi = 0x9F;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      len = 4;
+      if (c == 0xF0) lo = 0x90;
+      if (c == 0xF4) hi = 0x8F;
+    }
+    bool ok = len > 0 && i + len <= n;
+    for (std::size_t k = 1; ok && k < len; ++k) {
+      const unsigned char cc = b(i + k);
+      ok = k == 1 ? (cc >= lo && cc <= hi) : (cc >= 0x80 && cc <= 0xBF);
+    }
+    if (ok) {
+      out.append(text, i, len);
+      i += len;
+    } else {
+      out.push_back('?');
+      ++i;
+    }
+  }
+  return out;
+}
+
+// At most `max` bytes of `text`, not ending in the middle of a character.
+inline std::string utf8_prefix(const std::string &text, const std::size_t max) {
+  if (text.size() <= max) return text;
+  std::size_t end = max;
+  // Back off the continuation bytes of a character the cut would split.
+  while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+  return text.substr(0, end);
+}
+
 namespace detail {
 inline long long seconds_of(const time_point t) { return std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count(); }
 inline time_point at_seconds(const long long s) { return time_point(std::chrono::seconds(s)); }
@@ -392,9 +445,9 @@ inline std::string serialize(const entry_map &entries) {
     o["last_seen"] = detail::seconds_of(e.last_seen);
     o["interval"] = static_cast<long long>(e.interval.count());
     detail::put_status(o, "notified", e.notified);
-    o["incident"] = e.incident;
+    o["incident"] = utf8_safe(e.incident);
     o["last_sent"] = detail::seconds_of(e.last_sent);
-    aliases[kv.first] = std::move(o);
+    aliases[utf8_safe(kv.first)] = std::move(o);
   }
   boost::json::object root;
   root["version"] = 1;
