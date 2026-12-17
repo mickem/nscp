@@ -200,8 +200,10 @@ NSClientT::NSClientT()
 
 NSClientT::~NSClientT() {
   try {
-    // The settings core references the provider; take it down first so no
-    // proxy holds a pointer into a deleted provider. Idempotent after the
+    // The settings core references the provider; take it down first.
+    // destroy_settings() waits for settings calls in flight and returns with
+    // the core destroyed (or, past its timeout, deliberately leaked), so
+    // nothing uses the provider after the delete below. Idempotent after the
     // shutdown path has already run it.
     settings_manager::destroy_settings();
     delete provider_;
@@ -906,21 +908,27 @@ void NSClientT::reloadPlugins() {
   // saved - which is precisely how `nscp unit` and `nscp client` work: they
   // configure the agent in memory and then reload to apply it. Dropping that
   // leaves them with no modules at all.
-  for (const settings::instance_ptr &child : settings_manager::get_settings()->get_children()) {
-    if (!child) continue;
-    // A missing include is not an error (the backend just comes back empty),
-    // but a file that cannot be *read* - permissions, transient I/O - throws,
-    // and by then this child's caches are already emptied. Catch it here so
-    // one broken include costs only its own content: the remaining includes
-    // still refresh and the reload still runs. Letting it escape would abort
-    // the whole reload before the re-scan, when the store is at its most
-    // stale.
-    try {
-      child->clear_cache();
-    } catch (const std::exception &e) {
-      LOG_ERROR_CORE_STD("Failed to re-read included configuration " + child->get_context() + ": " + utf8::utf8_from_native(e.what()));
-    } catch (...) {
-      LOG_ERROR_CORE_STD("Failed to re-read included configuration " + child->get_context());
+  // The lease is held across the loop, and only the loop: a range-for drops
+  // the temporaries of its range expression before the body runs, and the
+  // children are only safe to use while it is held.
+  {
+    const settings::instance_ptr settings = settings_manager::get_settings();
+    for (const settings::instance_ptr &child : settings->get_children()) {
+      if (!child) continue;
+      // A missing include is not an error (the backend just comes back empty),
+      // but a file that cannot be *read* - permissions, transient I/O - throws,
+      // and by then this child's caches are already emptied. Catch it here so
+      // one broken include costs only its own content: the remaining includes
+      // still refresh and the reload still runs. Letting it escape would abort
+      // the whole reload before the re-scan, when the store is at its most
+      // stale.
+      try {
+        child->clear_cache();
+      } catch (const std::exception &e) {
+        LOG_ERROR_CORE_STD("Failed to re-read included configuration " + child->get_context() + ": " + utf8::utf8_from_native(e.what()));
+      } catch (...) {
+        LOG_ERROR_CORE_STD("Failed to re-read included configuration " + child->get_context());
+      }
     }
   }
   // Before any module is started again: a module that runs a check from its

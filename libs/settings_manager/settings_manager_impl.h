@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <settings/client/settings_client_interface.hpp>
+#include <settings/core_lifetime.hpp>
 #include <settings/settings_core.hpp>
 #include <utility>
 
@@ -124,10 +125,18 @@ class NSCSettingsImpl : public settings::settings_handler_impl {
   std::string get_no_proxy() const override { return no_proxy_; }
 };
 
-// Alias to make handling "compatible" with old syntax
+// Access to the settings core is leased (settings::core_lifetime): the core
+// cannot be destroyed while a lease is held, and destroy_settings() waits for
+// the leases in flight before it does. A lease is meant to live for one
+// expression (`get_core()->register_key(...)`) or one short scope; never keep
+// one in a member or across a blocking wait.
+typedef settings::core_lifetime::lease core_lease;
+
+// The active settings instance. The pointer carries a lease on the core it
+// belongs to, so the same rule applies to it.
 settings::instance_ptr get_settings();
 settings::instance_ptr get_settings_no_wait();
-settings::settings_core *get_core();
+core_lease get_core();
 std::shared_ptr<nscapi::settings_helper::settings_impl_interface> get_proxy();
 void destroy_settings();
 bool init_settings(provider_interface *provider, const std::string &context = "");
