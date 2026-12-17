@@ -1599,6 +1599,39 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     }
   });
 
+  // --- check_vmware_guest (Windows) ---------------------------------------------
+
+  it("check_vmware_guest reports host contention or the documented not-a-guest contract (Windows)", async () => {
+    if (!onWindows) return; // check_vmware_guest reads the VMware Tools counter sets (CheckSystem).
+    // CI runners are not VMware guests: no "VM Processor" / "VM Memory" counter
+    // set exists, no row is built and the check lands in its UNKNOWN empty
+    // state. On a VMware guest, thresholds pinned off make the verdict
+    // independent of how contended its host is.
+    const q = await executeQuery(key, "check_vmware_guest", { warning: "none", critical: "none" });
+    if (q.result === UNKNOWN) {
+      expect(messageOf(q)).toMatch(/No VMware guest counters found \(VM Processor, VM Memory\)/);
+      expect(Object.keys(perfOf(q))).toHaveLength(0);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/VMware guest: CPU stolen [\d.]+%, ballooned .+, swapped .+, host info (available|hidden|partial)/);
+  });
+
+  it("check_vmware_guest empty-state=ok makes a non-guest OK and renders its keywords on a guest (Windows)", async () => {
+    if (!onWindows) return;
+    const q = await executeQuery(key, "check_vmware_guest", {
+      warning: "none",
+      critical: "none",
+      "empty-state": "ok",
+      "top-syntax": "${list}",
+      "detail-syntax": "info=${host_info} vcpus=${vcpus} steal=${cpu_stolen_pct} limit=${cpu_limit}",
+    });
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    if (/No VMware guest counters found/.test(msg)) return;
+    expect(msg).toMatch(/^info=(available|hidden|partial) vcpus=\d+ steal=[\d.]+ limit=-?\d+$/);
+  });
+
   // --- check_w32time (Windows) -------------------------------------------------
 
   it("check_w32time reports the Windows Time state (Windows)", async () => {

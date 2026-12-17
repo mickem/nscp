@@ -42,6 +42,9 @@ set(SRCS
     check_gpu.cpp
     gpu_counters.cpp
     gpu_source_win.cpp
+    check_vmware_guest.cpp
+    vmware_counters.cpp
+    vmware_source_win.cpp
     system_facts.cpp
     network_facts_win.cpp
     software_facts_win.cpp
@@ -113,6 +116,8 @@ if(WIN32)
         check_w32time.hpp
         check_gpu.hpp
         gpu_counters.hpp
+        check_vmware_guest.hpp
+        vmware_counters.hpp
         system_facts.hpp
         ${NSCP_INCLUDEDIR}/facts/host_facts.hpp
         ${NSCP_INCLUDEDIR}/facts/network_facts.hpp
@@ -194,6 +199,7 @@ NSCP_CREATE_TEST(
         check_printjobs_test.cpp
         check_w32time_test.cpp
         check_gpu_test.cpp
+        check_vmware_guest_test.cpp
         check_os_version_test.cpp
         check_pdh_test.cpp
         pdh_query_test.cpp
@@ -233,6 +239,8 @@ NSCP_CREATE_TEST(
         check_w32time.cpp
         check_gpu.cpp
         gpu_counters.cpp
+        check_vmware_guest.cpp
+        vmware_counters.cpp
         pdh_thread.cpp
         pdh_counter_set.cpp
         filter_config_object.cpp
