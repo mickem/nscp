@@ -358,11 +358,11 @@ void LUAScript::handleNotification(const std::string &channel, const PB::Command
   const std::shared_ptr<lua::lua_runtime> runtime = std::atomic_load(&lua_runtime_);
   boost::optional<scripts::command_definition<lua::lua_traits> > cmd = scripts->find_command(scripts::nscp::tags::submit_tag, channel);
   if (cmd) {
-    runtime->on_submit(channel, cmd.value().information, cmd.value().function, false, request, response, request_message.header());
+    runtime->on_submit(channel, cmd.value().information, cmd.value().function, false, request, response);
     return;
   }
   cmd = scripts->find_command(scripts::nscp::tags::simple_submit_tag, channel);
   if (cmd) {
-    runtime->on_submit(channel, cmd.value().information, cmd.value().function, true, request, response, request_message.header());
+    runtime->on_submit(channel, cmd.value().information, cmd.value().function, true, request, response);
   }
 }
