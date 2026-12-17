@@ -162,6 +162,7 @@ const CHECKS: Record<string, Entry> = {
   check_mount: ["disk"],
   check_storagepool: ["disk"],
   check_shadowcopy: ["disk"],
+  check_fsrm_quota: ["disk", "files"],
   check_uncpath: ["disk", "network"],
   check_share: ["files", "network"],
   check_smb_client: ["network", "files"],

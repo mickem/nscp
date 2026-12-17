@@ -1,22 +1,23 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
-// The check bodies of the four Windows-oriented CheckDisk commands, exercised
+// The check bodies of the five Windows-oriented CheckDisk commands, exercised
 // on Unix.
 //
 // Only their data acquisition is Windows-specific: check_share,
-// check_storagepool and check_shadowcopy compile a query() that returns
-// nothing here, and check_uncpath has a real Unix implementation over statvfs.
-// Everything the command does around that - option parsing, the keyword
-// registry, threshold evaluation, the empty-state contract and the rendering -
-// is the same code the win32 build runs, and none of it was covered on this
-// platform because the tests for these files live in a target that only exists
-// under if(WIN32).
+// check_storagepool, check_shadowcopy and check_fsrm_quota compile a query()
+// that returns nothing here, and check_uncpath has a real Unix implementation
+// over statvfs. Everything the command does around that - option parsing, the
+// keyword registry, threshold evaluation, the empty-state contract and the
+// rendering - is the same code the win32 build runs, and none of it was
+// covered on this platform because the tests for these files live in a target
+// that only exists under if(WIN32).
 //
 // So: drive the commands themselves. On a machine with no shares, no storage
-// pools and no shadow copies (every Unix machine), what these three must do is
-// report the documented empty state rather than fail - which is also exactly
-// what a Windows box without Storage Spaces or VSS does.
+// pools, no shadow copies and no FSRM quotas (every Unix machine), what these
+// four must do is report the documented empty state rather than fail - which
+// is also exactly what a Windows box without Storage Spaces, VSS or the FSRM
+// role does.
 //
 // nscapi::plugin_singleton is defined once for this target in
 // check_disk_unix_test.cpp.
@@ -27,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "check_fsrm_quota.hpp"
 #include "check_shadowcopy.hpp"
 #include "check_share.hpp"
 #include "check_storagepool.hpp"
@@ -62,7 +64,8 @@ PB::Commands::QueryRequestMessage::Request request_for(const std::string &comman
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// check_share / check_storagepool / check_shadowcopy - the no-data contract.
+// check_share / check_storagepool / check_shadowcopy / check_fsrm_quota - the
+// no-data contract.
 // ---------------------------------------------------------------------------
 
 TEST(ShareCommand, NoSharesIsOkAndSaysSo) {
@@ -137,6 +140,24 @@ TEST(ShadowCopyCommand, EmptyStateIsUserConfigurable) {
   // be alerted on with empty-state=critical.
   PB::Commands::QueryResponseMessage::Response response;
   shadowcopy_check::check::check_shadowcopy(request_for("check_shadowcopy", {"empty-state=critical"}), &response);
+
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::CRITICAL) << join_lines(response);
+}
+
+TEST(FsrmQuotaCommand, NoQuotasIsOkAndSaysSo) {
+  // A server without the FSRM role (every Unix machine, and most Windows
+  // ones) has no quotas, which is not a fault.
+  PB::Commands::QueryResponseMessage::Response response;
+  fsrm_quota_check::check::check_fsrm_quota(request_for("check_fsrm_quota", {}), &response);
+
+  EXPECT_EQ(response.result(), PB::Common::ResultCode::OK) << join_lines(response);
+  EXPECT_NE(join_lines(response).find("No FSRM quotas found"), std::string::npos) << join_lines(response);
+}
+
+TEST(FsrmQuotaCommand, EmptyStateIsUserConfigurable) {
+  // A file server that is supposed to enforce quotas can alert when it has none.
+  PB::Commands::QueryResponseMessage::Response response;
+  fsrm_quota_check::check::check_fsrm_quota(request_for("check_fsrm_quota", {"empty-state=critical"}), &response);
 
   EXPECT_EQ(response.result(), PB::Common::ResultCode::CRITICAL) << join_lines(response);
 }
