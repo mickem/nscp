@@ -54,7 +54,7 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       label: "Subject",
       kind: "text",
       builtIn: "[${kind_title}] ${alias} on ${host} is ${status}",
-      help: "${alias} is the check (the schedule's name), ${host} the host, ${status} OK, WARNING, CRITICAL or UNKNOWN, ${output} what the check said, ${kind_title} PROBLEM, REMINDER, RECOVERY or CHANGE when the target mails changes only, NSClient++ otherwise. %source% and %message% still work.",
+      help: "${alias} is the check (the schedule's name), ${host} the host, ${status} OK, WARNING, CRITICAL or UNKNOWN, ${output} what the check said, ${kind_title} PROBLEM, REMINDER, RECOVERY, CHANGE or REMOVED when the target mails changes only, NSClient++ otherwise. %source% and %message% still work.",
     },
     template: {
       label: "Body",
@@ -116,6 +116,18 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       builtIn: "warning",
       help: "With changes, the least severe status that is a problem. A status below it sends no mail, and a recovery is mailed only for a problem that was.",
     },
+    "forget after": {
+      label: "Forget a silent check after",
+      kind: "text",
+      builtIn: "48h",
+      help: "With changes, how long a check may go without a result before it counts as removed: 48h, 8d. Set it above the longest interval of the checks sent here. 0 never forgets. Time the agent was stopped does not count.",
+    },
+    "notify removed": {
+      label: "Mail a removed check",
+      kind: "bool",
+      builtIn: "false",
+      help: "With changes, mail a check that is forgotten while a problem is open once more, as REMOVED and UNKNOWN in the problem's thread. Off only logs a warning.",
+    },
     "allow recipient override": {
       label: "Let a request choose From and To",
       kind: "bool",
@@ -130,7 +142,10 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       title: "Message",
       keys: ["sender", "recipient", "subject", "format", "template", "template file", "text template file"],
     },
-    { title: "When to mail", keys: ["notify", "confirm", "remind every", "minimum status"] },
+    {
+      title: "When to mail",
+      keys: ["notify", "confirm", "remind every", "minimum status", "forget after", "notify removed"],
+    },
   ],
   risks: (v) => {
     const out = [];
