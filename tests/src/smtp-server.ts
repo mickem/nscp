@@ -26,6 +26,13 @@ export class FakeSmtpServer {
   seen: SmtpConversation = { connected: false, rcptTo: [] };
   /** Every session that got as far as the end of DATA, oldest first. */
   readonly delivered: SmtpConversation[] = [];
+  /**
+   * While true, every connection is answered with a 421 and closed, the way
+   * a server that is down for maintenance answers: to see a client retry.
+   */
+  refusing = false;
+  /** Connections turned away while `refusing` was set. */
+  refused = 0;
   private readonly server: net.Server;
   private readonly sockets = new Set<net.Socket>();
 
@@ -65,6 +72,14 @@ export class FakeSmtpServer {
   }
 
   private handle(socket: net.Socket): void {
+    if (this.refusing) {
+      this.refused++;
+      socket.on("error", () => {
+        /* the client may already be gone */
+      });
+      socket.end("421 4.3.2 Service not available, closing transmission channel\r\n");
+      return;
+    }
     const seen: SmtpConversation = { connected: true, rcptTo: [] };
     this.seen = seen;
     this.sockets.add(socket);

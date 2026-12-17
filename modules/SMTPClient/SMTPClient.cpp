@@ -8,9 +8,12 @@
 #include <net/socket/socket_helpers.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
+#include <nscapi/nscapi_metrics_helper.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <nscapi/settings/helper.hpp>
+#include <set>
+#include <str/utils.hpp>
 
 #include "smtp_client.hpp"
 #include "smtp_handler.hpp"
@@ -26,10 +29,24 @@ SMTPClient::SMTPClient()
  * Default d-tor
  * @return
  */
-SMTPClient::~SMTPClient() {}
+SMTPClient::~SMTPClient() { stop_notifiers(); }
+
+namespace {
+// The notification policy of a configured target: its six keys as the
+// settings have them, never as a request does.
+client::notify::policy policy_of(const client::destination_container &target, std::string &problems) {
+  return client::notify::parse_policy(target.get_string_data("notify"), target.get_string_data("confirm"), target.get_string_data("remind every"),
+                                      target.get_string_data("minimum status"), target.get_string_data("forget after"),
+                                      target.get_string_data("notify removed"), problems);
+}
+}  // namespace
 
 bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
   std::wstring template_string, sender, recipient;
+  // Entered again on the live module by a settings reload: whatever the
+  // previous load started stops first, and a target's notifier is created
+  // again by its next result, with the policy as it now reads.
+  stop_notifiers();
   try {
     sh::settings_registry settings(nscapi::settings_proxy::create(get_id(), get_core()));
     settings.set_alias("SMTP", alias, "client");
@@ -89,6 +106,21 @@ bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
 
     client_.finalize(nscapi::settings_proxy::create(get_id(), get_core()));
 
+    // Said once, at load, rather than on every result the policy is read for.
+    // `default` is kept as a template rather than an object, so it is named.
+    std::set<std::string> names{"default"};
+    for (const std::string &name : client_.targets.get_alias_list()) names.insert(name);
+    for (const std::string &name : names) {
+      std::string problems;
+      policy_of(client_.get_target(name), problems);
+      if (!problems.empty()) NSC_LOG_ERROR("SMTP target " + name + ": " + problems);
+    }
+    state_folder_ = (boost::filesystem::path(get_core()->expand_path("${cache-folder}")) / "notifications").string();
+    {
+      std::lock_guard<std::mutex> lock(notifiers_mutex_);
+      accepting_ = true;
+    }
+
     nscapi::core_helper core(get_core(), get_id());
     core.register_channel(channel_);
   } catch (const nsclient::nsclient_exception &e) {
@@ -132,8 +164,104 @@ void SMTPClient::add_command(std::string key, std::string arg) {
  * @return true if successfully, false if not (if not things might be bad)
  */
 bool SMTPClient::unloadModule() {
+  stop_notifiers();
   client_.clear();
   return true;
+}
+
+// Closes every notifier, which saves its state for the last time; a mail in
+// flight is waited for. Joined outside the lock, so a result arriving
+// meanwhile is not held up behind a send. A result that got hold of one of
+// these notifiers before the swap is refused by it once it is closed, and
+// handleNotification() takes it to the notifier that replaces it; nothing
+// that still holds a closed notifier writes its state file again.
+void SMTPClient::stop_notifiers() {
+  std::map<std::string, std::shared_ptr<notifier_type> > stopping;
+  {
+    std::lock_guard<std::mutex> lock(notifiers_mutex_);
+    accepting_ = false;
+    stopping.swap(notifiers_);
+  }
+  for (const auto &kv : stopping) kv.second->close();
+}
+
+std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::string &target, const client::notify::policy &rules) {
+  std::lock_guard<std::mutex> lock(notifiers_mutex_);
+  if (!accepting_) return nullptr;
+  const auto it = notifiers_.find(target);
+  if (it != notifiers_.end()) return it->second;
+
+  std::shared_ptr<client::notify::counters> &stats = counters_[target];
+  if (!stats) stats = std::make_shared<client::notify::counters>();
+  notifier_type::options opts;
+  opts.name = "SMTP target " + target;
+  opts.rules = rules;
+  if (!state_folder_.empty()) opts.state_file = (boost::filesystem::path(state_folder_) / client::notify::state_file_name("smtp-", target)).string();
+  // What a `removed` mail needs after a restart, when the check's result is
+  // gone: the result's names, status and the start of its output, and the
+  // host it was about. The target and the sender are the configured ones.
+  opts.keep = [](const notification_payload &p, const std::size_t most) { return smtp_client::keep_for_removal(p.result, p.sender.get_host(), most); };
+  opts.restore = [this, target](const std::string &kept, notification_payload &out) {
+    PB::Commands::QueryResponseMessage::Response result;
+    std::string host;
+    if (!smtp_client::restore_for_removal(kept, result, host)) return false;
+    client::destination_container sender = client_.get_sender();
+    if (!host.empty()) sender.set_host(host);
+    out = notification_payload{result, sender, client_.get_target(target)};
+    return true;
+  };
+  const std::shared_ptr<smtp_client::smtp_client_handler> handler = handler_;
+  const auto n = std::make_shared<notifier_type>(
+      opts,
+      [handler](const notifier_type::message_type &m, std::string &error) {
+        if (m.what == client::notify::kind::removed)
+          return handler->send_notification(m.payload.sender, m.payload.target, smtp_client::removed_result(m.payload.result), m.about, error);
+        return handler->send_notification(m.payload.sender, m.payload.target, m.payload.result, m.about, error);
+      },
+      [](const client::notify::log_level level, const std::string &text) {
+        if (level == client::notify::log_level::error) {
+          NSC_LOG_ERROR(text);
+        } else if (level == client::notify::log_level::warning) {
+          NSC_LOG_WARNING(text);
+        } else {
+          NSC_DEBUG_MSG(text);
+        }
+      },
+      stats);
+  n->load(client::notify::clock_type::now());
+  n->start(NSC_THREAD_REPORTER);
+  notifiers_[target] = n;
+  return n;
+}
+
+void SMTPClient::fetchMetrics(PB::Metrics::MetricsMessage::Response *response) {
+  using nscapi::metrics::describe;
+  using nscapi::metrics::metric;
+  std::map<std::string, std::shared_ptr<client::notify::counters> > snapshot;
+  {
+    std::lock_guard<std::mutex> lock(notifiers_mutex_);
+    snapshot = counters_;
+  }
+  // Only the targets that send changes have a queue to describe.
+  if (snapshot.empty()) return;
+  PB::Metrics::MetricsBundle *bundle = response->add_bundles();
+  bundle->set_key("smtp");
+  describe(bundle, "The mail queues of the SMTP targets that send only changes (notify = changes)");
+  for (const auto &kv : snapshot) {
+    const client::notify::counters &c = *kv.second;
+    metric(bundle, "queued").instance(kv.first).label("target", kv.first).help("Mails waiting to be sent, or to be retried").gauge(c.queued.load());
+    metric(bundle, "sent").instance(kv.first).label("target", kv.first).help("Mails the server took since the agent was started").counter(c.sent.load());
+    metric(bundle, "failed")
+        .instance(kv.first)
+        .label("target", kv.first)
+        .help("Attempts to send a mail that failed since the agent was started")
+        .counter(c.failed.load());
+    metric(bundle, "dropped")
+        .instance(kv.first)
+        .label("target", kv.first)
+        .help("Mails dropped because too many were waiting, since the agent was started")
+        .counter(c.dropped.load());
+  }
 }
 
 void SMTPClient::query_fallback(const PB::Commands::QueryRequestMessage &request_message, PB::Commands::QueryResponseMessage &response_message) {
@@ -217,7 +345,83 @@ void SMTPClient::send_test(const PB::Commands::ExecuteRequestMessage::Request &r
   }
 }
 
+// A result on the channel. A target with `notify = all` (the default) sends
+// it at once, exactly as before; one with `notify = changes` hands it to the
+// target's notifier, which decides whether it is worth a mail and sends that
+// from its own thread. The command line, REST and `nscp smtp test` do not come
+// through here and always send at once, so they report what the server said.
 void SMTPClient::handleNotification(const std::string &, const PB::Commands::SubmitRequestMessage &request_message,
                                     PB::Commands::SubmitResponseMessage *response_message) {
-  client_.do_submit(request_message, *response_message);
+  const PB::Common::Header &header = request_message.header();
+  // The targets the request names, the way do_submit() reads them.
+  std::string names = "default";
+  if (!header.recipient_id().empty())
+    names = header.recipient_id();
+  else if (!header.destination_id().empty())
+    names = header.destination_id();
+
+  struct tracked_target {
+    std::string name;
+    std::string configured;
+    client::notify::policy rules;
+  };
+  std::vector<tracked_target> tracked;
+  std::vector<std::string> direct;
+  // A target is told about a result once, however many of the names resolve
+  // to it: `default` twice, or a name that is not a target and so is the
+  // default one. Counted twice, one result would confirm a problem alone.
+  std::set<std::string> tracked_names;
+  for (const std::string &t : str::utils::split_lst(names, std::string(","))) {
+    const client::destination_container d = client_.get_target(t);
+    std::string problems;
+    const client::notify::policy rules = policy_of(d, problems);
+    if (rules.tracks()) {
+      const std::string configured = d.configured_target.empty() ? t : d.configured_target;
+      if (tracked_names.insert(configured).second) tracked.push_back(tracked_target{t, configured, rules});
+    } else {
+      direct.push_back(t);
+    }
+  }
+  if (tracked.empty()) {
+    client_.do_submit(request_message, *response_message);
+    return;
+  }
+  for (const std::string &t : direct) {
+    PB::Commands::SubmitRequestMessage one = request_message;
+    one.mutable_header()->set_recipient_id(t);
+    client_.do_submit(one, *response_message);
+  }
+  for (const tracked_target &t : tracked) {
+    std::shared_ptr<notifier_type> n = notifier_for(t.configured, t.rules);
+    client::destination_container d = client_.get_target(t.name);
+    d.apply(t.name, header);
+    client::destination_container s = client_.get_sender();
+    s.apply_sender(header.sender_id(), header);
+    for (const PB::Commands::QueryResponseMessage::Response &p : request_message.payload()) {
+      const std::string alias = p.alias().empty() ? p.command() : p.alias();
+      // What the notifier keeps state under. Two hosts reporting under the
+      // same alias are two checks, not one flapping between them, so a result
+      // that names the host it is from - in the payload, or as the request's
+      // sender, which is where a relayed passive result (NSCA) and a
+      // schedule's `source` put it - is keyed on both. One that names no host
+      // (a local schedule without `source`) is keyed on the alias alone.
+      const std::string &from = p.source().empty() ? header.sender_id() : p.source();
+      const std::string key = from.empty() ? alias : alias + "@" + from;
+      // A settings reload can close the notifier between the lookup and the
+      // observe(); it then refuses the result, which goes to the notifier
+      // that replaced it. Bounded: reloads do not come back to back forever.
+      bool taken = false;
+      for (int attempt = 0; attempt < 3 && n && !taken; ++attempt) {
+        taken = n->observe(key, client::notify::to_status(static_cast<int>(p.result())), notification_payload{smtp_client::held_result(p), s, d});
+        if (!taken) n = notifier_for(t.configured, t.rules);
+      }
+      if (!taken) {
+        nscapi::protobuf::functions::append_simple_submit_response_payload(response_message->add_payload(), alias, false,
+                                                                           "SMTPClient is reloading; the result was not tracked");
+        continue;
+      }
+      nscapi::protobuf::functions::append_simple_submit_response_payload(response_message->add_payload(), alias, true,
+                                                                         "Tracked by SMTP target " + t.configured);
+    }
+  }
 }

@@ -4,6 +4,9 @@
 #pragma once
 
 #include <client/command_line_parser.hpp>
+#include <client/notification_queue.hpp>
+#include <map>
+#include <mutex>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/nscapi_targets.hpp>
 #include <nscapi/protobuf/command.hpp>
@@ -24,6 +27,31 @@ class SMTPClient : public nscapi::impl::simple_plugin {
   std::shared_ptr<smtp_client::smtp_client_handler> handler_;
   client::configuration client_;
 
+  // What a target with `notify = changes` keeps of a result until its mail
+  // goes out: the result, and the two containers a submission would have
+  // been sent with.
+  struct notification_payload {
+    PB::Commands::QueryResponseMessage::Response result;
+    client::destination_container sender;
+    client::destination_container target;
+  };
+  typedef client::notify::notifier<notification_payload> notifier_type;
+
+  // One notifier per target with `notify = changes`, created by the first
+  // result for it and closed by unloadModule() (and so by every reload,
+  // which re-reads the policy). `accepting_` is false outside a load, so a
+  // result that arrives mid-reload does not start a thread nobody stops. A
+  // closed notifier refuses results and never writes its state file again,
+  // so one still held by a result in flight cannot lose that result or
+  // overwrite its successor's state.
+  std::mutex notifiers_mutex_;
+  bool accepting_ = false;
+  std::map<std::string, std::shared_ptr<notifier_type> > notifiers_;
+  // Kept across reloads: the metrics are counters for the life of the agent.
+  std::map<std::string, std::shared_ptr<client::notify::counters> > counters_;
+  // ${cache-folder}/notifications, where each notifier keeps its state.
+  std::string state_folder_;
+
  public:
   SMTPClient();
   virtual ~SMTPClient();
@@ -35,9 +63,12 @@ class SMTPClient : public nscapi::impl::simple_plugin {
   bool commandLineExec(const int target_mode, const PB::Commands::ExecuteRequestMessage &request, PB::Commands::ExecuteResponseMessage &response);
   void handleNotification(const std::string &channel, const PB::Commands::SubmitRequestMessage &request_message,
                           PB::Commands::SubmitResponseMessage *response_message);
+  void fetchMetrics(PB::Metrics::MetricsMessage::Response *response);
 
  private:
   void send_test(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response);
   void add_command(std::string key, std::string args);
   void add_target(std::string key, std::string args);
+  std::shared_ptr<notifier_type> notifier_for(const std::string &target, const client::notify::policy &rules);
+  void stop_notifiers();
 };

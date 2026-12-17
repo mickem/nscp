@@ -29,6 +29,12 @@ struct smtp_target_object : nscapi::targets::target_object {
     set_property_string("recipient", "nscp@localhost");
     set_property_string("subject", smtp_client::defaults::subject);
     // No `template`: a target that names none sends the shipped default mail.
+    set_property_string("notify", "all");
+    set_property_string("confirm", "1");
+    set_property_string("remind every", "0");
+    set_property_string("minimum status", "warning");
+    set_property_string("forget after", "48h");
+    set_property_bool("notify removed", false);
   }
   smtp_target_object(const nscapi::settings_objects::object_instance& other, const std::string& alias, const std::string& path) : parent(other, alias, path) {}
 
@@ -116,7 +122,41 @@ struct smtp_target_object : nscapi::targets::target_object {
                   "Let a request choose `recipient=` and `sender=` while this target's configured AUTH credentials are used. Off by default: the agent "
                   "holds the mailbox credentials, so a caller able to run submit_smtp would otherwise be able to send mail of their choosing through the "
                   "operator's authenticated account. Only consulted when the target carries a password: a request that supplies its own credentials, and "
-                  "one that keeps the configured addresses, are unaffected. `allow host override = true` implies this.");
+                  "one that keeps the configured addresses, are unaffected. `allow host override = true` implies this.")
+
+        // Read by SMTPClient::handleNotification from the configured target
+        // only (client::notify::parse_policy): they decide what a result on
+        // the channel turns into, so nothing a request carries changes them.
+        .add_string("notify", sh::string_fun_key([this](auto value) { this->set_property_string("notify", value); }, "all"), "NOTIFY",
+                    "Which results become mail. `all` (default) sends every result that reaches the channel, as it arrives. `changes` sends one "
+                    "mail when a check goes into a problem status (kind `problem`), one when it moves to another problem status (`change`, e.g. "
+                    "WARNING to CRITICAL), one when it is OK again (`recovery`), a `reminder` while it stays the same if `remind every` is set, and "
+                    "with `notify removed` one when it stops reporting (`removed`). "
+                    "Mails are then sent from a queue, retried until the server takes them, and threaded per incident. Only results on the channel "
+                    "are tracked: submit_smtp and `nscp smtp test` always send at once.")
+
+        .add_string("confirm", sh::string_fun_key([this](auto value) { this->set_property_string("confirm", value); }, "1"), "CONFIRM",
+                    "With `notify = changes`: how many results in a row a status takes before it counts (default 1). A check that changes status "
+                    "more often than this sends nothing. The first results after a restart are not counted when they are UNKNOWN.")
+
+        .add_string("remind every", sh::string_fun_key([this](auto value) { this->set_property_string("remind every", value); }, "0"), "REMIND EVERY",
+                    "With `notify = changes`: how long a problem may last before it is mailed again as a reminder, e.g. 4h or 30m. 0 (default) "
+                    "never reminds.")
+
+        .add_string("minimum status", sh::string_fun_key([this](auto value) { this->set_property_string("minimum status", value); }, "warning"),
+                    "MINIMUM STATUS",
+                    "With `notify = changes`: the least a problem has to be to be mailed: `warning` (default, any problem), `unknown` (UNKNOWN or "
+                    "CRITICAL) or `critical`. A problem below it opens no incident, so its recovery is not mailed either.")
+
+        .add_string("forget after", sh::string_fun_key([this](auto value) { this->set_property_string("forget after", value); }, "48h"), "FORGET AFTER",
+                    "With `notify = changes`: how long a check may go without a result before it counts as removed and is forgotten, e.g. 48h "
+                    "(default) or 8d. Set it longer than the longest interval of the checks the target is sent, or a check that runs less often is "
+                    "forgotten between its runs. 0 never forgets. Time the agent was not running does not count.")
+
+        .add_bool("notify removed", sh::bool_fun_key([this](auto value) { this->set_property_bool("notify removed", value); }, false), "NOTIFY REMOVED",
+                  "With `notify = changes`: mail every tracked check that stops reporting (see `forget after`) once more before it is forgotten, "
+                  "as kind `removed` with status UNKNOWN - in its incident's thread when one is open, as a mail of its own otherwise. Removing many "
+                  "schedules at once sends one mail per check. Off (default) only logs a warning for a check with an incident open.");
 
     // Without these the keys above are declared but never registered or read:
     // the core reported them as "not used by any loaded module" and every
