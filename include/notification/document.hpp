@@ -27,8 +27,28 @@
 //   has_perf    whether any line carries performance data
 //   lines[]     message, and perf[]: alias, value, unit, warn, crit, min, max
 //
-// The fields that describe a change of state (kind, previous, since, ...)
-// arrive with the state tracking; nothing here knows the previous result.
+// What the mail is about, from the client's state tracking
+// (client/notification_tracker.hpp), or `result` where there is none:
+//
+//   kind        problem, reminder, recovery, change or removed; result for a
+//               client that sends every result (notify = all, and every
+//               command line or REST submission)
+//   kind_title  PROBLEM, REMINDER, RECOVERY, CHANGE or REMOVED, and
+//               NSClient++ for a result: what the default subject puts in
+//               brackets
+//   is_result, is_new_problem, is_reminder, is_recovery, is_change,
+//   is_removed  the kind as flags, so a template can branch without
+//               comparing (is_problem is taken: it is about the status)
+//   previous    the status before the current one began; absent when there
+//               was none. For removed, the status the check was last in.
+//   since       when the current status began, local time; absent for
+//               removed
+//   duration    how long ago that was: 45s, 12m, 2h 5m, 3d 4h. For removed,
+//               how long the check has not reported
+//   count       results in the current status, the first included
+//   incident    the id of one problem-to-recovery span; the mails of one
+//               incident share it
+// All but kind and kind_title are absent for a result.
 
 #include <boost/date_time/c_local_time_adjustor.hpp>
 #include <boost/date_time/posix_time/posix_time.hpp>
@@ -66,6 +86,17 @@ struct state {
   long long count = 0;
   std::string incident;
 };
+
+inline std::string kind_title(const std::string &kind) {
+  if (kind == "problem") return "PROBLEM";
+  if (kind == "reminder") return "REMINDER";
+  if (kind == "recovery") return "RECOVERY";
+  if (kind == "change") return "CHANGE";
+  if (kind == "removed") return "REMOVED";
+  // A result has no kind worth a word: the bracket says who sent it, as the
+  // subject always has.
+  return "NSClient++";
+}
 
 // A span of time as a person reads it: the two largest units, no zeros at
 // the end. 45s, 12m, 2h 5m, 3d 4h.
@@ -117,7 +148,8 @@ inline mustache::value perf_value(const PB::Common::PerformanceData &perf) {
 }
 }  // namespace detail
 
-inline mustache::value build_document(const PB::Commands::QueryResponseMessage::Response &result, const std::string &host, const std::string &time) {
+inline mustache::value build_document(const PB::Commands::QueryResponseMessage::Response &result, const std::string &host, const std::string &time,
+                                      const state &about = state()) {
   mustache::value doc = mustache::value::object();
   const std::string alias = result.alias().empty() ? result.command() : result.alias();
   doc.set("host", host);
@@ -157,6 +189,25 @@ inline mustache::value build_document(const PB::Commands::QueryResponseMessage::
   doc.set("message", nscapi::protobuf::functions::query_data_to_nagios_string(result, nscapi::protobuf::functions::no_truncation));
   doc.set("has_perf", has_perf);
   doc.set("lines", std::move(lines));
+
+  doc.set("kind", about.kind);
+  doc.set("kind_title", kind_title(about.kind));
+  doc.set("is_result", about.kind == "result");
+  doc.set("is_new_problem", about.kind == "problem");
+  doc.set("is_reminder", about.kind == "reminder");
+  doc.set("is_recovery", about.kind == "recovery");
+  doc.set("is_change", about.kind == "change");
+  doc.set("is_removed", about.kind == "removed");
+  // Left out rather than set empty: `${since}` in a one-line template then
+  // stays as written for a result, the way an unknown name does, and a
+  // Mustache section on it is simply false.
+  if (about.kind != "result") {
+    if (!about.previous.empty()) doc.set("previous", about.previous);
+    if (!about.since.empty()) doc.set("since", about.since);
+    if (!about.duration.empty()) doc.set("duration", about.duration);
+    if (about.count > 0) doc.set("count", about.count);
+    if (!about.incident.empty()) doc.set("incident", about.incident);
+  }
   return doc;
 }
 
