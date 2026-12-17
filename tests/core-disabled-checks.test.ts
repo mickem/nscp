@@ -72,6 +72,26 @@ describe("core disabled checks", () => {
     }
   }
 
+  /** Wait until the agent has applied reload `generation`, logging in again
+   *  when the reload has taken the old session with it. */
+  async function waitForReload(generation: number): Promise<void> {
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      try {
+        const res = await request(REST_URL)
+          .get("/api/v2/settings/status")
+          .set("Authorization", `Bearer ${key}`)
+          .trustLocalhost(true);
+        if (res.status === 200 && (res.body.reload?.generation as number) >= generation) return;
+        if (res.status === 401 || res.status === 403) key = await loginWhenUp();
+      } catch {
+        // Listener down while the reload restarts it: ask again.
+      }
+      if (Date.now() > deadline) throw new Error(`reload ${generation} did not finish within 60 s`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
   it("answers a disabled check as an unknown one", async () => {
     for (const command of ["check_critical", "check_warning"]) {
       const q = await executeQuery(key, command, { message: "x" });
@@ -104,28 +124,28 @@ describe("core disabled checks", () => {
   it("brings the command back when the entry is lifted and the settings reloaded", async () => {
     await putSettings(key, "/settings/core", { "disabled checks": "check_w*" });
     // Saved first: reload re-reads the settings from disk.
-    for (const command of ["save", "reload"]) {
-      await request(REST_URL)
-        .post("/api/v2/settings/command")
-        .set("Authorization", `Bearer ${key}`)
-        .send({ command })
-        .trustLocalhost(true)
-        .expect(200);
-    }
+    await request(REST_URL)
+      .post("/api/v2/settings/command")
+      .set("Authorization", `Bearer ${key}`)
+      .send({ command: "save" })
+      .trustLocalhost(true)
+      .expect(200);
+    const res = await request(REST_URL)
+      .post("/api/v2/settings/command")
+      .set("Authorization", `Bearer ${key}`)
+      .send({ command: "reload" })
+      .trustLocalhost(true)
+      .expect(200);
+    const generation = res.body.reload_generation as number;
+    expect(typeof generation).toBe("number");
 
     // The reload is scheduled rather than immediate, and takes the listener
-    // and its sessions down with it: keep asking, logging in again when the
-    // old session is gone, until the command answers.
-    const deadline = Date.now() + 60_000;
-    let back = { result: UNKNOWN } as Awaited<ReturnType<typeof executeQuery>>;
-    while (back.result === UNKNOWN && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 500));
-      try {
-        back = await executeQuery(key, "check_critical", { message: "back" });
-      } catch {
-        key = await loginWhenUp();
-      }
-    }
+    // and its sessions down with it. Wait for the generation the answer
+    // names: the command coming back is not enough, as the settings are
+    // applied before the listener is restarted, so a query can be answered
+    // just before the listener goes away.
+    await waitForReload(generation);
+    const back = await executeQuery(key, "check_critical", { message: "back" });
     expect(back.result).toBe(CRITICAL);
     expect(messageOf(back)).toContain("back");
 

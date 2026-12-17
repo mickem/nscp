@@ -9,7 +9,7 @@
  * 1 Hz background collector and would return empty/zero data in one-shot
  * `nscp client --boot` mode.
  *
- * Hardware-dependent checks (battery, temperature, cpu frequency) assert the
+ * Hardware-dependent checks (battery, temperature, sensors, cpu frequency) assert the
  * documented no-hardware contract (OK "no battery" / UNKNOWN "no sensors")
  * when the machine lacks the hardware, and real values when it has it.
  */
@@ -691,6 +691,51 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
       expect(t).toBeGreaterThan(-60);
       expect(t).toBeLessThan(150);
     }
+  });
+
+  it("check_sensors reports fans/voltages/clocks or UNKNOWN without sensors", async () => {
+    // Read when the check runs on every platform (hwmon on Linux, the
+    // LibreHardwareMonitor / OpenHardwareMonitor WMI provider on Windows), so
+    // there is no collector to warm up. The thresholds are pinned to values
+    // no sensor reaches: the result then depends on whether the host has
+    // sensors, never on what they read.
+    const args = {
+      warning: "rpm > 10000000",
+      critical: "voltage > 10000000 or clock > 100000000",
+    };
+    const q = await executeQuery(key, "check_sensors", args);
+    if (q.result === UNKNOWN) {
+      // No sensors (a VM, a CI runner, Windows without the helper, macOS):
+      // the documented contract, with the reason after the colon.
+      expect(messageOf(q)).toMatch(/^No hardware sensors found: \S/);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/All \d+ sensor\(s\) seem ok/);
+    const perf = Object.values(perfOf(q));
+    expect(perf.length).toBeGreaterThan(0);
+    for (const p of perf) {
+      expect(String(p.unit ?? "")).toMatch(/^(rpm|V|MHz)$/);
+      expect(p.value as number).toBeGreaterThan(-1000);
+    }
+  });
+
+  it("check_sensors accepts its options over REST and filters by type", async () => {
+    // A valued boolean (show-all=true) and a filter on a keyword every row
+    // has: with sensors the type that does not exist matches nothing, which
+    // is the empty state (UNKNOWN by default, OK when asked for); without
+    // sensors the no-data answer comes first. Either way the options parsed.
+    const q = await executeQuery(key, "check_sensors", {
+      filter: "type = 'no-such-type'",
+      "show-all": "true",
+      "empty-state": "ok",
+    });
+    if (q.result === UNKNOWN) {
+      expect(messageOf(q)).toMatch(/^No hardware sensors found: \S/);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/No sensors match the filter/);
   });
 
   it("check_cpu_frequency reports clocks or UNKNOWN without cpufreq", async () => {

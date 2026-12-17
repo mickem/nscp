@@ -281,6 +281,7 @@ const CHECKS: Record<string, Entry> = {
   check_gpu: ["hardware"],
   check_vmware_guest: ["virtualization", "cpu", "memory"],
   check_temperature: { tags: ["hardware"], icon: ThermostatIcon },
+  check_sensors: ["hardware"],
   check_battery: { tags: ["hardware"], icon: BatteryFullIcon },
   check_os_updates: ["updates"],
   check_patch_age: ["updates"],

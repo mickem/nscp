@@ -407,12 +407,16 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
     });
   }
 
-  /** Boot the module and run one script command via the client-query path. */
-  async function query(command: string) {
+  /** Boot the module and run one script command via the client-query path.
+   *  `timeout` is how long the harness lets the client run (default 30s):
+   *  it must exceed the script timeout, or the client is killed before it
+   *  can report the timeout. */
+  async function query(command: string, timeout?: number) {
     const r = await nscp.run(
       ["client", "--module", "CheckExternalScripts", "--boot", "--query", command],
       {
         allowFailure: true,
+        timeout,
       },
     );
     return { out: r.all ?? `${r.stdout}\n${r.stderr}`, code: r.exitCode };
@@ -485,12 +489,16 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
   it("ends the processes a timed-out script started, not only the script (Ticket #133)", async () => {
     // The script starts a ping that outlives it and records its PID. With
     // `kill tree` the script runs in a job object, which ends the ping with
-    // it.
+    // it. The timeout leaves room for PowerShell to start and write the PID
+    // file first: a cold start on a busy runner took most of the 10s this
+    // used to allow, and the script was ended before it had written it.
     const pidFile = script("timeout-grandchild.pid");
     fs.writeFileSync(script("spawner-timeout.ps1"), spawnerScript(pidFile));
-    await configure({ check_spawner: powershell(script("spawner-timeout.ps1")) }, "10", true);
+    await configure({ check_spawner: powershell(script("spawner-timeout.ps1")) }, "30", true);
 
-    const { out } = await query("check_spawner");
+    // The harness must outlast the 30s script timeout plus boot and the
+    // tree kill; its own default is also 30s, which killed the client first.
+    const { out } = await query("check_spawner", 90_000);
 
     expect(out).toMatch(/did.?n.?t terminate|timeout/i);
     const pid = readPid(pidFile);
@@ -502,13 +510,13 @@ describeOnWindows("CheckExternalScripts — output capture (Windows launcher)", 
   });
 });
 
-/** A PowerShell script that starts a 2-minute ping, writes the ping's PID to
- *  `pidFile` and then sleeps for a minute. */
+/** A PowerShell script that starts a 4-minute ping, writes the ping's PID to
+ *  `pidFile` and then sleeps for two minutes. */
 function spawnerScript(pidFile: string): string {
   return [
-    "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','120','127.0.0.1' -PassThru -WindowStyle Hidden",
+    "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','240','127.0.0.1' -PassThru -WindowStyle Hidden",
     `Set-Content -Path '${pidFile}' -Value $p.Id`,
-    "Start-Sleep -Seconds 60",
+    "Start-Sleep -Seconds 120",
     "",
   ].join("\r\n");
 }

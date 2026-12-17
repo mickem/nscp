@@ -113,7 +113,6 @@ jobs:
             sleep $((n*5))
           done
         }
-        retry apt-get update
         # ccache: see the "Configure ccache" step below. zstd: actions/cache
         # compresses with it when present and falls back to a slower gzip when
         # it is not.
@@ -124,7 +123,10 @@ jobs:
         if [ "${{ matrix.dotnet }}" = "true" ]; then
           dotnet_packages="dotnet-sdk-8.0"
         fi
-        retry env DEBIAN_FRONTEND=noninteractive apt-get install -y git curl unzip libboost-all-dev libgtest-dev protobuf-compiler libprotobuf-dev openssl libssl-dev libgmock-dev libcrypto++-dev ${{ matrix.lua_package }} cmake build-essential python3-pip libdbus-1-dev libzip-dev libtinyxml2-dev libmariadb-dev unixodbc-dev pkg-config ccache zstd locales $dotnet_packages
+        # Refresh the index on every attempt: when the archive publishes a new
+        # version mid-run, the old .deb 404s and only a fresh index names the
+        # one that replaced it.
+        retry sh -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git curl unzip libboost-all-dev libgtest-dev protobuf-compiler libprotobuf-dev openssl libssl-dev libgmock-dev libcrypto++-dev ${{ matrix.lua_package }} cmake build-essential python3-pip libdbus-1-dev libzip-dev libtinyxml2-dev libmariadb-dev unixodbc-dev pkg-config ccache zstd locales $dotnet_packages"
 
     - uses: actions/checkout@v7
 
