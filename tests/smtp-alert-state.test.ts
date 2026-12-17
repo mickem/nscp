@@ -29,12 +29,18 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // there.
 const FLAG_SCRIPT = (flags: string) => `
 local flags = [[${flags}]]
+local turns = {}
 local function check_flag(command, args)
   local name = args[1] or 'flag'
   local f = io.open(flags .. '/' .. name, 'r')
   if not f then return 'ok', name .. ' is fine', '' end
   local s = f:read('*l') or 'critical'
   f:close()
+  -- WARNING and CRITICAL in turn, one per run.
+  if s == 'alternate' then
+    turns[name] = (turns[name] or 0) + 1
+    if turns[name] % 2 == 1 then s = 'warning' else s = 'critical' end
+  end
   return s, name .. ' says ' .. s, ''
 end
 Registry():simple_function('check_flag', check_flag, 'The status a file in the test directory names')
@@ -95,10 +101,16 @@ describe("e-mail alerts on changes only", () => {
     // Broken before the agent starts: their first result is a problem.
     setFlag("nag", "critical");
     setFlag("retry", "critical");
+    setFlag("alt", "alternate");
 
     nscp = new NscpInstance({ workDir, pathOverrides: { scripts, "cache-folder": cache } });
     await nscp.configure({
-      "/modules": { LUAScript: "enabled", Scheduler: "enabled", SMTPClient: "enabled" },
+      "/modules": {
+        CheckHelpers: "enabled",
+        LUAScript: "enabled",
+        Scheduler: "enabled",
+        SMTPClient: "enabled",
+      },
       "/settings/lua/scripts": { check_flag: "check_flag.lua" },
       "/settings/SMTP/client": { hostname: HOST },
       "/settings/SMTP/client/targets/default": {
@@ -111,10 +123,24 @@ describe("e-mail alerts on changes only", () => {
       // Inherits the rest from default.
       "/settings/SMTP/client/targets/remind": { "remind every": "2s" },
       "/settings/SMTP/client/targets/outage": { address: `127.0.0.1:${flaky.port}` },
+      // Two results in a row before a problem counts, to its own recipient.
+      "/settings/SMTP/client/targets/confirm2": {
+        confirm: "2",
+        recipient: "confirm@example.com",
+      },
       "/settings/scheduler/schedules/default": { channel: "SMTP", interval: "1s" },
       "/settings/scheduler/schedules/flip": { command: "check_flag flip" },
       "/settings/scheduler/schedules/nag": { command: "check_flag nag", target: "remind" },
       "/settings/scheduler/schedules/retry": { command: "check_flag retry", target: "outage" },
+      "/settings/scheduler/schedules/alt": { command: "check_flag alt", target: "confirm2" },
+      // Runs once, at startup: one CRITICAL, handed to confirm2 under two
+      // names and to default, which mails it so we know it arrived.
+      "/settings/scheduler/schedules/once": {
+        command: "check_critical",
+        target: "confirm2,confirm2,default",
+        interval: "1h",
+        "run on startup": "true",
+      },
     });
     nscp.start();
   });
@@ -223,5 +249,22 @@ describe("e-mail alerts on changes only", () => {
       .filter((m) => subjectOf(m).includes("test alert"));
     expect(sent).toHaveLength(1);
     expect(subjectOf(sent[0])).toBe(`[NSClient++] test alert on ${HOST} is WARNING`);
+  });
+
+  it("mails a check alternating between WARNING and CRITICAL once, with confirm = 2", async () => {
+    const problem = await waitForMail(server, "PROBLEM", "alt");
+    expect(problem.rcptTo).toEqual(["confirm@example.com"]);
+    // Still alternating: a change of severity needs two in a row of its own.
+    await sleep(3_000);
+    expect(allFor(server, "alt")).toHaveLength(1);
+  });
+
+  it("counts a result once for a target named twice", async () => {
+    // default (confirm = 1) mails the one result; confirm2 must not, since
+    // one result is not two.
+    const problem = await waitForMail(server, "PROBLEM", "once");
+    expect(problem.rcptTo).toEqual(["ops@example.com"]);
+    await sleep(2_000);
+    expect(allFor(server, "once")).toHaveLength(1);
   });
 });
