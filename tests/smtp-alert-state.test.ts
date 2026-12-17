@@ -154,6 +154,13 @@ describe("e-mail alerts on changes only", () => {
         interval: "1h",
         "run on startup": "true",
       },
+      // The same, for a check that was fine.
+      "/settings/scheduler/schedules/quiet": {
+        command: "check_ok",
+        target: "removal",
+        interval: "1h",
+        "run on startup": "true",
+      },
     });
     nscp.start();
   });
@@ -303,5 +310,22 @@ describe("e-mail alerts on changes only", () => {
     };
     expect(state.aliases["gone"]).toBeUndefined();
     expect(state.saved_at).toBeGreaterThan(0);
+  });
+
+  it("mails a check that was OK and stopped reporting as removed, in a mail of its own", async () => {
+    const removedMail = await waitForMail(server, "REMOVED", "quiet");
+    const removed = parseMail(removedMail.data ?? "");
+
+    expect(removedMail.rcptTo).toEqual(["removed@example.com"]);
+    expect(removed.headers["subject"]).toBe(`[REMOVED] quiet on ${HOST} is UNKNOWN`);
+    // No incident to thread on.
+    expect(removed.headers["in-reply-to"]).toBeUndefined();
+    expect(removed.headers["references"]).toBeUndefined();
+    expect(removed.headers["message-id"]).not.toMatch(/nscp-incident/);
+    expect(removed.parts[0].body).toMatch(/has not reported for \d+s and is no longer tracked\. /);
+    expect(removed.parts[0].body).toContain("Last output seen, when it was OK:");
+    expect(removed.parts[0].body).not.toContain("recovery");
+    // Nothing else about it: an OK check sends no other mail.
+    expect(allFor(server, "quiet")).toHaveLength(1);
   });
 });
