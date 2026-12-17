@@ -1157,8 +1157,8 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
 )
 
-# Which results a client sends with notify = changes
-# (include/client/notification_tracker.hpp).
+# Which results a client sends with notify = changes, and the queue that
+# sends them (include/client/notification_tracker.hpp, notification_queue.hpp).
 NSCP_CREATE_TEST(
     client_notification_tracker_test
     SOURCES
@@ -1167,6 +1167,8 @@ NSCP_CREATE_TEST(
         GTest::gtest_main
         ${NSCP_DEF_PLUGIN_LIB}
         ${Boost_JSON_LIBRARY}
+        ${Boost_FILESYSTEM_LIBRARY}
+        ${Boost_THREAD_LIBRARY}
         ${Boost_DATE_TIME_LIBRARY}
     INCLUDES
         ${NSCP_INCLUDEDIR}
