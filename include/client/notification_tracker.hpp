@@ -159,6 +159,12 @@ inline boost::optional<status> parse_status(const std::string &value) {
 // still the same check.
 inline std::chrono::seconds default_forget_after() { return std::chrono::hours(48); }
 
+// The longest `remind every` or `forget after` taken as written. The clock
+// counts in units far smaller than a second, and a time of a few hundred
+// years does not fit it: compared with one, every check would count as
+// silent for too long. Ten years is as good as never.
+inline std::chrono::seconds longest_time() { return std::chrono::hours(24 * 3660); }
+
 struct policy {
   mode notify = mode::all;
   long long confirm = 1;
@@ -203,6 +209,10 @@ inline policy parse_policy(const std::string &notify, const std::string &confirm
   if (!remind_every.empty()) {
     try {
       p.remind_every = std::chrono::seconds(str::format::stox_as_time_sec<long long>(remind_every, "s"));
+      if (p.remind_every > longest_time()) {
+        p.remind_every = longest_time();
+        complain("remind every = " + remind_every + " is longer than 10 years; using 10 years");
+      }
     } catch (const std::exception &) {
       complain("remind every = " + remind_every + " is not a time (4h, 30m, 0); reminders are off");
     }
@@ -219,6 +229,10 @@ inline policy parse_policy(const std::string &notify, const std::string &confirm
       const long long seconds = str::format::stox_as_time_sec<long long>(forget_after, "s");
       if (seconds < 0) throw std::out_of_range("forget after");
       p.forget_after = std::chrono::seconds(seconds);
+      if (p.forget_after > longest_time()) {
+        p.forget_after = longest_time();
+        complain("forget after = " + forget_after + " is longer than 10 years; using 10 years (0 never forgets)");
+      }
     } catch (const std::exception &) {
       complain("forget after = " + forget_after + " is not a time (48h, 7d, 0); using 48h");
     }
@@ -323,11 +337,13 @@ inline bool observe(entry &e, const status s, const time_point now, const policy
     e.count = e.candidate_count;
     e.candidate.reset();
     e.candidate_count = 0;
-  } else if (e.streak >= p.confirm && !(e.current && qualifies(e.current.value(), p))) {
+  } else if (!e.notified && e.streak >= p.confirm && !(e.current && qualifies(e.current.value(), p))) {
     // Not yet a problem worth a mail, but `confirm` results in a row have
     // been: a check alternating between WARNING and CRITICAL is a problem,
     // even though neither status was seen `confirm` times in a row. It
     // counts in the status of this result, the one the mail shows.
+    // Only while no incident is open: inside one, a change of status needs
+    // `confirm` results of its own, whatever the status it leaves.
     e.previous = e.current;
     e.current = s;
     e.since = e.streak_since;
