@@ -173,3 +173,15 @@ TEST(NotificationDocument, AStringValuedMetricHasNoThresholds) {
   const mustache::value doc = notification::build_document(r, "h", "t");
   EXPECT_EQ(mustache::render("{{#lines}}{{#perf}}{{alias}}={{value}}{{#warn}}!{{/warn}}{{/perf}}{{/lines}}", doc), "version=0.29.0");
 }
+
+// --- what a mail is about -----------------------------------------------------
+
+TEST(NotificationDocument, ADurationReadsLikeOne) {
+  EXPECT_EQ(notification::format_duration(0), "0s");
+  EXPECT_EQ(notification::format_duration(45), "45s");
+  EXPECT_EQ(notification::format_duration(60), "1m");
+  EXPECT_EQ(notification::format_duration(12 * 60 + 5), "12m 5s");
+  EXPECT_EQ(notification::format_duration(2 * 3600 + 5 * 60 + 9), "2h 5m");
+  EXPECT_EQ(notification::format_duration(3 * 86400 + 4 * 3600 + 59), "3d 4h");
+  EXPECT_EQ(notification::format_duration(-5), "0s");
+}
