@@ -25,11 +25,15 @@ The two sets are joined on the session's instance name (`RDP-Tcp <n>`). A
 session that only one set knows still gets a record; `has_network` and
 `has_graphics` say which half was measured. If the graphics counter set cannot
 be read at all the check still reports the transport keywords, with
-`has_graphics` false on every record and the reason in the agent's log; if the
-network set cannot be read the check is UNKNOWN. This matters for thresholds on
-values where low is bad: write `frame_quality < 50 and has_graphics` rather
-than `frame_quality < 50`, or a session without graphics counters reads as
-quality 0 and alerts.
+`has_graphics` false on every record (the reason is in the agent's debug
+log); if the network set cannot be read the check is UNKNOWN.
+
+A keyword whose half was not measured reads 0, which matters wherever low is
+bad. Guard such thresholds with the matching flag: `frame_quality < 50 and
+has_graphics = 1` rather than `frame_quality < 50`, and `bandwidth < 1000 and
+has_network = 1` rather than `bandwidth < 1000` - otherwise a session without
+graphics counters reads as quality 0, and one without transport counters as
+0 kbit/s, and both alert.
 
 The frame rates and the three `frames_skipped_*` keywords are per-second rates
 and need two samples: pass `averages=true`, which makes the check take about

@@ -22,7 +22,7 @@ WARNING: RDP-Tcp 7: skipped 0/s client, 9/s network, 0/s server|'RDP-Tcp 3_frame
 **Alert on poor frame quality, only where it was measured:**
 
 ```
-check_rds_experience "warning=frame_quality < 70 and has_graphics" "critical=frame_quality < 40 and has_graphics"
+check_rds_experience "warning=frame_quality < 70 and has_graphics = 1" "critical=frame_quality < 40 and has_graphics = 1"
 WARNING: RDP-Tcp 7: rtt 187ms, 940kbit/s, frame quality 65%|...
 ```
 

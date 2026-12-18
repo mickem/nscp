@@ -6,4 +6,4 @@ windows:
   - source: 'PDH counters `RemoteFX Graphics` (Average Encoding Time, Frame Quality, Frames Skipped/Second - Insufficient Client/Network/Server Resources, Input/Output/Source Frames/Second, Graphics Compression ratio)'
     provides: 'frame_quality, encoding_time, frames_skipped and its _client/_network/_server parts, input_fps, output_fps, source_fps, compression_ratio, has_graphics'
     note: 'The per-second counters need a second sample, taken one second later only with averages=true; otherwise they read 0.'
-    without: 'A missing counter set is logged as an error and leaves has_graphics false and the graphics keywords at 0 on every session; so does a session without an instance in the set, without the log line'
+    without: 'A missing counter set is logged at debug and leaves has_graphics false and the graphics keywords at 0 on every session; so does a session without an instance in the set, without the log line'

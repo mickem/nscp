@@ -200,7 +200,7 @@ struct filter_obj_handler : public native_context {
     registry_
         .add_float(
             "rtt", [](auto obj) { return obj->rtt(); },
-            "Current round-trip time in milliseconds on the transport the session uses (udp_rtt or tcp_rtt, see transport)")
+            "Current round-trip time in milliseconds on the transport the session uses (udp_rtt or tcp_rtt, see transport; 0 when has_network is false)")
         .add_float_perf("ms", "", "_rtt");
     registry_.add_float("tcp_rtt", [](auto obj) { return obj->tcp_rtt; }, "Current TCP round-trip time in milliseconds").add_float_perf("ms", "", "_tcp_rtt");
     registry_.add_float("udp_rtt", [](auto obj) { return obj->udp_rtt; }, "Current UDP round-trip time in milliseconds").add_float_perf("ms", "", "_udp_rtt");
@@ -218,7 +218,7 @@ struct filter_obj_handler : public native_context {
     registry_
         .add_float(
             "bandwidth", [](auto obj) { return obj->bandwidth(); },
-            "Bandwidth the transport currently detects, in kbit/s (udp_bandwidth or tcp_bandwidth, see transport)")
+            "Bandwidth the transport currently detects, in kbit/s (udp_bandwidth or tcp_bandwidth, see transport; 0 when has_network is false)")
         .add_float_perf("", "", "_bandwidth");
     registry_.add_float(
                  "tcp_bandwidth", [](auto obj) { return obj->tcp_bandwidth; }, "Bandwidth detected on the TCP transport, in kbit/s")
@@ -343,9 +343,9 @@ void check_rds_experience(const PB::Commands::QueryRequestMessage::Request &requ
                                             averages);
   } catch (const PDH::pdh_exception &e) {
     // The transport half is still worth reporting, and has_graphics=false
-    // marks every record as not measured - but say why, or a frame_quality
-    // threshold goes quiet with nothing to explain it.
-    NSC_LOG_ERROR(counters_error(kGraphics, e) + " - check_rds_experience reports the transport keywords only");
+    // says on every record that the graphics half was not measured. Debug
+    // only: on a SKU without the set this happens on every run.
+    NSC_DEBUG_MSG_STD(counters_error(kGraphics, e) + " - check_rds_experience reports the transport keywords only");
   }
 
   for (const filter_obj &record : check_rds_internal::merge_experience(network, graphics)) {

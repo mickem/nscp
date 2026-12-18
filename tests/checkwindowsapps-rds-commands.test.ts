@@ -126,7 +126,7 @@ describeOnWindows("CheckWindowsApps RDS commands", () => {
 
   it("check_rds_experience honours empty-state and filters on its keywords", async () => {
     const out = await query("check_rds_experience", [
-      "filter=session = 'no such session' and has_graphics",
+      "filter=session = 'no such session' and has_graphics = 1",
       "empty-state=warning",
       "empty-syntax=nothing matched",
     ]);
