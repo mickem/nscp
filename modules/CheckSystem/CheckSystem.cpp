@@ -59,6 +59,7 @@
 #include "check_service.h"
 #include "check_swap_io.hpp"
 #include "check_temperature.hpp"
+#include "check_vmware_guest.hpp"
 #include "check_w32time.hpp"
 #include "counter_filter.hpp"
 #include "filter.hpp"
@@ -1514,6 +1515,14 @@ void CheckSystem::check_gpu(const PB::Commands::QueryRequestMessage::Request &re
     gpu_check::check_gpu(request, response);
   } catch (const std::exception &e) {
     nscapi::protobuf::functions::set_response_bad(*response, "Failed to check GPU adapters: " + std::string(e.what()));
+  }
+}
+
+void CheckSystem::check_vmware_guest(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  try {
+    vmware_guest_check::check_vmware_guest(request, response);
+  } catch (const std::exception &e) {
+    nscapi::protobuf::functions::set_response_bad(*response, "Failed to check VMware guest counters: " + std::string(e.what()));
   }
 }
 
