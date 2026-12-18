@@ -9,7 +9,7 @@
  * 1 Hz background collector and would return empty/zero data in one-shot
  * `nscp client --boot` mode.
  *
- * Hardware-dependent checks (battery, temperature, cpu frequency) assert the
+ * Hardware-dependent checks (battery, temperature, sensors, cpu frequency) assert the
  * documented no-hardware contract (OK "no battery" / UNKNOWN "no sensors")
  * when the machine lacks the hardware, and real values when it has it.
  */
@@ -691,6 +691,51 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
       expect(t).toBeGreaterThan(-60);
       expect(t).toBeLessThan(150);
     }
+  });
+
+  it("check_sensors reports fans/voltages/clocks or UNKNOWN without sensors", async () => {
+    // Read when the check runs on every platform (hwmon on Linux, the
+    // LibreHardwareMonitor / OpenHardwareMonitor WMI provider on Windows), so
+    // there is no collector to warm up. The thresholds are pinned to values
+    // no sensor reaches: the result then depends on whether the host has
+    // sensors, never on what they read.
+    const args = {
+      warning: "rpm > 10000000",
+      critical: "voltage > 10000000 or clock > 100000000",
+    };
+    const q = await executeQuery(key, "check_sensors", args);
+    if (q.result === UNKNOWN) {
+      // No sensors (a VM, a CI runner, Windows without the helper, macOS):
+      // the documented contract, with the reason after the colon.
+      expect(messageOf(q)).toMatch(/^No hardware sensors found: \S/);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/All \d+ sensor\(s\) seem ok/);
+    const perf = Object.values(perfOf(q));
+    expect(perf.length).toBeGreaterThan(0);
+    for (const p of perf) {
+      expect(String(p.unit ?? "")).toMatch(/^(rpm|V|MHz)$/);
+      expect(p.value as number).toBeGreaterThan(-1000);
+    }
+  });
+
+  it("check_sensors accepts its options over REST and filters by type", async () => {
+    // A valued boolean (show-all=true) and a filter on a keyword every row
+    // has: with sensors the type that does not exist matches nothing, which
+    // is the empty state (UNKNOWN by default, OK when asked for); without
+    // sensors the no-data answer comes first. Either way the options parsed.
+    const q = await executeQuery(key, "check_sensors", {
+      filter: "type = 'no-such-type'",
+      "show-all": "true",
+      "empty-state": "ok",
+    });
+    if (q.result === UNKNOWN) {
+      expect(messageOf(q)).toMatch(/^No hardware sensors found: \S/);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/No sensors match the filter/);
   });
 
   it("check_cpu_frequency reports clocks or UNKNOWN without cpufreq", async () => {
@@ -1597,6 +1642,39 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     for (const row of msg.split(", ")) {
       expect(row).toMatch(/^type=(hardware|software|unknown) luid=0x[0-9A-F]{8}_0x[0-9A-F]{8} load=\d+ mem=\d+\/\d+ procs=\d+$/);
     }
+  });
+
+  // --- check_vmware_guest (Windows) ---------------------------------------------
+
+  it("check_vmware_guest reports host contention or the documented not-a-guest contract (Windows)", async () => {
+    if (!onWindows) return; // check_vmware_guest reads the VMware Tools counter sets (CheckSystem).
+    // CI runners are not VMware guests: no "VM Processor" / "VM Memory" counter
+    // set exists, no row is built and the check lands in its UNKNOWN empty
+    // state. On a VMware guest, thresholds pinned off make the verdict
+    // independent of how contended its host is.
+    const q = await executeQuery(key, "check_vmware_guest", { warning: "none", critical: "none" });
+    if (q.result === UNKNOWN) {
+      expect(messageOf(q)).toMatch(/No VMware guest counters found \(VM Processor, VM Memory\)/);
+      expect(Object.keys(perfOf(q))).toHaveLength(0);
+      return;
+    }
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/VMware guest: CPU stolen [\d.]+%, ballooned .+, swapped .+, host info (available|hidden|partial)/);
+  });
+
+  it("check_vmware_guest empty-state=ok makes a non-guest OK and renders its keywords on a guest (Windows)", async () => {
+    if (!onWindows) return;
+    const q = await executeQuery(key, "check_vmware_guest", {
+      warning: "none",
+      critical: "none",
+      "empty-state": "ok",
+      "top-syntax": "${list}",
+      "detail-syntax": "info=${host_info} vcpus=${vcpus} steal=${cpu_stolen_pct} limit=${cpu_limit}",
+    });
+    expect(q.result).toBe(OK);
+    const msg = messageOf(q);
+    if (/No VMware guest counters found/.test(msg)) return;
+    expect(msg).toMatch(/^info=(available|hidden|partial) vcpus=\d+ steal=[\d.]+ limit=-?\d+$/);
   });
 
   // --- check_w32time (Windows) -------------------------------------------------

@@ -36,6 +36,7 @@ A list of all available queries (check commands)
 | [check_disk_write](#check_disk_write) *(experimental)*       | Verify that a disk is writable by creating a test file, writing to it, reading it back and deleting it.                                                                     |
 | [check_drivesize](#check_drivesize)                          | Check the size (free-space) of a drive or volume.                                                                                                                           |
 | [check_files](#check_files)                                  | Check various aspects of a file and/or folder.                                                                                                                              |
+| [check_fsrm_quota](#check_fsrm_quota) *(experimental)*       | Check File Server Resource Manager (FSRM) quota usage per folder: a volume can have free space while a user or department quota on it is full. Windows only.                |
 | [check_largest_files](#check_largest_files) *(experimental)* | Find the largest files (or folders) beneath a folder. Reads the NTFS Master File Table on Windows when it can.                                                              |
 | [check_mount](#check_mount) *(experimental)*                 | Check that a filesystem is mounted with the expected fstype and options.                                                                                                    |
 | [check_shadowcopy](#check_shadowcopy) *(experimental)*       | Check VSS shadow-copy (Volume Shadow Copy) recency, count and shadow-storage usage per volume. Windows only.                                                                |
@@ -1664,6 +1665,221 @@ This command also accepts the standard [help options](../common-options.md#stand
 | written         | When file was last written to                                       |
 | written_l       | When file was last written  to (local time)                         |
 | written_u       | When file was last written  to (UTC)                                |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_fsrm_quota
+
+*Available on Windows only.*
+
+!!! warning "Experimental"
+
+    This check command is experimental: it works, but its options, filter keywords
+    and output may change in a future release. Please try it and report
+    anything that does not behave the way you expect.
+
+Check File Server Resource Manager (FSRM) quota usage per folder: a volume can have free space while a user or department quota on it is full. Windows only.
+
+#### About `check_fsrm_quota`
+
+`check_fsrm_quota` reports the quotas of **File Server Resource Manager**
+(FSRM), one row per quota, read from `MSFT_FSRMQuota` in the
+`root\Microsoft\Windows\FSRM` WMI namespace. On a quota-managed file server
+the volume can be 60% free while a user's or a department's quota on it is
+full - writes fail for that user, and no volume-level check
+(`check_drivesize`, `check_uncpath`) notices.
+
+`size` is the quota limit, `used` what is charged to it, and `used_pct` the
+share of the limit in use. A **soft** quota (`soft_limit = 1`) only monitors
+and does not block writes, so its `used` can pass the limit: `used_pct` then
+goes above 100 and `free` stays at 0.
+
+`thresholds` lists the notification thresholds configured on the quota, and
+`threshold_reached` is the highest of them the usage has reached (compared
+exactly, not through the rounded `used_pct`). `quota_state` sums this up:
+`exceeded` when usage has reached the limit, `threshold` when a configured
+threshold is reached, otherwise `ok`. Thresholding on `quota_state` lets the
+per-quota settings in FSRM decide when to alert instead of one percentage for
+every quota.
+
+Defaults: **WARNING** when `used_pct > 85`, **CRITICAL** when `used_pct > 95`,
+and the filter `disabled = 0` leaves out disabled quotas. The empty state is
+**OK**: a server without the FSRM role service, or without quotas, is not a
+problem in itself - pass `empty-state=critical` where quotas are expected.
+Any other WMI failure (access denied, the FSRM service not answering) is
+reported as UNKNOWN rather than as "no quotas".
+
+Only quotas are covered: file screens and storage reports are not.
+
+**Jump to section:**
+
+* [Sample Commands](#check_fsrm_quota_samples)
+* [Data sources and privileges](#check_fsrm_quota_sources)
+* [Command-line Arguments](#check_fsrm_quota_options)
+* [Filter keywords](#check_fsrm_quota_filter_keys)
+
+
+<a id="check_fsrm_quota_samples"></a>
+#### Sample Commands
+
+The output below is illustrative: it was rendered by the check from synthetic
+quota rows, not captured from a live file server.
+
+**Default check:**
+
+One department share is over 85% of its quota; the volume it lives on has
+plenty of free space, so `check_drivesize` stays OK. Only the quotas with a
+problem are listed. Disabled quotas are left out by the default filter.
+
+```
+check_fsrm_quota
+WARNING: D:\Shares\Finance: 8.8GB/10GB used (88%)|'D:\Shares\Finance_used_pct'=88%;85;95 'D:\Shares\HR_used_pct'=41%;85;95
+```
+
+When every quota is below the thresholds:
+
+```
+check_fsrm_quota
+OK: All 2 quota(s) are ok.|'D:\Shares\Finance_used_pct'=62%;85;95 'D:\Shares\HR_used_pct'=41%;85;95
+```
+
+**Short thresholds:**
+
+`-w` and `-c` bound `used_pct`.
+
+```
+check_fsrm_quota -w 90 -c 98
+OK: All 2 quota(s) are ok.|'D:\Shares\Finance_used_pct'=88%;90;98 'D:\Shares\HR_used_pct'=41%;90;98
+```
+
+**Alert on the thresholds configured in FSRM rather than one percentage:**
+
+Each FSRM quota carries its own notification thresholds (85%, 95%, ...).
+`quota_state` is `threshold` once usage reaches any of them and `exceeded`
+once usage has reached the limit, so the quota administrator's settings drive
+the alert.
+
+```
+check_fsrm_quota "warning=quota_state = 'threshold'" "critical=quota_state = 'exceeded'" "detail-syntax=${path}: ${used_pct}% (threshold ${threshold_reached}% of ${thresholds})"
+CRITICAL: D:\Shares\Finance: 88% (threshold 85% of 85, 95), D:\Users\jdoe: 100% (threshold 95% of 85, 95)
+```
+
+**Only the hard quotas under one folder, with free space in GB:**
+
+```
+check_fsrm_quota "filter=disabled = 0 and soft_limit = 0 and path like 'D:\Users\'" "warning=free < 1G" "critical=free < 200M" "detail-syntax=${path}: %(format_bytes(free, 'GB', 1)) GB free"
+WARNING: D:\Users\jdoe: 0.6 GB free|'D:\Users\jdoe_free'=644245094B;1073741824;209715200
+```
+
+**A file server that must enforce quotas:**
+
+A server without the FSRM role, or without any quota, is OK by default. Turn
+that into an alert where quotas are expected:
+
+```
+check_fsrm_quota empty-state=critical
+CRITICAL: No FSRM quotas found
+```
+
+
+
+<a id="check_fsrm_quota_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                               | Provides                                                                                                                                  | Privilege        | Requires                                                                                                                                                                                                                                   | Notes  |
+|----------|------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | WMI `MSFT_FSRMQuota` (`root\Microsoft\Windows\FSRM`) | path, size, used, peak usage, soft limit, disabled, template, description and the configured notification threshold percentages per quota | *not determined* | Windows Management Instrumentation (`Winmgmt`) service<br>File Server Resource Manager role service (`FS-Resource-Manager`), which provides the `root\Microsoft\Windows\FSRM` namespace<br>File Server Resource Manager service (`SrmSvc`) | note 1 |
+
+1. *Without it:* Without the FSRM role service the namespace or class is missing: no quotas, so the check returns its empty state (OK by default). Any other WMI error is reported as UNKNOWN.
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_fsrm_quota_options"></a>
+#### Command-line Arguments
+
+        
+        
+| Option                   | Default Value | Description                                                                                            |
+|--------------------------|---------------|--------------------------------------------------------------------------------------------------------|
+| [w](#check_fsrm_quota_w) | 85            | Short form of warning: -w N is the same as warning="used_pct > N" and replaces the default warning.    |
+| [c](#check_fsrm_quota_c) | 95            | Short form of critical: -c N is the same as critical="used_pct > N" and replaces the default critical. |
+
+
+
+<h5 id="check_fsrm_quota_w">w:</h5>
+
+Short form of warning: -w N is the same as warning="used_pct > N" and replaces the default warning.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `85`
+
+<h5 id="check_fsrm_quota_c">c:</h5>
+
+Short form of critical: -c N is the same as critical="used_pct > N" and replaces the default critical.
+Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression as it is.
+
+*Default Value:* `95`
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                           | Default Value                                |
+|------------------------------------------------------------------------------------------------------------------|----------------------------------------------|
+| <a id="check_fsrm_quota_filter"></a>[filter](../common-options.md#filter)                                        | disabled = 0                                 |
+| <a id="check_fsrm_quota_warning"></a>[warning](../common-options.md#warning)                                     | used_pct > 85                                |
+| <a id="check_fsrm_quota_warn"></a>[warn](../common-options.md#warn)                                              |                                              |
+| <a id="check_fsrm_quota_critical"></a>[critical](../common-options.md#critical)                                  | used_pct > 95                                |
+| <a id="check_fsrm_quota_crit"></a>[crit](../common-options.md#crit)                                              |                                              |
+| <a id="check_fsrm_quota_ok"></a>[ok](../common-options.md#ok)                                                    |                                              |
+| <a id="check_fsrm_quota_debug"></a>[debug](../common-options.md#debug)                                           | false                                        |
+| <a id="check_fsrm_quota_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                        |
+| <a id="check_fsrm_quota_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | ok                                           |
+| <a id="check_fsrm_quota_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                              |
+| <a id="check_fsrm_quota_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                        |
+| <a id="check_fsrm_quota_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                            |
+| <a id="check_fsrm_quota_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${problem_list}                   |
+| <a id="check_fsrm_quota_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               | %(status): All %(count) quota(s) are ok.     |
+| <a id="check_fsrm_quota_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | %(status): No FSRM quotas found              |
+| <a id="check_fsrm_quota_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${path}: ${used}/${size} used (${used_pct}%) |
+| <a id="check_fsrm_quota_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${path}                                      |
+| <a id="check_fsrm_quota_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                        |
+| <a id="check_fsrm_quota_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                              |
+| <a id="check_fsrm_quota_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                              |
+| <a id="check_fsrm_quota_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                           |
+| <a id="check_fsrm_quota_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                              |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_fsrm_quota_filter_keys"></a>
+#### Filter keywords
+
+| Option            | Description                                                                                                            |
+|-------------------|------------------------------------------------------------------------------------------------------------------------|
+| convert_bytes()   | Convert a byte count to a specific unit and return the numeric value (1024-based). Useful in thresholds.               |
+| description       | Quota description                                                                                                      |
+| disabled          | 1 if the quota is disabled                                                                                             |
+| format_bytes()    | Format a number as a human-readable byte string.                                                                       |
+| format_number()   | Render a number with a fixed number of decimals, using the check's decimal and thousands separators.                   |
+| free              | Bytes left before the limit, 0 when over it (takes units, e.g. free < 1G)                                              |
+| free_pct          | Percentage of the quota limit still free                                                                               |
+| matches_template  | 1 if the quota still matches the template it was created from                                                          |
+| path              | Folder the quota applies to                                                                                            |
+| peak_used         | Highest usage recorded for the quota in bytes                                                                          |
+| quota_state       | exceeded when usage has reached the limit, threshold when a configured notification threshold is reached, otherwise ok |
+| scale()           | Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal Mbps with scale(value, 1000000)).     |
+| size              | Quota limit in bytes (takes units, e.g. size < 10G)                                                                    |
+| soft_limit        | 1 for a soft quota (monitoring only: writes past the limit are not blocked)                                            |
+| template          | Name of the quota template the quota was created from (empty if none)                                                  |
+| threshold_reached | Highest configured notification threshold (percent) the usage has reached, 0 if none                                   |
+| thresholds        | Notification thresholds configured on the quota, ascending percentages (e.g. 85, 95)                                   |
+| used              | Bytes charged to the quota (takes units, e.g. used > 9G)                                                               |
+| used_pct          | Percentage of the quota limit in use (above 100 for a soft quota over its limit)                                       |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 
@@ -3663,6 +3879,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 | [/settings/disk/diagnostics](#/settings/disk/diagnostics) |                  |
 | [/settings/disk/facts](#/settings/disk/facts)             |                  |
 | [/settings/disk/files](#predefined-paths)                 | PREDEFINED PATHS |
+| [/settings/disk/metrics](#/settings/disk/metrics)         |                  |
 
 
 ### /settings/disk <a id="/settings/disk"></a>
@@ -3939,4 +4156,81 @@ A name defined here can be used as file=<name> (or path=<name>) in any access mo
 ```ini
 # Files and folders the disk checks may use by name, as <name> = <path>.
 [/settings/disk/files]
+```
+
+### /settings/disk/metrics <a id="/settings/disk/metrics"></a>
+
+
+
+| Key                        | Default Value | Description       |
+|----------------------------|---------------|-------------------|
+| [default](#metrics-level)  | full          | Metrics level     |
+| [free](#disk-free-metrics) |               | DISK FREE METRICS |
+| [io](#disk-i/o-metrics)    |               | DISK I/O METRICS  |
+
+
+```ini
+# 
+[/settings/disk/metrics]
+default=full
+```
+
+#### Metrics level <a id="/settings/disk/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything; summary keeps each section's totals and drops its per-instance samples (per core, per interface, per disk), and is a strict subset of full - no key moves; off publishes nothing. The other keys in this section override it for one section, and an empty one inherits it. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data.
+
+
+| Key            | Description                                       |
+|----------------|---------------------------------------------------|
+| Path:          | [/settings/disk/metrics](#/settings/disk/metrics) |
+| Key:           | default                                           |
+| Default value: | `full`                                            |
+
+
+**Sample:**
+
+```
+[/settings/disk/metrics]
+# Metrics level
+default=full
+```
+
+#### DISK FREE METRICS <a id="/settings/disk/metrics/free"></a>
+
+Level for disk.free, space per mounted volume plus disk.free.total.{total,free,used,user_free,free_pct,used_pct}: the space of every volume listed added up, with the shares recomputed from the sums. A filesystem mounted at several places (the same device id or block device) is counted once, and ZFS datasets are added as the pool they share (what each has used plus the pool's free space once, so snapshots and unmounted datasets are not in it); on Windows every volume listed is added. The total is published at full and at summary; summary keeps only it and drops the per-volume rows. It has no used_change_1h/24h, and it is left out when no volume reports a size, and when a volume is itself named total. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                       |
+|----------------|---------------------------------------------------|
+| Path:          | [/settings/disk/metrics](#/settings/disk/metrics) |
+| Key:           | free                                              |
+| Default value: | _N/A_                                             |
+
+
+**Sample:**
+
+```
+[/settings/disk/metrics]
+# DISK FREE METRICS
+free=
+```
+
+#### DISK I/O METRICS <a id="/settings/disk/metrics/io"></a>
+
+Level for disk.io, I/O rates, latencies and queue lengths per physical disk, and the _Total row that aggregates them. summary keeps the _Total row (disk.io._Total.*) and drops the per-disk rows. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                       |
+|----------------|---------------------------------------------------|
+| Path:          | [/settings/disk/metrics](#/settings/disk/metrics) |
+| Key:           | io                                                |
+| Default value: | _N/A_                                             |
+
+
+**Sample:**
+
+```
+[/settings/disk/metrics]
+# DISK I/O METRICS
+io=
 ```
