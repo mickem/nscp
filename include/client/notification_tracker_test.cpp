@@ -114,6 +114,22 @@ TEST(NotificationTracker, AProblemThatAlternatesBetweenWarningAndCriticalIsConfi
   EXPECT_EQ(f.count, 3) << "three results in a problem";
 }
 
+TEST(NotificationTracker, InsideAnIncidentAnAlternationIsNotAChangeEvenFromBelowTheMinimum) {
+  // minimum status = unknown: an incident opened on UNKNOWN that changed to
+  // WARNING sits below the minimum. UNKNOWN then CRITICAL is two qualifying
+  // results in a row, but neither status was seen twice: no change mail.
+  const nf::policy p = changes(2, 0, status::unknown);
+  nf::entry e;
+  e.seen_since_start = 10;  // not just after a restart
+  EXPECT_EQ(run(e, p, {status::unknown, status::unknown, status::warning, status::warning}),
+            (std::vector<kind>{kind::none, kind::problem, kind::none, kind::change}));
+  const std::vector<kind> out = run(e, p, {status::unknown, status::critical, status::unknown, status::critical}, 600);
+  for (const kind k : out) EXPECT_EQ(k, kind::none);
+  EXPECT_EQ(e.current.value(), status::warning);
+  // Two in a row of the new status are a change, as anywhere else.
+  EXPECT_EQ(run(e, p, {status::warning, status::critical, status::critical}, 1200), (std::vector<kind>{kind::none, kind::none, kind::change}));
+}
+
 TEST(NotificationTracker, AnAlternationThatDipsBelowTheMinimumIsNotConfirmed) {
   // minimum status = critical: a WARNING is not a problem worth a mail, so
   // CRITICAL, WARNING, CRITICAL is not two qualifying results in a row.
@@ -283,6 +299,24 @@ TEST(NotificationTracker, AValueThatDoesNotParseKeepsTheDefaultAndSaysSo) {
   EXPECT_NE(problems.find("confirm = 0"), std::string::npos) << problems;
   EXPECT_NE(problems.find("remind every = soon"), std::string::npos) << problems;
   EXPECT_NE(problems.find("minimum status = ok"), std::string::npos) << problems;
+}
+
+TEST(NotificationTracker, ATimeTooLongForTheClockIsTenYearsAndSaysSo) {
+  std::string problems;
+  const nf::policy p = nf::parse_policy("changes", "1", "999999d", "warning", "999999d", "", problems);
+  EXPECT_EQ(p.remind_every, nf::longest_time());
+  EXPECT_EQ(p.forget_after, nf::longest_time());
+  EXPECT_NE(problems.find("remind every = 999999d"), std::string::npos) << problems;
+  EXPECT_NE(problems.find("forget after = 999999d"), std::string::npos) << problems;
+  // Neither is reached by a check heard from a moment ago.
+  nf::entry e;
+  run(e, p, {status::critical});
+  EXPECT_FALSE(nf::is_forgotten(e, p, at(3600)));
+  EXPECT_FALSE(nf::reminder_due(e, p, at(3600)));
+  // Ten years itself is taken as written.
+  problems.clear();
+  EXPECT_EQ(nf::parse_policy("changes", "1", "3660d", "warning", "3660d", "", problems).forget_after, nf::longest_time());
+  EXPECT_TRUE(problems.empty()) << problems;
 }
 
 // --- saved state ---------------------------------------------------------------------
