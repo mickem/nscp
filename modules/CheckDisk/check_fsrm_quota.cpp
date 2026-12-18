@@ -73,7 +73,9 @@ const char *const kNamespace = "root\\Microsoft\\Windows\\FSRM";
 
 // Without the File Server Resource Manager role service the namespace does not
 // exist (ConnectServer fails with WBEM_E_INVALID_NAMESPACE); an older or
-// partial install may have the namespace without the class.
+// partial install may have the namespace without the class. Only consulted
+// for an error raised while opening the query: WBEM_E_NOT_FOUND is also what
+// IWbemClassObject::Get returns for a property a row does not have.
 bool fsrm_not_installed(const wmi_impl::wmi_exception &e) {
   const HRESULT hr = e.get_code();
   return hr == WBEM_E_INVALID_NAMESPACE || hr == WBEM_E_INVALID_CLASS || hr == WBEM_E_NOT_FOUND;
@@ -110,13 +112,20 @@ std::vector<long long> read_threshold_percentages(const wmi_impl::row &r) {
 
 quotas_type query() {
   quotas_type quotas;
+  // Set once WMI has answered the query. Only an error before that can mean
+  // "FSRM is not installed"; one after it is a real failure part way through
+  // the quotas, and swallowing it would report the rows read so far as if
+  // they were all of them.
+  bool opened = false;
   try {
     // SELECT * rather than a column list: a property this Windows version does
     // not have would fail the whole query, and that failure would be
     // indistinguishable from "no quotas" to anyone reading the result.
     wmi_impl::query q("SELECT * FROM MSFT_FSRMQuota", kNamespace, "", "");
     wmi_impl::row_enumerator rows = q.execute();
-    while (rows.has_next()) {
+    bool more = rows.has_next();
+    opened = true;
+    for (; more; more = rows.has_next()) {
       const wmi_impl::row &r = rows.get_next();
       fsrm_quota quota;
       quota.path = r.get_string_or_empty("Path");
@@ -135,9 +144,10 @@ quotas_type query() {
     }
   } catch (const wmi_impl::wmi_exception &e) {
     // No FSRM role: no quotas, reported through the empty state. Anything
-    // else (access denied, the FSRM service not answering) is a real failure
-    // and must not read as "no quotas".
-    if (!fsrm_not_installed(e)) throw;
+    // else (access denied, the FSRM service not answering, a quota row that
+    // cannot be read) is a real failure and must not read as "no quotas" -
+    // nor as a shorter list of quotas.
+    if (opened || !fsrm_not_installed(e)) throw;
   }
   return quotas;
 }

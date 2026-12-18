@@ -70,9 +70,10 @@ typedef std::list<fsrm_quota> quotas_type;
 
 // Platform data acquisition: WMI on Windows, empty list elsewhere. A host
 // without the FSRM role service (namespace or class missing) yields an empty
-// list; any other WMI failure (access denied, the FSRM service not answering)
-// throws wmi_impl::wmi_exception so the check reports it instead of claiming
-// there are no quotas.
+// list; any other WMI failure (access denied, the FSRM service not answering,
+// or any error once the query has been answered, such as a quota row that
+// cannot be read) throws wmi_impl::wmi_exception so the check reports it
+// instead of claiming there are no quotas, or fewer than there are.
 quotas_type query();
 
 namespace check {
