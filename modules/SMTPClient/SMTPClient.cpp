@@ -115,7 +115,6 @@ bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
       policy_of(client_.get_target(name), problems);
       if (!problems.empty()) NSC_LOG_ERROR("SMTP target " + name + ": " + problems);
     }
-    state_folder_ = (boost::filesystem::path(get_core()->expand_path("${cache-folder}")) / "notifications").string();
     {
       std::lock_guard<std::mutex> lock(notifiers_mutex_);
       accepting_ = true;
@@ -174,7 +173,7 @@ bool SMTPClient::unloadModule() {
 // meanwhile is not held up behind a send. A result that got hold of one of
 // these notifiers before the swap is refused by it once it is closed, and
 // handleNotification() takes it to the notifier that replaces it; nothing
-// that still holds a closed notifier writes its state file again.
+// that still holds a closed notifier writes its state again.
 void SMTPClient::stop_notifiers() {
   std::map<std::string, std::shared_ptr<notifier_type> > stopping;
   {
@@ -196,7 +195,17 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
   notifier_type::options opts;
   opts.name = "SMTP target " + target;
   opts.rules = rules;
-  if (!state_folder_.empty()) opts.state_file = (boost::filesystem::path(state_folder_) / client::notify::state_file_name("smtp-", target)).string();
+  // What the target knows is kept in the core's storage, one entry a target:
+  // read when the agent starts, written when it exits, and untouched by a
+  // settings reload in between.
+  opts.read_state = [this, target]() {
+    const nscapi::core_helper::storage_map saved = nscapi::core_helper(get_core(), get_id()).get_storage_strings(state_context(), true);
+    const auto found = saved.find(target);
+    return found == saved.end() ? std::string() : found->second;
+  };
+  opts.write_state = [this, target](const std::string &state) {
+    return nscapi::core_helper(get_core(), get_id()).put_storage(state_context(), target, state, true, false);
+  };
   // What a `removed` mail needs after a restart, when the check's result is
   // gone: the result's names, status and the start of its output, and the
   // host it was about. The target and the sender are the configured ones.

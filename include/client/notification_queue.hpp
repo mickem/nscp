@@ -41,7 +41,7 @@
 //
 // What is kept is at most kept_bytes per check (kept_bytes_open with an
 // incident open). With the bounds as they are - 5000 checks, keys of 256
-// bytes, 1 KiB kept - the state file of a target stays under 8 MiB (7.3 MiB
+// bytes, 1 KiB kept - the saved state of a target stays under 8 MiB (7.3 MiB
 // measured, NotificationForget.WhatIsKeptIsBounded), and under 5 MiB when no
 // incident is open.
 //
@@ -49,24 +49,25 @@
 // clock stepped forward, would make every alias look silent for the time
 // nobody was running. The thread notices that it woke far later than it asked
 // to and does not count that time against the aliases (skip()). The time the
-// agent was not running at all is not counted either: the state file says
+// agent was not running at all is not counted either: the saved state says
 // when it was saved, and load() moves the clocks on by the time since.
 //
 // Reminders are due on this thread's clock, not on the next result.
 //
-// The state is saved to `state_file` (written to a temporary file and renamed
-// over it, so a crash leaves the old file or the new one), right after a mail
-// went out, otherwise at most every `save_every`, and when the thread stops.
-// A file that cannot be read is logged and ignored: the worst it costs is a
-// problem mailed twice.
+// The notifier keeps no file of its own. Its state is handed to `write_state`
+// when it stops - the agent exits, the module is unloaded, the settings are
+// reloaded - and asked of `read_state` when the next one starts; nothing is
+// written in between. The owner puts it in the core's storage, which is read
+// when the agent starts and written when it exits. An agent that crashes
+// therefore starts with the state of its last clean stop: a problem that
+// began since is mailed again, and one that ended since gets its recovery.
+// State that cannot be read is logged and ignored.
 
 #include <atomic>
-#include <boost/filesystem.hpp>
 #include <chrono>
 #include <client/notification_tracker.hpp>
 #include <condition_variable>
 #include <deque>
-#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -125,29 +126,6 @@ inline unsigned long long fnv1a(const std::string &text) {
   return hash;
 }
 
-// The file name a target keeps its state under: `<prefix><name>.json`, with
-// the target's name as it is where that is safe - lower case letters, digits,
-// '.', '-' and '_', not starting with a '.'. Any other name has its other
-// characters replaced by '_' and a hash of the name as written appended, so
-// two targets never share a file: `ops team` and `ops_team` differ, and so do
-// `Ops` and `ops` on a file system that ignores case.
-inline std::string state_file_name(const std::string &prefix, const std::string &target) {
-  std::string safe;
-  bool as_written = !target.empty() && target[0] != '.';
-  for (const char c : target) {
-    const auto u = static_cast<unsigned char>(c);
-    const bool lower = (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9') || c == '.' || c == '-' || c == '_';
-    const bool upper = u >= 'A' && u <= 'Z';
-    if (!lower) as_written = false;
-    safe.push_back(lower || upper ? c : '_');
-  }
-  if (as_written) return prefix + safe + ".json";
-  if (!safe.empty() && safe[0] == '.') safe[0] = '_';
-  std::ostringstream ss;
-  ss << prefix << safe << "~" << std::hex << fnv1a(target) << ".json";
-  return ss.str();
-}
-
 template <class Payload>
 class notifier {
  public:
@@ -163,8 +141,11 @@ class notifier {
     // For the log, and the thread's name.
     std::string name;
     policy rules;
-    // Empty keeps the state in memory only.
-    std::string state_file;
+    // Where the state is kept between two notifiers of a target: what the
+    // last one wrote (empty when there is nothing), and where to write it.
+    // Either left empty keeps the state in memory only.
+    std::function<std::string()> read_state;
+    std::function<bool(const std::string &)> write_state;
     std::size_t max_queued = 100;
     // The checks tracked at most. A new one past it makes room by
     // forgetting the one heard from longest ago that has no incident open
@@ -172,7 +153,6 @@ class notifier {
     std::size_t max_tracked = 5000;
     std::chrono::seconds first_retry{5};
     std::chrono::seconds max_retry{300};
-    std::chrono::seconds save_every{30};
     // What of a result is saved, so a `removed` mail can still be sent after
     // a restart, and how it is made back into one; only used when the rules
     // say `notify removed`. `keep` is told the most it may return, and what
@@ -230,7 +210,6 @@ class notifier {
         }
         payloads_[alias] = std::move(payload);
       }
-      dirty_ = true;
       refresh(alias, now);
       wake_ = true;
     }
@@ -305,7 +284,6 @@ class notifier {
         payloads_.erase(it->first);
         evicted_.erase(it->first);
         it = entries_.erase(it);
-        dirty_ = true;
         continue;
       }
       if (reminder_due(it->second, opts_.rules, now) && find_item(it->first) == queue_.end() && payloads_.count(it->first) != 0)
@@ -321,7 +299,6 @@ class notifier {
                                   " mails are queued); they are sent as it empties");
     removals_waiting_ = removals_waiting;
 
-    bool sent_any = false;
     while (!stopping_) {
       auto due = queue_.begin();
       while (due != queue_.end() && (due->sending || due->next_attempt > now)) ++due;
@@ -369,7 +346,6 @@ class notifier {
       if (item != queue_.end()) item->sending = false;
       if (ok) {
         ++stats_->sent;
-        sent_any = true;
         const auto e = entries_.find(msg.alias);
         if (current && msg.what == kind::removed) {
           // Told: forgotten. A result that arrived during the send would have
@@ -377,13 +353,11 @@ class notifier {
           // check is alive, and below its incident is closed by the mail
           // that did go out, so its next problem is a new one.
           forget(msg.alias);
-          dirty_ = true;
           update_queued();
           continue;
         }
         if (e != entries_.end()) sent(e->second, msg.what, msg.told, msg.incident, at);
         if (current) queue_.erase(item);
-        dirty_ = true;
         if (e != entries_.end()) refresh(msg.alias, at);
       } else {
         ++stats_->failed;
@@ -406,7 +380,6 @@ class notifier {
       update_queued();
     }
 
-    const bool save = dirty_ && !opts_.state_file.empty() && (sent_any || now - last_save_ >= opts_.save_every);
     time_point next = now + std::chrono::hours(1);
     for (const auto &i : queue_) {
       if (!i.sending) next = (std::min)(next, i.next_attempt);
@@ -428,11 +401,8 @@ class notifier {
         if (remind > now) next = (std::min)(next, remind);
       }
     }
-    if (dirty_ && !opts_.state_file.empty() && !save) next = (std::min)(next, last_save_ + opts_.save_every);
     // Removals waiting for room: the queue may have emptied in this pass.
     if (removals_waiting_ > 0) next = (std::min)(next, now + std::chrono::seconds(1));
-    lock.unlock();
-    if (save) save_now(now);
     return (std::max)(next, now);
   }
 
@@ -464,9 +434,10 @@ class notifier {
     bool save = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      // Saved even when nothing changed, so the file says when the agent
-      // stopped: the time until it starts again is not counted as silence.
-      save = !opts_.state_file.empty() && (dirty_ || !entries_.empty());
+      // The one time the state is written, even when it is empty (so that
+      // what was read is replaced). It says when, so the time until the
+      // agent starts again is not counted as silence.
+      save = static_cast<bool>(opts_.write_state);
     }
     if (save) save_now(clock_());
   }
@@ -476,7 +447,7 @@ class notifier {
   // reload). From the moment it is called observe() refuses results, so one
   // that raced the close is handed to the notifier that replaces this one
   // rather than kept where nothing will send or save it; and once it has
-  // returned the state file is never written again, so whatever still holds
+  // returned the state is never written again, so whatever still holds
   // this notifier cannot write over its successor's state. The destructor
   // closes, and is a no-op on a notifier that was closed already.
   void close() {
@@ -505,19 +476,13 @@ class notifier {
   // --- state -------------------------------------------------------------------
 
   // Read the saved state, if there is any, with its clocks moved on by the
-  // time the agent was down (time_stands_still()); a file that cannot be
+  // time the agent was down (time_stands_still()); state that cannot be
   // read is logged and ignored.
   void load(const time_point now) {
-    if (opts_.state_file.empty()) return;
-    boost::system::error_code ec;
-    if (!boost::filesystem::exists(opts_.state_file, ec)) return;
-    std::string text;
+    if (!opts_.read_state) return;
     try {
-      std::ifstream in(opts_.state_file, std::ios::binary);
-      if (!in) throw std::runtime_error("cannot open it");
-      std::ostringstream ss;
-      ss << in.rdbuf();
-      text = ss.str();
+      const std::string text = opts_.read_state();
+      if (text.empty()) return;
       entry_map loaded = deserialize(text, now);
       // Kept for removals this target no longer mails.
       if (!opts_.rules.notify_removed) {
@@ -525,36 +490,35 @@ class notifier {
       }
       std::lock_guard<std::mutex> lock(mutex_);
       entries_ = std::move(loaded);
-      // A file from a build with a larger bound, or edited by hand.
+      // State from a build with a larger bound.
       make_room(opts_.max_tracked);
-      last_save_ = now;
     } catch (const std::exception &e) {
-      log(log_level::warning, "ignoring the saved notification state in " + opts_.state_file + ": " + e.what());
+      log(log_level::warning, std::string("ignoring the saved notification state: ") + e.what());
     }
   }
 
-  // Write the state now. False (and logged, once until it works again) when
-  // it could not be written.
+  // Hand the state to `write_state` now: what stop() does. False (and
+  // logged) when it was not taken.
   bool save_now(const time_point now) {
+    if (!opts_.write_state) return false;
     std::string text;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      // Closed and saved: the file belongs to the notifier that replaced
+      // Closed and saved: the state belongs to the notifier that replaced
       // this one.
       if (retired_) return false;
       text = serialize(entries_, now);
-      dirty_ = false;
-      last_save_ = now;
     }
-    const bool saved = write_state(text);
-    if (!saved) {
-      // Still not on disk, so still to be saved: the next try is paced by
-      // `save_every` from last_save_, like any other save. Taken after
-      // file_mutex_ is released, so the two are never held together.
-      std::lock_guard<std::mutex> lock(mutex_);
-      dirty_ = true;
+    std::string error = "it was not taken";
+    try {
+      if (opts_.write_state(text)) return true;
+    } catch (const std::exception &e) {
+      error = e.what();
+    } catch (...) {
+      error = "unknown error";
     }
-    return saved;
+    log(log_level::warning, "could not save the notification state: " + error);
+    return false;
   }
 
   // For tests and diagnostics.
@@ -593,33 +557,6 @@ class notifier {
   }
 
  private:
-  bool write_state(const std::string &text) {
-    std::lock_guard<std::mutex> file_lock(file_mutex_);
-    const boost::filesystem::path target(opts_.state_file);
-    const boost::filesystem::path temp = target.string() + ".tmp";
-    try {
-      boost::system::error_code ec;
-      if (target.has_parent_path()) boost::filesystem::create_directories(target.parent_path(), ec);
-      {
-        std::ofstream out(temp.string(), std::ios::binary | std::ios::trunc);
-        if (!out) throw std::runtime_error("cannot create " + temp.string());
-        out << text;
-        out.flush();
-        if (!out) throw std::runtime_error("cannot write " + temp.string());
-      }
-      boost::filesystem::rename(temp, target);
-      if (save_failed_) log(log_level::warning, "the notification state is saved to " + target.string() + " again");
-      save_failed_ = false;
-      return true;
-    } catch (const std::exception &e) {
-      boost::system::error_code ec;
-      boost::filesystem::remove(temp, ec);
-      if (!save_failed_) log(log_level::warning, "could not save the notification state to " + target.string() + ": " + e.what());
-      save_failed_ = true;
-      return false;
-    }
-  }
-
   struct item {
     std::string alias;
     kind what;
@@ -675,7 +612,6 @@ class notifier {
     log(log_level::warning, "the clock moved " + std::to_string(gap.count()) + "s ahead of this agent (a suspended host, or a clock that was set); " +
                                 "not counting it against the checks");
     for (auto &kv : entries_) shift(kv.second, gap);
-    if (!entries_.empty()) dirty_ = true;
   }
   // Whether there is a result to say a mail about `alias` with, restoring
   // one from what was kept when there is not. Caller holds mutex_.
@@ -726,7 +662,6 @@ class notifier {
       ++forgotten_for_room_;
       if (victim->second.notified) ++incidents_forgotten_for_room_;
       forget(victim->first);
-      dirty_ = true;
     }
   }
   void erase_item(const std::string &alias) {
@@ -823,11 +758,7 @@ class notifier {
   // Removal mails that waited for room in the queue on the last pass.
   std::size_t removals_waiting_ = 0;
   unsigned long long generation_ = 0;
-  bool dirty_ = false;
-  time_point last_save_;
 
-  std::mutex file_mutex_;
-  bool save_failed_ = false;
   std::shared_ptr<boost::thread> thread_;
 };
 

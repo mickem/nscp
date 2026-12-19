@@ -17,7 +17,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-import { FakeSmtpServer, NscpInstance, parseMail } from "@fixtures/index";
+import { FakeSmtpServer, NscpInstance, onWindows, parseMail } from "@fixtures/index";
 import type { SmtpConversation } from "@fixtures/index";
 
 jest.setTimeout(180_000);
@@ -54,7 +54,6 @@ describe("e-mail alerts on changes only", () => {
   // A second server for the target whose mail has to be retried.
   let flaky: FakeSmtpServer;
   let flags: string;
-  let cache: string;
 
   const setFlag = (name: string, status: string) =>
     fs.writeFileSync(path.join(flags, name), `${status}\n`);
@@ -90,7 +89,6 @@ describe("e-mail alerts on changes only", () => {
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "nscp-smtp-state-"));
     const scripts = path.join(workDir, "scripts");
     flags = path.join(workDir, "flags");
-    cache = path.join(workDir, "cache");
     fs.mkdirSync(path.join(scripts, "lua"), { recursive: true });
     fs.mkdirSync(flags, { recursive: true });
     // Forward slashes: Lua's io.open takes them on Windows too.
@@ -103,7 +101,7 @@ describe("e-mail alerts on changes only", () => {
     setFlag("retry", "critical");
     setFlag("alt", "alternate");
 
-    nscp = new NscpInstance({ workDir, pathOverrides: { scripts, "cache-folder": cache } });
+    nscp = new NscpInstance({ workDir, pathOverrides: { scripts } });
     await nscp.configure({
       "/modules": {
         CheckHelpers: "enabled",
@@ -240,22 +238,6 @@ describe("e-mail alerts on changes only", () => {
     expect(allFor(flaky, "retry")).toHaveLength(1);
   });
 
-  it("keeps the state of each target in the cache folder", async () => {
-    const file = path.join(cache, "notifications", "smtp-default.json");
-    const deadline = Date.now() + 10_000;
-    while (!fs.existsSync(file) && Date.now() < deadline) await sleep(100);
-    const state = JSON.parse(fs.readFileSync(file, "utf8")) as {
-      version: number;
-      aliases: Record<string, { current?: number; notified?: number }>;
-    };
-    expect(state.version).toBe(1);
-    expect(state.aliases["flip"]).toBeDefined();
-    // OK, and no incident open: the recovery went out.
-    expect(state.aliases["flip"].current).toBe(0);
-    expect(state.aliases["flip"].notified).toBeUndefined();
-    expect(fs.existsSync(path.join(cache, "notifications", "smtp-remind.json"))).toBe(true);
-  });
-
   it("still sends `nscp smtp test` at once, as a result rather than a change", async () => {
     const before = server.delivered.length;
     const r = await nscp.run(["smtp", "test"]);
@@ -303,13 +285,6 @@ describe("e-mail alerts on changes only", () => {
     // Told once, then forgotten: nothing more about it.
     await sleep(6_000);
     expect(allFor(server, "gone")).toHaveLength(2);
-    const file = path.join(cache, "notifications", "smtp-removal.json");
-    const state = JSON.parse(fs.readFileSync(file, "utf8")) as {
-      saved_at?: number;
-      aliases: Record<string, unknown>;
-    };
-    expect(state.aliases["gone"]).toBeUndefined();
-    expect(state.saved_at).toBeGreaterThan(0);
   });
 
   it("mails a check that was OK and stopped reporting as removed, in a mail of its own", async () => {
@@ -327,5 +302,83 @@ describe("e-mail alerts on changes only", () => {
     expect(removed.parts[0].body).not.toContain("recovery");
     // Nothing else about it: an OK check sends no other mail.
     expect(allFor(server, "quiet")).toHaveLength(1);
+  });
+});
+
+/**
+ * What a target knows is handed to the agent's storage when the agent stops
+ * and read back when it starts: a problem that was mailed is not mailed again
+ * by the next agent, and its recovery lands in the same thread.
+ *
+ * Not on Windows, where the suite can only stop the agent by killing it: an
+ * agent that did not exit saved nothing, which is the documented cost of a
+ * crash and not what this is about.
+ */
+describe("e-mail alerts on changes only, across a restart", () => {
+  let nscp: NscpInstance;
+  let server: FakeSmtpServer;
+  let flags: string;
+
+  const about = (kind: string) =>
+    server.delivered.filter((m) => subjectOf(m).startsWith(`[${kind}] broken on `));
+  async function waitFor(kind: string, timeoutMs = 30_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (about(kind).length === 0) {
+      if (Date.now() > deadline) {
+        throw new Error(`no ${kind} mail; got: ${JSON.stringify(server.delivered.map(subjectOf))}`);
+      }
+      await sleep(100);
+    }
+    return about(kind)[0];
+  }
+
+  beforeAll(async () => {
+    if (onWindows) return;
+    server = await FakeSmtpServer.listen();
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "nscp-smtp-restart-"));
+    const scripts = path.join(workDir, "scripts");
+    flags = path.join(workDir, "flags");
+    fs.mkdirSync(path.join(scripts, "lua"), { recursive: true });
+    fs.mkdirSync(flags, { recursive: true });
+    fs.writeFileSync(path.join(scripts, "lua", "check_flag.lua"), FLAG_SCRIPT(flags));
+    fs.writeFileSync(path.join(flags, "broken"), "critical\n");
+
+    nscp = new NscpInstance({ workDir, pathOverrides: { scripts } });
+    await nscp.configure({
+      "/modules": { LUAScript: "enabled", Scheduler: "enabled", SMTPClient: "enabled" },
+      "/settings/lua/scripts": { check_flag: "check_flag.lua" },
+      "/settings/SMTP/client": { hostname: HOST },
+      "/settings/SMTP/client/targets/default": {
+        address: `127.0.0.1:${server.port}`,
+        security: "none",
+        sender: "alerts@example.com",
+        recipient: "ops@example.com",
+        notify: "changes",
+      },
+      "/settings/scheduler/schedules/default": { channel: "SMTP", interval: "1s" },
+      "/settings/scheduler/schedules/broken": { command: "check_flag broken" },
+    });
+    nscp.start();
+  });
+
+  afterAll(async () => {
+    await nscp?.stop();
+    await server?.close();
+  });
+
+  it("does not mail an open problem again, and threads its recovery", async () => {
+    if (onWindows) return;
+    const problem = parseMail((await waitFor("PROBLEM")).data ?? "");
+
+    await nscp.stop();
+    nscp.start();
+    // Long enough for the check to have run several times in the new agent.
+    await sleep(6_000);
+    expect(about("PROBLEM")).toHaveLength(1);
+
+    fs.rmSync(path.join(flags, "broken"), { force: true });
+    const recovery = parseMail((await waitFor("RECOVERY")).data ?? "");
+    expect(recovery.headers["in-reply-to"]).toBe(problem.headers["message-id"]);
+    expect(about("PROBLEM")).toHaveLength(1);
   });
 });
