@@ -544,6 +544,7 @@ curl -sSfL https://github.com/openssl/openssl/releases/download/openssl-3.5.10/o
 | Boost                                              | The release notes page for the version, e.g. [Boost 1.86.0](https://www.boost.org/users/history/version_1_86_0.html).   |
 | Lua                                                | The checksum column of [lua.org/ftp](https://www.lua.org/ftp/).                                                        |
 | check_nsclient                                     | `SHA256SUMS` on its [release page](https://github.com/mickem/check_nsclient/releases), itself attested (see below).     |
+| SQLite                                             | A SHA3-256, not a SHA-256, on the [download page](https://www.sqlite.org/download.html), for the current release only. |
 | Protocol Buffers, Crypto++, miniz                  | Nowhere. The SBOM digest then only shows that the file has not changed since the project recorded it.                   |
 
 check_nsclient attests its releases the same way this project does, so its

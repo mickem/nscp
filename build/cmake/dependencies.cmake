@@ -41,6 +41,10 @@ if(NSCP_BUILD_TESTS)
     find_package(GTest)
 endif()
 find_package(OpenSSL)
+# The store behind the core's storage API. Windows compiles the amalgamation
+# named by SQLITE_SOURCE_DIR; Linux/macOS link the system library. Either way
+# libs/sqlite presents it as the nscp_sqlite target.
+find_package(SQLite)
 # Two separate backends for the ZIP archive reader in service/plugins/
 # zip_plugin.cpp; only the matching one is required for the current platform.
 # Windows uses the vendored miniz source; Linux/macOS uses libzip from the
@@ -320,6 +324,24 @@ else()
     message(
         STATUS
         " ! dotnet SDK not found: managed .NET plugin API and C# sample not built"
+    )
+endif()
+if(SQLITE_FOUND)
+    if(SQLITE_VENDORED)
+        message(
+            STATUS
+            " - sqlite found: ${SQLITE_VERSION} (amalgamation in ${SQLITE_INCLUDE_DIR})"
+        )
+    else()
+        message(
+            STATUS
+            " - sqlite found: ${SQLITE_VERSION} (system: ${SQLITE_LIBRARIES})"
+        )
+    endif()
+else()
+    message(
+        STATUS
+        " ! sqlite not found: install libsqlite3-dev (Debian) / sqlite-devel (RPM), or set SQLITE_SOURCE_DIR to the unpacked amalgamation (see build.md)"
     )
 endif()
 # Report the resolved ZIP backend (computed above). libzip may be located either

@@ -1,0 +1,15 @@
+---
+icon: "📦"
+modules: [packaging]
+action: conditional
+---
+**Building from source now needs SQLite (3.24 or newer).** Nothing to do when
+installing a released package. If you build NSClient++ yourself, install the
+development package first (`libsqlite3-dev` on Debian/Ubuntu, `sqlite-devel` on
+RHEL and its relatives; macOS has it in the SDK) or, on Windows, download the
+SQLite amalgamation and point `SQLITE_SOURCE_DIR` at it — the configure step
+stops without it. The Windows XP build must stay on SQLite 3.53.x: later
+versions call functions Windows XP does not have. Nothing uses the library
+yet; it is there for the agent's stored state (log and event log bookmarks,
+disk trends, web sessions), which is moving to a database. See
+[build.md](https://github.com/mickem/nscp/blob/main/build.md).

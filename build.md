@@ -76,6 +76,7 @@ and its location is pointed to from `build.cmake`.
 | Boost (system, filesystem, thread, regex, date_time, program_options, chrono, json, container) | core runtime, filtering, JSON, threading     | `libboost-all-dev`                              | built from source                                            |
 | Protocol Buffers (library + `protoc`)                                                          | every cross-module message                   | `libprotobuf-dev`, `protobuf-compiler`          | built from source                                            |
 | Python 3 **interpreter** + Jinja2                                                              | build-time protobuf / module code generation | `python3`, `python3-protobuf`, `python3-jinja2` | on `PATH` (+ `pip install -r build/python/requirements.txt`) |
+| SQLite ≥ 3.24                                                                                  | the store behind the core's storage API      | `libsqlite3-dev`                                | the amalgamation, compiled in (`SQLITE_SOURCE_DIR`)          |
 
 The Python *interpreter* is a build tool (it generates each module's glue code
 during the build, via a Jinja2 template), so it is always required even though
@@ -157,6 +158,7 @@ path); on Linux the system packages are found automatically.
 | `TINY_XML2_SOURCE_DIR`                         | unpacked TinyXML2 source                          |
 | `MONGOOSE_SOURCE_DIR`                          | unpacked Mongoose source (mongoose backend)       |
 | `MINIZ_INCLUDE_DIR`                            | unpacked miniz source (Windows ZIP backend)       |
+| `SQLITE_SOURCE_DIR`                            | unpacked SQLite amalgamation (Windows)            |
 | `MARIADB_ROOT_DIR`                             | MariaDB Connector/C install tree (`CheckMySQL`)   |
 | `DEPENDENCIES_FOLDER`                          | base folder several of the above are derived from |
 
@@ -359,6 +361,21 @@ mkdir miniz-%MINIZ_VERSION%
 del miniz.zip
 ```
 
+#### Download SQLite
+
+SQLite does not require building either: the build compiles the amalgamation, the whole library as one `sqlite3.c`.
+sqlite.org names the archive by a number rather than the version (3.55.0 is `3550000`) and files it under the year it
+was released in.
+
+```commandline
+SET SQLITE_NUMBER=3550000
+SET SQLITE_YEAR=2026
+cd %BUILD_FOLDER%
+curl -L https://www.sqlite.org/%SQLITE_YEAR%/sqlite-amalgamation-%SQLITE_NUMBER%.zip --output sqlite.zip
+7z x sqlite.zip
+del sqlite.zip
+```
+
 
 #### Build MariaDB Connector/C
 
@@ -456,6 +473,7 @@ SET(CRYPTOPP_ROOT "BUILD_FOLDER/CRYPTOPP_VERSION")
 SET(TINY_XML2_SOURCE_DIR "BUILD_FOLDER/tinyxml2-VERSION")
 SET(MONGOOSE_SOURCE_DIR "BUILD_FOLDER/mongoose-VERSION")
 SET(MINIZ_INCLUDE_DIR "BUILD_FOLDER/miniz-VERSION")
+SET(SQLITE_SOURCE_DIR "BUILD_FOLDER/sqlite-amalgamation-NUMBER")
 SET(MARIADB_ROOT_DIR "BUILD_FOLDER/mariadb-connector-c-VERSION/install")
 ```
 
@@ -611,6 +629,24 @@ mkdir miniz-%MINIZ_VERSION%
 del miniz.zip
 ```
 
+#### Download SQLite
+
+SQLite does not require building either: the build compiles the amalgamation, the whole library as one `sqlite3.c`.
+
+**Do not use a version newer than 3.53.x for the XP build.** From 3.54.0 SQLite calls `GetTickCount64` and the SRW
+lock functions, which Windows XP does not have, and there is no option to turn that off. The result builds only if
+the XP API level is lifted, and then does not start on XP. 3.53.4 is the newest 3.53 release sqlite.org offers as
+a download.
+
+```commandline
+SET SQLITE_NUMBER=3530400
+SET SQLITE_YEAR=2026
+cd %BUILD_FOLDER%
+curl -L https://www.sqlite.org/%SQLITE_YEAR%/sqlite-amalgamation-%SQLITE_NUMBER%.zip --output sqlite.zip
+7z x sqlite.zip
+del sqlite.zip
+```
+
 ### Build installer library
 
 ```commandline
@@ -649,6 +685,7 @@ SET(LUA_SOURCE_DIR "BUILD_FOLDER/lua-VERSION/src")
 SET(CRYPTOPP_ROOT "BUILD_FOLDER/CRYPTOPP_VERSION")
 SET(TINY_XML2_SOURCE_DIR "BUILD_FOLDER/tinyxml2-VERSION")
 SET(MINIZ_INCLUDE_DIR "BUILD_FOLDER/miniz-VERSION")
+SET(SQLITE_SOURCE_DIR "BUILD_FOLDER/sqlite-amalgamation-NUMBER")
 ```
 
 ### Build NSClient++
@@ -667,7 +704,7 @@ msbuild nscp.sln /p:Configuration=Release /p:Platform=Win32
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential cmake libssl-dev libboost-all-dev libprotobuf-dev protobuf-compiler liblua5.4-dev libtinyxml2-dev libzip-dev libmariadb-dev libffi-dev python3.12-dev python3-protobuf python3-jinja2 libdbus-1-dev pkg-config rpm libgmock-dev
+sudo apt-get install -y build-essential cmake libssl-dev libboost-all-dev libprotobuf-dev protobuf-compiler liblua5.4-dev libtinyxml2-dev libzip-dev libsqlite3-dev libmariadb-dev libffi-dev python3.12-dev python3-protobuf python3-jinja2 libdbus-1-dev pkg-config rpm libgmock-dev
 ```
 
 `libmariadb-dev` (RHEL/Fedora: `mariadb-connector-c-devel`) is what the
@@ -700,8 +737,8 @@ export DEPENDENCIES_FOLDER="${HOME}/dependencies"
 mkdir -p $DEPENDENCIES_FOLDER
 ```
 
-TinyXML2 and the zip backend (libzip) are installed via the apt step above
-(`libtinyxml2-dev`, `libzip-dev`). No download required on Linux.
+TinyXML2, the zip backend (libzip) and SQLite are installed via the apt step above
+(`libtinyxml2-dev`, `libzip-dev`, `libsqlite3-dev`). No download required on Linux.
 
 Mongoose is not needed on Linux **when building with the Beast backend**
 (`NSCP_WEB_BACKEND=beast`, which `build-debian.yml` / `build-redhat.yml` set
@@ -888,7 +925,8 @@ pip3 install --break-system-packages -r build/python/requirements.txt
 deliberately not in that list: `PythonScript` and `CheckMySQL` disable
 themselves when they are absent, and pinning Homebrew's Boost.Python to the
 matching CPython is the most fragile part of a macOS build. Install them if you
-want those two modules.
+want those two modules. SQLite is not in the list either, because it does not
+need to be: the macOS SDK ships the header and the library.
 
 ### Configure and build
 

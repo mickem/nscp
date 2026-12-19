@@ -45,6 +45,15 @@ env:
   GOOGLE_TEST_VERSION: 1.12.1
   MONGOOSE_VERSION: "7.24"
   MINIZ_VERSION: "3.1.1"
+  # Not to be raised past 3.53.x in this workflow. From 3.54.0 SQLite's
+  # Windows layer calls GetTickCount64 and the SRW lock functions
+  # unconditionally, and Windows XP has neither; 3.53 is the last line whose
+  # every import exists there. The "SQLite imports" step below is what says so
+  # if this is bumped anyway. 3.53.4 is the newest of that line sqlite.org
+  # publishes as an amalgamation: 3.53.5 to 3.53.7 exist as tags in the
+  # source tree only.
+  SQLITE_VERSION: "3.53.4"
+  SQLITE_YEAR: "2026"
 
 jobs:
   build:
@@ -175,6 +184,12 @@ jobs:
       with:
         version: ${{ ENV.MINIZ_VERSION }}
 
+    - id: sqlite
+      uses: ./.github/actions/sqlite
+      with:
+        version: ${{ ENV.SQLITE_VERSION }}
+        year: ${{ ENV.SQLITE_YEAR }}
+
     # The XP build links Boost statically with the static runtime, built by
     # the v141 toolset against the XP-compatible Windows API level. The
     # action downloads the archive, verifies it against
@@ -235,6 +250,7 @@ jobs:
             set(GTEST_ROOT "${{ steps.google-test.outputs.path_unix }}")
             set(MONGOOSE_SOURCE_DIR "${{ steps.mongoose.outputs.path_unix }}")
             set(MINIZ_INCLUDE_DIR "${{ steps.miniz.outputs.path_unix }}")
+            set(SQLITE_SOURCE_DIR "${{ steps.sqlite.outputs.path_unix }}")
             set(CHECK_NSCLIENT_MISSING TRUE)
         BUILD_CMAKE
 
@@ -271,6 +287,24 @@ jobs:
       working-directory: tmp/nscp
       run: |
         ctest --output-on-failure -C Release
+
+    # The tests above run on the build machine, which is not Windows XP, so
+    # they pass whatever SQLite calls. What can be checked here is what the
+    # linked binary asks the loader for: a function XP's kernel32 does not
+    # export stops the process before main(). sqlite_test.exe links the same
+    # static SQLite the agent does, and little else.
+    - name: SQLite imports
+      working-directory: tmp/nscp
+      shell: pwsh
+      run: |
+        $imports = dumpbin /imports sqlite_test.exe
+        if ($LASTEXITCODE -ne 0) { throw "dumpbin could not read sqlite_test.exe" }
+        $missing = $imports | Select-String -Pattern 'GetTickCount64|SRWLock|CreateFile2|GetFileInformationByHandleEx'
+        if ($missing) {
+          $missing | ForEach-Object { Write-Host "::error::sqlite_test.exe imports $($_.Line.Trim()), which Windows XP does not have" }
+          throw "SQLite ${{ env.SQLITE_VERSION }} does not run on Windows XP"
+        }
+        Write-Host "sqlite_test.exe imports nothing Windows XP lacks"
 
     # Every executable and library the MSI installs, taken from the installer's
     # own .wxs files, and nothing else: the unit tests build into the same
@@ -354,6 +388,7 @@ jobs:
           --component "tinyxml2=${{ env.TINY_XML_2_VERSION }}"
           --component "mongoose=${{ env.MONGOOSE_VERSION }}"
           --component "miniz=${{ env.MINIZ_VERSION }}"
+          --component "sqlite=${{ env.SQLITE_VERSION }}"
           --component "googletest=${{ env.GOOGLE_TEST_VERSION }}"
           --python-runtime "${{ steps.python.outputs.python-version }}"
           --nuget "Google.Protobuf=${protobuf_net}"
@@ -398,6 +433,7 @@ jobs:
         echo "| TinyXml2 | ${{ env.TINY_XML_2_VERSION }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Mongoose | ${{ env.MONGOOSE_VERSION }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Miniz | ${{ env.MINIZ_VERSION }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| SQLite | ${{ env.SQLITE_VERSION }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Python | ${{ env.PYTHON_VERSION }} |" >> $GITHUB_STEP_SUMMARY
 
   integration-tests:

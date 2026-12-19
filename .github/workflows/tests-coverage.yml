@@ -56,7 +56,7 @@ jobs:
           protobuf-compiler libprotobuf-dev \
           openssl libssl-dev libcrypto++-dev \
           liblua5.4-dev libdbus-1-dev \
-          libzip-dev libtinyxml2-dev libmariadb-dev \
+          libzip-dev libsqlite3-dev libtinyxml2-dev libmariadb-dev \
           ccache zstd gcovr
 
     - uses: actions/checkout@v7

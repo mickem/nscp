@@ -400,6 +400,13 @@ if(NOT Boost_FOUND)
         " - boost libraries was not found: ${Boost_ERROR_REASON} (Required by nsclient++)"
     )
 endif(NOT Boost_FOUND)
+if(NOT SQLITE_FOUND)
+    set(HAVE_REQUIRED_DEPENDENCIES FALSE)
+    message(
+        WARNING
+        " - sqlite ${SQLITE_MINIMUM_VERSION} or newer not found! SQLITE_SOURCE_DIR=${SQLITE_SOURCE_DIR} (Required by nsclient++)"
+    )
+endif()
 if(NOT WIN32)
     # IF(NOT CMAKE_USE_PTHREADS_INIT) SET(HAVE_REQUIRED_DEPENDENCIES FALSE)
     # MESSAGE(WARNING " - Could not find POSIX threads") ENDIF(NOT

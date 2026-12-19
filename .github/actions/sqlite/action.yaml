@@ -1,0 +1,74 @@
+---
+name: Download SQLite
+description: Download the SQLite amalgamation
+inputs:
+  version:
+    description: The SQLite version to download (3.55.0)
+    required: true
+  year:
+    description: The year that version was released in, which sqlite.org puts in the download path
+    required: true
+outputs:
+  path:
+    description: The path to the folder holding sqlite3.c (windows \ format)
+    value:  ${{ steps.path.outputs.path }}
+  path_unix:
+    description: The path to the folder holding sqlite3.c (unix / format)
+    value:  ${{ steps.path.outputs.path_unix }}
+runs:
+  using: composite
+  steps:
+    # sqlite.org names the archive by a number, not the dotted version:
+    # 3.53.4 is 3530400 (major, then minor and patch as two digits each, then
+    # 00). The amalgamation is the whole library as one sqlite3.c - the GitHub
+    # mirror carries the sources it is generated from, but generating it needs
+    # a Tcl the runners do not have.
+    - id: name
+      run: |
+        IFS=. read -r major minor patch <<< "${{ inputs.version }}"
+        number=$(printf '%d%02d%02d00' "$major" "$minor" "${patch:-0}")
+        echo "folder=sqlite-amalgamation-${number}" >> $GITHUB_OUTPUT
+      shell: bash
+
+    - name: Download
+      run: |
+        curl -fL --retry 8 --retry-delay 15 --retry-max-time 300 https://www.sqlite.org/${{ inputs.year }}/${{ steps.name.outputs.folder }}.zip --output sqlite.zip
+      working-directory: tmp
+      shell: bash
+
+    - name: Verify checksum
+      run: |
+        "$GITHUB_WORKSPACE/.github/scripts/verify-checksum.sh" sqlite "${{ inputs.version }}" sqlite.zip
+      working-directory: tmp
+      shell: bash
+
+    # The archive holds one folder, named like the archive.
+    - name: Unzip on windows
+      if: runner.os == 'Windows'
+      run: |
+        7z x sqlite.zip
+        del sqlite.zip
+      working-directory: tmp
+      shell: cmd
+
+    - name: Unzip on linux
+      if: runner.os != 'Windows'
+      run: |
+          unzip sqlite.zip
+          rm sqlite.zip
+      working-directory: tmp
+      shell: bash
+
+    - id: path
+      run: |
+        if [ "$RUNNER_OS" == "Windows" ]; then
+          path=$(pwd -W)
+          path_unix=$(pwd -W | sed 's/\\/\//g')
+        else
+          path=$(pwd)
+          path_unix=$path
+        fi
+        echo "path=$path" >> $GITHUB_OUTPUT
+        echo "path_unix=$path_unix" >> $GITHUB_OUTPUT
+      shell: bash
+      working-directory: tmp/${{ steps.name.outputs.folder }}
