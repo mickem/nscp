@@ -13,11 +13,16 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
+#include <thread>
 
 #include "SMTPClient.h"
 
@@ -367,6 +372,87 @@ TEST_F(SmtpModuleChannel, AReloadStopsTheQueueAndTheNextResultStartsItAgain) {
   ASSERT_TRUE(module_.unloadModule());
   ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::normalStart));
   EXPECT_NE(submit("disk").payload(0).result().message().find("SMTP send failed"), std::string::npos);
+}
+
+namespace {
+// Reloads the module as the module glue does - unloadModule(), then
+// loadModuleEx() - on a thread of its own, and holds it where it reads the
+// targets section: the old targets are gone and the new ones not read yet.
+// The calling thread can then deliver a result half-way through the reload.
+class held_reload {
+ public:
+  explicit held_reload(SMTPClient &module) {
+    nscapi::test_helpers::stub_core::instance().set_settings_query_hook([this](const std::string &path) {
+      const std::string tail = "/targets";
+      if (path.size() < tail.size() || path.compare(path.size() - tail.size(), tail.size(), tail) != 0) return;
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (held_) return;
+      held_ = true;
+      cv_.notify_all();
+      cv_.wait(lock, [this] { return released_; });
+    });
+    thread_ = std::thread([this, &module] {
+      module.unloadModule();
+      loaded_ = module.loadModuleEx("", NSCAPI::normalStart);
+    });
+    std::unique_lock<std::mutex> lock(mutex_);
+    cv_.wait(lock, [this] { return held_; });
+  }
+  // Lets the reload finish; whether the load succeeded.
+  bool finish() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      released_ = true;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+    nscapi::test_helpers::stub_core::instance().set_settings_query_hook(nullptr);
+    return loaded_;
+  }
+  ~held_reload() { finish(); }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  bool held_ = false;
+  bool released_ = false;
+  std::atomic<bool> loaded_{false};
+  std::thread thread_;
+};
+}  // namespace
+
+TEST_F(SmtpModuleChannel, AResultThatArrivesDuringASettingsReloadIsHandledWithCompleteSettings) {
+  // Half-way through a reload the target had no settings at all: its policy
+  // read as notify = all and the result was mailed at once, through an empty
+  // target, instead of being tracked.
+  core().set_setting("notify", "changes");
+  ASSERT_TRUE(load());
+  held_reload reload(module_);
+  std::atomic<bool> answered{false};
+  PB::Commands::SubmitResponseMessage response;
+  std::thread result([&] {
+    response = submit("disk");
+    answered = true;
+  });
+  // Time to answer with whatever is there, should it not wait for the reload.
+  for (int i = 0; i < 50 && !answered; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  EXPECT_FALSE(answered) << "answered before the reload had read the targets";
+  ASSERT_TRUE(reload.finish());
+  result.join();
+  ASSERT_EQ(response.payload_size(), 1);
+  EXPECT_EQ(response.payload(0).result().message(), "Tracked by SMTP target default");
+}
+
+TEST_F(SmtpModuleChannel, BetweenTheUnloadAndTheLoadOfAReloadAResultIsSentWithTheSettingsBefore) {
+  // The module glue reloads by unloading and loading again. A call still
+  // running in between used to find no target at all.
+  ASSERT_TRUE(load());
+  ASSERT_TRUE(module_.unloadModule());
+  const auto response = submit("disk");
+  ASSERT_EQ(response.payload_size(), 1);
+  const std::string said = response.payload(0).result().message();
+  EXPECT_NE(said.find("SMTP send failed"), std::string::npos) << said;
+  EXPECT_EQ(said.find("not configured"), std::string::npos) << "sent through the configured 127.0.0.1:1: " << said;
 }
 
 TEST_F(SmtpModuleChannel, ANotifyValueThatIsNotKnownSendsEverything) {
