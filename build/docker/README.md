@@ -17,6 +17,7 @@ The libraries under test:
 | Lua            | LUAScript + check_mk scripting            | LUAScript / CheckMK* modules dropped        |
 | TinyXML2       | NRDP XML payloads                         | NRDPClient module dropped                   |
 | Python (embed) | PythonScript (CPython via Boost.Python)   | PythonScript module dropped                 |
+| SQLite         | the core's stored state                   | file store, with `-DNSCP_WITH_SQLITE=OFF`   |
 
 > **About miniz vs libzip.** miniz is the vendored backend used *only on
 > Windows*; Linux/macOS use the system libzip. On Linux there is therefore no
@@ -29,6 +30,11 @@ The libraries under test:
 > *interpreter* is required by the build itself for protobuf / module code
 > generation, so the base image always ships it; the no-python image keeps the
 > interpreter and only drops the dev libraries.
+
+> **About SQLite.** The others drop out when their package is missing. SQLite
+> does not: it decides how the agent keeps its state, so a build without it has
+> to say so with `-DNSCP_WITH_SQLITE=OFF`, and one that does not stops at
+> configure.
 
 ## What made this possible
 
@@ -56,6 +62,9 @@ build system (same branch as this directory):
   `OPTIONAL_COMPONENTS`, so a missing `libboost-python` no longer drags
   `Boost_FOUND` to false. `Python3 Development` is likewise optional, and
   `PythonScript` builds only when both libpython and Boost.Python are present.
+- **SQLite** — `option(NSCP_WITH_SQLITE)` (default `ON`). When `OFF`,
+  `dependencies.cmake` does not look for it, `libs/sqlite` presents an empty
+  `nscp_sqlite` target and `NSCP_HAVE_SQLITE` is not defined.
 
 ## The images
 
@@ -75,6 +84,7 @@ whatever it omits is what gets validated.
 | `Dockerfile.no-lua`       | Lua                                          | beast       | OFF   |
 | `Dockerfile.no-tinyxml2`  | TinyXML2                                     | beast       | OFF   |
 | `Dockerfile.no-python`    | libpython + Boost.Python                     | beast       | OFF   |
+| `Dockerfile.no-sqlite`    | SQLite (`-DNSCP_WITH_SQLITE=OFF`)            | beast       | OFF   |
 | `Dockerfile.minimal`      | all of the above at once                     | mongoose    | OFF   |
 
 All scenarios build with `-DNSCP_BUILD_TESTS=OFF`: they validate that the

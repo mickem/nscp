@@ -76,7 +76,6 @@ and its location is pointed to from `build.cmake`.
 | Boost (system, filesystem, thread, regex, date_time, program_options, chrono, json, container) | core runtime, filtering, JSON, threading     | `libboost-all-dev`                              | built from source                                            |
 | Protocol Buffers (library + `protoc`)                                                          | every cross-module message                   | `libprotobuf-dev`, `protobuf-compiler`          | built from source                                            |
 | Python 3 **interpreter** + Jinja2                                                              | build-time protobuf / module code generation | `python3`, `python3-protobuf`, `python3-jinja2` | on `PATH` (+ `pip install -r build/python/requirements.txt`) |
-| SQLite ≥ 3.24                                                                                  | the store behind the core's storage API      | `libsqlite3-dev`                                | the amalgamation, compiled in (`SQLITE_SOURCE_DIR`)          |
 
 The Python *interpreter* is a build tool (it generates each module's glue code
 during the build, via a Jinja2 template), so it is always required even though
@@ -92,12 +91,24 @@ set is pinned in `build/python/requirements.txt`.
 | libzip (Linux/macOS) / miniz (Windows) | reading `.zip` plugin archives                            | `libzip-dev`                                     | ZIP support (`NSCP_ZIP_BACKEND=none`); `.zip` plugins won't load                             |
 | Lua (system or bundled source)         | scripting                                                 | `liblua5.4-dev`                                  | `LUAScript`, `CheckMKClient`, `CheckMKServer` modules                                        |
 | TinyXML2                               | NRDP XML payloads                                         | `libtinyxml2-dev`                                | `NRDPClient` module                                                                          |
+| SQLite ≥ 3.24 (system, or the amalgamation on Windows via `SQLITE_SOURCE_DIR`) | the database behind the core's stored state | `libsqlite3-dev` | Not dropped automatically: the build stops unless `-DNSCP_WITH_SQLITE=OFF` is passed. The core then keeps its state in a file, as it did before, without the features that need a database (see [Building without SQLite](#building-without-sqlite)). |
 | Python 3 dev libs + Boost.Python       | embedding CPython                                         | `python3.12-dev` (+ Boost built `--with-python`) | `PythonScript` module                                                                        |
 | Google Test                            | unit tests                                                | bundled via FetchContent (or `libgmock-dev`)     | unit tests (also toggled by `NSCP_BUILD_TESTS`)                                              |
 | Mongoose                               | web / REST server (mongoose backend)                      | vendored source (`MONGOOSE_SOURCE_DIR`)          | only needed when `NSCP_WEB_BACKEND=mongoose` (the default); not needed with `beast`          |
 | MariaDB Connector/C                    | MySQL / MariaDB / Percona checks                          | `libmariadb-dev` (RHEL: `mariadb-connector-c-devel`) | `CheckMySQL` module                                                                      |
 | `check_nsclient`                       | stand-alone check plugin bundled with the packages        | prebuilt binary from [mickem/check_nsclient](https://github.com/mickem/check_nsclient/releases) (version pinned in `.check_nsclient_version`) | bundled `check_nsclient` (skip with `-DCHECK_NSCLIENT_MISSING=TRUE`) |
 | .NET SDK (8.0+)                        | managed .NET plugin API (`NSCP.Core.dll`) + C# sample     | `dotnet-sdk-8.0`                                 | `modules/dotnet` (the native `DotnetPlugins` module still builds; skip with `-DNSCP_DOTNET=OFF`). The managed build restores `Google.Protobuf` from nuget.org; offline builds point it at a local package folder with `-DNSCP_DOTNET_PACKAGE_SOURCE=<dir>` or skip the restore with `-DNSCP_DOTNET_NO_RESTORE=ON` (packages already in `$NUGET_PACKAGES`), or pass `-DNSCP_DOTNET=OFF`. `-DNSCP_DOTNET_PROTOBUF_VERSION=` picks the runtime version. The C# sample is built into `modules/dotnet` for the tests but is not installed or packaged. |
+
+#### Building without SQLite
+
+SQLite is on by default and, unlike the other optional libraries, is not dropped
+when it is missing: it decides how the agent keeps what modules store (log and
+event log bookmarks, disk trends, web sessions), so a build has to choose.
+`-DNSCP_WITH_SQLITE=OFF` builds without it, for a platform that has no SQLite or
+a package that must not depend on one. The store is then a file read at start
+and written at shutdown, and whatever needs a database to work is left out of
+that build. Code tells the two apart with `NSCP_HAVE_SQLITE`, which linking the
+`nscp_sqlite` target defines; in an `OFF` build the target exists and is empty.
 
 A few additional Linux packages are pulled in for packaging and supporting
 libraries: `pkg-config`, `libffi-dev`, `libdbus-1-dev` and `rpm` (the last one

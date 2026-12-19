@@ -366,6 +366,17 @@ option(NSCP_BUILD_TESTS "Build the unit tests (requires Google Test)" ON)
 # a host without libpython.
 option(NSCP_WITH_PYTHON "Embed CPython (builds the PythonScript module)" ON)
 
+# Where the core keeps what modules store through the storage API (bookmarks,
+# trends, web sessions). ON, the default, is a SQLite database and needs the
+# library: a build that asked for it and cannot find it stops at configure
+# rather than quietly producing the other kind of agent. OFF builds without
+# SQLite, for a platform that has none or a packager who will not take the
+# dependency: the store is then the file it has always been, read at start
+# and written at shutdown, and the features that need a database (see
+# build.md) are not there. Code tells the two apart by NSCP_HAVE_SQLITE, which
+# linking nscp_sqlite defines.
+option(NSCP_WITH_SQLITE "Keep the core's stored state in SQLite (OFF: the file store)" ON)
+
 include(${BUILD_CMAKE_FOLDER}/functions.cmake)
 
 # ##############################################################################
@@ -400,11 +411,11 @@ if(NOT Boost_FOUND)
         " - boost libraries was not found: ${Boost_ERROR_REASON} (Required by nsclient++)"
     )
 endif(NOT Boost_FOUND)
-if(NOT SQLITE_FOUND)
+if(NSCP_WITH_SQLITE AND NOT SQLITE_FOUND)
     set(HAVE_REQUIRED_DEPENDENCIES FALSE)
     message(
         WARNING
-        " - sqlite ${SQLITE_MINIMUM_VERSION} or newer not found! SQLITE_SOURCE_DIR=${SQLITE_SOURCE_DIR} (Required by nsclient++)"
+        " - sqlite ${SQLITE_MINIMUM_VERSION} or newer not found! SQLITE_SOURCE_DIR=${SQLITE_SOURCE_DIR} (Required by nsclient++; pass -DNSCP_WITH_SQLITE=OFF to build with the file store instead)"
     )
 endif()
 if(NOT WIN32)

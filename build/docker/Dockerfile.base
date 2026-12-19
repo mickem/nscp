@@ -38,7 +38,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-protobuf \
         python3-jinja2 \
         libprotobuf-dev \
-        libsqlite3-dev \
         protobuf-compiler \
         libffi-dev \
         libdbus-1-dev \
