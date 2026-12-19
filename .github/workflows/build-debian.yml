@@ -126,7 +126,7 @@ jobs:
         # Refresh the index on every attempt: when the archive publishes a new
         # version mid-run, the old .deb 404s and only a fresh index names the
         # one that replaced it.
-        retry sh -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git curl unzip libboost-all-dev libgtest-dev protobuf-compiler libprotobuf-dev openssl libssl-dev libgmock-dev libcrypto++-dev ${{ matrix.lua_package }} cmake build-essential python3-pip libdbus-1-dev libzip-dev libtinyxml2-dev libmariadb-dev unixodbc-dev pkg-config ccache zstd locales $dotnet_packages"
+        retry sh -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git curl unzip libboost-all-dev libgtest-dev protobuf-compiler libprotobuf-dev openssl libssl-dev libgmock-dev libcrypto++-dev ${{ matrix.lua_package }} cmake build-essential python3-pip libdbus-1-dev libzip-dev libsqlite3-dev libtinyxml2-dev libmariadb-dev unixodbc-dev pkg-config ccache zstd locales $dotnet_packages"
 
     - uses: actions/checkout@v7
 

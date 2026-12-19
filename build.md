@@ -91,12 +91,24 @@ set is pinned in `build/python/requirements.txt`.
 | libzip (Linux/macOS) / miniz (Windows) | reading `.zip` plugin archives                            | `libzip-dev`                                     | ZIP support (`NSCP_ZIP_BACKEND=none`); `.zip` plugins won't load                             |
 | Lua (system or bundled source)         | scripting                                                 | `liblua5.4-dev`                                  | `LUAScript`, `CheckMKClient`, `CheckMKServer` modules                                        |
 | TinyXML2                               | NRDP XML payloads                                         | `libtinyxml2-dev`                                | `NRDPClient` module                                                                          |
+| SQLite ≥ 3.24 (system, or the amalgamation on Windows via `SQLITE_SOURCE_DIR`) | the database behind the core's stored state | `libsqlite3-dev` | Not dropped automatically: the build stops unless `-DNSCP_WITH_SQLITE=OFF` is passed. The core then keeps its state in a file, as it did before, without the features that need a database (see [Building without SQLite](#building-without-sqlite)). |
 | Python 3 dev libs + Boost.Python       | embedding CPython                                         | `python3.12-dev` (+ Boost built `--with-python`) | `PythonScript` module                                                                        |
 | Google Test                            | unit tests                                                | bundled via FetchContent (or `libgmock-dev`)     | unit tests (also toggled by `NSCP_BUILD_TESTS`)                                              |
 | Mongoose                               | web / REST server (mongoose backend)                      | vendored source (`MONGOOSE_SOURCE_DIR`)          | only needed when `NSCP_WEB_BACKEND=mongoose` (the default); not needed with `beast`          |
 | MariaDB Connector/C                    | MySQL / MariaDB / Percona checks                          | `libmariadb-dev` (RHEL: `mariadb-connector-c-devel`) | `CheckMySQL` module                                                                      |
 | `check_nsclient`                       | stand-alone check plugin bundled with the packages        | prebuilt binary from [mickem/check_nsclient](https://github.com/mickem/check_nsclient/releases) (version pinned in `.check_nsclient_version`) | bundled `check_nsclient` (skip with `-DCHECK_NSCLIENT_MISSING=TRUE`) |
 | .NET SDK (8.0+)                        | managed .NET plugin API (`NSCP.Core.dll`) + C# sample     | `dotnet-sdk-8.0`                                 | `modules/dotnet` (the native `DotnetPlugins` module still builds; skip with `-DNSCP_DOTNET=OFF`). The managed build restores `Google.Protobuf` from nuget.org; offline builds point it at a local package folder with `-DNSCP_DOTNET_PACKAGE_SOURCE=<dir>` or skip the restore with `-DNSCP_DOTNET_NO_RESTORE=ON` (packages already in `$NUGET_PACKAGES`), or pass `-DNSCP_DOTNET=OFF`. `-DNSCP_DOTNET_PROTOBUF_VERSION=` picks the runtime version. The C# sample is built into `modules/dotnet` for the tests but is not installed or packaged. |
+
+#### Building without SQLite
+
+SQLite is on by default and, unlike the other optional libraries, is not dropped
+when it is missing: it decides how the agent keeps what modules store (log and
+event log bookmarks, disk trends, web sessions), so a build has to choose.
+`-DNSCP_WITH_SQLITE=OFF` builds without it, for a platform that has no SQLite or
+a package that must not depend on one. The store is then a file read at start
+and written at shutdown, and whatever needs a database to work is left out of
+that build. Code tells the two apart with `NSCP_HAVE_SQLITE`, which linking the
+`nscp_sqlite` target defines; in an `OFF` build the target exists and is empty.
 
 A few additional Linux packages are pulled in for packaging and supporting
 libraries: `pkg-config`, `libffi-dev`, `libdbus-1-dev` and `rpm` (the last one
@@ -157,6 +169,7 @@ path); on Linux the system packages are found automatically.
 | `TINY_XML2_SOURCE_DIR`                         | unpacked TinyXML2 source                          |
 | `MONGOOSE_SOURCE_DIR`                          | unpacked Mongoose source (mongoose backend)       |
 | `MINIZ_INCLUDE_DIR`                            | unpacked miniz source (Windows ZIP backend)       |
+| `SQLITE_SOURCE_DIR`                            | unpacked SQLite amalgamation (Windows)            |
 | `MARIADB_ROOT_DIR`                             | MariaDB Connector/C install tree (`CheckMySQL`)   |
 | `DEPENDENCIES_FOLDER`                          | base folder several of the above are derived from |
 
@@ -359,6 +372,21 @@ mkdir miniz-%MINIZ_VERSION%
 del miniz.zip
 ```
 
+#### Download SQLite
+
+SQLite does not require building either: the build compiles the amalgamation, the whole library as one `sqlite3.c`.
+sqlite.org names the archive by a number rather than the version (3.55.0 is `3550000`) and files it under the year it
+was released in.
+
+```commandline
+SET SQLITE_NUMBER=3550000
+SET SQLITE_YEAR=2026
+cd %BUILD_FOLDER%
+curl -L https://www.sqlite.org/%SQLITE_YEAR%/sqlite-amalgamation-%SQLITE_NUMBER%.zip --output sqlite.zip
+7z x sqlite.zip
+del sqlite.zip
+```
+
 
 #### Build MariaDB Connector/C
 
@@ -456,6 +484,7 @@ SET(CRYPTOPP_ROOT "BUILD_FOLDER/CRYPTOPP_VERSION")
 SET(TINY_XML2_SOURCE_DIR "BUILD_FOLDER/tinyxml2-VERSION")
 SET(MONGOOSE_SOURCE_DIR "BUILD_FOLDER/mongoose-VERSION")
 SET(MINIZ_INCLUDE_DIR "BUILD_FOLDER/miniz-VERSION")
+SET(SQLITE_SOURCE_DIR "BUILD_FOLDER/sqlite-amalgamation-NUMBER")
 SET(MARIADB_ROOT_DIR "BUILD_FOLDER/mariadb-connector-c-VERSION/install")
 ```
 
@@ -611,6 +640,12 @@ mkdir miniz-%MINIZ_VERSION%
 del miniz.zip
 ```
 
+#### SQLite
+
+The XP build does not use SQLite: pass `-DNSCP_WITH_SQLITE=OFF` (see [Building without SQLite](#building-without-sqlite)).
+From 3.54.0 SQLite calls `GetTickCount64` and the SRW lock functions, which Windows XP does not have, and there is no
+option to turn that off.
+
 ### Build installer library
 
 ```commandline
@@ -657,7 +692,7 @@ SET(MINIZ_INCLUDE_DIR "BUILD_FOLDER/miniz-VERSION")
 cd %BUILD_FOLDER%
 mkdir nscp
 cd nscp
-cmake %SOURCE_ROOT% -T v141_xp -G "Visual Studio 17" -A Win32 -DBUILD_VERSION=%NSCP_VERSION%
+cmake %SOURCE_ROOT% -T v141_xp -G "Visual Studio 17" -A Win32 -DBUILD_VERSION=%NSCP_VERSION% -DNSCP_WITH_SQLITE=OFF
 msbuild nscp.sln /p:Configuration=Release /p:Platform=Win32
 ```
 
@@ -667,7 +702,7 @@ msbuild nscp.sln /p:Configuration=Release /p:Platform=Win32
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential cmake libssl-dev libboost-all-dev libprotobuf-dev protobuf-compiler liblua5.4-dev libtinyxml2-dev libzip-dev libmariadb-dev libffi-dev python3.12-dev python3-protobuf python3-jinja2 libdbus-1-dev pkg-config rpm libgmock-dev
+sudo apt-get install -y build-essential cmake libssl-dev libboost-all-dev libprotobuf-dev protobuf-compiler liblua5.4-dev libtinyxml2-dev libzip-dev libsqlite3-dev libmariadb-dev libffi-dev python3.12-dev python3-protobuf python3-jinja2 libdbus-1-dev pkg-config rpm libgmock-dev
 ```
 
 `libmariadb-dev` (RHEL/Fedora: `mariadb-connector-c-devel`) is what the
@@ -700,8 +735,8 @@ export DEPENDENCIES_FOLDER="${HOME}/dependencies"
 mkdir -p $DEPENDENCIES_FOLDER
 ```
 
-TinyXML2 and the zip backend (libzip) are installed via the apt step above
-(`libtinyxml2-dev`, `libzip-dev`). No download required on Linux.
+TinyXML2, the zip backend (libzip) and SQLite are installed via the apt step above
+(`libtinyxml2-dev`, `libzip-dev`, `libsqlite3-dev`). No download required on Linux.
 
 Mongoose is not needed on Linux **when building with the Beast backend**
 (`NSCP_WEB_BACKEND=beast`, which `build-debian.yml` / `build-redhat.yml` set
@@ -888,7 +923,8 @@ pip3 install --break-system-packages -r build/python/requirements.txt
 deliberately not in that list: `PythonScript` and `CheckMySQL` disable
 themselves when they are absent, and pinning Homebrew's Boost.Python to the
 matching CPython is the most fragile part of a macOS build. Install them if you
-want those two modules.
+want those two modules. SQLite is not in the list either, because it does not
+need to be: the macOS SDK ships the header and the library.
 
 ### Configure and build
 
