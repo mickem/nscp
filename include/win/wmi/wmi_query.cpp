@@ -169,6 +169,19 @@ boost::optional<long long> row::get_int_opt(const std::string &col) const {
   throw wmi_exception(hr, "Failed to convert " + col + " to number");
 }
 
+boost::optional<double> row::get_float_opt(const std::string &col) const {
+  const CComBSTR bCol(utf8::cvt<std::wstring>(col).c_str());
+  CComVariant vValue;
+  HRESULT hr = row_obj->Get(bCol, 0, &vValue, nullptr, nullptr);
+  if (FAILED(hr)) throw wmi_exception(hr, "Failed to get value for " + col);
+  if (vValue.vt == VT_NULL || vValue.vt == VT_EMPTY) return boost::none;
+  if (vValue.vt == VT_R4) return static_cast<double>(vValue.fltVal);
+  if (vValue.vt == VT_R8) return vValue.dblVal;
+  hr = vValue.ChangeType(VT_R8);
+  if (SUCCEEDED(hr)) return vValue.dblVal;
+  throw wmi_exception(hr, "Failed to convert " + col + " to number");
+}
+
 long long row::get_int(const std::string &col) const {
   const boost::optional<long long> value = get_int_opt(col);
   if (!value) throw wmi_exception(DISP_E_TYPEMISMATCH, col + " is NULL (use get_int_opt for optional fields)");

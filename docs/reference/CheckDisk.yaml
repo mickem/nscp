@@ -931,6 +931,179 @@ common:
           check. Intended for directories that are legitimately absent some of the time. Implies empty-state=ok,
           so a scan whose paths are all missing reports OK rather than UNKNOWN (pass empty-state= to choose
           a different one).
+    check_fsrm_quota:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: used_pct > 95
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${path}: ${used}/${size} used (${used_pct}%)'
+        empty-state: ok
+        empty-syntax: '%(status): No FSRM quotas found'
+        escape-html: 'false'
+        filter: disabled = 0
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) quota(s) are ok.'
+        perf-config: ''
+        perf-syntax: ${path}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: used_pct > 85
+      fields:
+      - generic: false
+        long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
+          Useful in thresholds.
+
+          Syntax: convert_bytes(value, unit) where unit is "B", "K"/"KB", "M"/"MB", "G"/"GB", "T"/"TB".'
+        name: convert_bytes()
+        short_description: ''
+      - generic: false
+        long_description: Quota description
+        name: description
+        short_description: ''
+      - generic: false
+        long_description: 1 if the quota is disabled
+        name: disabled
+        short_description: ''
+      - generic: false
+        long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
+          \ auto-scales to B/KB/MB/GB/... (1024-based) and appends the unit.\n        format_bytes(value,\
+          \ unit) formats to a fixed unit (\"B\", \"K\"/\"KB\", \"M\"/\"MB\", \"G\"/\"GB\", \"T\"/\"TB\"\
+          ) and does not append it; an empty unit renders the raw byte count.\n        format_bytes(value,\
+          \ unit, decimals) does the same with a fixed number of decimals.\nWithout an explicit decimals\
+          \ argument the decimals, byte-unit, decimal-separator and thousands-separator options apply."
+        name: format_bytes()
+        short_description: ''
+      - generic: false
+        long_description: 'Render a number with a fixed number of decimals, using the check''s decimal
+          and thousands separators.
+
+          Syntax: format_number(value) uses the decimals option; format_number(value, decimals) overrides
+          it.
+
+          Useful for percentages and other non-byte values: format_number(used_pct, 1).'
+        name: format_number()
+        short_description: ''
+      - generic: false
+        long_description: Bytes left before the limit, 0 when over it (takes units, e.g. free < 1G)
+        name: free
+        short_description: ''
+      - generic: false
+        long_description: Percentage of the quota limit still free
+        name: free_pct
+        short_description: ''
+      - generic: false
+        long_description: 1 if the quota still matches the template it was created from
+        name: matches_template
+        short_description: ''
+      - generic: false
+        long_description: Folder the quota applies to
+        name: path
+        short_description: ''
+      - generic: false
+        long_description: Highest usage recorded for the quota in bytes
+        name: peak_used
+        short_description: ''
+      - generic: false
+        long_description: exceeded when usage has reached the limit, threshold when a configured notification
+          threshold is reached, otherwise ok
+        name: quota_state
+        short_description: ''
+      - generic: false
+        long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
+          Mbps with scale(value, 1000000)).
+
+          Syntax: scale(value, divisor).'
+        name: scale()
+        short_description: ''
+      - generic: false
+        long_description: Quota limit in bytes (takes units, e.g. size < 10G)
+        name: size
+        short_description: ''
+      - generic: false
+        long_description: '1 for a soft quota (monitoring only: writes past the limit are not blocked)'
+        name: soft_limit
+        short_description: ''
+      - generic: false
+        long_description: Name of the quota template the quota was created from (empty if none)
+        name: template
+        short_description: ''
+      - generic: false
+        long_description: Highest configured notification threshold (percent) the usage has reached, 0
+          if none
+        name: threshold_reached
+        short_description: ''
+      - generic: false
+        long_description: Notification thresholds configured on the quota, ascending percentages (e.g.
+          85, 95)
+        name: thresholds
+        short_description: ''
+      - generic: false
+        long_description: Bytes charged to the quota (takes units, e.g. used > 9G)
+        name: used
+        short_description: ''
+      - generic: false
+        long_description: Percentage of the quota limit in use (above 100 for a soft quota over its limit)
+        name: used_pct
+        short_description: ''
+      info:
+        description: 'Check File Server Resource Manager (FSRM) quota usage per folder: a volume can have
+          free space while a user or department quota on it is full. Windows only.'
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: '85'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="used_pct > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="used_pct > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '95'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="used_pct > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="used_pct > N" and replaces
+          the default critical.'
     check_largest_files:
       common_fields:
       - count

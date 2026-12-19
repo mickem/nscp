@@ -30,6 +30,7 @@
 #include "check_cpu_frequency.h"
 #include "check_hardware.h"
 #include "check_os_version.h"
+#include "check_sensors.h"
 #include "check_temperature.h"
 #include "mach_stats_darwin.h"
 #include "system_facts.h"
@@ -262,3 +263,14 @@ hardware_check::hardware_info hardware_check::gather_hardware() {
   out.unavailable = "check_hardware is not supported on macOS yet";
   return out;
 }
+
+// Fans, voltages and clocks sit behind the same private SMC interface as the
+// temperatures, so there is nothing to read here either.
+sensors_check::readout sensors_check::read_sensors() {
+  readout out;
+  out.unavailable = "check_sensors is not supported on macOS";
+  return out;
+}
+// hwmon is a Linux interface; the declaration is shared with the Linux
+// reader, so it needs a definition here too.
+sensors_check::readout sensors_check::read_sensors_from(const std::string &) { return read_sensors(); }

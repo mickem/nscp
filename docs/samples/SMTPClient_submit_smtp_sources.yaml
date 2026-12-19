@@ -12,3 +12,8 @@ all:
   provides: the layout of the mail body, as Mustache templates (an HTML body and its plain-text alternative)
   privilege: none
   note: Read with the agent's own account on every submission, and only when the settings are used. They are settings of the target; a request cannot name a file.
+- source: The agent's own storage (`nsclient.db`), one entry for every target with `notify = changes`
+  provides: what each check last reported and what the recipient was told, so a restart neither repeats nor forgets a problem
+  privilege: none
+  note: Read when the target is first used after the agent starts, and written when the agent stops; nothing is written in between. A check silent for longer than the target's `forget after` is forgotten; state that cannot be parsed is logged and ignored. A target with the default `notify = all` keeps none.
+  without: An agent that did not stop cleanly (a crash, a kill) starts with the state of its last clean stop. The mails still go out; a problem that began since may be mailed again.

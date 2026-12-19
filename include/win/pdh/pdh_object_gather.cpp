@@ -45,7 +45,10 @@ std::list<pdh_instance> add_counters(PDHQuery &query, const std::string &object,
       if (first_error.empty()) first_error = e.reason();
     }
   }
-  if (instances.empty() && no_instances && first_error.empty()) return instances;
+  // An object that answered "no instances" for any counter exists: a counter
+  // this Windows version does not carry (first_error) must not turn an idle
+  // host into a missing counter set.
+  if (instances.empty() && no_instances) return instances;
   if (instances.empty()) throw pdh_exception(first_error.empty() ? "No counters given for " + object : first_error);
   return instances;
 }

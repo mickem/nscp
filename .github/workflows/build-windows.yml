@@ -57,6 +57,13 @@ env:
   GOOGLE_TEST_VERSION: 1.12.1
   MONGOOSE_VERSION: "7.24"
   MINIZ_VERSION: "3.1.1"
+  # The legacy XP build has no SQLite (NSCP_WITH_SQLITE=OFF, see
+  # build-windows-legacy.yml), so nothing holds this version back.
+  # SQLITE_YEAR is the year the version was released in, which sqlite.org
+  # puts in the download path; a bump also needs the year in
+  # build/python/sbom.py and the digest in .github/dependency-checksums.txt.
+  SQLITE_VERSION: "3.55.0"
+  SQLITE_YEAR: "2026"
   MARIADB_CONNECTOR_VERSION: 3.4.9
 
 jobs:
@@ -258,6 +265,12 @@ jobs:
       with:
         version: ${{ ENV.MINIZ_VERSION }}
 
+    - id: sqlite
+      uses: ./.github/actions/sqlite
+      with:
+        version: ${{ ENV.SQLITE_VERSION }}
+        year: ${{ ENV.SQLITE_YEAR }}
+
     - id: mariadb
       uses: ./.github/actions/mariadb
       with:
@@ -337,6 +350,7 @@ jobs:
             set(GTEST_ROOT "${{ steps.google-test.outputs.path_unix }}")
             set(MONGOOSE_SOURCE_DIR "${{ steps.mongoose.outputs.path_unix }}")
             set(MINIZ_INCLUDE_DIR "${{ steps.miniz.outputs.path_unix }}")
+            set(SQLITE_SOURCE_DIR "${{ steps.sqlite.outputs.path_unix }}")
             set(MARIADB_ROOT_DIR "${{ steps.mariadb.outputs.path_unix }}")
             set(CHECK_NSCLIENT_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/tmp")
         BUILD_CMAKE
@@ -554,6 +568,7 @@ jobs:
           --component "tinyxml2=${{ env.TINY_XML_2_VERSION }}"
           --component "mongoose=${{ env.MONGOOSE_VERSION }}"
           --component "miniz=${{ env.MINIZ_VERSION }}"
+          --component "sqlite=${{ env.SQLITE_VERSION }}"
           --component "googletest=${{ env.GOOGLE_TEST_VERSION }}"
           --component "mariadb=${{ env.MARIADB_CONNECTOR_VERSION }}"
           --component "check_nsclient-${{ inputs.architecture }}=${cn_ver}"
@@ -606,6 +621,7 @@ jobs:
         echo "| TinyXml2 | ${{ env.TINY_XML_2_VERSION }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Mongoose | ${{ env.MONGOOSE_VERSION }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Miniz | ${{ env.MINIZ_VERSION }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| SQLite | ${{ env.SQLITE_VERSION }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Python | ${{ env.PYTHON_VERSION }} |" >> $GITHUB_STEP_SUMMARY
 
   integration-tests:

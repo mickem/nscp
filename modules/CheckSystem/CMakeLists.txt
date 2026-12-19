@@ -18,6 +18,9 @@ set(SRCS
     pdh_counter_set.cpp
     check_network.cpp
     check_temperature.cpp
+    check_sensors.cpp
+    sensors_source_win.cpp
+    ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.cpp
     check_cpu_frequency.cpp
     check_battery.cpp
     check_os_updates.cpp
@@ -42,6 +45,9 @@ set(SRCS
     check_gpu.cpp
     gpu_counters.cpp
     gpu_source_win.cpp
+    check_vmware_guest.cpp
+    vmware_counters.cpp
+    vmware_source_win.cpp
     system_facts.cpp
     network_facts_win.cpp
     software_facts_win.cpp
@@ -93,6 +99,8 @@ if(WIN32)
         check_network.hpp
         check_service.h
         check_temperature.hpp
+        check_sensors.hpp
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.hpp
         check_cpu_frequency.hpp
         check_battery.hpp
         check_os_updates.hpp
@@ -113,6 +121,8 @@ if(WIN32)
         check_w32time.hpp
         check_gpu.hpp
         gpu_counters.hpp
+        check_vmware_guest.hpp
+        vmware_counters.hpp
         system_facts.hpp
         ${NSCP_INCLUDEDIR}/facts/host_facts.hpp
         ${NSCP_INCLUDEDIR}/facts/network_facts.hpp
@@ -194,18 +204,24 @@ NSCP_CREATE_TEST(
         check_printjobs_test.cpp
         check_w32time_test.cpp
         check_gpu_test.cpp
+        check_vmware_guest_test.cpp
         check_os_version_test.cpp
         check_pdh_test.cpp
         pdh_query_test.cpp
         pdh_objects_test.cpp
         check_network_test.cpp
         check_temperature_test.cpp
+        sensors_source_win_test.cpp
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check_test.cpp
         check_service_test.cpp
         ${_check_system_test_extra_sources}
         check_system_test.cpp
         tick_count.cpp
         check_cpu_frequency.cpp
         check_temperature.cpp
+        check_sensors.cpp
+        sensors_source_win.cpp
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.cpp
         check_service.cpp
         check_network.cpp
         check_battery.cpp
@@ -233,6 +249,8 @@ NSCP_CREATE_TEST(
         check_w32time.cpp
         check_gpu.cpp
         gpu_counters.cpp
+        check_vmware_guest.cpp
+        vmware_counters.cpp
         pdh_thread.cpp
         pdh_counter_set.cpp
         filter_config_object.cpp

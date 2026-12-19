@@ -747,6 +747,20 @@ TEST(SmtpMessageId, CannotCarryAHeaderInjectionFromTheDomain) {
   EXPECT_EQ(id.find(' '), std::string::npos) << id;
 }
 
+using smtp::detail::thread_message_id;
+
+TEST(SmtpMessageId, AnIncidentHasOneIdThatTheWholeThreadNames) {
+  EXPECT_EQ(thread_message_id("0f3a9c", "alerts@example.com", "agent.internal"), "<nscp-incident-0f3a9c@example.com>");
+  EXPECT_EQ(thread_message_id("0f3a9c", "alerts@example.com", "agent.internal"), thread_message_id("0f3a9c", "alerts@example.com", "x"));
+  EXPECT_NE(thread_message_id("0f3a9c", "alerts@example.com", ""), thread_message_id("0f3a9d", "alerts@example.com", ""));
+  EXPECT_EQ(thread_message_id("1", "alerts", "agent.internal"), "<nscp-incident-1@agent.internal>");
+}
+
+TEST(SmtpMessageId, AnIncidentIdCannotBreakTheHeader) {
+  const std::string id = thread_message_id("a>\r\nBcc: evil@x.example <b", "alerts@example.com", "");
+  EXPECT_EQ(id, "<nscp-incident-aBccevilx.exampleb@example.com>");
+}
+
 // =============================================================================
 // split_recipients
 // =============================================================================
@@ -948,6 +962,23 @@ TEST(SmtpRenderData, ATextMessageIsASinglePart) {
             "Content-Transfer-Encoding: quoted-printable\r\n"
             "\r\n"
             "C: is 96% used\r\n");
+}
+
+TEST(SmtpRenderData, AReplyNamesItsParentInInReplyToAndReferences) {
+  smtp::message msg = sample_message();
+  msg.in_reply_to = "<nscp-incident-1@example.com>";
+  const std::string data = render_data(msg, kId, kDate, "BOUNDARY");
+  EXPECT_NE(data.find("Message-ID: <abc@example.com>\r\nIn-Reply-To: <nscp-incident-1@example.com>\r\nReferences: <nscp-incident-1@example.com>\r\nDate:"),
+            std::string::npos)
+      << data;
+  EXPECT_EQ(render_data(sample_message(), kId, kDate, "BOUNDARY").find("In-Reply-To"), std::string::npos) << "only a reply has one";
+}
+
+TEST(SmtpRenderData, ThreadingHeadersAreOneLineEach) {
+  smtp::message msg = sample_message();
+  msg.in_reply_to = "<x@example.com>\r\nBcc: evil@x.example";
+  const std::string data = render_data(msg, "<id@example.com>\r\nBcc: evil@x.example", kDate, "BOUNDARY");
+  EXPECT_EQ(data.find("\r\nBcc:"), std::string::npos) << data;
 }
 
 TEST(SmtpRenderData, AnHtmlBodyMakesItMultipartWithTheTextFirst) {

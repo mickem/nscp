@@ -13,6 +13,7 @@
 #include <limits>
 #include <lua/lua_cpp.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <stdexcept>
 #include <string>
 
 // Normally provided by NSC_WRAP_DLL(); the wrapper's logging macros need it.
@@ -20,13 +21,16 @@ nscapi::helper_singleton *nscapi::plugin_singleton = new nscapi::helper_singleto
 
 namespace {
 
-// Runs `fn` the way Lua runs a registered binding: dispatched from inside
-// lua_pcall. Returns true when the call completed, false when it raised;
-// `result` is the value left on the stack, or the error message.
+// Runs `fn` the way Lua runs a registered binding: registered as the agent
+// registers one (behind the wrapper that turns a thrown error into a Lua
+// one) and dispatched from inside lua_pcall. Returns true when the call
+// completed, false when it raised; `result` is the value left on the stack,
+// or the error message.
 bool call_protected(lua_CFunction fn, std::string &result) {
   lua::Lua_State state;
   lua_State *L = state.get_state();
-  lua_pushcfunction(L, fn);
+  lua::lua_wrapper(L).setup_global_function("binding_under_test", fn);
+  lua_getglobal(L, "binding_under_test");
   const bool ok = lua_pcall(L, 0, 1, 0) == LUA_OK;
   const char *top = lua_tostring(L, -1);
   result = top == nullptr ? std::string() : std::string(top);
@@ -49,6 +53,34 @@ TEST(LuaWrapper, AnErrorMessageIsTextAndNotAFormat) {
 
   EXPECT_FALSE(ok) << "error() must raise: " << message;
   EXPECT_NE(message.find("a %s %d %p b"), std::string::npos) << message;
+}
+
+TEST(LuaWrapper, AnErrorDoesNotSkipTheBindingsDestructors) {
+  // lua_error longjmps. Raised from inside a binding, it skipped the
+  // destructors of every C++ object the binding still held - the message
+  // itself among them - so each error a script saw leaked them. Past the
+  // small-string buffer, so the strings are on the heap and LeakSanitizer
+  // reports them if they are skipped.
+  std::string message;
+  const bool ok = call_protected(
+      [](lua_State *L) {
+        lua::lua_wrapper instance(L);
+        const std::string held(200, 'h');
+        return instance.error(std::string(100, 'm') + " " + std::to_string(held.size()));
+      },
+      message);
+
+  EXPECT_FALSE(ok);
+  EXPECT_NE(message.find(std::string(100, 'm') + " 200"), std::string::npos) << message;
+}
+
+TEST(LuaWrapper, AnExceptionABindingDidNotCatchIsAScriptError) {
+  // It used to unwind through the Lua runtime's C frames.
+  std::string message;
+  const bool ok = call_protected([](lua_State *) -> int { throw std::runtime_error("not caught by the binding"); }, message);
+
+  EXPECT_FALSE(ok);
+  EXPECT_NE(message.find("not caught by the binding"), std::string::npos) << message;
 }
 
 TEST(LuaWrapper, ANonNumericStringArgumentReadsAsZero) {

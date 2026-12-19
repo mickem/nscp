@@ -187,6 +187,10 @@ class lua_wrapper {
   int size();
   bool empty();
   void log_stack();
+  // Raise `s` as a Lua error from a binding: `return lua.error("...")`.
+  // Throws lua_exception; the setup_* functions register every binding
+  // behind a wrapper that raises it into the script once the binding's
+  // frames, and their destructors, are gone. Call it only from a binding.
   int error(std::string s);
   typedef std::pair<std::string, int> stack_trace;
   stack_trace get_stack_trace(int level = 1);

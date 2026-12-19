@@ -7,6 +7,8 @@
 #include <boost/program_options.hpp>
 #include <map>
 #include <memory>
+#include <nscapi/macros.hpp>
+#include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
@@ -173,6 +175,181 @@ void check_rds_session_load(const PB::Commands::QueryRequestMessage::Request &re
     obj->working_set = static_cast<long long>(value_of(entry.second, "Working Set"));
     obj->total_bytes = static_cast<long long>(value_of(entry.second, "Total Bytes"));
     f.match(obj);
+  }
+
+  filter_helper.post_process(f);
+}
+
+// ---------------------------------------------------------------------------
+// check_rds_experience — per-session RDP transport and graphics quality
+// ---------------------------------------------------------------------------
+
+namespace rds_experience_filter {
+
+typedef check_rds_internal::experience_record filter_obj;
+
+typedef parsers::where::filter_handler_impl<std::shared_ptr<filter_obj> > native_context;
+struct filter_obj_handler : public native_context {
+  filter_obj_handler() {
+    using parsers::where::type_bool;
+    using parsers::where::type_int;
+    registry_.add_string_var("session", [](auto obj) { return obj->session; }, "Counter instance name of the remote session (RDP-Tcp <n>)");
+    registry_.add_string_var(
+        "transport", [](auto obj) { return obj->transport(); },
+        "Transport that rtt, base_rtt and bandwidth are read from: udp when the session has UDP figures, otherwise tcp");
+    registry_
+        .add_float(
+            "rtt", [](auto obj) { return obj->rtt(); },
+            "Current round-trip time in milliseconds on the transport the session uses (udp_rtt or tcp_rtt, see transport; 0 when has_network is false)")
+        .add_float_perf("ms", "", "_rtt");
+    registry_.add_float("tcp_rtt", [](auto obj) { return obj->tcp_rtt; }, "Current TCP round-trip time in milliseconds").add_float_perf("ms", "", "_tcp_rtt");
+    registry_.add_float("udp_rtt", [](auto obj) { return obj->udp_rtt; }, "Current UDP round-trip time in milliseconds").add_float_perf("ms", "", "_udp_rtt");
+    registry_
+        .add_float(
+            "base_rtt", [](auto obj) { return obj->base_rtt(); },
+            "Base (best observed) round-trip time in milliseconds (base_udp_rtt or base_tcp_rtt, see transport)")
+        .add_float_perf("ms", "", "_base_rtt");
+    registry_.add_float(
+                 "base_tcp_rtt", [](auto obj) { return obj->base_tcp_rtt; }, "Base TCP round-trip time in milliseconds")
+        .add_float_perf("ms", "", "_base_tcp_rtt");
+    registry_.add_float(
+                 "base_udp_rtt", [](auto obj) { return obj->base_udp_rtt; }, "Base UDP round-trip time in milliseconds")
+        .add_float_perf("ms", "", "_base_udp_rtt");
+    registry_
+        .add_float(
+            "bandwidth", [](auto obj) { return obj->bandwidth(); },
+            "Bandwidth the transport currently detects, in kbit/s (udp_bandwidth or tcp_bandwidth, see transport; 0 when has_network is false)")
+        .add_float_perf("", "", "_bandwidth");
+    registry_.add_float(
+                 "tcp_bandwidth", [](auto obj) { return obj->tcp_bandwidth; }, "Bandwidth detected on the TCP transport, in kbit/s")
+        .add_float_perf("", "", "_tcp_bandwidth");
+    registry_.add_float(
+                 "udp_bandwidth", [](auto obj) { return obj->udp_bandwidth; }, "Bandwidth detected on the UDP transport, in kbit/s")
+        .add_float_perf("", "", "_udp_bandwidth");
+    registry_.add_float("loss_rate", [](auto obj) { return obj->loss_rate; }, "Packet loss rate in percent").add_float_perf("%", "", "_loss_rate");
+    registry_.add_float(
+                 "retransmission_rate", [](auto obj) { return obj->retransmission_rate; }, "Packet retransmission rate in percent")
+        .add_float_perf("%", "", "_retransmission_rate");
+    registry_.add_float("fec_rate", [](auto obj) { return obj->fec_rate; }, "Forward error correction rate in percent").add_float_perf("%", "", "_fec_rate");
+    registry_.add_int_var(
+                 "sent_bytes", type_int, [](auto obj) { return obj->sent_bytes; }, "Bytes sent to the client since the session connected")
+        .add_int_perf("B", "", "_sent_bytes");
+    registry_
+        .add_int_var(
+            "received_bytes", type_int, [](auto obj) { return obj->received_bytes; }, "Bytes received from the client since the session connected")
+        .add_int_perf("B", "", "_received_bytes");
+    registry_
+        .add_float(
+            "frame_quality", [](auto obj) { return obj->frame_quality; },
+            "Quality of the output frames as a percentage of the source frame quality (0 when has_graphics is false)")
+        .add_float_perf("%", "", "_frame_quality");
+    registry_.add_float(
+                 "encoding_time", [](auto obj) { return obj->encoding_time; }, "Average time to encode a frame, in milliseconds")
+        .add_float_perf("ms", "", "_encoding_time");
+    registry_
+        .add_float(
+            "frames_skipped", [](auto obj) { return obj->frames_skipped(); },
+            "Frames skipped per second for any reason: client, network and server together (needs averages=true, otherwise 0)")
+        .add_float_perf("", "", "_frames_skipped");
+    registry_
+        .add_float(
+            "frames_skipped_client", [](auto obj) { return obj->frames_skipped_client; },
+            "Frames skipped per second because the client could not keep up (needs averages=true, otherwise 0)")
+        .add_float_perf("", "", "_frames_skipped_client");
+    registry_
+        .add_float(
+            "frames_skipped_network", [](auto obj) { return obj->frames_skipped_network; },
+            "Frames skipped per second because the network could not keep up (needs averages=true, otherwise 0)")
+        .add_float_perf("", "", "_frames_skipped_network");
+    registry_
+        .add_float(
+            "frames_skipped_server", [](auto obj) { return obj->frames_skipped_server; },
+            "Frames skipped per second because the server could not keep up (needs averages=true, otherwise 0)")
+        .add_float_perf("", "", "_frames_skipped_server");
+    registry_.add_float(
+                 "input_fps", [](auto obj) { return obj->input_fps; }, "Frames per second handed to the encoder (needs averages=true, otherwise 0)")
+        .add_float_perf("", "", "_input_fps");
+    registry_.add_float(
+                 "output_fps", [](auto obj) { return obj->output_fps; }, "Frames per second sent to the client (needs averages=true, otherwise 0)")
+        .add_float_perf("", "", "_output_fps");
+    registry_.add_float(
+                 "source_fps", [](auto obj) { return obj->source_fps; }, "Frames per second the session produced (needs averages=true, otherwise 0)")
+        .add_float_perf("", "", "_source_fps");
+    registry_.add_float(
+                 "compression_ratio", [](auto obj) { return obj->compression_ratio; }, "Compression ratio of the graphics stream")
+        .add_float_perf("", "", "_compression_ratio");
+    registry_.add_int_var(
+        "has_network", type_bool, [](auto obj) { return obj->has_network ? 1LL : 0LL; },
+        "Whether the session has transport counters (rtt, bandwidth, loss); false means those keywords read 0 without having been measured");
+    registry_.add_int_var(
+        "has_graphics", type_bool, [](auto obj) { return obj->has_graphics ? 1LL : 0LL; },
+        "Whether the session has graphics counters (frame_quality, encoding_time, frames_skipped); false means those keywords read 0 "
+        "without having been measured");
+  }
+};
+typedef modern_filter::modern_filters<filter_obj, filter_obj_handler> filter;
+
+}  // namespace rds_experience_filter
+
+void check_rds_experience(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  using rds_experience_filter::filter;
+  using rds_experience_filter::filter_obj;
+
+  // The sets kept the RemoteFX name when the RemoteFX vGPU was removed from
+  // Windows (KB4570006); they are what the RDP transport and the graphics
+  // pipeline publish on current Windows.
+  const std::string kNetwork = "RemoteFX Network";
+  const std::string kGraphics = "RemoteFX Graphics";
+
+  modern_filter::data_container data;
+  modern_filter::cli_helper<filter> filter_helper(request, response, data);
+  bool averages = false;
+
+  filter f;
+  filter_helper.add_options("", "", "", f.get_filter_syntax(), "ok");
+  filter_helper.add_syntax("${status}: ${list}", "${session}: rtt ${rtt}ms, ${bandwidth}kbit/s, frame quality ${frame_quality}%", "${session}",
+                           "No remote sessions found", "");
+  // clang-format off
+  filter_helper.get_desc().add_options()
+    ("averages", po::value<bool>(&averages)->implicit_value(true)->default_value(false),
+        "Collect a second sample after one second so the per-second keywords (frames_skipped*, input_fps, output_fps, source_fps) carry real values.")
+    ;
+  // clang-format on
+  if (!filter_helper.parse_options()) return;
+  if (!filter_helper.build_filter(f)) return;
+  f.add_manual_perf("rtt");
+
+  // The transport set is what the check is about: without it every session
+  // would read rtt 0 and no rtt threshold could fire, so that is UNKNOWN even
+  // when the graphics set answers.
+  PDH::object_instance_values network;
+  PDH::object_instance_values graphics;
+  try {
+    network =
+        PDH::gather_object_instances(kNetwork,
+                                     {"Current TCP RTT", "Current UDP RTT", "Base TCP RTT", "Base UDP RTT", "Current TCP Bandwidth", "Current UDP Bandwidth",
+                                      "Loss rate", "Retransmission rate", "FEC rate", "Total Sent Bytes", "Total Received Bytes"},
+                                     averages);
+  } catch (const PDH::pdh_exception &e) {
+    return nscapi::protobuf::functions::set_response_bad(*response, counters_error(kNetwork, e));
+  }
+  try {
+    // The network gather has already slept through the sample interval, but
+    // each query needs two collections of its own for a rate.
+    graphics = PDH::gather_object_instances(kGraphics,
+                                            {"Average Encoding Time", "Frame Quality", "Frames Skipped/Second - Insufficient Client Resources",
+                                             "Frames Skipped/Second - Insufficient Network Resources", "Frames Skipped/Second - Insufficient Server Resources",
+                                             "Input Frames/Second", "Output Frames/Second", "Source Frames/Second", "Graphics Compression ratio"},
+                                            averages);
+  } catch (const PDH::pdh_exception &e) {
+    // The transport half is still worth reporting, and has_graphics=false
+    // says on every record that the graphics half was not measured. Debug
+    // only: on a SKU without the set this happens on every run.
+    NSC_DEBUG_MSG_STD(counters_error(kGraphics, e) + " - check_rds_experience reports the transport keywords only");
+  }
+
+  for (const filter_obj &record : check_rds_internal::merge_experience(network, graphics)) {
+    f.match(std::make_shared<filter_obj>(record));
   }
 
   filter_helper.post_process(f);

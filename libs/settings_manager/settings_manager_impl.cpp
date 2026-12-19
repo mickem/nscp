@@ -14,6 +14,10 @@
 #include <config.h>
 
 #include <atomic>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <settings/core_lifetime.hpp>
 #include <file_helpers.hpp>
 #include <net/socket/socket_helpers.hpp>
 #include <nscp/path_defaults.hpp>
@@ -23,7 +27,28 @@
 #include <str/xtos.hpp>
 #include <utility>
 
-static settings_manager::NSCSettingsImpl *settings_impl = nullptr;
+// The settings core, behind the lease that guards every access to it (see
+// settings::core_lifetime). destroy_settings() retires it: no new leases, the
+// ones in flight drain, then the core is destroyed on the calling thread. A
+// core that is replaced or never retired is leaked, never destroyed late. The
+// mutex only covers swapping the slot; leases are taken outside it.
+//
+// Both are heap-allocated and never freed, on purpose. destroy_settings() runs
+// from ~NSClientT, which for the service's global instance is itself a static
+// destructor in another translation unit, with no ordering against this one: a
+// plain static shared_ptr here could already be destroyed by then, and
+// retire() would run on freed memory.
+static std::mutex &settings_slot_mutex() {
+  static std::mutex *mutex = new std::mutex();
+  return *mutex;
+}
+static std::shared_ptr<settings::core_lifetime> &settings_slot() {
+  static std::shared_ptr<settings::core_lifetime> *slot = new std::shared_ptr<settings::core_lifetime>();
+  return *slot;
+}
+
+// How long shutdown waits for a settings call already in progress.
+static constexpr std::chrono::seconds settings_retire_timeout(10);
 
 namespace {
 // boot.ini entries are echoed to the log on every boot, and a settings url is
@@ -42,20 +67,51 @@ std::string to_log_safe_context(const std::string &key) {
 namespace settings_manager {
 // Alias to make handling "compatible" with old syntax
 
-inline NSCSettingsImpl *internal_get() {
-  if (settings_impl == nullptr) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
-  return settings_impl;
+static std::shared_ptr<settings::core_lifetime> current_slot() {
+  std::lock_guard<std::mutex> lock(settings_slot_mutex());
+  if (!settings_slot()) throw settings::settings_exception(__FILE__, __LINE__, "Settings has not been initiated!");
+  return settings_slot();
 }
-std::shared_ptr<nscapi::settings_helper::settings_impl_interface> get_proxy() {
-  return std::shared_ptr<nscapi::settings_helper::settings_impl_interface>(new settings_client::settings_proxy(internal_get()));
+// Take the slot out, leaving `next` (possibly empty) in its place.
+static std::shared_ptr<settings::core_lifetime> swap_slot(std::shared_ptr<settings::core_lifetime> next) {
+  std::lock_guard<std::mutex> lock(settings_slot_mutex());
+  std::swap(settings_slot(), next);
+  return next;
 }
-settings::instance_ptr get_settings() { return internal_get()->get(); }
-settings::instance_ptr get_settings_no_wait() { return internal_get()->get_no_wait(); }
-settings::settings_core *get_core() { return internal_get(); }
+static void install(const std::shared_ptr<NSCSettingsImpl> &impl) {
+  const std::shared_ptr<settings::core_lifetime> old = swap_slot(std::make_shared<settings::core_lifetime>(impl));
+  // A second init leaves the previous core behind. Its provider may already be
+  // gone (the installer initialises against a provider on its own stack), so
+  // close it and leak it, as before, rather than run its destructor now.
+  if (old) old->abandon();
+}
+// The instance, carrying the lease on the core it belongs to.
+static settings::instance_ptr under_lease(const core_lease &core, const settings::instance_ptr &instance) {
+  if (!instance) return instance;
+  return settings::instance_ptr(std::make_shared<std::pair<core_lease, settings::instance_ptr>>(core, instance), instance.get());
+}
+std::shared_ptr<nscapi::settings_helper::settings_impl_interface> get_proxy() { return std::make_shared<settings_client::settings_proxy>(current_slot()); }
+settings::instance_ptr get_settings() {
+  const core_lease core = get_core();
+  return under_lease(core, core->get());
+}
+settings::instance_ptr get_settings_no_wait() {
+  const core_lease core = get_core();
+  return under_lease(core, core->get_no_wait());
+}
+core_lease get_core() { return current_slot()->acquire(); }
+// The core as the class it was created as; install() is the only way in.
+static std::shared_ptr<NSCSettingsImpl> internal_get() { return std::static_pointer_cast<NSCSettingsImpl>(get_core()); }
 void destroy_settings() {
-  settings_manager::NSCSettingsImpl *old = settings_impl;
-  settings_impl = nullptr;
-  delete old;
+  const std::shared_ptr<settings::core_lifetime> old = swap_slot(nullptr);
+  if (!old) return;
+  nsclient::logging::logger_instance logger;
+  if (const core_lease core = old->try_acquire()) logger = core->get_logger();
+  if (!old->retire(settings_retire_timeout)) {
+    // Something is still inside a settings call. Leaking the core is the
+    // least bad option: destroying it under that call is a use-after-free.
+    if (logger) logger->error("settings", __FILE__, __LINE__, "A settings call was still running at shutdown; leaving the settings core in memory");
+  }
 }
 
 std::string NSCSettingsImpl::find_file(std::string file, std::string fallback) {
@@ -333,7 +389,7 @@ void NSCSettingsImpl::change_context(const std::string &context) {
 
 bool init_settings(provider_interface *provider, const std::string &context) {
   try {
-    settings_impl = new NSCSettingsImpl(provider);
+    install(std::make_shared<NSCSettingsImpl>(provider));
     get_core()->set_base(provider->expand_path("${base-path}"));
     get_core()->boot(context);
     get_core()->set_ready();
@@ -353,7 +409,7 @@ bool init_settings(provider_interface *provider, const std::string &context) {
 bool init_installer_settings(provider_interface *provider, const std::string &context, std::string tls_version, std::string tls_verify_mode,
                              std::string tls_ca) {
   try {
-    settings_impl = new NSCSettingsImpl(provider, std::move(tls_version), std::move(tls_verify_mode), std::move(tls_ca));
+    install(std::make_shared<NSCSettingsImpl>(provider, std::move(tls_version), std::move(tls_verify_mode), std::move(tls_ca)));
     get_core()->set_base(provider->expand_path("${base-path}"));
     get_core()->boot(context);
     get_core()->set_ready();

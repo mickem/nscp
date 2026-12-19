@@ -78,12 +78,14 @@ jobs:
               sleep $((n*5))
             done
           }
-          retry apt-get update
           packages="git python3 python3-pip python3-venv nodejs npm"
           if [ "${{ inputs.dotnet }}" = "true" ]; then
             packages="$packages dotnet-runtime-8.0"
           fi
-          retry env DEBIAN_FRONTEND=noninteractive apt-get install -y $packages
+          # Refresh the index on every attempt: when the archive publishes a
+          # new version mid-run, the old .deb 404s and only a fresh index
+          # names the one that replaced it.
+          retry sh -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y $packages"
 
       - name: Install base dependencies (RPM)
         if: inputs.package-type == 'rpm'
@@ -144,10 +146,10 @@ jobs:
               sleep $((n*5))
             done
           }
-          retry apt-get update
           # Wrap the whole expression so a transient failure retries both branches,
-          # not just the lua-5.4 fallback.
-          retry bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y python3-protobuf liblua5.3-0 || DEBIAN_FRONTEND=noninteractive apt-get install -y python3-protobuf liblua5.4-0'
+          # not just the lua-5.4 fallback, and refreshes the index first (a
+          # superseded .deb 404s until it is).
+          retry bash -c 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3-protobuf liblua5.3-0 || DEBIAN_FRONTEND=noninteractive apt-get install -y python3-protobuf liblua5.4-0'
           # Local .deb install - no network, no retry needed.
           DEBIAN_FRONTEND=noninteractive apt-get install -y ./NSCP-${{ inputs.version }}-${{ inputs.distro }}-${{ inputs.distro_version }}-${{ inputs.package-arch }}.deb
 

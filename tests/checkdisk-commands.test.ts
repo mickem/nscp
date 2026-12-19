@@ -559,6 +559,36 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect([OK, CRITICAL]).toContain(q.result);
   });
 
+  // --- check_fsrm_quota (Windows) ------------------------------------------
+
+  it("check_fsrm_quota reports a valid status with or without FSRM (Windows)", async () => {
+    if (!onWindows) return; // FSRM is a Windows Server role.
+    // CI runners do not have the FSRM role: the namespace is missing, which is
+    // the empty state (OK), never an error. A host that has quotas cannot trip
+    // the pinned thresholds, so the result is OK either way.
+    const q = await executeQuery(key, "check_fsrm_quota", {
+      warning: "used_pct > 999999",
+      critical: "used_pct > 999999",
+      "empty-state": "ok",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/No FSRM quotas found|quota\(s\) are ok/);
+  });
+
+  it("check_fsrm_quota empty-state=critical is honoured (Windows)", async () => {
+    if (!onWindows) return;
+    // No quotas (no FSRM role on the runner) is CRITICAL when the operator says
+    // quotas are expected; a host with quotas stays OK under the pinned
+    // thresholds. Never UNKNOWN either way: every keyword must parse.
+    const q = await executeQuery(key, "check_fsrm_quota", {
+      warning: "quota_state = 'no such state' or threshold_reached > 999999",
+      critical: "used_pct > 999999 and soft_limit = 1",
+      "empty-state": "critical",
+    });
+    expect([OK, CRITICAL]).toContain(q.result);
+    if (q.result === CRITICAL) expect(messageOf(q)).toContain("No FSRM quotas found");
+  });
+
   // --- check_smart (Windows) -------------------------------------------------
 
   it("check_smart runs and reports a valid SMART state per drive (Windows)", async () => {
