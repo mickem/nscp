@@ -36,6 +36,8 @@ struct smtp_target_object : nscapi::targets::target_object {
     set_property_string("forget after", "48h");
     set_property_bool("notify removed", false);
     set_property_string("heartbeat", "0");
+    set_property_string("heartbeat subject", smtp_client::defaults::heartbeat_subject);
+    // No heartbeat template files: the built-in heartbeat mail.
   }
   smtp_target_object(const nscapi::settings_objects::object_instance& other, const std::string& alias, const std::string& path) : parent(other, alias, path) {}
 
@@ -163,7 +165,29 @@ struct smtp_target_object : nscapi::targets::target_object {
                     "With `notify = changes`: how often to mail a summary of the target even when nothing changed, e.g. 24h, so that a "
                     "mail that does not arrive says the agent is not running or cannot reach the server. Kind `heartbeat`: how many checks "
                     "are tracked and the incidents open. Counted from the last heartbeat, or from when the target started; none is sent at "
-                    "start-up. 0 (default) sends none. Ignored, with an error in the log, on a target with `notify = all`.");
+                    "start-up. 0 (default) sends none. Ignored, with an error in the log, on a target with `notify = all`.")
+
+        // The heartbeat's own subject and body: it is about the target, not a
+        // check, and never uses `subject`, `template` or `template file`.
+        .add_string("heartbeat subject",
+                    sh::string_fun_key([this](auto value) { this->set_property_string("heartbeat subject", value); }, smtp_client::defaults::heartbeat_subject),
+                    "HEARTBEAT SUBJECT",
+                    "Subject template of a heartbeat mail, one line, with the syntax of `subject`. Its fields are host, time, status (OK, or the "
+                    "worst problem open), kind_title, summary (\"12 checks, 1 problem\"), checks, problems and every. Empty sends the built-in "
+                    "subject.")
+
+        // Settings-only for the same reason as `template file`.
+        .add_string("heartbeat template file", sh::path_fun_key([this](auto value) { this->set_property_string("heartbeat template file", value); }, ""),
+                    "HEARTBEAT TEMPLATE FILE",
+                    "A Mustache template file for the body of a heartbeat mail, as `template file` is for an alert: an .html or .htm file is an HTML "
+                    "body with a plain-text alternative, any other file plain text. Besides the fields of `heartbeat subject` it has has_open, "
+                    "open (alias, status, since, duration for each open problem) and more. Empty (the default) sends the built-in heartbeat mail.")
+
+        .add_string("heartbeat text template file",
+                    sh::path_fun_key([this](auto value) { this->set_property_string("heartbeat text template file", value); }, ""),
+                    "HEARTBEAT TEXT TEMPLATE FILE",
+                    "A Mustache template file for the plain-text alternative of an HTML heartbeat body. Without it the text is the HTML with its "
+                    "tags removed (or the built-in heartbeat text, beside the built-in heartbeat HTML).");
 
     // Without these the keys above are declared but never registered or read:
     // the core reported them as "not used by any loaded module" and every

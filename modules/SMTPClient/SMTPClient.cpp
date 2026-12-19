@@ -239,7 +239,7 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
         // the same reason `restore` is: the notifiers are stopped before the
         // targets are read again or cleared.
         if (m.what == client::notify::kind::heartbeat)
-          return handler->send_notification(client_.get_sender(), client_.get_target(target), smtp_client::heartbeat_result(m.told, m.about), m.about, error);
+          return handler->send_notification(client_.get_sender(), client_.get_target(target), smtp_client::heartbeat_result(m.told), m.about, error);
         if (m.what == client::notify::kind::removed)
           return handler->send_notification(m.payload.sender, m.payload.target, smtp_client::removed_result(m.payload.result), m.about, error);
         return handler->send_notification(m.payload.sender, m.payload.target, m.payload.result, m.about, error);

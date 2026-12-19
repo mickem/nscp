@@ -284,9 +284,12 @@ NSClient++ on web01.example.com, 2026-12-19 10:57:27
 `cpu` and `memory` were fine throughout and sent nothing; they only show up as
 checks counted in the heartbeat. A change of severity (`WARNING` to
 `CRITICAL`) would have been a `[CHANGE]` mail in the same thread. The subject
-and the body can be changed with `subject`, `template` and `template file`
-on the target; see
-[Composing the mail](../reference/client/SMTPClient.md#composing-the-mail).
+and the body of the alert mails can be changed with `subject`, `template` and
+`template file` on the target (see
+[Composing the mail](../reference/client/SMTPClient.md#composing-the-mail)),
+and those of the heartbeat, which has its own, with `heartbeat subject` and
+`heartbeat template file` (see
+[A heartbeat](../reference/client/SMTPClient.md#a-heartbeat)).
 
 ---
 

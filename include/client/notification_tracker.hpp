@@ -516,7 +516,7 @@ inline heartbeat_summary summarize(const std::map<std::string, entry> &entries, 
   return s;
 }
 
-// "12 checks, 1 problem": what the default subject says.
+// "12 checks, 1 problem": what the built-in heartbeat subject says.
 inline std::string summary_text(const heartbeat_summary &s) {
   std::string out = std::to_string(s.checks) + (s.checks == 1 ? " check, " : " checks, ");
   if (s.open == 0) return out + "no problems";

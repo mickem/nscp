@@ -22,11 +22,6 @@ namespace defaults {
 // REMINDER, RECOVERY, CHANGE or REMOVED for one that sends only changes.
 static const char *const subject = "[${kind_title}] ${alias} on ${host} is ${status}";
 
-// What a heartbeat (kind_title Heartbeat) is sent with while the target keeps
-// the default subject above, which names a check a heartbeat is not about:
-// [Heartbeat] NSClient++ on web01: 12 checks, 1 problem
-static const char *const heartbeat_subject = "[${kind_title}] NSClient++ on ${host}: ${summary}";
-
 // A section tag alone on its line takes the line with it, which is why the
 // loops are spelled one tag a line: the output has no blank lines for them.
 //
@@ -34,35 +29,7 @@ static const char *const heartbeat_subject = "[${kind_title}] NSClient++ on ${ho
 // what happened, and the output is the last one seen, labelled as such. Only
 // one about an open incident (which has an `incident` to thread on) says
 // that no recovery will come.
-//
-// A heartbeat is about the target, not a check, and has a body of its own:
-// the summary, the open incidents, and what a missing one means. The rest of
-// the template is inside {{^is_heartbeat}}, whose tags stand alone on their
-// lines, so every other mail comes out exactly as it did before.
 static const char *const text_template =
-    "{{#is_heartbeat}}\n"
-    "NSClient++ on {{host}} is running: {{summary}}.\n"
-    "\n"
-    "{{#has_open}}\n"
-    "Open problems:\n"
-    "{{#open}}\n"
-    "  {{alias}} is {{status}}{{#since}} since {{since}} ({{duration}}){{/since}}\n"
-    "{{/open}}\n"
-    "{{#more}}\n"
-    "  and {{more}} more\n"
-    "{{/more}}\n"
-    "{{/has_open}}\n"
-    "{{^has_open}}\n"
-    "No check has a problem open.\n"
-    "{{/has_open}}\n"
-    "\n"
-    "A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the agent is not running or cannot reach "
-    "the mail server.\n"
-    "\n"
-    "-- \n"
-    "NSClient++ on {{host}}, {{time}}\n"
-    "{{/is_heartbeat}}\n"
-    "{{^is_heartbeat}}\n"
     "{{alias}} on {{host}} is {{status}}\n"
     "\n"
     "{{#is_removed}}\n"
@@ -86,8 +53,7 @@ static const char *const text_template =
     "{{/has_perf}}\n"
     "\n"
     "-- \n"
-    "NSClient++ on {{host}}, check \"{{command}}\", {{time}}\n"
-    "{{/is_heartbeat}}\n";
+    "NSClient++ on {{host}}, check \"{{command}}\", {{time}}\n";
 
 // Styles are inline because mail clients drop <style> blocks, and the layout
 // is tables because that is what they all render alike.
@@ -95,29 +61,6 @@ static const char *const html_template =
     "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:720px\">\n"
     "  <div style=\"padding:12px 16px;color:#fff;font-size:16px;font-weight:600;background:"
     "{{#is_ok}}#2e7d32{{/is_ok}}{{#is_warning}}#ed6c02{{/is_warning}}{{#is_critical}}#c62828{{/is_critical}}{{#is_unknown}}#616161{{/is_unknown}}\">\n"
-    "{{#is_heartbeat}}\n"
-    "    NSClient++ on {{host}} is running: {{summary}}\n"
-    "  </div>\n"
-    "{{#has_open}}\n"
-    "  <table style=\"border-collapse:collapse;margin:12px 0\">\n"
-    "    <tr style=\"text-align:left;color:#666\"><th style=\"padding:2px 12px 2px 0\">Open problem</th>"
-    "<th style=\"padding:2px 12px 2px 0\">Status</th><th>Since</th></tr>\n"
-    "{{#open}}\n"
-    "    <tr><td style=\"padding:2px 12px 2px 0\">{{alias}}</td><td style=\"padding:2px 12px 2px 0\">{{status}}</td>"
-    "<td>{{#since}}{{since}} ({{duration}}){{/since}}</td></tr>\n"
-    "{{/open}}\n"
-    "{{#more}}\n"
-    "    <tr><td colspan=\"3\" style=\"padding:2px 12px 2px 0;color:#666\">and {{more}} more</td></tr>\n"
-    "{{/more}}\n"
-    "  </table>\n"
-    "{{/has_open}}\n"
-    "{{^has_open}}\n"
-    "  <p style=\"margin:12px 0\">No check has a problem open.</p>\n"
-    "{{/has_open}}\n"
-    "  <p style=\"margin:0 0 12px;color:#666\">A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the "
-    "agent is not running or cannot reach the mail server.</p>\n"
-    "{{/is_heartbeat}}\n"
-    "{{^is_heartbeat}}\n"
     "    {{alias}} on {{host}} is {{status}}\n"
     "  </div>\n"
     "  <table style=\"border-collapse:collapse;margin:12px 0\">\n"
@@ -146,7 +89,68 @@ static const char *const html_template =
     "{{/lines}}\n"
     "  </table>\n"
     "{{/has_perf}}\n"
-    "{{/is_heartbeat}}\n"
+    "  <div style=\"margin-top:16px;color:#999;font-size:12px\">NSClient++ on {{host}}, {{time}}</div>\n"
+    "</div>\n";
+
+// --- The heartbeat ---------------------------------------------------------
+//
+// A heartbeat (kind heartbeat) is about the target, not one check, and has
+// a subject and templates of its own: a target's `heartbeat subject`,
+// `heartbeat template file` and `heartbeat text template file`, and these
+// when it sets none. Its document is the heartbeat fields (summary, open[],
+// ...; notification/document.hpp) with host, time and the status flags.
+
+// [Heartbeat] NSClient++ on web01: 12 checks, 1 problem
+static const char *const heartbeat_subject = "[${kind_title}] NSClient++ on ${host}: ${summary}";
+
+static const char *const heartbeat_text_template =
+    "NSClient++ on {{host}} is running: {{summary}}.\n"
+    "\n"
+    "{{#has_open}}\n"
+    "Open problems:\n"
+    "{{#open}}\n"
+    "  {{alias}} is {{status}}{{#since}} since {{since}} ({{duration}}){{/since}}\n"
+    "{{/open}}\n"
+    "{{#more}}\n"
+    "  and {{more}} more\n"
+    "{{/more}}\n"
+    "{{/has_open}}\n"
+    "{{^has_open}}\n"
+    "No check has a problem open.\n"
+    "{{/has_open}}\n"
+    "\n"
+    "A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the agent is not running or cannot reach "
+    "the mail server.\n"
+    "\n"
+    "-- \n"
+    "NSClient++ on {{host}}, {{time}}\n";
+
+// The title is coloured by the heartbeat's status: OK with nothing open, the
+// worst open status otherwise.
+static const char *const heartbeat_html_template =
+    "<div style=\"font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:720px\">\n"
+    "  <div style=\"padding:12px 16px;color:#fff;font-size:16px;font-weight:600;background:"
+    "{{#is_ok}}#2e7d32{{/is_ok}}{{#is_warning}}#ed6c02{{/is_warning}}{{#is_critical}}#c62828{{/is_critical}}{{#is_unknown}}#616161{{/is_unknown}}\">\n"
+    "    NSClient++ on {{host}} is running: {{summary}}\n"
+    "  </div>\n"
+    "{{#has_open}}\n"
+    "  <table style=\"border-collapse:collapse;margin:12px 0\">\n"
+    "    <tr style=\"text-align:left;color:#666\"><th style=\"padding:2px 12px 2px 0\">Open problem</th>"
+    "<th style=\"padding:2px 12px 2px 0\">Status</th><th>Since</th></tr>\n"
+    "{{#open}}\n"
+    "    <tr><td style=\"padding:2px 12px 2px 0\">{{alias}}</td><td style=\"padding:2px 12px 2px 0\">{{status}}</td>"
+    "<td>{{#since}}{{since}} ({{duration}}){{/since}}</td></tr>\n"
+    "{{/open}}\n"
+    "{{#more}}\n"
+    "    <tr><td colspan=\"3\" style=\"padding:2px 12px 2px 0;color:#666\">and {{more}} more</td></tr>\n"
+    "{{/more}}\n"
+    "  </table>\n"
+    "{{/has_open}}\n"
+    "{{^has_open}}\n"
+    "  <p style=\"margin:12px 0\">No check has a problem open.</p>\n"
+    "{{/has_open}}\n"
+    "  <p style=\"margin:0 0 12px;color:#666\">A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the "
+    "agent is not running or cannot reach the mail server.</p>\n"
     "  <div style=\"margin-top:16px;color:#999;font-size:12px\">NSClient++ on {{host}}, {{time}}</div>\n"
     "</div>\n";
 

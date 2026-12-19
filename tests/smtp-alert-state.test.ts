@@ -161,10 +161,12 @@ describe("e-mail alerts on changes only", () => {
         "run on startup": "true",
       },
       // Mails a summary every 3s, to its own recipient: one check broken,
-      // one fine.
+      // one fine. Its alert body is a one-line template of its own, which
+      // the heartbeat does not use.
       "/settings/SMTP/client/targets/beat": {
         heartbeat: "3s",
         recipient: "beat@example.com",
+        template: "alert: ${alias} is ${status}",
       },
       "/settings/scheduler/schedules/pulse": { command: "check_flag pulse", target: "beat" },
       "/settings/scheduler/schedules/calm": { command: "check_flag calm", target: "beat" },
@@ -337,10 +339,12 @@ describe("e-mail alerts on changes only", () => {
     expect(mail.parts[1].body).toContain("is running: 2 checks, 1 problem");
     expect(mail.parts[1].body).toContain("#c62828");
 
-    // The problem itself was mailed once, as usual; the heartbeats keep
-    // coming without mailing it again.
+    // The problem itself was mailed once, with the target's alert template;
+    // the heartbeats keep coming without mailing it again.
     await sleep(4_000);
-    expect(mails(server, "PROBLEM", "pulse")).toHaveLength(1);
+    const problems = mails(server, "PROBLEM", "pulse");
+    expect(problems).toHaveLength(1);
+    expect(parseMail(problems[0].data ?? "").parts[0].body).toContain("alert: pulse is CRITICAL");
     const beats = server.delivered.filter((m) => subjectOf(m).startsWith("[Heartbeat] "));
     expect(beats.length).toBeGreaterThan(1);
     expect(beats.every((m) => m.rcptTo.join() === "beat@example.com")).toBe(true);

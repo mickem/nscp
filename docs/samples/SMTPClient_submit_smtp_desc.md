@@ -145,28 +145,6 @@ file for the agent to read.
 What a target with no template of its own sends. The text:
 
 ```mustache
-{{#is_heartbeat}}
-NSClient++ on {{host}} is running: {{summary}}.
-
-{{#has_open}}
-Open problems:
-{{#open}}
-  {{alias}} is {{status}}{{#since}} since {{since}} ({{duration}}){{/since}}
-{{/open}}
-{{#more}}
-  and {{more}} more
-{{/more}}
-{{/has_open}}
-{{^has_open}}
-No check has a problem open.
-{{/has_open}}
-
-A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail server.
-
--- 
-NSClient++ on {{host}}, {{time}}
-{{/is_heartbeat}}
-{{^is_heartbeat}}
 {{alias}} on {{host}} is {{status}}
 
 {{#is_removed}}
@@ -190,7 +168,6 @@ Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:
 
 -- 
 NSClient++ on {{host}}, check "{{command}}", {{time}}
-{{/is_heartbeat}}
 ```
 
 and the HTML, with its styles inline because mail clients drop `<style>` blocks:
@@ -198,26 +175,6 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
 ```html
 <div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:720px">
   <div style="padding:12px 16px;color:#fff;font-size:16px;font-weight:600;background:{{#is_ok}}#2e7d32{{/is_ok}}{{#is_warning}}#ed6c02{{/is_warning}}{{#is_critical}}#c62828{{/is_critical}}{{#is_unknown}}#616161{{/is_unknown}}">
-{{#is_heartbeat}}
-    NSClient++ on {{host}} is running: {{summary}}
-  </div>
-{{#has_open}}
-  <table style="border-collapse:collapse;margin:12px 0">
-    <tr style="text-align:left;color:#666"><th style="padding:2px 12px 2px 0">Open problem</th><th style="padding:2px 12px 2px 0">Status</th><th>Since</th></tr>
-{{#open}}
-    <tr><td style="padding:2px 12px 2px 0">{{alias}}</td><td style="padding:2px 12px 2px 0">{{status}}</td><td>{{#since}}{{since}} ({{duration}}){{/since}}</td></tr>
-{{/open}}
-{{#more}}
-    <tr><td colspan="3" style="padding:2px 12px 2px 0;color:#666">and {{more}} more</td></tr>
-{{/more}}
-  </table>
-{{/has_open}}
-{{^has_open}}
-  <p style="margin:12px 0">No check has a problem open.</p>
-{{/has_open}}
-  <p style="margin:0 0 12px;color:#666">A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail server.</p>
-{{/is_heartbeat}}
-{{^is_heartbeat}}
     {{alias}} on {{host}} is {{status}}
   </div>
   <table style="border-collapse:collapse;margin:12px 0">
@@ -243,16 +200,9 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
 {{/lines}}
   </table>
 {{/has_perf}}
-{{/is_heartbeat}}
   <div style="margin-top:16px;color:#999;font-size:12px">NSClient++ on {{host}}, {{time}}</div>
 </div>
 ```
-
-The `{{#is_heartbeat}}` part is the [heartbeat](#a-heartbeat) mail, which is
-about the target rather than one check; every other mail is the
-`{{^is_heartbeat}}` part. A template of your own that leaves the heartbeat out
-renders a heartbeat with its other fields: alias `NSClient++`, command
-`heartbeat`, and as output the summary and the open problems, one a line.
 
 To change the layout, save these as `alert.html` and `alert.txt`, edit them, and
 point `template file` and `text template file` at them.
@@ -445,9 +395,8 @@ heartbeat = 24h
 
 The mail is kind `heartbeat`. Its status is `OK` when no incident is open, and
 otherwise the worst of the open ones (`UNKNOWN` counts as worse than
-`WARNING`); with the default subject it reads
-`[Heartbeat] NSClient++ on web01: 12 checks, 1 problem` (a subject of the
-target's own is rendered as it is, against the fields below). The body says how
+`WARNING`); its subject reads
+`[Heartbeat] NSClient++ on web01: 12 checks, 1 problem`. The body says how
 many checks the target tracks and how many have an incident open, then one line
 per open incident - its alias, the status the recipient was told, and since
 when - worst first, at most 20 and then "and N more". Only incidents the
@@ -455,9 +404,27 @@ recipient was told about count: a problem not yet confirmed, or below
 `minimum status`, was never mailed and is not listed. A heartbeat is in no
 incident's thread: it has a `Message-ID` of its own and no `In-Reply-To`.
 
+A heartbeat is about the target, not a check, so it has a subject and templates
+of its own, set on the target like their alert counterparts. It never uses the
+alert `subject`, `template`, `template file` or `text template file`, and the
+alert mails never use these:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `heartbeat subject` | `[${kind_title}] NSClient++ on ${host}: ${summary}` | The subject, a one-line template like `subject`. Empty is the default. |
+| `heartbeat template file` | (none) | A Mustache template file for the body, read as `template file` is: an `.html` / `.htm` file is an HTML body (values escaped) with a plain-text alternative, any other file a plain-text body. Empty sends the built-in heartbeat mail below. |
+| `heartbeat text template file` | (none) | A Mustache template file for the plain-text alternative of an HTML body. Without it the text is the HTML without its tags, or the built-in heartbeat text beside the built-in HTML. |
+
+Like their alert counterparts the two files are settings of the target only -
+a request cannot name a file for the agent to read - and `format = text` sends
+the text alone. There is no one-line body template for a heartbeat.
+
+The fields a heartbeat's subject and templates see are `host`, `time`,
+`status` with `is_ok` ... `is_unknown` and `is_problem`, `kind` (`heartbeat`),
+`kind_title` (`Heartbeat`), `is_heartbeat`, and:
+
 | Field | Meaning |
 |-------|---------|
-| `is_heartbeat` | Set for a heartbeat, so a template can branch on it. |
 | `checks` | How many checks the target tracks. |
 | `problems` | How many of them have an incident open. |
 | `summary` | Both in words: `12 checks, 1 problem`, `3 checks, no problems`. |
@@ -465,6 +432,61 @@ incident's thread: it has a `Message-ID` of its own and no `In-Reply-To`.
 | `has_open` | Whether any incident is open. |
 | `open` | The open incidents, worst first: `alias`, `status`, and `since` and `duration` - absent while the check has moved on and the mail that says so has not gone out yet. |
 | `more` | How many open incidents `open` leaves out; absent when none are. |
+
+The fields that describe a check's result (`alias`, `command`, `output`,
+`perfdata`, `lines`) are empty: a heartbeat has no result. The built-in
+heartbeat text:
+
+```mustache
+NSClient++ on {{host}} is running: {{summary}}.
+
+{{#has_open}}
+Open problems:
+{{#open}}
+  {{alias}} is {{status}}{{#since}} since {{since}} ({{duration}}){{/since}}
+{{/open}}
+{{#more}}
+  and {{more}} more
+{{/more}}
+{{/has_open}}
+{{^has_open}}
+No check has a problem open.
+{{/has_open}}
+
+A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail server.
+
+-- 
+NSClient++ on {{host}}, {{time}}
+```
+
+and HTML:
+
+```html
+<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:720px">
+  <div style="padding:12px 16px;color:#fff;font-size:16px;font-weight:600;background:{{#is_ok}}#2e7d32{{/is_ok}}{{#is_warning}}#ed6c02{{/is_warning}}{{#is_critical}}#c62828{{/is_critical}}{{#is_unknown}}#616161{{/is_unknown}}">
+    NSClient++ on {{host}} is running: {{summary}}
+  </div>
+{{#has_open}}
+  <table style="border-collapse:collapse;margin:12px 0">
+    <tr style="text-align:left;color:#666"><th style="padding:2px 12px 2px 0">Open problem</th><th style="padding:2px 12px 2px 0">Status</th><th>Since</th></tr>
+{{#open}}
+    <tr><td style="padding:2px 12px 2px 0">{{alias}}</td><td style="padding:2px 12px 2px 0">{{status}}</td><td>{{#since}}{{since}} ({{duration}}){{/since}}</td></tr>
+{{/open}}
+{{#more}}
+    <tr><td colspan="3" style="padding:2px 12px 2px 0;color:#666">and {{more}} more</td></tr>
+{{/more}}
+  </table>
+{{/has_open}}
+{{^has_open}}
+  <p style="margin:12px 0">No check has a problem open.</p>
+{{/has_open}}
+  <p style="margin:0 0 12px;color:#666">A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail server.</p>
+  <div style="margin-top:16px;color:#999;font-size:12px">NSClient++ on {{host}}, {{time}}</div>
+</div>
+```
+
+To change them, save these as `heartbeat.html` and `heartbeat.txt`, edit them,
+and point `heartbeat template file` and `heartbeat text template file` at them.
 
 When a heartbeat is due:
 

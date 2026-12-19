@@ -7,7 +7,10 @@ action: none
 `notify = changes` a healthy host and a dead agent both send nothing. A target
 can now set `heartbeat` (e.g. `24h`) to mail a summary of itself that often,
 whatever happened: `[Heartbeat] NSClient++ on web01: 12 checks, 1 problem`,
-with one line per open incident. It is counted from the last heartbeat, or from
+with one line per open incident. The heartbeat has a subject and templates of
+its own, which a target can replace with `heartbeat subject`,
+`heartbeat template file` and `heartbeat text template file`; it never uses the
+alert `subject`, `template` or `template file`. It is counted from the last heartbeat, or from
 when the target first started, so none is sent at start-up or on a settings
 reload, and the time of the last one is saved with the rest of the target's
 state. The default, `0`, sends none, so nothing changes until it is set. On a
