@@ -403,7 +403,7 @@ struct queue_fixture {
   nf::time_point now = t0;
   std::unique_ptr<nf::notifier<std::string>> q;
 
-  explicit queue_fixture(const nf::policy &p, const std::string &file = std::string(), const std::size_t max_queued = 100, const std::size_t max_tracked = 5000,
+  explicit queue_fixture(const nf::policy &p, const std::string &file = std::string(), const std::size_t max_queued = 100, const std::size_t max_tracked = 1000,
                          const bool keeps = false) {
     nf::notifier<std::string>::options o;
     o.name = "default";
@@ -765,14 +765,14 @@ TEST(NotificationQueue, TheChecksTrackedAreBoundedToo) {
   f.q->run_once(at(0));
   ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
   for (int i = 0; i < 6000; ++i) f.q->observe("flood-" + std::to_string(i), status::ok, "r", at(1 + i / 100));
-  EXPECT_LE(f.q->tracked(), 5000u);
+  EXPECT_LE(f.q->tracked(), 1000u);
   EXPECT_TRUE(f.q->find("disk")) << "the check with an open incident is kept";
   EXPECT_TRUE(f.q->find("flood-5999")) << "the newest is tracked";
   EXPECT_FALSE(f.q->find("flood-0")) << "the oldest without an incident made room";
   const std::size_t before = f.warnings.size();
   f.q->run_once(at(100));
   ASSERT_EQ(f.warnings.size(), before + 1) << "one warning for the pass, not one per check forgotten";
-  EXPECT_NE(f.warnings.back().find("1001"), std::string::npos) << f.warnings.back();
+  EXPECT_NE(f.warnings.back().find("5001"), std::string::npos) << f.warnings.back();
   f.q->run_once(at(101));
   EXPECT_EQ(f.warnings.size(), before + 1);
 
@@ -1362,13 +1362,13 @@ TEST(NotificationForget, RemovedOkCheckAfterARestart) {
   const std::string file = temp_state_file(dir);
   const nf::policy p = forgetting(changes(), 48 * hour, true);
   {
-    queue_fixture f(p, file, 100, 5000, true);
+    queue_fixture f(p, file, 100, 1000, true);
     f.q->observe("disk", status::ok, "fine", at(0));
     f.now = at(hour);
     f.q->save_now(at(hour));
   }
   {
-    queue_fixture f(p, file, 100, 5000, true);
+    queue_fixture f(p, file, 100, 1000, true);
     f.now = at(73 * hour);
     f.q->load(at(73 * hour));
     passes(f, 73 * hour, 120 * hour);
@@ -1434,11 +1434,11 @@ TEST(NotificationForget, WhatIsKeptIsBounded) {
   // Kept only when the target mails removals, and at most kept_bytes for a
   // check, or kept_bytes_open for one with an incident open.
   {
-    queue_fixture f(forgetting(changes(), 48 * hour, false), std::string(), 100, 5000, true);
+    queue_fixture f(forgetting(changes(), 48 * hour, false), std::string(), 100, 1000, true);
     f.q->observe("disk", status::critical, "r", at(0));
     EXPECT_TRUE(f.q->find("disk").value().kept.empty()) << "nothing to mail a removal for";
   }
-  queue_fixture f(forgetting(changes(), 48 * hour, true), std::string(), 100, 5000, true);
+  queue_fixture f(forgetting(changes(), 48 * hour, true), std::string(), 100, 1000, true);
   f.q->observe("ok", status::ok, std::string(400, 'o'), at(0));
   EXPECT_EQ(f.q->find("ok").value().kept.size(), 400u);
   f.q->observe("big", status::ok, std::string(600, 'o'), at(0));
@@ -1451,7 +1451,7 @@ TEST(NotificationForget, WhatIsKeptIsBounded) {
   // The worst a state file can be: every check at the bound, with the
   // longest key and the most kept.
   nf::entry_map m;
-  for (int i = 0; i < 5000; ++i) {
+  for (int i = 0; i < 1000; ++i) {
     std::string key = std::to_string(i);
     key += std::string(256 - key.size(), 'k');
     nf::entry &e = m[key];
@@ -1461,7 +1461,7 @@ TEST(NotificationForget, WhatIsKeptIsBounded) {
   }
   const std::size_t size = nf::serialize(m, at(1000)).size();
   std::cout << "worst-case state file: " << size << " bytes" << std::endl;
-  EXPECT_LE(size, 8u * 1024u * 1024u) << size;
+  EXPECT_LE(size, 2u * 1024u * 1024u) << size;
   // ... and with no incident open, so 512 bytes kept.
   for (auto &kv : m) {
     kv.second.notified.reset();
@@ -1470,7 +1470,7 @@ TEST(NotificationForget, WhatIsKeptIsBounded) {
   }
   const std::size_t quiet = nf::serialize(m, at(1000)).size();
   std::cout << "worst-case state file, no incident: " << quiet << " bytes" << std::endl;
-  EXPECT_LE(quiet, 5u * 1024u * 1024u) << quiet;
+  EXPECT_LE(quiet, 1024u * 1024u) << quiet;
 }
 
 TEST(NotificationForget, AgentDown) {
@@ -1617,12 +1617,12 @@ TEST(NotificationForget, ARemovalAfterARestartIsMailedWithWhatWasKept) {
   const std::string file = temp_state_file(dir);
   const nf::policy p = forgetting(changes(), 48 * hour, true);
   {
-    queue_fixture f(p, file, 100, 5000, true);
+    queue_fixture f(p, file, 100, 1000, true);
     f.q->observe("disk", status::critical, "last words", at(0));
     f.q->run_once(at(0));
   }
   {
-    queue_fixture f(p, file, 100, 5000, true);
+    queue_fixture f(p, file, 100, 1000, true);
     f.q->load(at(hour));
     passes(f, hour, 50 * hour);
     ASSERT_EQ(f.kinds(), (std::vector<std::string>{"removed:disk"}));
