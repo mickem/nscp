@@ -89,3 +89,25 @@ export function writeSleepScript(dir: string, name: string, seconds: number, tex
     `sleep ${seconds}\necho '${text}'`,
   );
 }
+
+/**
+ * The agent's stored state (what modules and scripts keep through the
+ * storage API) in `dataDir`, as raw bytes read as latin1, for a test that
+ * only needs to see that a value or a context is on disk.
+ *
+ * A build with SQLite keeps it in `nsclient.sqlite3`, where a committed write
+ * may still sit in the `-wal` file beside it until a checkpoint: both are
+ * read. A build without SQLite (the legacy Windows XP build) keeps the older
+ * `nsclient.db`. Stored strings are not encoded either way, so a substring
+ * check works on all of them.
+ */
+export function readStoreBytes(dataDir: string): string {
+  const sqlite = path.join(dataDir, "nsclient.sqlite3");
+  const files = fs.existsSync(sqlite)
+    ? [sqlite, `${sqlite}-wal`]
+    : [path.join(dataDir, "nsclient.db")];
+  return files
+    .filter((f) => fs.existsSync(f))
+    .map((f) => fs.readFileSync(f).toString("latin1"))
+    .join("\n");
+}

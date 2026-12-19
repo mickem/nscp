@@ -59,6 +59,7 @@ import {
   pollQuery,
   putSettings,
   QueryResult,
+  readStoreBytes,
   setupQueryNscp,
 } from "@fixtures/index";
 
@@ -721,8 +722,9 @@ describeWithModules("PythonScript")("PythonScript API", () => {
           "wrote=True get=on-disk-before-shutdown all=written=on-disk-before-shutdown",
         );
         // ${data-path} is the work dir here. The agent is still running, so
-        // only the flush can have put the value in the file.
-        const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
+        // the value is on disk because the store wrote it, not because the
+        // agent stopped (and, with the file store, only the flush can have).
+        const db = readStoreBytes(nscp.workDir);
         expect(db).toContain("on-disk-before-shutdown");
         // Stored under the script's alias, so another script's "pyapi-flush"
         // is another context.
@@ -1043,8 +1045,9 @@ describeWithModules("PythonScript")("PythonScript API", () => {
     const py = (args: string[]) => nscp.run(["py", ...args], { allowFailure: true });
 
     // One-shot `nscp client --boot` runs are a full start/stop cycle each, which
-    // the long-lived REST instance above cannot show: the store is written to
-    // ${data-path}/nsclient.db on shutdown and read back at the next start.
+    // the long-lived REST instance above cannot show: what one process stored
+    // in ${data-path} (nsclient.sqlite3, or nsclient.db without SQLite) is
+    // what the next one reads.
     it("what a script stored is there after a restart", async () => {
       const query = async (...args: string[]) =>
         (
@@ -1178,7 +1181,7 @@ describeWithModules("PythonScript")("PythonScript API", () => {
     it("a script run with `nscp py execute` stores under its file name", async () => {
       const r = await py(["execute", "--script", "alias_probe.py", "by", "main"]);
       expect(r.exitCode).toBe(0);
-      const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
+      const db = readStoreBytes(nscp.workDir);
       // No alias to store under, and not the shared "/pyapi-main" every
       // alias-less script would otherwise meet in.
       expect(db).toContain("alias_probe/pyapi-main");

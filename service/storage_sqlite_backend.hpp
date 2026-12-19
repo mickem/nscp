@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#pragma once
+
+#ifdef NSCP_HAVE_SQLITE
+
+#include <boost/thread/recursive_mutex.hpp>
+#include <cstdint>
+#include <nsclient/logger/logger.hpp>
+#include <string>
+
+#include "path_manager.hpp"
+#include "storage_backend.hpp"
+
+struct sqlite3;
+struct sqlite3_stmt;
+
+namespace nsclient {
+namespace core {
+
+// The store kept in SQLite, ${data-path}/nsclient.sqlite3. Write-through:
+// every put is a committed write and every get a query, nothing is held in
+// memory, so a change another process makes to the database (a CLI) is seen
+// at once and nothing has to be written at shutdown.
+//
+// One connection, opened on first use (or by load() at boot) and owned here;
+// every use of it is serialised by mutex_, which is recursive so a
+// transaction begun by storage_query_handler can hold it across the puts and
+// gets of one request.
+//
+// The agent keeps running whatever the database does:
+// - a file that is not a database, or not one of ours, is moved aside to
+//   nsclient.sqlite3.corrupt-<timestamp> and a fresh one is started;
+// - one written by a newer agent (schema_version above what this build
+//   knows) is moved aside to nsclient.sqlite3.newer-<timestamp>, never
+//   deleted, and a fresh one is started;
+// - when no file can be had at all (permissions, a full disk, a move aside
+//   that failed) the store is an in-memory database for the rest of the run,
+//   and the log says that what is stored will not survive a restart;
+// - a database locked by another process for longer than the busy timeout
+//   is none of these: the operation fails, and the next one tries again.
+//
+// On the first open of a database that has not imported one yet, the file
+// store an older agent left (${data-path}/nsclient.db) is read and copied in,
+// in one transaction, and renamed nsclient.db.bak (see import_legacy_file).
+class storage_sqlite_backend : public storage_backend {
+ public:
+  // The layout this build creates and understands. A database with a higher
+  // one was written by a newer agent and is refused (moved aside).
+  static const int schema_version = 1;
+
+  storage_sqlite_backend(path_instance path, logging::logger_instance logger, std::string file = "${data-path}/nsclient.sqlite3",
+                         std::string legacy_file = "${data-path}/nsclient.db");
+  ~storage_sqlite_backend() override;
+  storage_sqlite_backend(const storage_sqlite_backend &) = delete;
+  storage_sqlite_backend &operator=(const storage_sqlite_backend &) = delete;
+
+  void load() override;
+  bool put(const storage_owner &owner, const PB::Storage::Storage_Entry &entry) override;
+  bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries) override;
+  entry_list claim_legacy(const storage_owner &owner, const std::string &context) override;
+  bool save() override;
+  void close() override;
+  bool begin() override;
+  bool commit() override;
+  void rollback() override;
+  bool is_transactional() const override { return true; }
+
+  std::string get_filename() const;
+  // True when no file could be had and the store lives in memory.
+  bool is_in_memory();
+
+ private:
+  enum class open_result { ok, corrupt, newer, busy, failed };
+
+  path_instance path_;
+  logging::logger_instance logger_;
+  std::string file_;
+  std::string legacy_file_;
+  boost::recursive_timed_mutex mutex_;
+  sqlite3 *db_;
+  bool in_memory_;
+  // No database could be had, not even in memory: every operation fails.
+  bool broken_;
+  bool in_transaction_;
+  // Whether an owner known only by name (plugin '', see the schema comment in
+  // the .cpp) may be waiting for its module. Worked out when the database is
+  // opened and after an import, so an operation only looks for one to adopt
+  // while there can be one.
+  bool has_unresolved_;
+
+  sqlite3_stmt *select_owner_;
+  sqlite3_stmt *adopt_owner_;
+  sqlite3_stmt *merge_entries_;
+  sqlite3_stmt *delete_owner_;
+  sqlite3_stmt *any_unresolved_;
+  sqlite3_stmt *insert_owner_;
+  sqlite3_stmt *upsert_entry_;
+  sqlite3_stmt *select_entries_;
+  sqlite3_stmt *has_entries_;
+  sqlite3_stmt *move_entries_;
+  sqlite3_stmt *select_meta_;
+  sqlite3_stmt *upsert_meta_;
+
+  logging::logger_instance get_logger() const { return logger_; }
+
+  // All of these expect mutex_ to be held.
+  bool ensure_open();
+  open_result open_database(const std::string &name, std::string &error);
+  open_result create_or_check_schema(std::string &error);
+  bool prepare_statements(std::string &error);
+  void close_database();
+  bool move_aside(const std::string &file, const std::string &tag, std::string &moved_to);
+  void import_legacy_file(bool may_rename);
+  bool exec(const char *sql);
+  std::string last_error() const;
+
+  bool find_owner(const storage_owner &owner, bool create, std::int64_t &id, bool &found);
+  bool adopt_unresolved(const storage_owner &owner);
+  bool refresh_unresolved();
+  bool find_or_add_raw_owner(const std::string &plugin, const std::string &alias, std::int64_t &id);
+  bool upsert(std::int64_t owner_id, const PB::Storage::Storage_Entry &entry, std::int64_t now);
+  bool select_entries(std::int64_t owner_id, const std::string &context, entry_list &entries);
+  bool has_entries(std::int64_t owner_id, const std::string &context, bool &any);
+  bool read_meta(const std::string &key, std::string &value, bool &found);
+  bool write_meta(const std::string &key, const std::string &value);
+
+  friend class sqlite_operation;
+};
+
+}  // namespace core
+}  // namespace nsclient
+
+#endif

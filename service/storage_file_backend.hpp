@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: 2004-2026 Michael Medin
+// SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
+
+#pragma once
+
+#include <boost/thread/mutex.hpp>
+#include <boost/thread/shared_mutex.hpp>
+#include <functional>
+#include <map>
+#include <nsclient/logger/logger.hpp>
+#include <string>
+#include <tuple>
+
+#include "path_manager.hpp"
+#include "storage_backend.hpp"
+
+namespace nsclient {
+namespace core {
+
+// The store as the core has always kept it: every entry in memory, read from
+// ${data-path}/nsclient.db at boot and written back whole by save() (at
+// shutdown, or when a put asks for a flush). Length-prefixed protobuf chunks:
+// a Storage::File header, then one Storage::Block per entry.
+//
+// The store of a build without SQLite, and the reader the SQLite store uses
+// to import a file an older agent left behind.
+class storage_file_backend : public storage_backend {
+ public:
+  // The layout save() writes. Version 1 (and 0, a missing file) predates
+  // per-module owners.
+  static const long long file_version = 2;
+
+  // (owner, context, key). The three parts are kept apart rather than joined
+  // with a separator: any of them may hold whatever the separator is, and as
+  // one string ("app", "db.host") and ("app.db", "host") were the same entry,
+  // each overwriting the other. The owner is storage_owner::name().
+  typedef std::tuple<std::string, std::string, std::string> storage_key;
+  struct storage_item {
+    std::string owner;
+    PB::Storage::Storage::Entry entry;
+  };
+  typedef std::map<storage_key, storage_item> storage_type;
+
+ private:
+  path_instance path_;
+  logging::logger_instance logger_;
+  std::string file_;
+  std::string tmp_file_;
+  storage_type storage_;
+  bool has_changed_;
+  boost::shared_mutex m_mutexRW;
+  // Serialises save() with itself. save() only reads storage_, so m_mutexRW
+  // is taken shared and two savers could hold it at once - and they would
+  // then both be writing nsclient.tmp before renaming it over nsclient.db.
+  // A plugin can ask for a save at any time (the put `flush` flag), so that
+  // is reachable rather than theoretical.
+  boost::mutex save_mutex_;
+
+ public:
+  // `file` and `tmp_file` are path expressions (${data-path}/...), expanded
+  // each time they are used so a changed data path is followed.
+  storage_file_backend(path_instance path, logging::logger_instance logger, std::string file = "${data-path}/nsclient.db",
+                       std::string tmp_file = "${data-path}/nsclient.tmp");
+
+  void load() override;
+  bool put(const storage_owner &owner, const PB::Storage::Storage_Entry &entry) override;
+  bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries) override;
+  entry_list claim_legacy(const storage_owner &owner, const std::string &context) override;
+  bool save() override;
+  void close() override {}
+  bool begin() override { return true; }
+  bool commit() override { return true; }
+  void rollback() override {}
+  bool is_transactional() const override { return false; }
+
+  // Every entry held, with the owner it is held under (storage_owner::name(),
+  // or "" for the entries of a pre-version-2 file, see legacy_owner). For the
+  // SQLite store's import.
+  void for_each(const std::function<void(const std::string &owner, const PB::Storage::Storage_Entry &entry)> &fn);
+  std::string get_filename() const;
+
+ private:
+  logging::logger_instance get_logger() const { return logger_; }
+  std::string get_tmp_name() const;
+};
+
+}  // namespace core
+}  // namespace nsclient
