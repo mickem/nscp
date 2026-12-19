@@ -386,7 +386,7 @@ rather than a zero that was never measured:
 | `check_kernel_memory`         | No slab allocator, so the `slab*` keywords are `unknown`; `wired` and `compressed` report the Darwin memory states instead.                                                                                                              |
 | `check_kernel_stats`          | Only the `threads` row. `type=ctxt` and `type=processes` are UNKNOWN: Darwin keeps no unprivileged count of context switches or forks.                                                                                                   |
 | `check_load`                  | `procs_running` is `unknown`; `procs_total` is the thread count.                                                                                                                                                                         |
-| `check_temperature`, `check_cpu_frequency` | Always UNKNOWN. The sensors and per-core clocks are reachable only through private, version-specific interfaces.                                                                                                               |
+| `check_temperature`, `check_sensors`, `check_cpu_frequency` | Always UNKNOWN. The sensors and per-core clocks are reachable only through private, version-specific interfaces.                                                                                                               |
 | `check_pending_reboot`, `check_hardware` | Always UNKNOWN: there is no macOS reader for them yet.                                                                                                                                                                                   |
 | `check_memory`                | `cached` counts file-backed and purgeable pages as free. Swap is created on demand, so its total can be 0.                                                                                                                                 |
 
@@ -544,6 +544,7 @@ curl -sSfL https://github.com/openssl/openssl/releases/download/openssl-3.5.10/o
 | Boost                                              | The release notes page for the version, e.g. [Boost 1.86.0](https://www.boost.org/users/history/version_1_86_0.html).   |
 | Lua                                                | The checksum column of [lua.org/ftp](https://www.lua.org/ftp/).                                                        |
 | check_nsclient                                     | `SHA256SUMS` on its [release page](https://github.com/mickem/check_nsclient/releases), itself attested (see below).     |
+| SQLite                                             | A SHA3-256, not a SHA-256, on the [download page](https://www.sqlite.org/download.html), for the current release only. |
 | Protocol Buffers, Crypto++, miniz                  | Nowhere. The SBOM digest then only shows that the file has not changed since the project recorded it.                   |
 
 check_nsclient attests its releases the same way this project does, so its

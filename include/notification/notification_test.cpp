@@ -6,6 +6,8 @@
 #include <notification/document.hpp>
 #include <notification/line_template.hpp>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -172,4 +174,57 @@ TEST(NotificationDocument, AStringValuedMetricHasNoThresholds) {
   perf->mutable_string_value()->set_value("0.29.0");
   const mustache::value doc = notification::build_document(r, "h", "t");
   EXPECT_EQ(mustache::render("{{#lines}}{{#perf}}{{alias}}={{value}}{{#warn}}!{{/warn}}{{/perf}}{{/lines}}", doc), "version=0.29.0");
+}
+
+// --- what a mail is about -----------------------------------------------------
+
+TEST(NotificationDocument, AResultIsAResultAndCarriesNoStateFields) {
+  const mustache::value doc = drive_document();
+  EXPECT_EQ(notification::render_line("${kind} ${kind_title}", doc), "result NSClient++");
+  EXPECT_EQ(notification::render_line("${previous} ${since} ${duration} ${count} ${incident}", doc), "${previous} ${since} ${duration} ${count} ${incident}");
+  EXPECT_EQ(mustache::render("{{#is_result}}r{{/is_result}}{{#is_new_problem}}p{{/is_new_problem}}{{#since}}s{{/since}}", doc), "r");
+}
+
+TEST(NotificationDocument, AChangeCarriesWhatItWasAndSinceWhen) {
+  notification::state st;
+  st.kind = "change";
+  st.previous = "WARNING";
+  st.since = "2026-12-15 09:00:00";
+  st.duration = "1h";
+  st.count = 3;
+  st.incident = "0f3a";
+  const mustache::value doc = notification::build_document(drive_result(), "web01", "2026-12-15 10:00:00", st);
+  EXPECT_EQ(notification::render_line("[${kind_title}] ${kind}: ${previous} -> ${status} since ${since} (${duration}), ${count} runs, ${incident}", doc),
+            "[CHANGE] change: WARNING -> CRITICAL since 2026-12-15 09:00:00 (1h), 3 runs, 0f3a");
+  EXPECT_EQ(mustache::render("{{#is_change}}c{{/is_change}}{{#is_result}}r{{/is_result}}{{#is_problem}}P{{/is_problem}}", doc), "cP")
+      << "is_problem is still about the status";
+}
+
+TEST(NotificationDocument, EachKindHasATitleAndAFlag) {
+  for (const auto &k : std::vector<std::pair<std::string, std::string> >{{"problem", "PROBLEM"},
+                                                                         {"reminder", "REMINDER"},
+                                                                         {"recovery", "RECOVERY"},
+                                                                         {"change", "CHANGE"},
+                                                                         {"removed", "REMOVED"},
+                                                                         {"result", "NSClient++"}}) {
+    notification::state st;
+    st.kind = k.first;
+    const mustache::value doc = notification::build_document(drive_result(), "web01", "now", st);
+    EXPECT_EQ(notification::render_line("${kind_title}", doc), k.second);
+    const std::string flags = mustache::render(
+        "{{#is_new_problem}}problem{{/is_new_problem}}{{#is_reminder}}reminder{{/is_reminder}}{{#is_recovery}}recovery{{/is_recovery}}"
+        "{{#is_change}}change{{/is_change}}{{#is_removed}}removed{{/is_removed}}{{#is_result}}result{{/is_result}}",
+        doc);
+    EXPECT_EQ(flags, k.first);
+  }
+}
+
+TEST(NotificationDocument, ADurationReadsLikeOne) {
+  EXPECT_EQ(notification::format_duration(0), "0s");
+  EXPECT_EQ(notification::format_duration(45), "45s");
+  EXPECT_EQ(notification::format_duration(60), "1m");
+  EXPECT_EQ(notification::format_duration(12 * 60 + 5), "12m 5s");
+  EXPECT_EQ(notification::format_duration(2 * 3600 + 5 * 60 + 9), "2h 5m");
+  EXPECT_EQ(notification::format_duration(3 * 86400 + 4 * 3600 + 59), "3d 4h");
+  EXPECT_EQ(notification::format_duration(-5), "0s");
 }

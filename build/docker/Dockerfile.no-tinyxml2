@@ -18,6 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         liblua5.4-dev \
         python3.12-dev \
         libboost-python-dev \
+        libsqlite3-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY . /src

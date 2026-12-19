@@ -1,0 +1,37 @@
+# Validation: build WITHOUT SQLite.
+#
+# Omits libsqlite3-dev and passes -DNSCP_WITH_SQLITE=OFF; keeps the other
+# optional libraries. Unlike them SQLite is not dropped by being absent: it is
+# required unless the build says otherwise, so that a missing package cannot
+# quietly change what kind of agent comes out. With the flag off the
+# nscp_sqlite target is empty, NSCP_HAVE_SQLITE is not defined and the core
+# stores its state in the file it always has. The daemon must still build.
+#
+# Tests are disabled: these images validate that the daemon + modules build
+# without the library; the unit-test suite is covered by the normal CI build.
+#
+#   docker build -f build/docker/Dockerfile.no-sqlite -t nscp-validate-no-sqlite .
+FROM nscp-build-base
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libssl-dev \
+        libcrypto++-dev \
+        libzip-dev \
+        liblua5.4-dev \
+        libtinyxml2-dev \
+        python3.12-dev \
+        libboost-python-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY . /src
+
+RUN cmake -S /src -B /build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_VERSION=0.0.0-docker \
+        -DNSCP_BOOST_PYTHON_VERSION=python312 \
+        -DCHECK_NSCLIENT_MISSING=TRUE \
+        -DNSCP_WEB_BACKEND=beast \
+        -DNSCP_BUILD_TESTS=OFF \
+        -DNSCP_WITH_SQLITE=OFF \
+    && cmake --build /build -j"$(nproc)"

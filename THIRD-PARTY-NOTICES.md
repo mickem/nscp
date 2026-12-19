@@ -35,9 +35,10 @@ component, in the CycloneDX SBOM it publishes next to the MSI and the zip
 | Lua (PUC-Rio)                          | scripting engine; Windows binary        | MIT           |
 | TinyXML-2 (Lee Thomason)               | XML parsing; Windows binary             | Zlib          |
 | miniz (Rich Geldreich et al.)          | zip/deflate; Windows binary             | MIT           |
+| SQLite (D. Richard Hipp et al.)        | storage; Windows binary (static)        | Public domain |
 | Mongoose web server (Cesanta Software) | legacy `NSCP_WEB_BACKEND=mongoose`      | GPL-2.0-only  |
 
-On Linux, some of these (OpenSSL, Boost, Protobuf, Lua) are typically resolved as
+On Linux, some of these (OpenSSL, Boost, Protobuf, Lua, SQLite) are typically resolved as
 system/dynamic libraries and are not redistributed in the package; the notice
 obligation applies wherever we actually ship the library.
 

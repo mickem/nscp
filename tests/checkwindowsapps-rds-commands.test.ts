@@ -96,6 +96,43 @@ describeOnWindows("CheckWindowsApps RDS commands", () => {
     expect(out).not.toMatch(/Services:/);
   });
 
+  // --- check_rds_experience -------------------------------------------------
+  // The "RemoteFX Network"/"RemoteFX Graphics" counter sets only have an
+  // instance per connected RDP session, and CI runners have none (and may not
+  // register the sets at all), so these assert the documented contracts: the
+  // empty state, a real record, or the not-available message.
+
+  const experienceUnavailable = /counters \(RemoteFX Network\) not available/;
+
+  it("check_rds_experience reports sessions, the empty state or the not-available contract", async () => {
+    const out = await query("check_rds_experience");
+    expect(out).toMatch(
+      /No remote sessions found|rtt [\d.]+ms, [\d.]+kbit\/s, frame quality [\d.]+%|counters \(RemoteFX Network\) not available/,
+    );
+    expect(out).not.toMatch(/(^|\s)(WARNING|CRITICAL)\b/);
+  });
+
+  it("check_rds_experience accepts averages=true as a valued boolean and pinned thresholds", async () => {
+    // rtt < 0 can never be true, so the result is OK whatever is connected.
+    const out = await query("check_rds_experience", [
+      "averages=true",
+      "warning=rtt < 0",
+      "critical=frames_skipped < 0",
+    ]);
+    expect(out).not.toMatch(/does not take any arguments/);
+    if (experienceUnavailable.test(out)) return;
+    expect(out).not.toMatch(/(^|\s)(WARNING|CRITICAL)\b/);
+  });
+
+  it("check_rds_experience honours empty-state and filters on its keywords", async () => {
+    const out = await query("check_rds_experience", [
+      "filter=session = 'no such session' and has_graphics = 1",
+      "empty-state=warning",
+      "empty-syntax=nothing matched",
+    ]);
+    expect(out).toMatch(/nothing matched|counters \(RemoteFX Network\) not available/);
+  });
+
   // --- check_rds_broker -----------------------------------------------------
 
   it("check_rds_broker reports broker counters or the documented no-broker contract", async () => {
