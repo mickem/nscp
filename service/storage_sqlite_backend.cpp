@@ -193,6 +193,7 @@ storage_sqlite_backend::storage_sqlite_backend(path_instance path, logging::logg
       in_memory_(false),
       broken_(false),
       in_transaction_(false),
+      deferred_begin_(false),
       has_unresolved_(false),
       select_owner_(nullptr),
       adopt_owner_(nullptr),
@@ -218,8 +219,18 @@ std::string storage_sqlite_backend::get_filename() const { return path_->expand_
 
 bool storage_sqlite_backend::is_in_memory() {
   boost::unique_lock<boost::recursive_timed_mutex> lock(mutex_);
-  ensure_open();
+  if (!nothing_stored()) ensure_open();
   return in_memory_;
+}
+
+bool storage_sqlite_backend::nothing_stored() const {
+  if (db_ != nullptr) return false;
+  try {
+    return !boost::filesystem::exists(get_filename()) && !boost::filesystem::is_regular_file(path_->expand_path(legacy_file_));
+  } catch (const std::exception &) {
+    // Cannot tell: open it, and let that say what is wrong.
+    return false;
+  }
 }
 
 std::string storage_sqlite_backend::last_error() const {
@@ -247,7 +258,10 @@ void storage_sqlite_backend::load() {
     LOG_ERROR_CORE("FATAL ERROR: Could not get storage mutex.");
     return;
   }
-  ensure_open();
+  // Opened here when there is something to open (and an old file store is
+  // imported at start rather than at some module's first read); otherwise
+  // the first put creates it.
+  if (!nothing_stored()) ensure_open();
 }
 
 bool storage_sqlite_backend::ensure_open() {
@@ -515,7 +529,6 @@ void storage_sqlite_backend::close_database() {
     sqlite3_close_v2(db_);
     db_ = nullptr;
   }
-  in_transaction_ = false;
 }
 
 bool storage_sqlite_backend::move_aside(const std::string &file, const std::string &tag, std::string &moved_to) {
@@ -796,6 +809,11 @@ bool storage_sqlite_backend::put(const storage_owner &owner, const PB::Storage::
     return false;
   }
   if (!ensure_open()) return false;
+  if (deferred_begin_) {
+    // The request's transaction, put off until there was something to write.
+    if (!exec("BEGIN IMMEDIATE")) return false;
+    deferred_begin_ = false;
+  }
   sqlite_operation op(*this);
   std::int64_t owner_id = 0;
   bool found = false;
@@ -812,6 +830,7 @@ bool storage_sqlite_backend::try_get(const storage_owner &owner, const std::stri
     LOG_ERROR_CORE("FATAL ERROR: Could not get storage mutex.");
     return false;
   }
+  if (nothing_stored()) return true;
   if (!ensure_open()) return false;
   sqlite_operation op(*this);
   std::int64_t owner_id = 0;
@@ -834,7 +853,7 @@ storage_backend::entry_list storage_sqlite_backend::claim_legacy(const storage_o
     LOG_ERROR_CORE("FATAL ERROR: Could not get storage mutex.");
     return ret;
   }
-  if (!ensure_open()) return ret;
+  if (nothing_stored() || !ensure_open()) return ret;
   // One unit: the check that the module has nothing of its own, and the move,
   // so two modules reading the same context at once cannot both claim it
   // (and another process cannot write in between).
@@ -930,7 +949,9 @@ bool storage_sqlite_backend::begin() {
     mutex_.unlock();
     return false;
   }
-  if (!ensure_open() || !exec("BEGIN IMMEDIATE")) {
+  if (nothing_stored()) {
+    deferred_begin_ = true;
+  } else if (!ensure_open() || !exec("BEGIN IMMEDIATE")) {
     mutex_.unlock();
     return false;
   }
@@ -940,7 +961,10 @@ bool storage_sqlite_backend::begin() {
 
 bool storage_sqlite_backend::commit() {
   bool ok = false;
-  if (in_transaction_ && db_ != nullptr) {
+  if (in_transaction_ && deferred_begin_) {
+    // Nothing was written, so nothing was begun: nothing to commit.
+    ok = true;
+  } else if (in_transaction_ && db_ != nullptr) {
     ok = exec("COMMIT");
     if (!ok && sqlite3_get_autocommit(db_) == 0) {
       sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
@@ -948,6 +972,7 @@ bool storage_sqlite_backend::commit() {
     if (!ok) refresh_unresolved();
   }
   in_transaction_ = false;
+  deferred_begin_ = false;
   mutex_.unlock();
   return ok;
 }
@@ -958,6 +983,7 @@ void storage_sqlite_backend::rollback() {
     refresh_unresolved();
   }
   in_transaction_ = false;
+  deferred_begin_ = false;
   mutex_.unlock();
 }
 

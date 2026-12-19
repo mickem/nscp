@@ -464,6 +464,7 @@ class SqliteStorageTest : public ::testing::Test, protected storage_fixture {
 TEST_F(SqliteStorageTest, the_database_is_nsclient_sqlite3_in_the_data_path) {
   EXPECT_EQ(db_file().string(), backend_->get_filename());
   store_->load();
+  put(kWeb, "ctx", "key", "value");
   EXPECT_TRUE(boost::filesystem::exists(db_file()));
   EXPECT_FALSE(boost::filesystem::exists(legacy_file()));
   raw_db db(db_file());
@@ -676,6 +677,7 @@ TEST_F(SqliteStorageTest, a_file_that_could_not_be_renamed_is_not_imported_twice
 
 TEST_F(SqliteStorageTest, nothing_to_import_records_no_import) {
   store_->load();
+  put(kWeb, "ctx", "key", "value");
   raw_db db(db_file());
   EXPECT_EQ("<none>", db.one("SELECT value FROM meta WHERE key = 'imported_from'"));
 }
@@ -741,11 +743,13 @@ TEST_F(SqliteStorageTest, without_a_usable_location_the_store_lives_in_memory) {
   path_->set_overrides({{"data-path", (blocker / "sub").string()}});
   store_ = make_store();
   store_->load();
-  EXPECT_TRUE(backend_->is_in_memory());
-  EXPECT_FALSE(logger_->errors.empty());
+  // Nothing is opened until something is stored, so nothing has failed yet.
+  EXPECT_TRUE(logger_->errors.empty());
 
   // It works for this run...
   EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, put(kWeb, "ctx", "key", "value").payload(0).result().code());
+  EXPECT_TRUE(backend_->is_in_memory());
+  EXPECT_FALSE(logger_->errors.empty());
   EXPECT_EQ((kv{{"key", "value"}}), get(kWeb, "ctx"));
   // ...but nothing reaches a disk, and a flush that asks for that says so.
   EXPECT_FALSE(store_->save());
@@ -756,6 +760,64 @@ TEST_F(SqliteStorageTest, a_save_before_anything_was_stored_creates_nothing) {
   EXPECT_TRUE(store_->save());
   store_->close();
   EXPECT_FALSE(boost::filesystem::exists(db_file()));
+}
+
+// An agent that stores nothing leaves nothing behind: the file store only ever
+// wrote a file when there was something to write, and installs that keep the
+// working directory under watch rely on it.
+TEST_F(SqliteStorageTest, starting_and_reading_create_no_database) {
+  store_->load();
+  EXPECT_TRUE(get(kWeb, "ctx").empty());
+  EXPECT_TRUE(get(kSystem, "ctx", true).empty());
+  EXPECT_TRUE(store_->claim_legacy(nsclient::core::storage_owner("WEBServer", ""), "ctx").empty());
+  EXPECT_FALSE(backend_->is_in_memory());
+  EXPECT_TRUE(store_->save());
+  store_->close();
+  EXPECT_TRUE(files_starting("nsclient").empty());
+  EXPECT_TRUE(logger_->errors.empty());
+}
+
+TEST_F(SqliteStorageTest, the_first_put_creates_the_database) {
+  store_->load();
+  EXPECT_FALSE(boost::filesystem::exists(db_file()));
+  // A request that reads first: the transaction it runs in starts with the put.
+  PB::Storage::StorageRequestMessage request;
+  add_get(request, kWeb, "ctx");
+  add_put(request, kWeb, "ctx", "key", "value");
+  add_get(request, kWeb, "ctx");
+  const auto response = run(request);
+  ASSERT_EQ(3, response.payload_size());
+  EXPECT_EQ(0, response.payload(0).get().entry_size());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, response.payload(1).result().code());
+  EXPECT_EQ(1, response.payload(2).get().entry_size());
+
+  raw_db db(db_file());
+  EXPECT_EQ("value", db.one("SELECT CAST(value AS TEXT) FROM entries WHERE key = 'key'"));
+  reopen();
+  EXPECT_EQ((kv{{"key", "value"}}), get(kWeb, "ctx"));
+}
+
+TEST_F(SqliteStorageTest, a_first_transaction_that_is_rolled_back_stores_nothing) {
+  store_->load();
+  const nsclient::core::storage_owner web("WEBServer", "");
+  {
+    storage_manager::transaction tx(*store_);
+    ASSERT_TRUE(tx.active());
+    EXPECT_TRUE(store_->put(web, make_entry("ctx", "key", "value")));
+    // Read back inside the transaction, then left without a commit.
+    EXPECT_EQ((kv{{"key", "value"}}), as_map(store_->get(web, "ctx")));
+  }
+  EXPECT_TRUE(get(kWeb, "ctx").empty());
+  // A transaction with nothing in it commits, and still creates nothing new.
+  {
+    storage_manager::transaction tx(*store_);
+    EXPECT_TRUE(tx.commit());
+  }
+  // ...and the store works afterwards.
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, put(kWeb, "ctx", "key", "value").payload(0).result().code());
+  EXPECT_EQ((kv{{"key", "value"}}), get(kWeb, "ctx"));
+  raw_db db(db_file());
+  EXPECT_EQ("1", db.one("SELECT count(*) FROM entries"));
 }
 
 #endif  // NSCP_HAVE_SQLITE

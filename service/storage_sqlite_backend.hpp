@@ -84,6 +84,10 @@ class storage_sqlite_backend : public storage_backend {
   // No database could be had, not even in memory: every operation fails.
   bool broken_;
   bool in_transaction_;
+  // A transaction that was asked for while there was no store to open
+  // (nothing_stored()): BEGIN is put off until the first put, so a request
+  // that only reads does not create the database.
+  bool deferred_begin_;
   // Whether an owner known only by name (plugin '', see the schema comment in
   // the .cpp) may be waiting for its module. Worked out when the database is
   // opened and after an import, so an operation only looks for one to adopt
@@ -107,6 +111,12 @@ class storage_sqlite_backend : public storage_backend {
 
   // All of these expect mutex_ to be held.
   bool ensure_open();
+  // True while there is nothing to read: no database is open, and neither
+  // the database file nor an old file store waiting to be imported exists.
+  // The file is created by the first put, not by starting the agent - an
+  // agent that stores nothing leaves nothing in its data folder, as the file
+  // store never did, and neither does a one-shot `nscp client` or `nscp test`.
+  bool nothing_stored() const;
   open_result open_database(const std::string &name, std::string &error);
   open_result create_or_check_schema(std::string &error);
   bool prepare_statements(std::string &error);
