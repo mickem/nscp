@@ -462,7 +462,8 @@ class SqliteStorageTest : public ::testing::Test, protected storage_fixture {
 };
 
 TEST_F(SqliteStorageTest, the_database_is_nsclient_sqlite3_in_the_data_path) {
-  EXPECT_EQ(db_file().string(), backend_->get_filename());
+  // Compared as paths: on Windows the expanded data path joins with a `/`.
+  EXPECT_EQ(db_file(), boost::filesystem::path(backend_->get_filename()));
   store_->load();
   put(kWeb, "ctx", "key", "value");
   EXPECT_TRUE(boost::filesystem::exists(db_file()));
@@ -598,7 +599,7 @@ TEST_F(SqliteStorageTest, a_version_2_file_is_imported_once_and_kept_as_bak) {
   EXPECT_TRUE(logged);
   {
     raw_db db(db_file());
-    EXPECT_EQ(legacy_file().string(), db.one("SELECT value FROM meta WHERE key = 'imported_from'"));
+    EXPECT_EQ(legacy_file(), boost::filesystem::path(db.one("SELECT value FROM meta WHERE key = 'imported_from'")));
     // Only the one name the file had: which module is not known yet.
     EXPECT_EQ((std::vector<std::string>{"|CheckSystem", "|WEBServer", "|logs_a"}), db.column("SELECT plugin || '|' || alias FROM owners ORDER BY alias"));
   }
