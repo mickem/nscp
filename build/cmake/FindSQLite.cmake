@@ -30,28 +30,30 @@ set(SQLITE_MINIMUM_VERSION "3.24.0")
 set(SQLITE_FOUND FALSE)
 set(SQLITE_VENDORED FALSE)
 set(SQLITE_LIBRARIES "")
+# A plain variable, set afresh on every configure, never a cache entry: the
+# answer depends on SQLITE_SOURCE_DIR, and a cached one would outlive a change
+# to it - a new amalgamation folder would be ignored, and dropping the folder
+# would pair the amalgamation's header with the system library. A tree
+# configured before this was so may still hold the cache entry.
+unset(SQLITE_INCLUDE_DIR CACHE)
+set(SQLITE_INCLUDE_DIR "")
 
 # 1) The amalgamation, when a source directory was named. Asked for
 #    explicitly, so it wins over whatever the system happens to have.
 if(SQLITE_SOURCE_DIR)
-    find_path(
-        SQLITE_INCLUDE_DIR
-        NAMES
-            sqlite3.c
-        PATHS
-            ${SQLITE_SOURCE_DIR}
-        NO_DEFAULT_PATH
+    if(
+        EXISTS "${SQLITE_SOURCE_DIR}/sqlite3.c"
+        AND EXISTS "${SQLITE_SOURCE_DIR}/sqlite3.h"
     )
-    if(SQLITE_INCLUDE_DIR AND EXISTS "${SQLITE_INCLUDE_DIR}/sqlite3.h")
         set(SQLITE_FOUND TRUE)
         set(SQLITE_VENDORED TRUE)
+        set(SQLITE_INCLUDE_DIR "${SQLITE_SOURCE_DIR}")
     else()
         message(
             WARNING
             "SQLITE_SOURCE_DIR=${SQLITE_SOURCE_DIR} holds no sqlite3.c/sqlite3.h "
             "(expected the unpacked amalgamation); looking for a system SQLite instead."
         )
-        unset(SQLITE_INCLUDE_DIR CACHE)
     endif()
 endif()
 
@@ -64,25 +66,28 @@ if(NOT SQLITE_FOUND)
 endif()
 
 # 3) The header and the library themselves. Covers macOS, whose SDK ships
-#    both without a .pc file, and takes pkg-config's answer as a hint.
+#    both without a .pc file, and takes pkg-config's answer as a hint. These
+#    two are cached, under names of their own: where the system keeps SQLite
+#    does not depend on SQLITE_SOURCE_DIR.
 if(NOT SQLITE_FOUND)
     find_path(
-        SQLITE_INCLUDE_DIR
+        SQLITE_SYSTEM_INCLUDE_DIR
         NAMES
             sqlite3.h
         HINTS
             ${PC_SQLITE_INCLUDE_DIRS}
     )
     find_library(
-        SQLITE_LIBRARY
+        SQLITE_SYSTEM_LIBRARY
         NAMES
             sqlite3
         HINTS
             ${PC_SQLITE_LIBRARY_DIRS}
     )
-    if(SQLITE_INCLUDE_DIR AND SQLITE_LIBRARY)
+    if(SQLITE_SYSTEM_INCLUDE_DIR AND SQLITE_SYSTEM_LIBRARY)
         set(SQLITE_FOUND TRUE)
-        set(SQLITE_LIBRARIES ${SQLITE_LIBRARY})
+        set(SQLITE_INCLUDE_DIR "${SQLITE_SYSTEM_INCLUDE_DIR}")
+        set(SQLITE_LIBRARIES ${SQLITE_SYSTEM_LIBRARY})
     endif()
 endif()
 
@@ -119,4 +124,4 @@ if(SQLITE_FOUND)
     endif()
 endif()
 
-mark_as_advanced(SQLITE_INCLUDE_DIR SQLITE_LIBRARY)
+mark_as_advanced(SQLITE_SYSTEM_INCLUDE_DIR SQLITE_SYSTEM_LIBRARY)

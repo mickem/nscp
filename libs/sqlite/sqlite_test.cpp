@@ -55,16 +55,17 @@ struct scratch_db {
 
 }  // namespace
 
-TEST(sqlite, header_and_library_are_the_same_version) {
-  // A system header paired with another copy's library is the usual way a
-  // found-in-two-places dependency goes wrong.
-  EXPECT_STREQ(SQLITE_VERSION, sqlite3_libversion());
-  EXPECT_EQ(SQLITE_VERSION_NUMBER, sqlite3_libversion_number());
-}
-
-TEST(sqlite, is_new_enough_for_upsert) {
-  // 3.24.0, the floor build/cmake/FindSQLite.cmake enforces at configure.
-  EXPECT_GE(sqlite3_libversion_number(), 3024000);
+TEST(sqlite, the_library_that_runs_is_new_enough_for_upsert) {
+  // 3.24.0, the floor build/cmake/FindSQLite.cmake enforces on the header at
+  // configure. This asks the library that was actually loaded, which is not
+  // always the header's version and need not be: on macOS the header comes
+  // from the Xcode SDK and the library from the OS, and on Linux a runtime
+  // package is updated without its -dev package. Any pair above the floor
+  // works, so only the floor is asserted; both are printed for whoever reads
+  // a failure further down.
+  RecordProperty("sqlite_header_version", SQLITE_VERSION);
+  RecordProperty("sqlite_library_version", sqlite3_libversion());
+  EXPECT_GE(sqlite3_libversion_number(), 3024000) << "header " << SQLITE_VERSION << ", library " << sqlite3_libversion();
 }
 
 TEST(sqlite, is_thread_safe) {
