@@ -13,17 +13,18 @@
 // depends on the scripts shipped in the repository. on_start only runs from
 // startModule, which only the lifecycle test calls.
 
-#include "LUAScript.h"
-
 #include <gtest/gtest.h>
 
 #include <boost/filesystem.hpp>
 #include <fstream>
+#include <notification/metadata.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "LUAScript.h"
 
 // Test binaries have no generated module glue, so the plugin singleton
 // (normally provided by NSC_WRAP_DLL()) must be defined here.
@@ -390,6 +391,37 @@ TEST_F(LuaScriptModule, WithoutAnAliasTheMetadataAliasIsTheCommand) {
   module_.handleNotification("lua_meta_channel", payload, &response, request_message);
 
   EXPECT_EQ(response.result().message(), "check_cpu|check_cpu|nil") << "no source on the payload leaves the field out";
+}
+
+// A channel whose handler reports the change fields of its metadata.
+const char *const kChangeScript = R"(
+function change_submit(channel, command, result, msgs, meta)
+  return true, tostring(meta.kind) .. '|' .. tostring(meta.previous) .. '|' .. tostring(meta.since) .. '|' .. tostring(meta.incident)
+end
+Registry():simple_subscription('lua_change_channel', change_submit, 'A channel that reports what changed')
+)";
+
+TEST_F(LuaScriptModule, TheMetadataCarriesWhatChangedWhenTheResultSaysSo) {
+  write_script("change_mod.lua", kChangeScript);
+  scripts({{"change_mod", "change_mod"}});
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage::Response payload;
+  payload.set_command("check_cpu");
+  payload.set_result(PB::Common::ResultCode::CRITICAL);
+  PB::Commands::SubmitRequestMessage request_message;
+  notification::metadata::write(*request_message.mutable_header(), "kind", "change");
+  notification::metadata::write(*request_message.mutable_header(), "previous", "WARNING");
+  notification::metadata::write(*request_message.mutable_header(), "since", "2026-12-15 09:00:00");
+  notification::metadata::write(*request_message.mutable_header(), "incident", "0f3a");
+  PB::Commands::SubmitResponseMessage::Response response;
+  module_.handleNotification("lua_change_channel", payload, &response, request_message);
+  EXPECT_EQ(response.result().message(), "change|WARNING|2026-12-15 09:00:00|0f3a");
+
+  // A plain result has none of them.
+  PB::Commands::SubmitResponseMessage::Response plain;
+  module_.handleNotification("lua_change_channel", payload, &plain, PB::Commands::SubmitRequestMessage());
+  EXPECT_EQ(plain.result().message(), "nil|nil|nil|nil");
 }
 
 TEST_F(LuaScriptModule, ASubmissionOnAnUnknownChannelIsIgnored) {
