@@ -432,7 +432,9 @@ TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
   EXPECT_EQ(t->get_property_string("sender"), "nscp@localhost");
   EXPECT_EQ(t->get_property_string("recipient"), "nscp@localhost");
   EXPECT_EQ(t->get_property_string("security"), "starttls");
-  EXPECT_EQ(t->get_property_string("subject"), "[NSClient++] ${alias} on ${host} is ${status}");
+  // kind_title is NSClient++ for every result of a target that sends them
+  // all, so the subject is what it was before targets could send changes.
+  EXPECT_EQ(t->get_property_string("subject"), "[${kind_title}] ${alias} on ${host} is ${status}");
   // No template of its own: the built-in mail.
   EXPECT_EQ(t->get_property_string("template"), "");
   EXPECT_EQ(t->get_property_string("format", "html"), "html");
@@ -939,4 +941,176 @@ TEST(HtmlToText, TheBuiltInHtmlReadsAsAMail) {
   EXPECT_NE(text.find("C: 37.4GB/39.3GB used\n"), std::string::npos) << text;
   EXPECT_NE(text.find("C: used  37.4GB\n"), std::string::npos) << text;
   EXPECT_EQ(text.find('<'), std::string::npos) << text;
+}
+
+// --- Notifications: what the mail says about the change, and its thread ------
+
+namespace {
+notification::state about(const std::string &kind, const std::string &incident = "abc123") {
+  notification::state st;
+  st.kind = kind;
+  st.previous = "WARNING";
+  st.since = "2026-12-15 09:00:00";
+  st.duration = "1h";
+  st.count = 12;
+  st.incident = incident;
+  return st;
+}
+smtp::message notification_for(const notification::state &st, std::map<std::string, std::string> options = {},
+                               const PB::Commands::QueryResponseMessage::Response &result = disk_result()) {
+  options["address"] = "h";
+  options["sender"] = "alerts@example.com";
+  client::destination_container sender;
+  sender.set_host("web01");
+  return smtp_client::build_message(smtp_client::connection_data(configured_target(options), sender), result, "2026-12-15 10:00:00", st);
+}
+}  // namespace
+
+TEST(SmtpNotification, TheDefaultSubjectNamesTheKind) {
+  EXPECT_EQ(notification_for(about("problem")).subject, "[PROBLEM] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(notification_for(about("reminder")).subject, "[REMINDER] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(notification_for(about("change")).subject, "[CHANGE] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(notification_for(about("recovery")).subject, "[RECOVERY] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(notification_for(notification::state()).subject, "[NSClient++] disk_c on web01 is CRITICAL") << "a result keeps the subject it had";
+}
+
+TEST(SmtpNotification, TheBuiltInMailSaysWhatItWasAndSinceWhen) {
+  const smtp::message msg = notification_for(about("change"));
+  EXPECT_NE(msg.body.find("C: 37.4GB/39.3GB used\n\nWas WARNING; in this state since 2026-12-15 09:00:00 (1h).\n\n  C: used"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find(">Since</td><td>2026-12-15 09:00:00 (1h), was WARNING</td>"), std::string::npos) << msg.html;
+
+  notification::state first = about("problem");
+  first.previous.clear();
+  EXPECT_NE(notification_for(first).body.find("\nIn this state since 2026-12-15 09:00:00 (1h).\n"), std::string::npos) << notification_for(first).body;
+}
+
+TEST(SmtpNotification, AResultHasNoSinceLine) {
+  const smtp::message msg = notification_for(notification::state());
+  EXPECT_EQ(msg.body.find("since"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.html.find(">Since<"), std::string::npos) << msg.html;
+}
+
+TEST(SmtpNotification, TheFieldsReachOneLineTemplates) {
+  const smtp::message msg = notification_for(about("reminder"), {{"subject", "${kind}/${kind_title}: ${alias} ${previous}->${status} x${count} ${incident}"},
+                                                                 {"template", "since ${since} (${duration})"}});
+  EXPECT_EQ(msg.subject, "reminder/REMINDER: disk_c WARNING->CRITICAL x12 abc123");
+  EXPECT_EQ(msg.body, "since 2026-12-15 09:00:00 (1h)");
+  // For a result the state fields are not there, and stay as written.
+  EXPECT_EQ(notification_for(notification::state(), {{"template", "${kind} ${since}"}}).body, "result ${since}");
+}
+
+TEST(SmtpNotification, TheProblemMailStartsTheThreadAndTheOthersReplyToIt) {
+  const smtp::message problem = notification_for(about("problem"));
+  EXPECT_EQ(problem.message_id, "<nscp-incident-abc123@example.com>");
+  EXPECT_EQ(problem.in_reply_to, "");
+  for (const char *kind : {"reminder", "change", "recovery"}) {
+    const smtp::message m = notification_for(about(kind));
+    EXPECT_EQ(m.message_id, "") << kind << ": a random id of its own, made by send()";
+    EXPECT_EQ(m.in_reply_to, "<nscp-incident-abc123@example.com>") << kind;
+  }
+  const smtp::message result = notification_for(notification::state());
+  EXPECT_EQ(result.message_id, "");
+  EXPECT_EQ(result.in_reply_to, "");
+}
+
+TEST(SmtpNotification, AResultKeptForALaterMailIsBounded) {
+  // A result of a sensible size is kept as it is, performance data and all.
+  const PB::Commands::QueryResponseMessage::Response sample = smtp_client::sample_result();
+  EXPECT_EQ(smtp_client::held_result(sample).SerializeAsString(), sample.SerializeAsString());
+
+  // One a peer made as large as it likes is not.
+  PB::Commands::QueryResponseMessage::Response huge;
+  huge.set_command(std::string(100000, 'c'));
+  huge.set_alias("disk");
+  huge.set_result(PB::Common::ResultCode::CRITICAL);
+  for (int i = 0; i < 50; ++i) {
+    PB::Commands::QueryResponseMessage::Response::Line *line = huge.add_lines();
+    line->set_message("line " + std::to_string(i) + " " + std::string(100000, 'x'));
+    nscapi::protobuf::functions::parse_performance_data(line, "'C: used'=91%;85;95;0;100");
+  }
+  const PB::Commands::QueryResponseMessage::Response held = smtp_client::held_result(huge);
+  EXPECT_LE(held.ByteSizeLong(), 64u * 1024u);
+  EXPECT_EQ(held.alias(), "disk");
+  EXPECT_EQ(held.result(), PB::Common::ResultCode::CRITICAL);
+  EXPECT_EQ(held.command().size(), 1024u);
+  ASSERT_EQ(held.lines_size(), 1);
+  EXPECT_EQ(held.lines(0).message().find("line 0 xxx"), 0u);
+  EXPECT_NE(held.lines(0).message().find("(cut: the result was larger than 64 KiB)"), std::string::npos);
+  EXPECT_EQ(held.lines(0).perf_size(), 0);
+}
+
+TEST(SmtpNotification, TheRemovedMailSaysTheCheckStoppedReporting) {
+  notification::state st;
+  st.kind = "removed";
+  st.previous = "CRITICAL";
+  st.duration = "2d";
+  st.incident = "abc123";
+  const smtp::message msg = notification_for(st, {}, smtp_client::removed_result(disk_result()));
+  EXPECT_EQ(msg.subject, "[REMOVED] disk_c on web01 is UNKNOWN");
+  EXPECT_EQ(msg.message_id, "");
+  EXPECT_EQ(msg.in_reply_to, "<nscp-incident-abc123@example.com>") << "in the incident's thread";
+  EXPECT_NE(msg.body.find("disk_c on web01 is UNKNOWN\n\nThis check has not reported for 2d and is no longer tracked"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.body.find("Last output seen, when it was CRITICAL:\nC: 37.4GB/39.3GB used\n"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.body.find("C: used ="), std::string::npos) << "no stale performance data: " << msg.body;
+  EXPECT_EQ(msg.body.find("this state since"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find("has not reported for 2d and is no longer tracked"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("Last output seen, when it was CRITICAL:"), std::string::npos) << msg.html;
+  EXPECT_EQ(msg.html.find(">Metric<"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("#616161"), std::string::npos) << "grey, as an UNKNOWN is";
+
+  // Every other mail is as it was.
+  EXPECT_EQ(notification_for(about("problem")).body.find("no longer tracked"), std::string::npos);
+}
+
+TEST(SmtpNotification, ARemovedCheckThatWasOkIsAMailOfItsOwn) {
+  notification::state st;
+  st.kind = "removed";
+  st.previous = "OK";
+  st.duration = "2d";
+  PB::Commands::QueryResponseMessage::Response fine = disk_result("C: 12GB/39.3GB used");
+  fine.set_result(PB::Common::ResultCode::OK);
+  const smtp::message msg = notification_for(st, {}, smtp_client::removed_result(fine));
+  EXPECT_EQ(msg.subject, "[REMOVED] disk_c on web01 is UNKNOWN");
+  EXPECT_EQ(msg.message_id, "") << "a random id of its own, made by send()";
+  EXPECT_EQ(msg.in_reply_to, "") << "no incident to answer";
+  EXPECT_NE(msg.body.find("This check has not reported for 2d and is no longer tracked. If it should"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.body.find("recovery"), std::string::npos) << "there is no incident to recover from: " << msg.body;
+  EXPECT_NE(msg.body.find("Last output seen, when it was OK:\nC: 12GB/39.3GB used\n"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.html.find("recovery"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("Last output seen, when it was OK:"), std::string::npos) << msg.html;
+}
+
+TEST(SmtpNotification, WhatIsKeptForARemovalIsSmallAndComesBack) {
+  const std::string kept = smtp_client::keep_for_removal(disk_result(), "web01", 512);
+  PB::Commands::QueryResponseMessage::Response back;
+  std::string host;
+  ASSERT_TRUE(smtp_client::restore_for_removal(kept, back, host));
+  EXPECT_EQ(host, "web01");
+  EXPECT_EQ(back.alias(), "disk_c");
+  EXPECT_EQ(back.command(), "check_drivesize");
+  EXPECT_EQ(back.result(), PB::Common::ResultCode::CRITICAL);
+  ASSERT_EQ(back.lines_size(), 1);
+  EXPECT_EQ(back.lines(0).message(), "C: 37.4GB/39.3GB used");
+  EXPECT_EQ(back.lines(0).perf_size(), 0);
+
+  // Bounded, whatever the result: it is saved for every open incident.
+  PB::Commands::QueryResponseMessage::Response huge = disk_result(std::string(100000, 'x'));
+  huge.set_alias(std::string(100000, 'a'));
+  for (const std::size_t most : {std::size_t(512), std::size_t(1024)}) {
+    const std::string cut = smtp_client::keep_for_removal(huge, std::string(100000, 'h'), most);
+    EXPECT_LE(cut.size(), most);
+    ASSERT_TRUE(smtp_client::restore_for_removal(cut, back, host)) << "still enough to mail the removal with";
+    EXPECT_EQ(back.alias().find("aaaa"), 0u);
+    EXPECT_FALSE(back.lines(0).message().empty()) << "some of the output";
+  }
+  // More room keeps more of the output.
+  EXPECT_GT(smtp_client::keep_for_removal(huge, "web01", 1024).size(), smtp_client::keep_for_removal(huge, "web01", 512).size());
+  // Output that escapes badly in JSON is cut until it fits, or left out.
+  const std::string controls = smtp_client::keep_for_removal(disk_result(std::string(1000, '\x01')), "web01", 512);
+  EXPECT_LE(controls.size(), 512u);
+  EXPECT_FALSE(controls.empty());
+  EXPECT_EQ(smtp_client::keep_for_removal(disk_result(), "web01", 20), "") << "too little room: nothing";
+
+  EXPECT_FALSE(smtp_client::restore_for_removal("not json", back, host));
+  EXPECT_FALSE(smtp_client::restore_for_removal("[1]", back, host));
 }
