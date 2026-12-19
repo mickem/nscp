@@ -8,6 +8,7 @@
 #include <lua/lua_cpp.hpp>
 #include <lua/lua_script.hpp>
 #include <map>
+#include <notification/metadata.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_plugin_wrapper.hpp>
@@ -232,7 +233,43 @@ int lua::core_wrapper::simple_submit(lua_State *L) {
   lua_wrapper lua_instance(L);
   try {
     lua_instance.get_user_object_instance<CoreData>();
-    if (method_args(lua_instance) < 5) return lua_instance.error("Incorrect syntax: simple_submit(channel, command, code, message, perf)");
+    const int args = method_args(lua_instance);
+    if (args < 5 || args > 6) return lua_instance.error("Incorrect syntax: simple_submit(channel, command, code, message, perf[, fields])");
+    // What the script says about the result beside its status: checked here,
+    // where it enters, since whoever handles the channel may put it in a
+    // subject or a Message-ID.
+    std::map<std::string, std::string> fields;
+    if (args == 6) {
+      if (!lua_istable(L, -1)) return lua_instance.error("simple_submit: fields is a table, e.g. {alias='backup', kind='problem'}");
+      std::string problem;
+      lua_pushnil(L);
+      while (problem.empty() && lua_next(L, -2) != 0) {
+        // Not lua_tostring() on the key before its type is known: it would
+        // turn a number key into a string in place and lose lua_next its way.
+        if (lua_type(L, -2) != LUA_TSTRING) {
+          problem = "the fields are named, not numbered";
+        } else {
+          const std::string key = lua_tostring(L, -2);
+          std::string value;
+          if (lua_type(L, -1) == LUA_TNUMBER) {
+            value = std::to_string(static_cast<long long>(lua_tonumber(L, -1)));
+          } else if (lua_type(L, -1) == LUA_TSTRING) {
+            value = lua_tostring(L, -1);
+          } else {
+            problem = key + " is a string or a number";
+          }
+          if (problem.empty()) {
+            problem =
+                key == "alias" || key == "source" ? notification::metadata::problem_with_text(key, value) : notification::metadata::problem_with(key, value);
+            if (problem.empty()) fields[key] = value;
+          }
+        }
+        // The value; the key stays for lua_next. When stopping early, both.
+        lua_pop(L, problem.empty() ? 1 : 2);
+      }
+      if (!problem.empty()) return lua_instance.error("simple_submit: " + problem);
+      lua_pop(L, 1);
+    }
     const std::string perf = lua_instance.pop_string();
     const std::string message = lua_instance.pop_string();
     const NSCAPI::nagiosReturn code = lua_instance.pop_code();
@@ -243,7 +280,7 @@ int lua::core_wrapper::simple_submit(lua_State *L) {
     const std::shared_ptr<lua::core_provider> core = get_core(lua_instance);
     {
       lua::lua_gil::release unlocked;
-      ret = core->submit_simple_message(channel, command, code, message, perf, result);
+      ret = core->submit_simple_message(channel, command, code, message, perf, fields, result);
     }
     lua_instance.push_boolean(ret == NSCAPI::bool_return::istrue);
     lua_instance.push_string(result);

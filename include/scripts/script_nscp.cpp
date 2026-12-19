@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
+#include <notification/metadata.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/protobuf/functions_exec.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
@@ -63,8 +64,30 @@ void scripts::nscp::nscp_runtime_impl::unregister_command(const std::string type
 
 bool scripts::nscp::core_provider_impl::submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code,
                                                               const std::string &message, const std::string &perf, std::string &result) {
+  return submit_simple_message(channel, command, code, message, perf, std::map<std::string, std::string>(), result);
+}
+
+bool scripts::nscp::core_provider_impl::submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code,
+                                                              const std::string &message, const std::string &perf,
+                                                              const std::map<std::string, std::string> &fields, std::string &result) {
   std::string request, response;
   nscapi::protobuf::functions::create_simple_submit_request(channel, command, code, message, perf, request);
+  if (!fields.empty()) {
+    // The result's own fields go on the result, where a handler reads them;
+    // what it says about the change goes in the header's metadata.
+    PB::Commands::SubmitRequestMessage built;
+    built.ParseFromString(request);
+    for (const auto &field : fields) {
+      if (field.first == "alias") {
+        if (built.payload_size() > 0) built.mutable_payload(0)->set_alias(field.second);
+      } else if (field.first == "source") {
+        if (built.payload_size() > 0) built.mutable_payload(0)->set_source(field.second);
+      } else {
+        notification::metadata::write(*built.mutable_header(), field.first, field.second);
+      }
+    }
+    built.SerializeToString(&request);
+  }
   // A channel nobody listens to leaves no response to parse, and parsing the
   // empty one threw - out of a Lua call as an error instead of the (false, why)
   // the script is told to expect. Answered the way core_helper answers it.
@@ -90,8 +113,8 @@ NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::simple_query(const std::
   return nscapi::protobuf::functions::parse_simple_query_response(response, msg, perf, nscapi::protobuf::functions::no_truncation);
 }
 
-NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::simple_query(const std::string &target, const std::string &command, const std::list<std::string> &argument,
-                                                                    std::string &msg, std::string &perf) {
+NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::simple_query(const std::string &target, const std::string &command,
+                                                                     const std::list<std::string> &argument, std::string &msg, std::string &perf) {
   std::string request, response;
   PB::Commands::QueryRequestMessage message;
   auto *header = message.mutable_header();
@@ -111,7 +134,7 @@ NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::simple_query(const std::
 }
 
 NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::query_forward(const std::string &forward_command, const std::string &target, const std::string &command,
-                                                                     const std::list<std::string> &argument, std::string &msg, std::string &perf) {
+                                                                      const std::list<std::string> &argument, std::string &msg, std::string &perf) {
   std::string request, response;
   PB::Commands::QueryRequestMessage message;
   auto *header = message.mutable_header();

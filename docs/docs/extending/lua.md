@@ -323,7 +323,7 @@ for _, line in ipairs(lines) do nscp.info(line) end
 #### `Core:simple_submit`
 
 ```lua
-ok, response = core:simple_submit(channel, command, code, message, perf)
+ok, response = core:simple_submit(channel, command, code, message, perf[, fields])
 ```
 
 Submit a passive check result on a channel (e.g. `"NSCA"`, `"NRDP"`).
@@ -335,6 +335,7 @@ Submit a passive check result on a channel (e.g. `"NSCA"`, `"NRDP"`).
 | `code`    | Status string (`"ok"`, `"warning"`, ...)         |
 | `message` | Message text                                     |
 | `perf`    | Performance data string                          |
+| `fields`  | Optional table: what the script knows about the result beside its status (below) |
 
 `ok` is `true` when every handler on the channel accepted the result, and `response` is what it
 answered. A handler that rejects it makes `ok` `false`, with the handler's message; a channel nobody
@@ -342,6 +343,35 @@ listens on returns `false` and `Failed to submit message: <channel>`.
 
 ```lua
 core:simple_submit("NSCA", "check_battery", "warning", "Battery low (15%)", "")
+```
+
+The optional `fields` table says more about the result. It uses the names a
+[`simple_subscription`](#registrysimple_subscription) handler reads in its metadata table, so what one
+script sets is what another reads:
+
+| Field      | Description |
+|------------|-------------|
+| `alias`    | The name the result is reported under, when it is not the command name |
+| `source`   | The host the result is about |
+| `kind`     | What the result reports: `problem`, `reminder`, `recovery`, `change` or `removed` |
+| `previous` | The status before this one: `OK`, `WARNING`, `CRITICAL` or `UNKNOWN` |
+| `since`    | When this status began, as a whole number of seconds since the epoch (`os.time()`) |
+| `incident` | An id for the problem-to-recovery span: at most 64 letters, digits, dots, dashes and underscores |
+
+`alias` and `source` are set on the result itself. `kind`, `previous`, `since` and `incident` travel as
+`nscp.notification.*` metadata in the request header; a handler that does not know them ignores them.
+A field that is not in the table, a value that cannot be that field, one longer than 256 bytes or one
+holding a control character raises a Lua error (`simple_submit: kind is one of ...`), and nothing is
+submitted.
+
+```lua
+core:simple_submit("MY-CHANNEL", "check_backup", "critical", "Backup failed", "", {
+  alias = "nightly backup",
+  kind = "problem",
+  previous = "OK",
+  since = os.time(),
+  incident = "backup-db01",
+})
 ```
 
 #### `Core:reload`
@@ -456,7 +486,7 @@ lines, and a fifth argument, a Lua table of metadata about the submission:
 | `alias`   | The result's alias: for a scheduled check, the schedule's alias. The command name when it has none.        |
 | `command` | The originating command name, the same as the second argument.                                             |
 | `source`  | The system the result is about, when the result itself names one. Absent (`nil`) otherwise.                |
-| `kind`, `previous`, `since`, `incident` | What changed, when the producer of the result tracked it: `kind` is `problem`, `reminder`, `recovery`, `change` or `removed`, `previous` the status before this one, `since` when this status began (local time) and `incident` the id of the problem-to-recovery span. Read from the result's `nscp.notification.*` header metadata; absent (`nil`) when it has none, which is the case for a plain scheduled result. |
+| `kind`, `previous`, `since`, `incident` | What changed, when the producer of the result tracked it: `kind` is `problem`, `reminder`, `recovery`, `change` or `removed`, `previous` the status before this one, `since` when this status began (a number, seconds since the epoch) and `incident` the id of the problem-to-recovery span. Read from the result's `nscp.notification.*` header metadata, which a script sets with the `fields` of [`Core:simple_submit`](#coresimple_submit); absent (`nil`) when it has none, which is the case for a plain scheduled result. |
 
 A schedule's alias is the name of its section, unless the section sets an `alias` key of its own. Several
 schedules that run the same command therefore differ only in `alias`, as long as they are not given the

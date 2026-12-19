@@ -412,16 +412,104 @@ TEST_F(LuaScriptModule, TheMetadataCarriesWhatChangedWhenTheResultSaysSo) {
   PB::Commands::SubmitRequestMessage request_message;
   notification::metadata::write(*request_message.mutable_header(), "kind", "change");
   notification::metadata::write(*request_message.mutable_header(), "previous", "WARNING");
-  notification::metadata::write(*request_message.mutable_header(), "since", "2026-12-15 09:00:00");
+  notification::metadata::write(*request_message.mutable_header(), "since", "1797325200");
   notification::metadata::write(*request_message.mutable_header(), "incident", "0f3a");
   PB::Commands::SubmitResponseMessage::Response response;
   module_.handleNotification("lua_change_channel", payload, &response, request_message);
-  EXPECT_EQ(response.result().message(), "change|WARNING|2026-12-15 09:00:00|0f3a");
+  EXPECT_EQ(response.result().message(), "change|WARNING|1797325200|0f3a");
 
   // A plain result has none of them.
   PB::Commands::SubmitResponseMessage::Response plain;
   module_.handleNotification("lua_change_channel", payload, &plain, PB::Commands::SubmitRequestMessage());
   EXPECT_EQ(plain.result().message(), "nil|nil|nil|nil");
+}
+
+// A script that submits a result, saying what it knows about it: the first
+// argument picks the fields.
+const char *const kSubmitScript = R"(
+local fields = {
+  all = {alias = 'nightly backup', source = 'db01', kind = 'problem', previous = 'OK', since = 1797325200, incident = 'backup-db01'},
+  none = {},
+  unknown = {colour = 'red'},
+  kind = {kind = 'catastrophe'},
+  previous = {previous = 'fine'},
+  since = {since = 'yesterday'},
+  incident = {incident = 'a b'},
+  header = {alias = 'backup\r\nBcc: someone@example.com'},
+  numbered = {'problem'},
+  boolean = {kind = true},
+}
+function submit_query(command, args)
+  local core = Core()
+  local ok, why
+  if args[1] == 'plain' then
+    ok, why = core:simple_submit('NSCA', 'check_backup', 'critical', 'Backup failed', '')
+  elseif args[1] == 'string' then
+    ok, why = core:simple_submit('NSCA', 'check_backup', 'critical', 'Backup failed', '', 'problem')
+  else
+    ok, why = core:simple_submit('NSCA', 'check_backup', 'critical', 'Backup failed', '', fields[args[1]])
+  end
+  return 'ok', tostring(ok) .. ' ' .. tostring(why)
+end
+Registry():simple_function('lua_submit_query', submit_query, 'Submits a result')
+)";
+
+std::string metadata_of(const PB::Commands::SubmitRequestMessage &m) {
+  std::string out;
+  for (const auto &field : notification::metadata::read(m.header())) out += field.first + "=" + field.second + ";";
+  return out;
+}
+
+TEST_F(LuaScriptModule, AScriptSaysWhatItKnowsAboutTheResultItSubmits) {
+  write_script("submit_mod.lua", kSubmitScript);
+  scripts({{"submit_mod", "submit_mod"}});
+  ASSERT_TRUE(load());
+
+  query("lua_submit_query", {"all"});
+  ASSERT_EQ(core().submissions().size(), 1u);
+  const PB::Commands::SubmitRequestMessage &m = core().submissions()[0];
+  ASSERT_EQ(m.payload_size(), 1);
+  EXPECT_EQ(m.payload(0).command(), "check_backup");
+  EXPECT_EQ(m.payload(0).alias(), "nightly backup");
+  EXPECT_EQ(m.payload(0).source(), "db01");
+  EXPECT_EQ(m.payload(0).result(), PB::Common::ResultCode::CRITICAL);
+  EXPECT_EQ(metadata_of(m), "kind=problem;previous=OK;since=1797325200;incident=backup-db01;");
+}
+
+TEST_F(LuaScriptModule, ASubmissionWithoutFieldsIsWhatItWas) {
+  write_script("submit_mod.lua", kSubmitScript);
+  scripts({{"submit_mod", "submit_mod"}});
+  ASSERT_TRUE(load());
+
+  query("lua_submit_query", {"plain"});
+  query("lua_submit_query", {"none"});
+  ASSERT_EQ(core().submissions().size(), 2u);
+  EXPECT_EQ(core().submissions()[0].SerializeAsString(), core().submissions()[1].SerializeAsString());
+  EXPECT_EQ(core().submissions()[0].payload(0).alias(), "");
+  EXPECT_EQ(metadata_of(core().submissions()[0]), "");
+}
+
+TEST_F(LuaScriptModule, AFieldThatCannotBeIsAnErrorAndNothingIsSubmitted) {
+  write_script("submit_mod.lua", kSubmitScript);
+  scripts({{"submit_mod", "submit_mod"}});
+  ASSERT_TRUE(load());
+
+  const std::vector<std::pair<std::string, std::string> > cases{
+      {"unknown", "colour is not a notification field"},
+      {"kind", "kind is one of problem, reminder, recovery, change and removed, not catastrophe"},
+      {"previous", "previous is one of OK, WARNING, CRITICAL and UNKNOWN, not fine"},
+      {"since", "since is a whole number of seconds since the epoch, not yesterday"},
+      {"incident", "incident is at most 64 letters, digits, dots, dashes and underscores"},
+      {"header", "alias holds a control character"},
+      {"numbered", "the fields are named, not numbered"},
+      {"boolean", "kind is a string or a number"},
+      {"string", "fields is a table"},
+  };
+  for (const auto &c : cases) {
+    const std::string message = message_of(query("lua_submit_query", {c.first}));
+    EXPECT_NE(message.find(c.second), std::string::npos) << c.first << ": " << message;
+  }
+  EXPECT_TRUE(core().submissions().empty());
 }
 
 TEST_F(LuaScriptModule, ASubmissionOnAnUnknownChannelIsIgnored) {

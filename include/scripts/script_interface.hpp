@@ -56,6 +56,12 @@ struct script_information {
 struct core_provider {
   virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
                                      const std::string &perf, std::string &response) = 0;
+  // The same, with what a script says about the result beside its status:
+  // `alias` and `source` of the result, and `kind`, `previous`, `since` and
+  // `incident` of the change it reports (notification/metadata.hpp). Checked
+  // by the caller.
+  virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
+                                     const std::string &perf, const std::map<std::string, std::string> &fields, std::string &response) = 0;
   virtual NSCAPI::nagiosReturn simple_query(const std::string &command, const std::list<std::string> &argument, std::string &msg, std::string &perf) = 0;
   // Same as simple_query but routed to a specific target (sets the request header
   // recipient/destination), so relay modules (NRPE/NSCA/NSCP client targets) pick it up.

@@ -198,7 +198,12 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
     // kind, previous, since and incident, when whoever put the result on the
     // channel knew them (notification/metadata.hpp); absent otherwise.
     for (const auto &field : notification::metadata::read(header)) {
-      lua.push_string(field.second);
+      // `since` is a time, in seconds since the epoch: a number to a script
+      // when it is one.
+      if (field.first == "since" && notification::metadata::problem_with(field.first, field.second).empty())
+        lua_pushinteger(lua.L, static_cast<lua_Integer>(std::stoll(field.second)));
+      else
+        lua.push_string(field.second);
       lua_setfield(lua.L, -2, field.first.c_str());
     }
     if (lua.pcall(cmd_args + 5, 2, 0) != 0) {

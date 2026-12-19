@@ -12,12 +12,19 @@
 //
 //   nscp.notification.kind      problem, reminder, recovery, change or removed
 //   nscp.notification.previous  the status before the current one began
-//   nscp.notification.since     when the current status began, local time
+//   nscp.notification.since     when the current status began, in seconds
+//                               since the epoch
 //   nscp.notification.incident  the id of the problem-to-recovery span
 //
 // LUAScript hands them to a simple_subscription handler as `kind`,
-// `previous`, `since` and `incident` in its metadata table.
+// `previous`, `since` and `incident` in its metadata table, and a script sets
+// them with the table it gives Core:simple_submit. Anything that can submit
+// to a channel can set them, so a producer checks what it is given with
+// problem_with() before it writes it: a consumer may put these in a subject
+// or a Message-ID.
 
+#include <algorithm>
+#include <cctype>
 #include <nscapi/protobuf/command.hpp>
 #include <string>
 #include <utility>
@@ -32,6 +39,42 @@ static const char *const prefix = "nscp.notification.";
 inline const std::vector<std::string> &fields() {
   static const std::vector<std::string> names{"kind", "previous", "since", "incident"};
   return names;
+}
+
+// What a text a submitter gave may hold: something, at most `most` bytes,
+// and no control characters (a line break would end a mail header).
+inline std::string problem_with_text(const std::string &name, const std::string &value, const std::size_t most = 256) {
+  if (value.empty()) return name + " is empty";
+  if (value.size() > most) return name + " is longer than " + std::to_string(most) + " bytes";
+  for (const char c : value) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    if (u < 0x20 || u == 0x7f) return name + " holds a control character";
+  }
+  return std::string();
+}
+
+// Why `value` cannot be the field `name` (by its short name), or nothing when
+// it can.
+inline std::string problem_with(const std::string &name, const std::string &value) {
+  const std::string text = problem_with_text(name, value);
+  if (!text.empty()) return text;
+  if (name == "kind") {
+    static const std::vector<std::string> kinds{"problem", "reminder", "recovery", "change", "removed"};
+    if (std::find(kinds.begin(), kinds.end(), value) == kinds.end()) return "kind is one of problem, reminder, recovery, change and removed, not " + value;
+  } else if (name == "previous") {
+    static const std::vector<std::string> statuses{"OK", "WARNING", "CRITICAL", "UNKNOWN"};
+    if (std::find(statuses.begin(), statuses.end(), value) == statuses.end()) return "previous is one of OK, WARNING, CRITICAL and UNKNOWN, not " + value;
+  } else if (name == "since") {
+    if (value.size() > 12 || !std::all_of(value.begin(), value.end(), [](const char c) { return c >= '0' && c <= '9'; }))
+      return "since is a whole number of seconds since the epoch, not " + value;
+  } else if (name == "incident") {
+    if (value.size() > 64 || !std::all_of(value.begin(), value.end(),
+                                          [](const char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '.' || c == '_' || c == '-'; }))
+      return "incident is at most 64 letters, digits, dots, dashes and underscores";
+  } else {
+    return name + " is not a notification field";
+  }
+  return std::string();
 }
 
 // The short names and values of the fields the header carries.

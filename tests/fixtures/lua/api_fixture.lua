@@ -111,8 +111,21 @@ end
 
 local function lua_submit(command, args)
 	local o = kv(args)
-	local ok, resp = Core():simple_submit(o.channel, o.command or 'lua_submitted', o.status or 'warning',
-		o.message or 'from lua', o.perf or '')
+	-- What the script says about the result, when the caller names any of it:
+	-- the optional sixth argument.
+	local fields, any = {}, false
+	for _, name in ipairs({ 'alias', 'source', 'kind', 'previous', 'incident' }) do
+		if o[name] then fields[name] = o[name]; any = true end
+	end
+	if o.since then fields.since = tonumber(o.since) or o.since; any = true end
+	local ok, resp
+	if any then
+		ok, resp = Core():simple_submit(o.channel, o.command or 'lua_submitted', o.status or 'warning',
+			o.message or 'from lua', o.perf or '', fields)
+	else
+		ok, resp = Core():simple_submit(o.channel, o.command or 'lua_submitted', o.status or 'warning',
+			o.message or 'from lua', o.perf or '')
+	end
 	local code = 'critical'
 	if ok then code = 'ok' end
 	return code, 'submitted: ' .. tostring(ok) .. ' ' .. tostring(resp), ''
@@ -182,6 +195,15 @@ local function on_submission(channel, command, code, lines)
 	for msg, perf in pairs(lines) do table.insert(parts, msg .. '=' .. perf) end
 	table.insert(seen_submissions, channel .. '|' .. command .. '|' .. code .. '|' .. table.concat(parts, ';'))
 	return true, 'recorded'
+end
+
+-- Answers with its metadata table, so whoever submitted reads it back.
+local function on_meta(channel, command, code, lines, meta)
+	local parts = {}
+	for _, name in ipairs({ 'alias', 'command', 'source', 'kind', 'previous', 'since', 'incident' }) do
+		table.insert(parts, name .. '=' .. tostring(meta[name]))
+	end
+	return true, table.concat(parts, ' ') .. ' since:' .. type(meta.since)
 end
 
 local function on_reject(channel, command, code, lines)
@@ -338,6 +360,7 @@ reg:simple_cmdline('lua_cli_warn', lua_cli_warn, 'Answer with a warning')
 
 reg:simple_subscription('LUACHAN', on_submission, 'Record what is submitted')
 reg:simple_subscription('LUAREJECT', on_reject, 'Reject every submission')
+reg:simple_subscription('LUAMETA', on_meta, 'Answer with the metadata of a submission')
 reg:simple_subscription('LUARAISE', on_raise, 'Raise from a subscription handler')
 
 lifecycle('load')
