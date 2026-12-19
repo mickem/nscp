@@ -7,6 +7,8 @@ import { HOSTNAME_WIDGET } from "../kit/hostnameWidget.ts";
 
 const SECURITY = ["starttls", "tls", "none"];
 const FORMAT = ["html", "text"];
+const NOTIFY = ["all", "changes"];
+const MINIMUM = ["warning", "unknown", "critical"];
 
 export const SMTP_CLIENT_TARGETS: TargetSpec = {
   moduleId: "SMTPClient",
@@ -51,8 +53,8 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
     subject: {
       label: "Subject",
       kind: "text",
-      builtIn: "[NSClient++] ${alias} on ${host} is ${status}",
-      help: "${alias} is the check (the schedule's name), ${host} the host, ${status} OK, WARNING, CRITICAL or UNKNOWN, ${output} what the check said. %source% and %message% still work.",
+      builtIn: "[${kind_title}] ${alias} on ${host} is ${status}",
+      help: "${alias} is the check (the schedule's name), ${host} the host, ${status} OK, WARNING, CRITICAL or UNKNOWN, ${output} what the check said, ${kind_title} PROBLEM, REMINDER, RECOVERY, CHANGE or REMOVED when the target mails changes only, NSClient++ otherwise. %source% and %message% still work.",
     },
     template: {
       label: "Body",
@@ -86,6 +88,70 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       builtIn: "",
       help: "When empty, the host the mail is about: the result's source host, otherwise the module's host name setting. Some services want a real FQDN.",
     },
+    notify: {
+      label: "Send",
+      kind: (v) => ({
+        options: NOTIFY.includes(v("notify")) ? NOTIFY : [...NOTIFY, v("notify")],
+      }),
+      builtIn: "all",
+      help: "all mails every result the target is sent. changes mails a problem once it is confirmed, reminders while it lasts, a change of severity and the recovery, from a queue that retries a mail the server does not take.",
+    },
+    confirm: {
+      label: "Confirm after",
+      kind: "text",
+      builtIn: "1",
+      help: "How many results in a row a new status needs before it counts, with changes. 3 keeps a check that fails once from sending a mail.",
+    },
+    "remind every": {
+      label: "Remind every",
+      kind: "text",
+      builtIn: "0",
+      help: "How often to mail again while a problem lasts, with changes: 4h, 30m. 0 sends no reminders.",
+    },
+    "minimum status": {
+      label: "Least severe problem",
+      kind: (v) => ({
+        options: MINIMUM.includes(v("minimum status")) ? MINIMUM : [...MINIMUM, v("minimum status")],
+      }),
+      builtIn: "warning",
+      help: "With changes, the least severe status that is a problem. A status below it sends no mail, and a recovery is mailed only for a problem that was.",
+    },
+    "forget after": {
+      label: "Forget a silent check after",
+      kind: "text",
+      builtIn: "48h",
+      help: "With changes, how long a check may go without a result before it counts as removed: 48h, 8d. Set it above the longest interval of the checks sent here. 0 never forgets. Time the agent was stopped does not count.",
+    },
+    "notify removed": {
+      label: "Mail a removed check",
+      kind: "bool",
+      builtIn: "false",
+      help: "With changes, mail every tracked check that stops reporting once more before it is forgotten, as REMOVED and UNKNOWN (in the problem's thread when one is open). Removing many schedules at once sends one mail per check. Off only logs a warning for an open problem.",
+    },
+    heartbeat: {
+      label: "Heartbeat every",
+      kind: "text",
+      builtIn: "0",
+      help: "With changes, how often to mail a summary of the target even when nothing changed: 24h, 7d. A heartbeat that does not arrive says the agent is down or cannot reach the server, which the agent itself cannot. 0 sends none.",
+    },
+    "heartbeat subject": {
+      label: "Heartbeat subject",
+      kind: "text",
+      builtIn: "[${kind_title}] NSClient++ on ${host}: ${summary}",
+      help: "The subject of a heartbeat mail: ${summary}, ${checks}, ${problems}, ${status}, ${host}. A heartbeat never uses the alert subject.",
+    },
+    "heartbeat template file": {
+      label: "Heartbeat template file",
+      kind: "text",
+      builtIn: "",
+      help: "A Mustache template for the body of a heartbeat mail: {{summary}}, and {{#open}}{{alias}} {{status}} {{since}}{{/open}} for the open problems. A file named .html is an HTML body; any other is plain text. Empty sends the built-in heartbeat mail.",
+    },
+    "heartbeat text template file": {
+      label: "Heartbeat text template file",
+      kind: "text",
+      builtIn: "",
+      help: "A Mustache template for the plain-text alternative of an HTML heartbeat body. Empty uses the HTML without its tags.",
+    },
     "allow recipient override": {
       label: "Let a request choose From and To",
       kind: "bool",
@@ -99,6 +165,21 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
     {
       title: "Message",
       keys: ["sender", "recipient", "subject", "format", "template", "template file", "text template file"],
+    },
+    {
+      title: "When to mail",
+      keys: [
+        "notify",
+        "confirm",
+        "remind every",
+        "minimum status",
+        "forget after",
+        "notify removed",
+        "heartbeat",
+        "heartbeat subject",
+        "heartbeat template file",
+        "heartbeat text template file",
+      ],
     },
   ],
   risks: (v) => {

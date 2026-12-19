@@ -64,6 +64,12 @@ struct message {
   // multipart/alternative: `body` first, this second, so a client that shows
   // HTML shows this and every other one shows `body`.
   std::string html;
+  // Threading (RFC 5322 3.6.4), for the mails of one incident. Empty
+  // message_id has send() make a random one; a non-empty in_reply_to is sent
+  // as both In-Reply-To and References. Both are complete ids, angle
+  // brackets included (detail::thread_message_id).
+  std::string message_id;
+  std::string in_reply_to;
 };
 
 // Send one message synchronously. Throws smtp_exception on any failure
@@ -140,6 +146,13 @@ std::string render_data(const message& msg, const std::string& message_id, const
 // The right hand side is the sender's domain, falling back to `ehlo_name`;
 // the left hand side is random. Callers get a different value every time.
 std::string make_message_id(const std::string& from, const std::string& ehlo_name);
+
+// The Message-ID of the mail that opens incident `incident`: the same every
+// time it is asked for, so the mails that follow can name it in In-Reply-To
+// and References, and a mail client shows them as one thread. Unique as long
+// as the incident id is; only letters, digits, '.', '-' and '_' of it are
+// used. The right hand side is chosen as make_message_id() chooses it.
+std::string thread_message_id(const std::string& incident, const std::string& from, const std::string& ehlo_name);
 }  // namespace detail
 
 }  // namespace smtp

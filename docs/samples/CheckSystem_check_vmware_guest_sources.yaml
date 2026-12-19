@@ -1,0 +1,21 @@
+windows:
+  - source: 'PDH `\VM Processor(_Total)\CPU stolen time`'
+    provides: cpu_stolen_pct, cpu_stolen_rate, cpu_stolen_ms
+    note: Cumulative milliseconds, read twice at least one second apart when the check runs; the rate is the difference over the time between the readings.
+    requires:
+      - VMware Tools installed in the guest (it registers the counter set)
+    without: 'A missing counter is listed in missing_counters and host_info reads partial (which warns by default)'
+  - source: 'PDH `\VM Processor(_Total)\` `% Processor Time`, `Effective VM Speed in MHz`, `Host processor speed in MHz`, `Limit in MHz`, `Reservation in MHz`, `Shares`'
+    provides: cpu_load, cpu_effective_mhz, cpu_host_mhz, cpu_limit, cpu_reservation, cpu_shares
+    note: Read when the check runs, one PDH query per counter so that a counter one VMware Tools version lacks does not hide the rest.
+    requires:
+      - VMware Tools installed in the guest
+  - source: 'PDH `\VM Memory\` `Memory Active in MB`, `Memory Ballooned in MB`, `Memory Limit in MB`, `Memory Mapped in MB`, `Memory Overhead in MB`, `Memory Reservation in MB`, `Memory Shared in MB`, `Memory Shared Saved in MB`, `Memory Shares`, `Memory Swapped in MB`, `Memory Target Size`, `Memory Used in MB`'
+    provides: the memory_* keywords
+    note: Read when the check runs, one PDH query per counter.
+    requires:
+      - VMware Tools installed in the guest
+    without: 'When neither counter set resolves the check reports its empty state, UNKNOWN "No VMware guest counters found ..." by default'
+  - source: '`GetSystemInfo` (`dwNumberOfProcessors`)'
+    provides: vcpus, the divisor of cpu_stolen_pct
+    privilege: none

@@ -319,6 +319,11 @@ TEST_F(CheckDiskModule, WindowsOnlyChecksReturnAResponse) {
   }
   {
     PB::Commands::QueryResponseMessage::Response response;
+    module_.check_fsrm_quota(make_request("check_fsrm_quota", {"empty-state=ok"}), &response);
+    EXPECT_EQ(response.result(), PB::Common::ResultCode::OK) << join_lines(response);
+  }
+  {
+    PB::Commands::QueryResponseMessage::Response response;
     module_.check_share(make_request("check_share", {"empty-state=ok"}), &response);
     EXPECT_EQ(response.result(), PB::Common::ResultCode::OK) << join_lines(response);
   }

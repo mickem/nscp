@@ -148,7 +148,7 @@ int nsclient_core::discovery_client::enable_suggested() {
   const discovery_api::suggestions all = discovery_api::suggest(agent());
   for (const std::string &note : all.notes) std::cerr << "Could not look at all of the host: " << note << std::endl;
   const int ret = saw_nothing(all) ? 1 : 0;
-  const settings::instance_ptr settings = settings_manager::get_core()->get();
+  const settings::instance_ptr settings = settings_manager::get_settings();
   std::vector<discovery_recommender::recommendation> enabled;
   for (const discovery_recommender::recommendation &r : all.found) {
     if (r.enabled) {

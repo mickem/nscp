@@ -5,7 +5,9 @@
 
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
+#include <boost/json.hpp>
 #include <client/command_line_parser.hpp>
+#include <client/notification_tracker.hpp>
 #include <fstream>
 #include <net/socket/socket_helpers.hpp>
 #include <notification/document.hpp>
@@ -46,7 +48,12 @@ struct connection_data : socket_helpers::connection_info {
   std::string template_string;
   std::string template_file;       // a Mustache template for the body; wins over template_string
   std::string text_template_file;  // a Mustache template for the text alternative of an HTML body
-  std::string format;              // "html" | "text": whether an HTML body may be sent at all
+  // The same three for a heartbeat (notify = changes, `heartbeat`), which
+  // never uses the alert ones above; empty means the built-in ones.
+  std::string heartbeat_subject;
+  std::string heartbeat_template_file;
+  std::string heartbeat_text_template_file;
+  std::string format;  // "html" | "text": whether an HTML body may be sent at all
 
   connection_data(client::destination_container arguments, client::destination_container sender_container) {
     address = arguments.address.host;
@@ -85,6 +92,10 @@ struct connection_data : socket_helpers::connection_info {
     // and this names a file the agent reads and mails out.
     template_file = arguments.get_settings_only_data("template file");
     text_template_file = arguments.get_settings_only_data("text template file");
+    heartbeat_subject = arguments.get_string_data("heartbeat subject");
+    // Settings-only for the same reason as `template file`.
+    heartbeat_template_file = arguments.get_settings_only_data("heartbeat template file");
+    heartbeat_text_template_file = arguments.get_settings_only_data("heartbeat text template file");
     format = arguments.get_string_data("format");
     if (format.empty()) format = "html";
 
@@ -125,6 +136,8 @@ struct connection_data : socket_helpers::connection_info {
     ss << ", template-len: " << template_string.size();
     if (!template_file.empty()) ss << ", template-file: " << template_file;
     if (!text_template_file.empty()) ss << ", text-template-file: " << text_template_file;
+    if (!heartbeat_template_file.empty()) ss << ", heartbeat-template-file: " << heartbeat_template_file;
+    if (!heartbeat_text_template_file.empty()) ss << ", heartbeat-text-template-file: " << heartbeat_text_template_file;
     ss << ", format: " << format;
     return ss.str();
   }
@@ -209,8 +222,21 @@ inline std::string render_default_template(const char* text, const mustache::val
 //   neither          the shipped default (default_templates.hpp), HTML with
 //                    its text alternative
 // `format = text` sends the text alone, whichever of these produced it.
-inline smtp::message build_message(const connection_data& con, const ::PB::Commands::QueryResponseMessage_Response& p, const std::string& time) {
-  const mustache::value document = notification::build_document(p, con.sender_hostname, time);
+//
+// `about` is what the mail is about when the target sends only changes
+// (client/notification_queue.hpp): the kind and the state fields of the
+// document, and the incident the mail threads on. The mail that opens an
+// incident takes its Message-ID from it; the ones after it name that id in
+// In-Reply-To and References.
+//
+// A heartbeat (kind heartbeat) is about the target, not a check, and is
+// built from its own settings in the same order: `heartbeat subject`,
+// `heartbeat template file` and `heartbeat text template file`, and the
+// built-in heartbeat ones where they are not set. It never uses the alert
+// `subject`, `template` or `template file`, which are written for a check.
+inline smtp::message build_message(const connection_data& con, const ::PB::Commands::QueryResponseMessage_Response& p, const std::string& time,
+                                   const notification::state& about = notification::state()) {
+  const mustache::value document = notification::build_document(p, con.sender_hostname, time, about);
 
   const std::string format = boost::algorithm::to_lower_copy(con.format);
   if (format != "html" && format != "text") throw template_exception("invalid format (expected html or text)", "format = " + con.format);
@@ -219,25 +245,42 @@ inline smtp::message build_message(const connection_data& con, const ::PB::Comma
   smtp::message msg;
   msg.from = con.sender;
   msg.to = smtp::detail::split_recipients(con.recipient_str);
+  const bool heartbeat = about.kind == "heartbeat";
+  const std::string subject_template =
+      heartbeat ? (con.heartbeat_subject.empty() ? std::string(defaults::heartbeat_subject) : con.heartbeat_subject) : con.subject_template;
+  const std::string& template_file = heartbeat ? con.heartbeat_template_file : con.template_file;
+  const std::string& text_template_file = heartbeat ? con.heartbeat_text_template_file : con.text_template_file;
+  // There is no one-line body template for a heartbeat.
+  const std::string template_string = heartbeat ? std::string() : con.template_string;
+  const char* const default_html = heartbeat ? defaults::heartbeat_html_template : defaults::html_template;
+  const char* const default_text = heartbeat ? defaults::heartbeat_text_template : defaults::text_template;
+
   // A header is one line, whatever the check printed.
-  msg.subject = notification::single_line(notification::render_line(con.subject_template, document));
+  msg.subject = notification::single_line(notification::render_line(subject_template, document));
+  if (!about.incident.empty()) {
+    const std::string thread = smtp::detail::thread_message_id(about.incident, con.sender, con.ehlo_name());
+    if (about.kind == "problem")
+      msg.message_id = thread;
+    else
+      msg.in_reply_to = thread;
+  }
 
   std::string html;
-  if (!con.template_file.empty()) {
-    if (!is_html_template(con.template_file)) {
-      msg.body = render_template_file(con.template_file, document, false);
+  if (!template_file.empty()) {
+    if (!is_html_template(template_file)) {
+      msg.body = render_template_file(template_file, document, false);
       return msg;
     }
-    html = render_template_file(con.template_file, document, true);
-  } else if (!con.template_string.empty()) {
-    msg.body = notification::render_line(notification::expand_newlines(con.template_string), document);
+    html = render_template_file(template_file, document, true);
+  } else if (!template_string.empty()) {
+    msg.body = notification::render_line(notification::expand_newlines(template_string), document);
     return msg;
   } else {
-    html = render_default_template(defaults::html_template, document, true);
-    msg.body = render_default_template(defaults::text_template, document, false);
+    html = render_default_template(default_html, document, true);
+    msg.body = render_default_template(default_text, document, false);
   }
-  if (!con.text_template_file.empty())
-    msg.body = render_template_file(con.text_template_file, document, false);
+  if (!text_template_file.empty())
+    msg.body = render_template_file(text_template_file, document, false);
   else if (msg.body.empty())
     msg.body = html_to_text(html);
   if (want_html) msg.html = html;
@@ -257,6 +300,119 @@ inline PB::Commands::QueryResponseMessage::Response sample_result() {
   line->set_message("This is a test alert sent with `nscp smtp test`. Nothing is wrong: the figures below are made up to show what an alert looks like.");
   nscapi::protobuf::functions::parse_performance_data(line, "'C: used'=91%;85;95;0;100 'C: free'=22.4GB;37.5;12.5;0;250");
   return result;
+}
+
+// What a heartbeat's document is built from besides its own fields
+// (notification::state): its status alone. notification::build_document()
+// reads the status, and the is_ok ... is_unknown flags the title is coloured
+// by, from a result; everything else a heartbeat shows is in `about`.
+inline PB::Commands::QueryResponseMessage::Response heartbeat_result(const client::notify::status status) {
+  PB::Commands::QueryResponseMessage::Response result;
+  result.set_result(static_cast<PB::Common::ResultCode>(static_cast<int>(status)));
+  return result;
+}
+
+// What a target with `notify = changes` keeps of a result until its mail goes
+// out, one per check: the result as it is, when it is at most `max_bytes`.
+// A larger one - a peer that submits to the channel decides its size - keeps
+// its output up to that size, marked as cut, and no performance data, and
+// its names and arguments are cut to a kilobyte each.
+inline PB::Commands::QueryResponseMessage::Response held_result(const PB::Commands::QueryResponseMessage::Response& p,
+                                                                const std::size_t max_bytes = 64 * 1024) {
+  if (p.ByteSizeLong() <= max_bytes) return p;
+  const std::size_t name_bytes = 1024;
+  PB::Commands::QueryResponseMessage::Response held;
+  held.set_id(p.id());
+  held.set_result(p.result());
+  held.set_source(p.source().substr(0, name_bytes));
+  held.set_command(p.command().substr(0, name_bytes));
+  held.set_alias(p.alias().substr(0, name_bytes));
+  std::size_t argument_bytes = 0;
+  for (const std::string& a : p.arguments()) {
+    if (argument_bytes + a.size() > name_bytes) break;
+    argument_bytes += a.size();
+    held.add_arguments(a);
+  }
+  const std::string marker = "\n... (cut: the result was larger than " + std::to_string(max_bytes / 1024) + " KiB)";
+  const std::size_t room = max_bytes > held.ByteSizeLong() + marker.size() + 16 ? max_bytes - held.ByteSizeLong() - marker.size() - 16 : 0;
+  std::string text;
+  for (const auto& line : p.lines()) {
+    if (!text.empty()) text += "\n";
+    text += line.message().substr(0, room + 1);
+    if (text.size() > room) break;
+  }
+  if (text.size() > room) text.resize(room);
+  held.add_lines()->set_message(text + marker);
+  return held;
+}
+
+// What a `removed` mail is said with: the check's last result, as UNKNOWN -
+// nobody knows what it would say now - and without its performance data,
+// whose figures are no longer current. The built-in mail labels the output
+// as the last one seen.
+inline PB::Commands::QueryResponseMessage::Response removed_result(const PB::Commands::QueryResponseMessage::Response& last) {
+  PB::Commands::QueryResponseMessage::Response r = last;
+  r.set_result(PB::Common::ResultCode::UNKNOWN);
+  for (auto& line : *r.mutable_lines()) line.clear_perf();
+  return r;
+}
+
+// What a target with `notify = changes` and `notify removed` saves of a
+// check's result, so that it can still mail the check's removal after a
+// restart (the result itself is not saved): the alias, the command, the
+// status, the host the mail is about and the start of the output, in at most
+// `most` bytes - the notifier allows 512 for most checks and 1 KiB for one
+// with an incident open. The output is cut first, then the names; empty
+// when even the names do not fit.
+inline std::string keep_for_removal(const PB::Commands::QueryResponseMessage::Response& r, const std::string& host, const std::size_t most) {
+  std::string output;
+  for (const auto& line : r.lines()) {
+    if (!output.empty()) output += "\n";
+    output += line.message();
+    if (output.size() > most) break;
+  }
+  const auto make = [&](const std::size_t name_bytes, const std::size_t output_bytes) {
+    boost::json::object o;
+    o["alias"] = client::notify::utf8_safe(client::notify::utf8_prefix(r.alias(), name_bytes));
+    o["command"] = client::notify::utf8_safe(client::notify::utf8_prefix(r.command(), name_bytes));
+    o["host"] = client::notify::utf8_safe(client::notify::utf8_prefix(host, name_bytes));
+    o["status"] = static_cast<int>(r.result());
+    if (output_bytes > 0) o["output"] = client::notify::utf8_safe(client::notify::utf8_prefix(output, output_bytes));
+    return boost::json::serialize(o);
+  };
+  // Names as long as a key may be, then shorter; the output halved until it
+  // fits (JSON can make a byte of it six).
+  for (const std::size_t name_bytes : {std::size_t(256), std::size_t(64)}) {
+    for (std::size_t output_bytes = most; output_bytes >= 16; output_bytes /= 2) {
+      const std::string kept = make(name_bytes, output_bytes);
+      if (kept.size() <= most) return kept;
+    }
+    const std::string kept = make(name_bytes, 0);
+    if (kept.size() <= most) return kept;
+  }
+  return std::string();
+}
+
+// keep_for_removal() back into a result, and the host it was about. False for
+// anything that is not what it wrote.
+inline bool restore_for_removal(const std::string& kept, PB::Commands::QueryResponseMessage::Response& r, std::string& host) {
+  boost::system::error_code ec;
+  const boost::json::value v = boost::json::parse(kept, ec);
+  if (ec || !v.is_object()) return false;
+  const boost::json::object& o = v.as_object();
+  const auto text = [&o](const char* key) {
+    const boost::json::value* f = o.if_contains(key);
+    return f != nullptr && f->is_string() ? std::string(f->as_string().c_str()) : std::string();
+  };
+  const boost::json::value* status = o.if_contains("status");
+  if (status == nullptr || !status->is_int64() || status->as_int64() < 0 || status->as_int64() > 3) return false;
+  r.Clear();
+  r.set_alias(text("alias"));
+  r.set_command(text("command"));
+  r.set_result(static_cast<PB::Common::ResultCode>(status->as_int64()));
+  r.add_lines()->set_message(text("output"));
+  host = text("host");
+  return true;
 }
 
 struct smtp_client_handler : client::handler_interface {
@@ -285,12 +441,9 @@ struct smtp_client_handler : client::handler_interface {
     return false;
   }
 
-  bool submit(client::destination_container sender, client::destination_container target, const PB::Commands::SubmitRequestMessage& request_message,
-              PB::Commands::SubmitResponseMessage& response_message) override {
-    const PB::Common::Header& request_header = request_message.header();
-    nscapi::protobuf::functions::make_return_header(response_message.mutable_header(), request_header);
-
-    connection_data con(target, sender);
+  // The connection for one target: its settings with the module's fallbacks
+  // folded in.
+  void prepare(connection_data& con, smtp::connection_config& cfg) const {
     // Fold the fallback in before tracing, so the trace shows the bundle the
     // submission will actually verify against. An explicit `ca` - including
     // `none`, which asks for OpenSSL's defaults - is left alone.
@@ -298,7 +451,6 @@ struct smtp_client_handler : client::handler_interface {
     con.use_agent_hostname(hostname);
     NSC_TRACE_ENABLED() { NSC_TRACE_MSG("SMTP target: " + con.to_string()); }
 
-    smtp::connection_config cfg;
     cfg.server = con.address;
     cfg.port = con.port_;
     cfg.username = con.username;
@@ -308,32 +460,59 @@ struct smtp_client_handler : client::handler_interface {
     cfg.insecure_skip_verify = con.insecure_skip_verify;
     cfg.canonical_name = con.ehlo_name();
     cfg.timeout_seconds = static_cast<int>(con.timeout);
+  }
+
+  static bool send_one(const connection_data& con, const smtp::connection_config& cfg, const ::PB::Commands::QueryResponseMessage_Response& p,
+                       const notification::state& about, std::string& error) {
+    smtp::message msg;
+    try {
+      msg = build_message(con, p, str::format::format_date(boost::posix_time::second_clock::local_time()), about);
+    } catch (const template_exception& e) {
+      NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + " (" + e.detail() + ")");
+      error = std::string("SMTP send failed: ") + e.what();
+      return false;
+    }
+    try {
+      smtp::send(cfg, msg);
+      return true;
+    } catch (const smtp::smtp_exception& e) {
+      // The detail can name a request-supplied path and why it failed to
+      // load, so it stays in the log; the submit response gets what() alone.
+      NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + (e.has_detail() ? " (" + e.detail() + ")" : ""));
+      error = std::string("SMTP send failed: ") + e.what();
+      return false;
+    }
+  }
+
+  bool submit(client::destination_container sender, client::destination_container target, const PB::Commands::SubmitRequestMessage& request_message,
+              PB::Commands::SubmitResponseMessage& response_message) override {
+    const PB::Common::Header& request_header = request_message.header();
+    nscapi::protobuf::functions::make_return_header(response_message.mutable_header(), request_header);
+
+    connection_data con(target, sender);
+    smtp::connection_config cfg;
+    prepare(con, cfg);
 
     for (const ::PB::Commands::QueryResponseMessage_Response& p : request_message.payload()) {
       const std::string source_alias = p.alias().empty() ? p.command() : p.alias();
-
-      smtp::message msg;
-      try {
-        msg = build_message(con, p, str::format::format_date(boost::posix_time::second_clock::local_time()));
-      } catch (const template_exception& e) {
-        NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + " (" + e.detail() + ")");
-        nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, false,
-                                                                           std::string("SMTP send failed: ") + e.what());
-        continue;
-      }
-
-      try {
-        smtp::send(cfg, msg);
+      std::string error;
+      if (send_one(con, cfg, p, notification::state(), error))
         nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, true, "Email sent successfully");
-      } catch (const smtp::smtp_exception& e) {
-        // The detail can name a request-supplied path and why it failed to
-        // load, so it stays in the log; the submit response gets what() alone.
-        NSC_LOG_ERROR(std::string("SMTP send failed: ") + e.what() + (e.has_detail() ? " (" + e.detail() + ")" : ""));
-        nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, false,
-                                                                           std::string("SMTP send failed: ") + e.what());
-      }
+      else
+        nscapi::protobuf::functions::append_simple_submit_response_payload(response_message.add_payload(), source_alias, false, error);
     }
     return true;
+  }
+
+  // One mail, for a target that sends only changes: called on the target's
+  // notification thread (SMTPClient's notifiers). False with `error` set
+  // when it was not sent.
+  bool send_notification(const client::destination_container& sender, const client::destination_container& target,
+                         const ::PB::Commands::QueryResponseMessage_Response& p, const notification::state& about, std::string& error) {
+    connection_data con(target, sender);
+    smtp::connection_config cfg;
+    prepare(con, cfg);
+    return send_one(con, cfg, p, about, error);
   }
 
   bool exec(client::destination_container, client::destination_container, const PB::Commands::ExecuteRequestMessage&,
