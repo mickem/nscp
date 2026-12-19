@@ -408,7 +408,22 @@ struct queue_fixture {
     nf::notifier<std::string>::options o;
     o.name = "default";
     o.rules = p;
-    o.state_file = file;
+    // The owner's storage, played by a file so a test can look at it, damage
+    // it, or stand in the way of it.
+    if (!file.empty()) {
+      o.read_state = [file]() {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      };
+      o.write_state = [file](const std::string &text) {
+        boost::system::error_code ec;
+        boost::filesystem::create_directories(boost::filesystem::path(file).parent_path(), ec);
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.flush();
+        return static_cast<bool>(out);
+      };
+    }
     o.max_queued = max_queued;
     o.max_tracked = max_tracked;
     if (keeps) {
@@ -950,32 +965,7 @@ TEST(NotificationQueue, TimeNobodyWasRunningIsNotCountedAgainstTheChecks) {
   EXPECT_FALSE(f.q->find("disk"));
 }
 
-TEST(NotificationQueue, EveryTargetHasAStateFileOfItsOwn) {
-  EXPECT_EQ(nf::state_file_name("smtp-", "default"), "smtp-default.json");
-  EXPECT_EQ(nf::state_file_name("smtp-", "db-team_2.eu"), "smtp-db-team_2.eu.json");
-  // A name that is not safe as written keeps what it can and gains a hash of
-  // the whole name, so it is neither another target's file ...
-  const std::string spaced = nf::state_file_name("smtp-", "ops team");
-  EXPECT_EQ(spaced.find("smtp-ops_team~"), 0u) << spaced;
-  EXPECT_NE(spaced, nf::state_file_name("smtp-", "ops_team"));
-  EXPECT_NE(spaced, nf::state_file_name("smtp-", "ops/team"));
-  EXPECT_EQ(spaced, nf::state_file_name("smtp-", "ops team")) << "the same every time";
-  // ... nor, where the file system ignores case, the same file as its
-  // lower-case twin.
-  const auto lowered = [](std::string v) {
-    for (char &c : v) c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
-    return v;
-  };
-  EXPECT_NE(lowered(nf::state_file_name("smtp-", "Ops")), lowered(nf::state_file_name("smtp-", "ops")));
-  // Nothing of a path survives.
-  for (const char *name : {"../../etc/passwd", ".hidden", "", "a\\b:c"}) {
-    const std::string file = nf::state_file_name("smtp-", name);
-    EXPECT_EQ(file.find_first_of("/\\: "), std::string::npos) << file;
-    EXPECT_EQ(file.find("smtp-"), 0u) << file;
-  }
-}
-
-TEST(NotificationQueue, StateIsSavedAndReadBackAndACorruptFileIsIgnored) {
+TEST(NotificationQueue, StateIsSavedWhenItStopsAndReadBackAndCorruptStateIsIgnored) {
   const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
   const std::string file = (dir / "sub" / "smtp-default.json").string();
   {
@@ -983,8 +973,10 @@ TEST(NotificationQueue, StateIsSavedAndReadBackAndACorruptFileIsIgnored) {
     f.q->observe("disk", status::critical, "r", at(0));
     f.q->observe("disk", status::critical, "r", at(60));
     f.q->run_once(at(60));
-    EXPECT_TRUE(boost::filesystem::exists(file)) << "saved right after the mail went out";
-    EXPECT_FALSE(boost::filesystem::exists(file + ".tmp"));
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+    EXPECT_FALSE(boost::filesystem::exists(file)) << "nothing is written while it runs";
+    f.q->stop();
+    EXPECT_TRUE(boost::filesystem::exists(file)) << "saved when it stops";
   }
   {
     queue_fixture f(changes(), file);
@@ -1013,9 +1005,10 @@ TEST(NotificationQueue, StateIsSavedAndReadBackAndACorruptFileIsIgnored) {
     EXPECT_FALSE(f.q->find("disk"));
     ASSERT_EQ(f.logged.size(), 1u);
     EXPECT_NE(f.logged[0].find("ignoring the saved notification state"), std::string::npos) << f.logged[0];
-    // ... and is replaced by the next save.
+    // ... and is replaced when this one stops.
     f.q->observe("disk", status::critical, "r", at(130));
     f.q->run_once(at(130));
+    f.q->close();
     queue_fixture g(changes(), file);
     g.q->load(at(140));
     EXPECT_TRUE(g.q->find("disk"));
@@ -1024,10 +1017,10 @@ TEST(NotificationQueue, StateIsSavedAndReadBackAndACorruptFileIsIgnored) {
   boost::filesystem::remove_all(dir, ec);
 }
 
-TEST(NotificationQueue, AStateFileThatCannotBeWrittenIsLoggedOnce) {
+TEST(NotificationQueue, StateThatCannotBeSavedIsLogged) {
   const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
   boost::filesystem::create_directories(dir);
-  // A directory where the file should be: the rename cannot replace it.
+  // A directory where the file should be: it cannot be written.
   boost::filesystem::create_directories(dir / "state.json");
   queue_fixture f(changes(), (dir / "state.json").string());
   f.q->observe("disk", status::critical, "r", at(0));
@@ -1035,6 +1028,7 @@ TEST(NotificationQueue, AStateFileThatCannotBeWrittenIsLoggedOnce) {
   f.q->observe("disk", status::ok, "r", at(100));
   f.q->run_once(at(100));
   EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "recovery:disk"})) << "mail goes out whether or not the state can be saved";
+  f.q->close();
   int complaints = 0;
   for (const auto &l : f.logged) complaints += l.find("could not save") != std::string::npos ? 1 : 0;
   EXPECT_EQ(complaints, 1);
@@ -1166,30 +1160,25 @@ TEST(NotificationQueue, ASendThatThrowsSomethingElseCountsAsAFailureToo) {
   EXPECT_EQ(calls, 2) << "retried like any failure, not left marked as sending";
 }
 
-TEST(NotificationQueue, AStateFileThatCouldNotBeWrittenIsSavedOnceItCanBe) {
+TEST(NotificationQueue, AStateThatBecameEmptyReplacesWhatWasSaved) {
   const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
-  const boost::filesystem::path file = dir / "state.json";
-  // A directory where the file should be: the rename cannot replace it.
-  boost::filesystem::create_directories(file);
+  const std::string file = (dir / "state.json").string();
+  nf::policy p = changes();
+  p.forget_after = std::chrono::hours(1);
   {
-    queue_fixture f(changes(), file.string());
-    f.q->observe("disk", status::critical, "r", at(0));
-    f.q->run_once(at(0));
-    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
-    EXPECT_FALSE(boost::filesystem::is_regular_file(file));
-    EXPECT_EQ(f.q->run_once(at(1)), at(30)) << "tried again, but not before save_every";
-
-    boost::filesystem::remove_all(file);
-    f.q->run_once(at(29));
-    EXPECT_FALSE(boost::filesystem::exists(file));
-    f.q->run_once(at(30));
-    EXPECT_TRUE(boost::filesystem::is_regular_file(file)) << "saved although nothing changed since the save that failed";
-    EXPECT_NE(f.logged.back().find("is saved to"), std::string::npos) << f.logged.back();
+    queue_fixture f(p, file);
+    f.q->observe("disk", status::ok, "r", at(0));
   }
-  queue_fixture g(changes(), file.string());
-  g.q->load(at(40));
-  ASSERT_TRUE(g.q->find("disk"));
-  EXPECT_EQ(g.q->find("disk").value().notified.value(), status::critical);
+  {
+    queue_fixture f(p, file);
+    f.q->load(at(10));
+    ASSERT_TRUE(f.q->find("disk"));
+    f.q->run_once(at(10 + 2 * 3600));
+    ASSERT_FALSE(f.q->find("disk")) << "silent for longer than forget after";
+  }
+  queue_fixture g(p, file);
+  g.q->load(at(10 + 2 * 3600));
+  EXPECT_FALSE(g.q->find("disk")) << "the forgotten check must not come back from what was saved before";
   boost::system::error_code ec;
   boost::filesystem::remove_all(dir, ec);
 }
