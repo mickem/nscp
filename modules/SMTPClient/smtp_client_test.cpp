@@ -735,6 +735,9 @@ TEST(SmtpDefaultMail, ATargetWithNoTemplateSendsTheBuiltInMailInBothForms) {
   EXPECT_NE(msg.html.find("disk_c on web01 is CRITICAL"), std::string::npos) << msg.html;
   EXPECT_NE(msg.html.find("background:#c62828"), std::string::npos) << msg.html;
   EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">C: used</td><td style=\"padding:2px 12px 2px 0\">37.4GB</td>"), std::string::npos) << msg.html;
+  // A metric with a unit but no thresholds: empty cells, not the unit alone.
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">37.4GB</td><td style=\"padding:2px 12px 2px 0\"></td><td></td></tr>"), std::string::npos)
+      << msg.html;
   EXPECT_NE(msg.html.find(">C: 37.4GB/39.3GB used</pre>"), std::string::npos) << msg.html;
 }
 
@@ -744,10 +747,31 @@ TEST(SmtpDefaultMail, TheThresholdsAreListedWhenTheCheckHasThem) {
   sender.set_host("web01");
   const smtp::message msg = smtp_client::build_message(smtp_client::connection_data(configured_target({{"address", "h"}}), sender), sample, "now");
 
-  EXPECT_NE(msg.body.find("  C: used = 91%, warn 85, crit 95\n"), std::string::npos) << msg.body;
-  EXPECT_NE(msg.body.find("  C: free = 22.4GB, warn 37.5, crit 12.5\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.body.find("  C: used = 91%, warn 85%, crit 95%\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.body.find("  C: free = 22.4GB, warn 37.5GB, crit 12.5GB\n"), std::string::npos) << msg.body;
+  // In the table too, and a metric without a threshold gets an empty cell
+  // rather than a unit on its own.
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">85%</td><td>95%</td>"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">37.5GB</td><td>12.5GB</td>"), std::string::npos) << msg.html;
   // The colour of a warning, and only that one.
   EXPECT_NE(msg.html.find("background:#ed6c02\""), std::string::npos) << msg.html;
+}
+
+TEST(SmtpDefaultMail, AThresholdWrittenAsARangeIsShownWithoutTheUnit) {
+  // load=15%;10:20;@0:90 - the unit glued onto a range ("10:20%") reads as
+  // malformed, so a range is printed as the check wrote it.
+  PB::Commands::QueryResponseMessage::Response r = disk_result();
+  auto *value = r.mutable_lines(0)->mutable_perf(0)->mutable_float_value();
+  value->set_unit("%");
+  value->set_value(15);
+  value->mutable_warning()->set_value(10);
+  value->set_warning_range("10:20");
+  value->mutable_critical()->set_value(0);
+  value->set_critical_range("@0:90");
+  const smtp::message msg = message_for({}, r);
+
+  EXPECT_NE(msg.body.find("  C: used = 15%, warn 10:20, crit @0:90\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">10:20</td><td>@0:90</td>"), std::string::npos) << msg.html;
 }
 
 TEST(SmtpDefaultMail, AResultWithoutPerformanceDataHasNoTableAndNoGap) {
