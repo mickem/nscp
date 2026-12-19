@@ -261,7 +261,10 @@ point `template file` and `text template file` at them.
 
 By default a target sends every result that reaches it: a check scheduled every
 five minutes is a mail every five minutes. `notify = changes` sends only what
-changed:
+changed. For a whole setup that mails from the agent alone - the checks, the
+schedules and the target, with the mails it sends - see the
+[Stand-alone E-mail Alerts](../../scenarios/standalone-email-alerts.md)
+scenario.
 
 ```ini
 [/settings/SMTP/client/targets/default]
