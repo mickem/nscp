@@ -232,7 +232,7 @@ notify removed = true
 | `confirm` | `1` | How many results in a row a status takes before it counts. A check that changes status more often than that sends nothing. To open an incident any problem at or above `minimum status` counts, so a check alternating between `WARNING` and `CRITICAL` is a problem after `confirm` results. |
 | `remind every` | `0` | How long a problem may last before it is mailed again (`4h`, `30m`, `90s`). `0` never reminds. |
 | `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
-| `forget after` | `48h` | How long a check may go without a result before it counts as removed and is forgotten (`48h`, `8d`). Set it longer than the longest interval of the checks the target is sent. `0` never forgets: only the bound of 5000 checks per target does. At most ten years; a longer time is logged when the module loads and read as ten years. A value that is not a time is logged when the module loads and read as `48h`. |
+| `forget after` | `48h` | How long a check may go without a result before it counts as removed and is forgotten (`48h`, `8d`). Set it longer than the longest interval of the checks the target is sent. `0` never forgets: only the bound of 1000 checks per target does. At most ten years; a longer time is logged when the module loads and read as ten years. A value that is not a time is logged when the module loads and read as `48h`. |
 | `notify removed` | `false` | Mail every tracked check that stops reporting once more, as `removed`, before it is forgotten - whatever it last said. Off, only a check with an incident open is mentioned, as a warning in the log. Removing many schedules at once sends one mail per check. |
 
 !!! warning "The schedule must report every status"
@@ -296,7 +296,7 @@ while the agent runs: an agent that crashed, or was killed, starts with what
 it knew at its last clean stop, so a problem that began since then is mailed
 again. Saved state that cannot be read is logged and ignored.
 
-A target tracks at most 5000 checks. A new check past that makes room by
+A target tracks at most 1000 checks. A new check past that makes room by
 forgetting the one heard from longest ago that has no incident open and no
 mail owed (failing that, the one heard from longest ago), with one warning in
 the log per pass that says how many were forgotten. A check whose alias and
@@ -352,14 +352,14 @@ since none came.
     mails, `forget after` later. They do not push other mails out of the
     queue: past the 100 it holds they wait their turn (with one warning in
     the log) and go out as it empties. Checks the target forgets to stay
-    within 5000 send nothing.
+    within 1000 send nothing.
 
 The last result is kept in memory for the mail. With `notify removed = true`
 a short summary of it is also saved with the state, so a check removed by
 the restart or settings reload that dropped it can still be mailed about:
 names, status, host and the start of the output, at most 512 bytes, or 1 KiB
-for a check with an incident open. With the bound of 5000 checks that keeps
-a target's saved state under 8 MiB (under 5 MiB with no incident open).
+for a check with an incident open. With the bound of 1000 checks that keeps
+a target's saved state under 2 MiB (under 1 MiB with no incident open).
 
 ###### When the agent is not running
 
