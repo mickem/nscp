@@ -100,7 +100,12 @@ Besides the fields above, a template file has `is_ok`, `is_warning`,
 on, the kind as `is_result`, `is_new_problem`, `is_reminder`, `is_recovery`,
 `is_change` and `is_removed`, `has_perf`, and
 `lines`: each line of the result with its `message` and its `perf` list
-(`alias`, `value`, `unit`, `warn`, `crit`, `min`, `max`).
+(`alias`, `value`, `unit`, `warn`, `crit`, `min`, `max`, `warn_unit`,
+`crit_unit`). `warn` and `crit` are the thresholds as the check wrote them, a
+number or a Nagios range such as `10:20` or `@0:90`; `warn_unit` and
+`crit_unit` are the unit when that threshold is a plain number and empty when
+it is a range or absent, so `{{warn}}{{warn_unit}}` reads `85%` but never
+`10:20%`.
 
 ```mustache
 {{alias}} on {{host}} is {{status}}
@@ -111,7 +116,7 @@ on, the kind as `is_result`, `is_new_problem`, `is_reminder`, `is_recovery`,
 
 {{#lines}}
 {{#perf}}
-  {{alias}} = {{value}}{{unit}}{{#warn}}  (warn {{warn}}{{unit}}, crit {{crit}}{{unit}}){{/warn}}
+  {{alias}} = {{value}}{{unit}}{{#warn}}  warn {{warn}}{{warn_unit}}{{/warn}}{{#crit}}  crit {{crit}}{{crit_unit}}{{/crit}}
 {{/perf}}
 {{/lines}}
 {{/has_perf}}
@@ -161,7 +166,7 @@ Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:
 
 {{#lines}}
 {{#perf}}
-  {{alias}} = {{value}}{{unit}}{{#warn}}, warn {{warn}}{{unit}}{{/warn}}{{#crit}}, crit {{crit}}{{unit}}{{/crit}}
+  {{alias}} = {{value}}{{unit}}{{#warn}}, warn {{warn}}{{warn_unit}}{{/warn}}{{#crit}}, crit {{crit}}{{crit_unit}}{{/crit}}
 {{/perf}}
 {{/lines}}
 {{/has_perf}}
@@ -195,7 +200,7 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
     <tr style="text-align:left;color:#666"><th style="padding:2px 12px 2px 0">Metric</th><th style="padding:2px 12px 2px 0">Value</th><th style="padding:2px 12px 2px 0">Warn</th><th>Crit</th></tr>
 {{#lines}}
 {{#perf}}
-    <tr><td style="padding:2px 12px 2px 0">{{alias}}</td><td style="padding:2px 12px 2px 0">{{value}}{{unit}}</td><td style="padding:2px 12px 2px 0">{{#warn}}{{warn}}{{unit}}{{/warn}}</td><td>{{#crit}}{{crit}}{{unit}}{{/crit}}</td></tr>
+    <tr><td style="padding:2px 12px 2px 0">{{alias}}</td><td style="padding:2px 12px 2px 0">{{value}}{{unit}}</td><td style="padding:2px 12px 2px 0">{{#warn}}{{warn}}{{warn_unit}}{{/warn}}</td><td>{{#crit}}{{crit}}{{crit_unit}}{{/crit}}</td></tr>
 {{/perf}}
 {{/lines}}
   </table>
