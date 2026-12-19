@@ -445,10 +445,14 @@ TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
   EXPECT_EQ(t->get_property_string("confirm"), "1");
   EXPECT_EQ(t->get_property_string("remind every"), "0");
   EXPECT_EQ(t->get_property_string("minimum status"), "warning");
+  EXPECT_EQ(t->get_property_string("heartbeat"), "0") << "no heartbeat";
+  EXPECT_EQ(t->get_property_string("heartbeat subject"), "[${kind_title}] NSClient++ on ${host}: ${summary}");
+  EXPECT_EQ(t->get_property_string("heartbeat template file"), "") << "the built-in heartbeat mail";
+  EXPECT_EQ(t->get_property_string("heartbeat text template file"), "");
 }
 
 TEST_F(SmtpTargetSettings, TheNotificationPolicyIsReadAndInherited) {
-  set("default", {{"notify", "changes"}, {"remind every", "4h"}});
+  set("default", {{"notify", "changes"}, {"remind every", "4h"}, {"heartbeat", "24h"}});
   set("db-team", {{"recipient", "db@example.com"}, {"confirm", "2"}, {"minimum status", "critical"}});
 
   const auto t = load("db-team");
@@ -457,6 +461,7 @@ TEST_F(SmtpTargetSettings, TheNotificationPolicyIsReadAndInherited) {
   EXPECT_EQ(t->get_property_string("confirm"), "2");
   EXPECT_EQ(t->get_property_string("remind every"), "4h");
   EXPECT_EQ(t->get_property_string("minimum status"), "critical");
+  EXPECT_EQ(t->get_property_string("heartbeat"), "24h");
 }
 
 TEST_F(SmtpTargetSettings, ATargetInheritsWhatItLeavesOutFromItsParent) {
@@ -726,6 +731,24 @@ TEST_F(SmtpTargetSettings, AConfiguredTemplateFileReachesTheConnection) {
   ASSERT_TRUE(t);
   EXPECT_TRUE(settings_->has_registered("template file"));
   EXPECT_EQ(connection_of(t).template_file, "/etc/nscp/alert.txt");
+}
+
+TEST_F(SmtpTargetSettings, TheHeartbeatSubjectAndTemplateFilesReachTheConnection) {
+  set("ops", {{"address", "mail.example.com"},
+              {"heartbeat subject", "alive: ${summary}"},
+              {"heartbeat template file", "/etc/nscp/beat.html"},
+              {"heartbeat text template file", "/etc/nscp/beat.txt"}});
+
+  const auto t = load("ops");
+  ASSERT_TRUE(t);
+  for (const char *key : {"heartbeat subject", "heartbeat template file", "heartbeat text template file"}) EXPECT_TRUE(settings_->has_registered(key)) << key;
+  const smtp_client::connection_data con = connection_of(t);
+  EXPECT_EQ(con.heartbeat_subject, "alive: ${summary}");
+  EXPECT_EQ(con.heartbeat_template_file, "/etc/nscp/beat.html");
+  EXPECT_EQ(con.heartbeat_text_template_file, "/etc/nscp/beat.txt");
+  // Not the alert ones.
+  EXPECT_EQ(con.template_file, "");
+  EXPECT_EQ(con.subject_template, "[${kind_title}] ${alias} on ${host} is ${status}");
 }
 
 TEST_F(SmtpTargetSettings, WithoutATemplateFileTheBodyIsTheTemplateSetting) {
@@ -1130,4 +1153,172 @@ TEST(SmtpNotification, WhatIsKeptForARemovalIsSmallAndComesBack) {
 
   EXPECT_FALSE(smtp_client::restore_for_removal("not json", back, host));
   EXPECT_FALSE(smtp_client::restore_for_removal("[1]", back, host));
+}
+
+// --- The heartbeat: a summary of the target, in no thread ---------------------
+
+namespace {
+notification::state heartbeat_about(const std::size_t open) {
+  notification::state st;
+  st.kind = "heartbeat";
+  st.checks = 12;
+  st.problems = static_cast<long long>(open);
+  st.summary = open == 0 ? "12 checks, no problems" : "12 checks, " + std::to_string(open) + (open == 1 ? " problem" : " problems");
+  st.every = "1d";
+  if (open > 0) st.open.push_back(notification::incident_line{"disk_c", "CRITICAL", "2026-12-15 09:00:00", "1h"});
+  if (open > 1) st.open.push_back(notification::incident_line{"mem", "WARNING", "", ""});
+  return st;
+}
+smtp::message heartbeat_for(const notification::state &st, std::map<std::string, std::string> options = {}) {
+  const client::notify::status worst = st.open.empty() ? client::notify::status::ok : client::notify::status::critical;
+  return notification_for(st, std::move(options), smtp_client::heartbeat_result(worst));
+}
+}  // namespace
+
+TEST(SmtpHeartbeat, TheBuiltInSubjectSummarisesTheTarget) {
+  EXPECT_EQ(heartbeat_for(heartbeat_about(1)).subject, "[Heartbeat] NSClient++ on web01: 12 checks, 1 problem");
+  EXPECT_EQ(heartbeat_for(heartbeat_about(0)).subject, "[Heartbeat] NSClient++ on web01: 12 checks, no problems");
+}
+
+TEST(SmtpHeartbeat, ItIsInNoThread) {
+  const smtp::message msg = heartbeat_for(heartbeat_about(1));
+  EXPECT_EQ(msg.message_id, "") << "a random id of its own, made by send()";
+  EXPECT_EQ(msg.in_reply_to, "");
+}
+
+TEST(SmtpHeartbeat, TheBuiltInMailListsTheOpenProblems) {
+  const smtp::message msg = heartbeat_for(heartbeat_about(2));
+  EXPECT_EQ(msg.body,
+            "NSClient++ on web01 is running: 12 checks, 2 problems.\n"
+            "\n"
+            "Open problems:\n"
+            "  disk_c is CRITICAL since 2026-12-15 09:00:00 (1h)\n"
+            "  mem is WARNING\n"
+            "\n"
+            "A heartbeat is mailed every 1d while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail "
+            "server.\n"
+            "\n"
+            "-- \n"
+            "NSClient++ on web01, 2026-12-15 10:00:00\n");
+  EXPECT_NE(msg.html.find("NSClient++ on web01 is running: 12 checks, 2 problems"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("background:#c62828"), std::string::npos) << "the worst open status: " << msg.html;
+  EXPECT_NE(
+      msg.html.find("<td style=\"padding:2px 12px 2px 0\">disk_c</td><td style=\"padding:2px 12px 2px 0\">CRITICAL</td><td>2026-12-15 09:00:00 (1h)</td>"),
+      std::string::npos)
+      << msg.html;
+  EXPECT_NE(msg.html.find(">mem</td><td style=\"padding:2px 12px 2px 0\">WARNING</td><td></td>"), std::string::npos) << msg.html;
+  EXPECT_EQ(msg.html.find(">Check<"), std::string::npos) << "about no check: " << msg.html;
+  EXPECT_EQ(msg.html.find("<pre"), std::string::npos) << msg.html;
+}
+
+TEST(SmtpHeartbeat, NothingOpenIsSaidSo) {
+  const smtp::message msg = heartbeat_for(heartbeat_about(0));
+  EXPECT_NE(msg.body.find("is running: 12 checks, no problems.\n\nNo check has a problem open.\n\nA heartbeat"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.body.find("Open problems"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find("background:#2e7d32"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("No check has a problem open."), std::string::npos) << msg.html;
+}
+
+TEST(SmtpHeartbeat, ALongListEndsWithHowManyMore) {
+  notification::state st = heartbeat_about(1);
+  st.more = 7;
+  const smtp::message msg = heartbeat_for(st);
+  EXPECT_NE(msg.body.find("  disk_c is CRITICAL since 2026-12-15 09:00:00 (1h)\n  and 7 more\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find("and 7 more</td>"), std::string::npos) << msg.html;
+}
+
+TEST(SmtpHeartbeat, FormatTextSendsTheHeartbeatTextAlone) {
+  const smtp::message msg = heartbeat_for(heartbeat_about(1), {{"format", "text"}});
+  EXPECT_TRUE(msg.html.empty());
+  EXPECT_EQ(msg.body.find("NSClient++ on web01 is running: 12 checks, 1 problem.\n"), 0u) << msg.body;
+}
+
+TEST(SmtpHeartbeat, TheAlertSubjectAndTemplatesAreNotUsed) {
+  // Written for a check: a heartbeat is not one.
+  temp_template html("<p>{{alias}} is {{status}}: {{output}}</p>", ".html");
+  temp_template text("{{alias}} is {{status}}");
+  const smtp::message msg = heartbeat_for(heartbeat_about(1), {{"subject", "ALERT ${alias} ${status}"},
+                                                               {"template file", html.path.string()},
+                                                               {"text template file", text.path.string()},
+                                                               {"template", "one line ${alias}"}});
+  EXPECT_EQ(msg.subject, "[Heartbeat] NSClient++ on web01: 12 checks, 1 problem");
+  EXPECT_EQ(msg.body, heartbeat_for(heartbeat_about(1)).body);
+  EXPECT_EQ(msg.html, heartbeat_for(heartbeat_about(1)).html);
+  // ... and the alert mails do not use the heartbeat's.
+  temp_template beat("beat {{summary}}");
+  const smtp::message alert = notification_for(about("problem"), {{"heartbeat subject", "HB ${summary}"}, {"heartbeat template file", beat.path.string()}});
+  EXPECT_EQ(alert.subject, "[PROBLEM] disk_c on web01 is CRITICAL");
+  EXPECT_EQ(alert.body.find("beat"), std::string::npos) << alert.body;
+}
+
+TEST(SmtpHeartbeat, AHeartbeatSubjectOfItsOwn) {
+  EXPECT_EQ(heartbeat_for(heartbeat_about(1), {{"heartbeat subject", "${kind}: ${host} ${status} ${checks}/${problems} every ${every}"}}).subject,
+            "heartbeat: web01 CRITICAL 12/1 every 1d");
+  EXPECT_EQ(heartbeat_for(heartbeat_about(1), {{"heartbeat subject", ""}}).subject, "[Heartbeat] NSClient++ on web01: 12 checks, 1 problem")
+      << "empty is the built-in one";
+}
+
+TEST(SmtpHeartbeat, AHeartbeatTemplateFileOfItsOwn) {
+  // Plain text: the body alone.
+  temp_template text("{{summary}}{{#open}}\n{{alias}}={{status}}{{/open}}");
+  const smtp::message plain = heartbeat_for(heartbeat_about(2), {{"heartbeat template file", text.path.string()}});
+  EXPECT_EQ(plain.body, "12 checks, 2 problems\ndisk_c=CRITICAL\nmem=WARNING");
+  EXPECT_TRUE(plain.html.empty());
+
+  // HTML: escaped, with its text derived from it.
+  temp_template html("<p>{{summary}} &amp; {{#open}}<b>{{alias}}</b>{{/open}}</p>", ".html");
+  const smtp::message rich = heartbeat_for(heartbeat_about(1), {{"heartbeat template file", html.path.string()}});
+  EXPECT_EQ(rich.html, "<p>12 checks, 1 problem &amp; <b>disk_c</b></p>");
+  EXPECT_EQ(rich.body, "12 checks, 1 problem & disk_c\n");
+  EXPECT_TRUE(heartbeat_for(heartbeat_about(1), {{"heartbeat template file", html.path.string()}, {"format", "text"}}).html.empty());
+
+  EXPECT_THROW(heartbeat_for(heartbeat_about(1), {{"heartbeat template file", "/nonexistent/nscp/beat.txt"}}), smtp_client::template_exception);
+}
+
+TEST(SmtpHeartbeat, AHeartbeatTextTemplateFileOfItsOwn) {
+  temp_template text("text: {{summary}}");
+  // Beside the built-in heartbeat HTML.
+  const smtp::message msg = heartbeat_for(heartbeat_about(1), {{"heartbeat text template file", text.path.string()}});
+  EXPECT_EQ(msg.body, "text: 12 checks, 1 problem");
+  EXPECT_NE(msg.html.find("is running: 12 checks, 1 problem"), std::string::npos) << msg.html;
+  // Beside a heartbeat HTML file of its own.
+  temp_template html("<p>{{summary}}</p>", ".html");
+  const smtp::message both =
+      heartbeat_for(heartbeat_about(1), {{"heartbeat template file", html.path.string()}, {"heartbeat text template file", text.path.string()}});
+  EXPECT_EQ(both.html, "<p>12 checks, 1 problem</p>");
+  EXPECT_EQ(both.body, "text: 12 checks, 1 problem");
+}
+
+TEST(SmtpHeartbeat, ARequestCannotNameTheHeartbeatTemplateFiles) {
+  // The same reasoning as `template file`: the agent reads them and mails them.
+  for (const char *key : {"heartbeat template file", "heartbeat text template file"}) {
+    client::destination_container d = configured_target({{"address", "h"}});
+    d.set_string_data(key, "/etc/shadow");
+    PB::Common::Host host;
+    PB::Common::KeyValue *kvp = host.add_metadata();
+    kvp->set_key(key);
+    kvp->set_value("/etc/shadow");
+    d.apply_host(host);
+    const smtp_client::connection_data con(d, client::destination_container());
+    EXPECT_EQ(con.heartbeat_template_file, "") << key;
+    EXPECT_EQ(con.heartbeat_text_template_file, "") << key;
+
+    smtp_handler::options_reader_impl reader;
+    boost::program_options::options_description desc;
+    client::destination_container source, data;
+    reader.process(desc, source, data);
+    EXPECT_EQ(desc.find_nothrow(key, false), nullptr) << key;
+  }
+  // A configured target can.
+  const smtp_client::connection_data con(configured_target({{"address", "h"}, {"heartbeat template file", "/srv/beat.html"}}), client::destination_container());
+  EXPECT_EQ(con.heartbeat_template_file, "/srv/beat.html");
+}
+
+TEST(SmtpHeartbeat, EveryAlertMailIsAsItWas) {
+  for (const char *kind : {"problem", "reminder", "change", "recovery", "removed"}) {
+    const smtp::message m = notification_for(about(kind));
+    EXPECT_EQ(m.body.find("heartbeat"), std::string::npos) << kind << ": " << m.body;
+    EXPECT_EQ(m.html.find("heartbeat"), std::string::npos) << kind;
+    EXPECT_EQ(m.html.find("is running"), std::string::npos) << kind;
+  }
 }

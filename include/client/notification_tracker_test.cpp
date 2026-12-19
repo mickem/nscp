@@ -1711,3 +1711,389 @@ TEST(NotificationTracker, AStateFileIsValidUtf8WhateverTheChecksAreCalled) {
   const std::string key = nf::notifier<std::string>::key_of(alias);
   EXPECT_EQ(nf::utf8_safe(key), key);
 }
+
+// --- the heartbeat -------------------------------------------------------------------
+//
+// A target that mails changes only sends nothing while all is well, and
+// nothing when the agent is dead: `heartbeat` mails a summary every so often,
+// so a missing one can be noticed.
+
+namespace {
+
+nf::policy beating(const long long heartbeat, nf::policy p = changes()) {
+  p.heartbeat = std::chrono::seconds(heartbeat);
+  return p;
+}
+
+// An entry with an incident open in `told`, its current status since `since`.
+nf::entry open_incident(const status told, const long long since) {
+  nf::entry e;
+  e.current = told;
+  e.since = at(since);
+  e.count = 1;
+  e.last_seen = at(since);
+  e.notified = told;
+  e.incident = "inc";
+  e.last_sent = at(since);
+  return e;
+}
+
+nf::entry fine(const long long since) {
+  nf::entry e;
+  e.current = status::ok;
+  e.since = at(since);
+  e.count = 1;
+  e.last_seen = at(since);
+  return e;
+}
+
+}  // namespace
+
+TEST(NotificationHeartbeat, ThePolicyDefaultsToNoHeartbeat) {
+  std::string problems;
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "", "", "", problems).heartbeat.count(), 0);
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "", "", problems).heartbeat.count(), 0) << "the six keys alone";
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "", "", "0", problems).heartbeat.count(), 0);
+  EXPECT_TRUE(problems.empty()) << problems;
+  EXPECT_EQ(nf::policy().heartbeat.count(), 0);
+}
+
+TEST(NotificationHeartbeat, ThePolicyReadsTheHeartbeatAsATime) {
+  std::string problems;
+  const nf::policy p = nf::parse_policy("changes", "", "", "", "", "", "24h", problems);
+  EXPECT_EQ(p.heartbeat, std::chrono::hours(24));
+  EXPECT_TRUE(problems.empty()) << problems;
+  EXPECT_NE(p, changes()) << "a policy with a heartbeat is another policy";
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "", "", "30m", problems).heartbeat, std::chrono::minutes(30));
+}
+
+TEST(NotificationHeartbeat, AHeartbeatNeedsNotifyChanges) {
+  for (const char *notify : {"all", ""}) {
+    std::string problems;
+    const nf::policy p = nf::parse_policy(notify, "", "", "", "", "", "1h", problems);
+    EXPECT_EQ(p.heartbeat.count(), 0) << "ignored on a target that mails every result";
+    EXPECT_NE(problems.find("heartbeat needs notify = changes"), std::string::npos) << problems;
+  }
+  // Nothing to say about a heartbeat that is off.
+  std::string problems;
+  nf::parse_policy("all", "", "", "", "", "", "0", problems);
+  EXPECT_TRUE(problems.empty()) << problems;
+}
+
+TEST(NotificationHeartbeat, AHeartbeatThatIsNotATimeIsOffAndSaysSo) {
+  std::string problems;
+  const nf::policy p = nf::parse_policy("changes", "", "", "", "", "", "daily", problems);
+  EXPECT_EQ(p.heartbeat.count(), 0);
+  EXPECT_NE(problems.find("heartbeat = daily is not a time"), std::string::npos) << problems;
+  problems.clear();
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "", "", "-5m", problems).heartbeat.count(), 0);
+  EXPECT_NE(problems.find("heartbeat = -5m"), std::string::npos) << problems;
+}
+
+TEST(NotificationHeartbeat, AHeartbeatTooLongForTheClockIsTenYearsAndSaysSo) {
+  std::string problems;
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "", "", "999999d", problems).heartbeat, nf::longest_time());
+  EXPECT_NE(problems.find("heartbeat = 999999d is longer than 10 years"), std::string::npos) << problems;
+  problems.clear();
+  EXPECT_EQ(nf::parse_policy("changes", "", "", "", "", "", "3660d", problems).heartbeat, nf::longest_time());
+  EXPECT_TRUE(problems.empty()) << problems;
+}
+
+TEST(NotificationHeartbeat, AHeartbeatIsDueOnceItsTimeHasPassed) {
+  const nf::policy p = beating(3600);
+  EXPECT_FALSE(nf::heartbeat_due(p, at(0), at(0)));
+  EXPECT_FALSE(nf::heartbeat_due(p, at(0), at(3599)));
+  EXPECT_TRUE(nf::heartbeat_due(p, at(0), at(3600)));
+  EXPECT_TRUE(nf::heartbeat_due(p, at(0), at(90000)));
+  EXPECT_FALSE(nf::heartbeat_due(p, nf::time_point(), at(90000))) << "nothing to count from yet";
+  EXPECT_FALSE(nf::heartbeat_due(beating(0), at(0), at(90000))) << "off";
+  nf::policy all = beating(3600);
+  all.notify = nf::mode::all;
+  EXPECT_FALSE(nf::heartbeat_due(all, at(0), at(90000))) << "only for a target that mails changes";
+}
+
+TEST(NotificationHeartbeat, TheSummaryCountsTheChecksAndTheIncidentsTheRecipientWasToldOf) {
+  nf::entry_map m;
+  m["cpu"] = fine(0);
+  m["disk"] = open_incident(status::warning, 100);
+  m["mem"] = open_incident(status::critical, 200);
+  // A problem the recipient was not told of: not confirmed yet, or below the
+  // minimum. Tracked, but no incident.
+  m["swap"] = fine(0);
+  m["swap"].current = status::critical;
+  // Not counted yet at all.
+  m["new"].candidate = status::warning;
+  m["new"].candidate_count = 1;
+
+  const nf::heartbeat_summary s = nf::summarize(m);
+  EXPECT_EQ(s.checks, 5u);
+  EXPECT_EQ(s.open, 2u);
+  EXPECT_EQ(s.worst, status::critical);
+  ASSERT_EQ(s.incidents.size(), 2u);
+  EXPECT_EQ(s.incidents[0].alias, "mem") << "the worst first";
+  EXPECT_EQ(s.incidents[0].told, status::critical);
+  EXPECT_EQ(s.incidents[0].since.value(), at(200));
+  EXPECT_EQ(s.incidents[1].alias, "disk");
+  EXPECT_EQ(s.incidents[1].told, status::warning);
+  EXPECT_EQ(s.more, 0u);
+  EXPECT_EQ(nf::summary_text(s), "5 checks, 2 problems");
+}
+
+TEST(NotificationHeartbeat, NothingOpenIsOk) {
+  const nf::heartbeat_summary none = nf::summarize(nf::entry_map());
+  EXPECT_EQ(none.checks, 0u);
+  EXPECT_EQ(none.open, 0u);
+  EXPECT_EQ(none.worst, status::ok);
+  EXPECT_EQ(nf::summary_text(none), "0 checks, no problems");
+
+  nf::entry_map m;
+  m["cpu"] = fine(0);
+  EXPECT_EQ(nf::summarize(m).worst, status::ok);
+  EXPECT_EQ(nf::summary_text(nf::summarize(m)), "1 check, no problems");
+  m["disk"] = open_incident(status::warning, 0);
+  EXPECT_EQ(nf::summary_text(nf::summarize(m)), "2 checks, 1 problem");
+}
+
+TEST(NotificationHeartbeat, AnUnknownIsWorseThanAWarningForTheMailsStatus) {
+  nf::entry_map m;
+  m["a"] = open_incident(status::warning, 0);
+  m["b"] = open_incident(status::unknown, 0);
+  EXPECT_EQ(nf::summarize(m).worst, status::unknown);
+  m["c"] = open_incident(status::critical, 0);
+  EXPECT_EQ(nf::summarize(m).worst, status::critical);
+}
+
+TEST(NotificationHeartbeat, TheListOfIncidentsIsCapped) {
+  nf::entry_map m;
+  for (int i = 0; i < 25; ++i) m["check" + std::to_string(100 + i)] = open_incident(i == 24 ? status::critical : status::warning, i);
+  const nf::heartbeat_summary s = nf::summarize(m, 20);
+  EXPECT_EQ(s.open, 25u);
+  ASSERT_EQ(s.incidents.size(), 20u);
+  EXPECT_EQ(s.more, 5u);
+  EXPECT_EQ(s.incidents[0].alias, "check124") << "the worst is listed whatever its name";
+  EXPECT_EQ(s.incidents[1].alias, "check100") << "then by name";
+  EXPECT_EQ(nf::summarize(m).incidents.size(), nf::heartbeat_lines()) << "the default cap";
+}
+
+TEST(NotificationHeartbeat, TheMailIsAboutTheTargetAndInNoThread) {
+  nf::entry_map m;
+  m["cpu"] = fine(0);
+  m["mem"] = open_incident(status::critical, 0);
+  // Recovered, the recovery not sent yet: still open as the recipient knows
+  // it, but the time its current status began says nothing about that.
+  m["disk"] = open_incident(status::warning, 0);
+  m["disk"].current = status::ok;
+  m["disk"].since = at(500);
+
+  const notification::state st = nf::describe_heartbeat(nf::summarize(m), std::chrono::hours(24), at(3600));
+  EXPECT_EQ(st.kind, "heartbeat");
+  EXPECT_EQ(notification::kind_title(st.kind), "Heartbeat");
+  EXPECT_TRUE(st.incident.empty()) << "no thread";
+  EXPECT_EQ(st.checks, 3);
+  EXPECT_EQ(st.problems, 2);
+  EXPECT_EQ(st.summary, "3 checks, 2 problems");
+  EXPECT_EQ(st.every, "1d");
+  EXPECT_EQ(st.more, 0);
+  ASSERT_EQ(st.open.size(), 2u);
+  EXPECT_EQ(st.open[0].alias, "mem");
+  EXPECT_EQ(st.open[0].status, "CRITICAL");
+  EXPECT_EQ(st.open[0].since, notification::format_local_time(nf::to_time_t(at(0))));
+  EXPECT_EQ(st.open[0].duration, "1h");
+  EXPECT_EQ(st.open[1].alias, "disk");
+  EXPECT_EQ(st.open[1].status, "WARNING") << "what the recipient was told";
+  EXPECT_TRUE(st.open[1].since.empty());
+  EXPECT_TRUE(st.open[1].duration.empty());
+  EXPECT_EQ(nf::kind_name(kind::heartbeat), std::string("heartbeat"));
+}
+
+TEST(NotificationHeartbeat, TheLastHeartbeatIsSavedAndMovedOnByTheTimeTheAgentWasDown) {
+  nf::entry_map m;
+  m["cpu"] = fine(0);
+  nf::time_point last;
+  nf::deserialize(nf::serialize(m, at(100), at(40)), at(160), last);
+  EXPECT_EQ(last, at(100)) << "at(40), moved on by the 60s the agent was down";
+
+  // Without a heartbeat nothing is written, so the state is what it was
+  // before there were heartbeats, and reads back as none.
+  EXPECT_EQ(nf::serialize(m, at(100)), nf::serialize(m, at(100), nf::time_point()));
+  EXPECT_EQ(nf::serialize(m, at(100)).find("heartbeat"), std::string::npos);
+  last = at(1);
+  const nf::entry_map back = nf::deserialize(nf::serialize(m, at(100)), at(160), last);
+  EXPECT_EQ(last, nf::time_point());
+  EXPECT_EQ(back.count("cpu"), 1u);
+}
+
+TEST(NotificationHeartbeat, NoHeartbeatAtStartThenOneEveryPeriod) {
+  queue_fixture f(beating(60));
+  f.q->run_once(at(0));
+  f.q->observe("disk", status::critical, "r", at(1));
+  f.q->run_once(at(1));
+  f.q->observe("cpu", status::ok, "r", at(2));
+  f.q->run_once(at(59));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"})) << "not at start";
+
+  const nf::time_point next = f.q->run_once(at(59));
+  EXPECT_EQ(next, at(60)) << "the thread wakes for it";
+  f.q->run_once(at(60));
+  ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "heartbeat:"}));
+  const nf::message<std::string> &beat = f.server.sent[1];
+  EXPECT_EQ(beat.told, status::critical) << "the worst open incident";
+  EXPECT_TRUE(beat.incident.empty());
+  EXPECT_EQ(beat.about.kind, "heartbeat");
+  EXPECT_EQ(beat.about.summary, "2 checks, 1 problem");
+  ASSERT_EQ(beat.about.open.size(), 1u);
+  EXPECT_EQ(beat.about.open[0].alias, "disk");
+  EXPECT_EQ(f.stats->sent, 2u);
+
+  f.q->run_once(at(119));
+  EXPECT_EQ(f.server.sent.size(), 2u);
+  f.q->run_once(at(120));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "heartbeat:", "heartbeat:"}));
+}
+
+TEST(NotificationHeartbeat, NoHeartbeatWithoutTheSetting) {
+  queue_fixture f(changes());
+  f.q->observe("disk", status::critical, "r", at(0));
+  for (long long t = 0; t < 7 * 86400; t += 3600) f.q->run_once(at(t));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk"}));
+}
+
+TEST(NotificationHeartbeat, AFailedHeartbeatIsRetriedWithBackoffAndOnlyThenCounts) {
+  queue_fixture f(beating(60));
+  f.q->run_once(at(0));
+  f.server.up = false;
+  f.q->run_once(at(60));
+  EXPECT_EQ(f.server.attempts, 1);
+  EXPECT_EQ(f.stats->failed, 1u);
+  EXPECT_EQ(f.stats->queued, 1) << "waiting to be retried";
+  EXPECT_EQ(f.q->queued(), 0u) << "but not in the queue of the checks' mails";
+  ASSERT_FALSE(f.warnings.empty());
+  EXPECT_NE(f.warnings.back().find("could not send the heartbeat mail (attempt 1, next in 5s): connection refused"), std::string::npos) << f.warnings.back();
+
+  f.q->run_once(at(64));
+  EXPECT_EQ(f.server.attempts, 1) << "the backoff decides";
+  f.q->run_once(at(65));
+  EXPECT_EQ(f.server.attempts, 2);
+  EXPECT_NE(f.warnings.back().find("attempt 2, next in 10s"), std::string::npos) << f.warnings.back();
+  f.server.up = true;
+  f.q->run_once(at(74));
+  EXPECT_EQ(f.server.attempts, 2);
+  f.q->run_once(at(75));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"heartbeat:"}));
+  EXPECT_EQ(f.stats->sent, 1u);
+  EXPECT_EQ(f.stats->failed, 2u);
+  EXPECT_EQ(f.stats->queued, 0);
+  EXPECT_EQ(f.q->last_heartbeat(), at(75)) << "moved only when it went out";
+
+  // One heartbeat however long it was owed, and the next counts from when it
+  // went out.
+  f.q->run_once(at(134));
+  EXPECT_EQ(f.server.sent.size(), 1u);
+  f.q->run_once(at(135));
+  EXPECT_EQ(f.server.sent.size(), 2u);
+}
+
+TEST(NotificationHeartbeat, AHeartbeatTakesNoPlaceInTheQueueAndIsNeverDropped) {
+  queue_fixture f(beating(60), std::string(), 1);
+  f.q->run_once(at(0));
+  f.server.up = false;
+  f.q->observe("a", status::critical, "r", at(1));
+  f.q->run_once(at(60));
+  EXPECT_EQ(f.q->queued(), 1u);
+  EXPECT_EQ(f.stats->queued, 2) << "the check's mail and the heartbeat";
+  // The queue is full; a new problem pushes out the oldest check's mail, not
+  // the heartbeat.
+  f.q->observe("b", status::critical, "r", at(61));
+  EXPECT_EQ(f.stats->dropped, 1u);
+  EXPECT_EQ(f.q->queued_for("a"), kind::none);
+  EXPECT_EQ(f.q->queued_for("b"), kind::problem);
+  f.server.up = true;
+  f.q->run_once(at(400));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"problem:b", "heartbeat:"}));
+}
+
+TEST(NotificationHeartbeat, TheHeartbeatSurvivesARestartAndTheTimeDownDoesNotCount) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  const std::string file = (dir / "state.json").string();
+  {
+    queue_fixture f(beating(60), file);
+    f.q->load(at(0));
+    f.q->run_once(at(0));
+    f.q->observe("disk", status::critical, "r", at(10));
+    f.q->run_once(at(10));
+    f.q->run_once(at(60));
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"problem:disk", "heartbeat:"}));
+    f.now = at(90);
+    f.q->stop();
+  }
+  {
+    // Down for 1000s: the last heartbeat was 30s before the agent stopped,
+    // so the next one is due 30s after it is back - not at once, and not as
+    // if no heartbeat had ever been sent.
+    queue_fixture f(beating(60), file);
+    f.q->load(at(1090));
+    EXPECT_EQ(f.q->last_heartbeat(), at(1060));
+    f.q->run_once(at(1090));
+    f.q->run_once(at(1119));
+    EXPECT_TRUE(f.server.sent.empty()) << "no heartbeat at start-up";
+    f.q->run_once(at(1120));
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"heartbeat:"}));
+    EXPECT_EQ(f.server.sent[0].about.summary, "1 check, 1 problem") << "the incident survived the restart too";
+    f.now = at(1130);
+    f.q->stop();
+  }
+  {
+    // A settings reload is a stop and a start a moment later.
+    queue_fixture f(beating(60), file);
+    f.q->load(at(1131));
+    f.q->run_once(at(1131));
+    f.q->run_once(at(1179));
+    EXPECT_TRUE(f.server.sent.empty()) << "no heartbeat after a reload";
+    f.q->run_once(at(1181));
+    EXPECT_EQ(f.kinds(), (std::vector<std::string>{"heartbeat:"}));
+  }
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationHeartbeat, StateWithoutAHeartbeatLoadsAndTheHeartbeatCountsFromTheStart) {
+  const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-notify-%%%%-%%%%");
+  const std::string file = (dir / "state.json").string();
+  {
+    // Saved by a build without heartbeats, or by a target that had none.
+    queue_fixture f(changes(), file);
+    f.q->observe("disk", status::critical, "r", at(0));
+    f.q->run_once(at(0));
+    f.now = at(100);
+    f.q->stop();
+  }
+  {
+    std::ifstream in(file, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(text.find("heartbeat"), std::string::npos) << text;
+  }
+  {
+    queue_fixture f(beating(60), file);
+    f.q->load(at(5000));
+    ASSERT_TRUE(f.q->find("disk"));
+    EXPECT_TRUE(f.q->find("disk").value().notified);
+    f.q->run_once(at(5000));
+    f.q->run_once(at(5059));
+    EXPECT_TRUE(f.server.sent.empty()) << "turning the heartbeat on does not send one at once";
+    f.q->run_once(at(5060));
+    ASSERT_EQ(f.kinds(), (std::vector<std::string>{"heartbeat:"}));
+    EXPECT_EQ(f.server.sent[0].told, status::critical);
+  }
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(dir, ec);
+}
+
+TEST(NotificationHeartbeat, AClockThatJumpedIsNotCountedTowardsTheHeartbeat) {
+  queue_fixture f(beating(600));
+  f.q->run_once(at(0));
+  f.q->skip(std::chrono::seconds(3600));
+  f.q->run_once(at(3600));
+  EXPECT_TRUE(f.server.sent.empty());
+  f.q->run_once(at(4200));
+  EXPECT_EQ(f.kinds(), (std::vector<std::string>{"heartbeat:"}));
+}

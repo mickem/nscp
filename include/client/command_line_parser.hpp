@@ -3,14 +3,13 @@
 
 #pragma once
 
-#include <client/dll_defines.hpp>
-
 #include <boost/optional.hpp>
+#include <boost/program_options.hpp>
 #include <boost/thread/locks.hpp>
 #include <boost/thread/shared_mutex.hpp>
-#include <boost/program_options.hpp>
 #include <boost/unordered_map.hpp>
 #include <cctype>
+#include <client/dll_defines.hpp>
 #include <net/net.hpp>
 #include <nscapi/nscapi_program_options.hpp>
 #include <nscapi/nscapi_targets.hpp>
@@ -56,10 +55,12 @@ NSCP_CLIENT_EXPORT bool is_recipient_key(const std::string &key);
 
 // Keys whose value names something on the agent's own machine, so that only
 // the operator's settings may supply them:
-//   template file, text template file - the agent reads the file and sends
-//   its text out
+//   template file, text template file, heartbeat template file, heartbeat
+//   text template file - the agent reads the file and sends its text out
 // See destination_container::settings_only.
-inline bool is_settings_only_key(const std::string &key) { return key == "template file" || key == "text template file"; }
+inline bool is_settings_only_key(const std::string &key) {
+  return key == "template file" || key == "text template file" || key == "heartbeat template file" || key == "heartbeat text template file";
+}
 
 struct destination_container {
   typedef std::map<std::string, std::string> data_map;
@@ -121,8 +122,7 @@ struct destination_container {
   // only writer of this map.
   data_map settings_only;
 
-  destination_container()
-      : timeout(10), retry(2), allow_host_override(false), address_from_request(false), allow_recipient_override(false) {}
+  destination_container() : timeout(10), retry(2), allow_host_override(false), address_from_request(false), allow_recipient_override(false) {}
 
   void apply(const nscapi::settings_objects::object_instance &obj) {
     // Targets layer: --target applies its object on top of the default one
