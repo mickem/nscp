@@ -13,10 +13,8 @@
 
 #include <gtest/gtest.h>
 
-#include <boost/filesystem.hpp>
-#include <fstream>
-#include <iterator>
 #include <map>
+#include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
@@ -246,8 +244,6 @@ class SmtpModuleChannel : public SmtpModule {
  protected:
   void SetUp() override {
     SmtpModule::SetUp();
-    cache_ = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-smtp-cache-%%%%-%%%%");
-    core().set_path("${cache-folder}", cache_.string());
     // Nothing listens on port 1: a mail that is sent fails at once.
     core().set_setting("address", "127.0.0.1:1");
     core().set_setting("security", "none");
@@ -255,8 +251,6 @@ class SmtpModuleChannel : public SmtpModule {
   }
   void TearDown() override {
     module_.unloadModule();
-    boost::system::error_code ec;
-    boost::filesystem::remove_all(cache_, ec);
     SmtpModule::TearDown();
   }
   PB::Commands::SubmitResponseMessage submit(const std::string &alias, const PB::Common::ResultCode code = PB::Common::ResultCode::CRITICAL) {
@@ -264,7 +258,13 @@ class SmtpModuleChannel : public SmtpModule {
     module_.handleNotification("SMTP", channel_result(alias, code), &response);
     return response;
   }
-  boost::filesystem::path cache_;
+  // What the default target put in the core's storage, or nothing.
+  std::string saved() {
+    const nscapi::core_helper::storage_map entries =
+        nscapi::core_helper(nscapi::plugin_singleton->get_core(), module_.get_id()).get_storage_strings("smtp.notifications", true);
+    const auto found = entries.find("default");
+    return found == entries.end() ? std::string() : found->second;
+  }
 };
 }  // namespace
 
@@ -306,7 +306,7 @@ TEST_F(SmtpModuleChannel, WithNotifyChangesTheResultIsTrackedAndTheStateKept) {
 
   // Unloading stops the queue and saves what it knows.
   module_.unloadModule();
-  EXPECT_TRUE(boost::filesystem::exists(cache_ / "notifications" / "smtp-default.json"));
+  EXPECT_NE(saved().find("\"disk\":"), std::string::npos) << "in the core's storage: " << saved();
 }
 
 TEST_F(SmtpModuleChannel, TheSameAliasFromTwoHostsIsTwoChecks) {
@@ -328,8 +328,7 @@ TEST_F(SmtpModuleChannel, TheSameAliasFromTwoHostsIsTwoChecks) {
   }
 
   module_.unloadModule();
-  std::ifstream in((cache_ / "notifications" / "smtp-default.json").string());
-  const std::string saved((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const std::string saved = this->saved();
   EXPECT_NE(saved.find("\"disk\":"), std::string::npos) << "a local result is kept under its alias, as before: " << saved;
   EXPECT_NE(saved.find("\"disk@web01\":"), std::string::npos) << saved;
   EXPECT_NE(saved.find("\"disk@web02\":"), std::string::npos) << saved;
@@ -349,8 +348,7 @@ TEST_F(SmtpModuleChannel, TwoNamesForOneTargetCountAResultOnce) {
   EXPECT_EQ(response.payload(0).result().message(), "Tracked by SMTP target default");
 
   module_.unloadModule();
-  std::ifstream in((cache_ / "notifications" / "smtp-default.json").string());
-  const std::string saved((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const std::string saved = this->saved();
   EXPECT_EQ(saved.find("\"current\""), std::string::npos) << "one CRITICAL is not yet confirmed with confirm = 2: " << saved;
   EXPECT_NE(saved.find("\"candidate_count\":1"), std::string::npos) << saved;
 }
@@ -360,7 +358,7 @@ TEST_F(SmtpModuleChannel, AReloadStopsTheQueueAndTheNextResultStartsItAgain) {
   ASSERT_TRUE(load());
   EXPECT_EQ(submit("disk").payload(0).result().code(), PB::Common::Result::STATUS_OK);
   ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
-  EXPECT_TRUE(boost::filesystem::exists(cache_ / "notifications" / "smtp-default.json")) << "saved when the reload stopped it";
+  EXPECT_NE(saved().find("\"disk\":"), std::string::npos) << "saved when the reload stopped it";
   EXPECT_EQ(submit("disk").payload(0).result().message(), "Tracked by SMTP target default");
 
   // A reload that turns it off sends at once again. (The module glue
