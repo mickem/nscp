@@ -25,7 +25,8 @@
 //
 // The checks every host could have (check_cpu, check_memory, ...) are not
 // evidence of anything: they are listed apart, flagged `baseline`, and never
-// preselected.
+// preselected. One whose command is already proposed for something found -
+// check_drivesize on a host whose volumes each got one - is left out.
 //
 // Pure: the facts and the module list come in as arguments.
 namespace discovery_checks {

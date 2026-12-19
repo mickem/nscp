@@ -310,9 +310,15 @@ std::vector<check> recommend(const host &found, const std::function<bool(const s
   event_checks(found, available, to);
   // After what was found: the checks every host is offered, by name. Never
   // preselected - nothing on this host speaks for them in particular.
+  // And not a general check whose command something found already got: with
+  // a check_drivesize per volume, "check_drivesize for all drives" adds
+  // nothing but a second alert for the same full disk.
+  std::set<std::string> covered;
+  for (const check &c : to.out) covered.insert(c.command);
   for (const discovery_recommender::baseline_rule &b : discovery_recommender::baseline()) {
     if (!available(b.module)) continue;
     for (const std::string &command : b.commands) {
+      if (covered.count(command) > 0) continue;
       check c;
       c.id = lower(command.compare(0, 6, "check_") == 0 ? command.substr(6) : command + "_check");
       c.module = b.module;

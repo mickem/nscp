@@ -151,32 +151,29 @@ void nsclient_core::discovery_client::load_suggested(const discovery_api::sugges
   }
 }
 
-discovery_setup::proposals nsclient_core::discovery_client::proposals(const discovery_api::suggestions &all) {
-  load_suggested(all);
+discovery_api::check_suggestions nsclient_core::discovery_client::check_suggestions() {
+  load_suggested(discovery_api::suggest(agent()));
   // And the modules that only report facts the checks are worked out from.
-  // One this installation does not have (CheckTaskSched off Windows) is not
-  // loaded, and its facts are simply not there.
+  // One this installation does not have is not loaded, and its facts are
+  // simply not there.
   const discovery_api::modules known = discovery_api::list_modules(agent());
-  for (const std::string &module : discovery_setup::fact_modules()) {
+  for (const std::string &module : discovery_api::fact_modules()) {
     if (known.available.count(module) == 0 || known.loaded.count(module) > 0 || loaded_for_run(module)) continue;
     if (core_->get_plugin_manager()->load_single_plugin_unstarted(module)) loaded_for_run_.insert(module);
   }
-  return discovery_setup::gather_proposals(agent(), all);
+  return discovery_api::suggest_checks(agent());
 }
 
 int nsclient_core::discovery_client::suggest_checks(const bool json) {
-  const discovery_api::suggestions all = discovery_api::suggest(agent());
-  discovery_setup::proposals found = proposals(all);
-  if (json) {
-    // What could not be looked at for the modules goes for their checks too.
-    found.notes.insert(found.notes.begin(), all.notes.begin(), all.notes.end());
-    std::cout << discovery_setup::to_json(found) << std::endl;
-    return saw_nothing(all) ? 1 : 0;
+  const discovery_api::check_suggestions found = check_suggestions();
+  std::cout << (json ? discovery_api::to_json(found) : discovery_api::to_text(found)) << std::endl;
+  // As for --suggest: with neither of the system module's probes answered,
+  // nothing about the host was looked at.
+  int unread = 0;
+  for (const std::string &note : found.notes) {
+    if (note.compare(0, 14, "host.services:") == 0 || note.compare(0, 14, "host.software:") == 0) ++unread;
   }
-  for (const std::string &note : all.notes) std::cerr << "Could not look at all of the host: " << note << std::endl;
-  std::cout << discovery_setup::to_text(found) << std::endl;
-  if (!found.found.empty()) std::cout << "Add them with: nscp setup --target <monitoring system>" << std::endl;
-  return saw_nothing(all) ? 1 : 0;
+  return unread >= 2 ? 1 : 0;
 }
 
 int nsclient_core::discovery_client::enable_suggested() {

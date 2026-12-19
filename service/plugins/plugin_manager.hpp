@@ -175,7 +175,7 @@ class plugin_manager : public std::enable_shared_from_this<plugin_manager> {
   void load_all_plugins();
   bool load_single_plugin(const std::string &plugin, const std::string &alias = "", bool start = false);
   // Load one more module into an agent that only answers questions (`nscp
-  // discovery`, `nscp setup`): loaded as the others were with dontStart, so
+  // discovery`): loaded as the others were with dontStart, so
   // it registers its commands and probes and starts nothing. False when it
   // cannot be loaded, which is logged at debug only - the caller asked on the
   // off chance and says what it could not look at.

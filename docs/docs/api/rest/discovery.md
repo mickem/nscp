@@ -278,10 +278,33 @@ the named module.
 
 ## Proposed checks
 
-The presence probes are also what the [setup wizard](../../setup/setup-wizard.md)
-works out its checks from. No module proposes a check: the modules report
-what is on the host, and one table of rules in the agent turns that into
-checks, each saying what it was proposed for.
+The presence probes also answer a second question: which checks are worth
+adding on this host. No module proposes a check: the modules report what is
+on the host, and one table of rules in the agent turns that into checks,
+each saying what it was proposed for. `nscp discovery --suggest-checks`
+prints them and writes nothing; there is no REST endpoint for it yet.
+
+!!! warning "Experimental"
+    The rules, the ids and the output may still change.
+
+```
+$ nscp discovery --suggest-checks
+Found on this host:
+  service_w3svc (recommended): check_service service=W3SVC
+    IIS web server: the service W3SVC starts automatically and is running.
+  disk_c (recommended): check_drivesize drive=C:
+    Fixed volume C: (NTFS, 150 GB): free space.
+  iis_app_pools (recommended): check_iis_app_pools
+    IIS web server: the service W3SVC is running.
+  task_nightly (recommended): check_tasksched "filter=title = 'Nightly'"
+    Scheduled task \Backup\Nightly is enabled: the result of its last run.
+  events_iis_web_server (recommended): check_eventlog file=System scan-range=-24h "filter=id in (5002, 5009, 5010, 5011) and source like 'WAS'" "critical=count > 0"
+    IIS web server (service W3SVC): an application pool that was disabled or a worker process that died in the System log (event 5002, 5009, 5010, 5011).
+For every host:
+  cpu: check_cpu
+    CPU, memory, uptime and services: worth watching on every host.
+  ...
+```
 
 | Found on the host                                                    | Read from        | Proposed                                                              |
 |----------------------------------------------------------------------|------------------|-----------------------------------------------------------------------|
@@ -292,18 +315,27 @@ checks, each saying what it was proposed for.
 | A Windows role with events known to mean trouble (SQL Server, IIS, Active Directory, DNS server, failover cluster) | `host.services` | `check_eventlog` for those event ids over the last 24 hours |
 
 The checks every host could have (`check_cpu`, `check_memory`, ...) follow,
-flagged `baseline`: they are offered, and never preselected.
+flagged `baseline`: they are offered, and say nothing about this host. One
+whose command something found already uses is left out, so a host with a
+`check_drivesize` per volume is not also offered `check_drivesize` for all
+drives.
+
+A service started by hand, a disabled task, a systemd timer (nothing tells
+the operator's from the distribution's) and software the rules do not know
+get nothing: the rules only speak for what they recognise. A proposed check
+runs on the command's default thresholds, and an event check looks 24 hours
+back, so it stays critical for a day after the event.
 
 `nscp discovery --suggest-checks --json` prints the list:
 
 | Field       | Meaning                                                                                   |
 |-------------|-------------------------------------------------------------------------------------------|
-| `id`        | A stable, plain name (`service_w3svc`, `disk_c`): the alias or schedule entry the check becomes. Never the name of a command. |
+| `id`        | A stable, plain name (`service_w3svc`, `disk_c`), usable as the name of an alias or a schedule entry. Never the name of a command. |
 | `module`    | The module the command belongs to.                                                        |
 | `command`   | The check command.                                                                        |
 | `arguments` | What is typed after it, e.g. `drive=C:`. Empty for a check that runs on its defaults.     |
 | `why`       | What was found on the host that the check is proposed for.                                |
-| `tier`      | `recommended` or `optional`. A recommended check that is not `baseline` is what the wizard preselects. |
+| `tier`      | `recommended` or `optional`. `optional` is something found that is less certain to matter: a removable volume, software that is installed but not running. |
 | `interval`  | A suggested schedule for a monitoring system the results are submitted to, e.g. `5m`.     |
 | `baseline`  | `true` for a check offered to every host rather than found on this one.                   |
 

@@ -4,7 +4,7 @@
 #pragma once
 
 #include <discovery/discovery_api.hpp>
-#include <discovery/setup.hpp>
+#include <discovery/check_suggestions.hpp>
 #include <set>
 #include <string>
 
@@ -44,13 +44,13 @@ class discovery_client {
   discovery_api::agent agent() const;
   // Loaded for this run rather than by the configuration.
   bool loaded_for_run(const std::string& module) const { return loaded_for_run_.count(module) > 0; }
-  // Load the suggested modules that are not loaded, so each can be asked
-  // which checks it proposes. Nothing in the configuration changes.
+  // Load the suggested modules that are not loaded, so each can report its
+  // facts. Nothing in the configuration changes.
   void load_suggested(const discovery_api::suggestions& all);
   // The checks worth adding on this host, worked out from what the presence
   // probes report (discovery/check_recommender.hpp), with the modules that
   // answer them loaded for the question.
-  discovery_setup::proposals proposals(const discovery_api::suggestions& all);
+  discovery_api::check_suggestions check_suggestions();
 
   // Each answers the process exit code: 0, or 1 when the command could not
   // be answered - for the two suggestion commands, when neither presence
@@ -58,8 +58,8 @@ class discovery_client {
   int list(bool json);
   int run(const std::string& probe, const std::string& module, bool json);
   int suggest(bool json);
-  // The proposed checks, each with what was found that it is proposed for. Writes nothing: `nscp
-  // setup` is the command that adds them.
+  // The proposed checks, each with what was found that it is proposed for.
+  // Writes nothing.
   int suggest_checks(bool json);
   // Enable every suggested module that the configuration says nothing about
   // yet, and save. One it disables explicitly is left alone. The running

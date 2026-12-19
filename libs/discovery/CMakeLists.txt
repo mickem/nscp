@@ -9,8 +9,7 @@ set(TARGET nscp_discovery)
 # the module list, asked through an `agent` each caller fills in its own way -
 # and the JSON and text both answer with. Beside it the rules that turn the
 # same kind of facts into checks worth adding (check_recommender), and the
-# setup wizard (setup): the monitoring systems it can set up, and the plan
-# that turns a choice of system and checks into settings changes.
+# gathering and rendering around those (check_suggestions).
 #
 # Static: it is a few small translation units, and a module and the service
 # executable cannot share a DLL boundary's worth of std::function anyway.
@@ -23,7 +22,7 @@ set(discovery_SRCS
     recommender.cpp
     check_recommender.cpp
     discovery_api.cpp
-    setup.cpp
+    check_suggestions.cpp
 )
 if(WIN32)
     set(discovery_SRCS
@@ -31,8 +30,7 @@ if(WIN32)
         ${NSCP_INCLUDEDIR}/discovery/recommender.hpp
         ${NSCP_INCLUDEDIR}/discovery/check_recommender.hpp
         ${NSCP_INCLUDEDIR}/discovery/discovery_api.hpp
-        ${NSCP_INCLUDEDIR}/discovery/setup.hpp
-        ${NSCP_INCLUDEDIR}/discovery/target_settings.hpp
+        ${NSCP_INCLUDEDIR}/discovery/check_suggestions.hpp
     )
 endif(WIN32)
 
@@ -64,7 +62,7 @@ NSCP_CREATE_TEST(
         recommender_test.cpp
         check_recommender_test.cpp
         discovery_api_test.cpp
-        setup_test.cpp
+        check_suggestions_test.cpp
         # The discovery record builder the tests answer with reuses the facts
         # key rules.
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_facts_helper.cpp

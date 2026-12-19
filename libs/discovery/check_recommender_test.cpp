@@ -262,6 +262,27 @@ TEST(CheckRecommender, NoEventChecksWithoutTheEventLogModule) {
   EXPECT_NE(find(all, "service_w3svc"), nullptr);
 }
 
+TEST(CheckRecommender, AGeneralCheckIsLeftOutWhenWhatWasFoundAlreadyUsesItsCommand) {
+  dc::host host;
+  host.volumes = {volume("C:\\", "fixed"), volume("D:\\", "fixed")};
+  const std::vector<dc::check> all = dc::recommend(host, everything);
+  // A check per drive: no "all drives" beside them.
+  EXPECT_NE(find(all, "disk_c"), nullptr);
+  EXPECT_EQ(find(all, "drivesize"), nullptr);
+  // Nothing was found for these, so they are still offered.
+  EXPECT_NE(find(all, "service"), nullptr);
+  EXPECT_NE(find(all, "eventlog"), nullptr);
+  EXPECT_NE(find(all, "cpu"), nullptr);
+
+  host.services = {service("W3SVC", "auto", "running")};
+  const std::vector<dc::check> with_role = dc::recommend(host, everything);
+  EXPECT_EQ(find(with_role, "service"), nullptr);
+  EXPECT_EQ(find(with_role, "eventlog"), nullptr);
+
+  // And with no volume found, the general drive check is there.
+  EXPECT_NE(find(dc::recommend(dc::host(), everything), "drivesize"), nullptr);
+}
+
 // --- The whole list -------------------------------------------------------------
 
 TEST(CheckRecommender, IdsAreUniqueUsableAndFoundComesBeforeEveryHost) {
