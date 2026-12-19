@@ -228,8 +228,12 @@ inline smtp::message build_message(const connection_data& con, const ::PB::Comma
   smtp::message msg;
   msg.from = con.sender;
   msg.to = smtp::detail::split_recipients(con.recipient_str);
-  // A header is one line, whatever the check printed.
-  msg.subject = notification::single_line(notification::render_line(con.subject_template, document));
+  // A header is one line, whatever the check printed. A heartbeat is about
+  // no check, so the default subject, which names one, gives way to its own;
+  // a subject of the target's own is rendered as it is.
+  const std::string& subject =
+      about.kind == "heartbeat" && con.subject_template == defaults::subject ? std::string(defaults::heartbeat_subject) : con.subject_template;
+  msg.subject = notification::single_line(notification::render_line(subject, document));
   if (!about.incident.empty()) {
     const std::string thread = smtp::detail::thread_message_id(about.incident, con.sender, con.ehlo_name());
     if (about.kind == "problem")
@@ -272,6 +276,23 @@ inline PB::Commands::QueryResponseMessage::Response sample_result() {
   PB::Commands::QueryResponseMessage::Response::Line* line = result.add_lines();
   line->set_message("This is a test alert sent with `nscp smtp test`. Nothing is wrong: the figures below are made up to show what an alert looks like.");
   nscapi::protobuf::functions::parse_performance_data(line, "'C: used'=91%;85;95;0;100 'C: free'=22.4GB;37.5;12.5;0;250");
+  return result;
+}
+
+// What a heartbeat is said with: no check's result, but one shaped like it so
+// that every template has something to show. Its status is the mail's (OK,
+// or the worst incident open), its alias NSClient++, and its output the
+// summary and the open incidents one a line - what ${output} in a subject or
+// a one-line template of the target's own prints.
+inline PB::Commands::QueryResponseMessage::Response heartbeat_result(const client::notify::status status, const notification::state& about) {
+  PB::Commands::QueryResponseMessage::Response result;
+  result.set_command("heartbeat");
+  result.set_alias("NSClient++");
+  result.set_result(static_cast<PB::Common::ResultCode>(static_cast<int>(status)));
+  result.add_lines()->set_message(about.summary);
+  for (const notification::incident_line& l : about.open)
+    result.add_lines()->set_message(l.alias + " is " + l.status + (l.since.empty() ? std::string() : " since " + l.since + " (" + l.duration + ")"));
+  if (about.more > 0) result.add_lines()->set_message("and " + std::to_string(about.more) + " more");
   return result;
 }
 

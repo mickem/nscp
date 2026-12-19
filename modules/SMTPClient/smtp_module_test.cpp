@@ -376,3 +376,69 @@ TEST_F(SmtpModuleChannel, ANotifyValueThatIsNotKnownSendsEverything) {
   ASSERT_TRUE(load());
   EXPECT_NE(submit("disk").payload(0).result().message().find("SMTP send failed"), std::string::npos);
 }
+
+// ============================================================================
+// The heartbeat
+// ============================================================================
+
+TEST_F(SmtpModuleChannel, ATargetWithAHeartbeatStartsItsQueueAtLoadAndSavesWhenItWasCounted) {
+  // Not on its first result: the heartbeat is what says the agent is alive,
+  // and must not wait for a schedule to report.
+  core().set_setting("notify", "changes");
+  core().set_setting("heartbeat", "1h");
+  {
+    nscapi::test_helpers::stdout_capture out;
+    ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::normalStart));
+    EXPECT_FALSE(out.contains("heartbeat")) << "nothing to complain about: " << out.str();
+  }
+  PB::Metrics::MetricsMessage::Response metrics;
+  module_.fetchMetrics(&metrics);
+  ASSERT_EQ(metrics.bundles_size(), 1) << "the target's queue runs without a result";
+
+  // Re-entered by a settings reload: the queue is stopped, saved and started
+  // again, still without a result.
+  ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::reloadStart));
+  EXPECT_NE(saved().find("\"last_heartbeat\":"), std::string::npos) << "saved when the reload stopped it: " << saved();
+  module_.unloadModule();
+  EXPECT_NE(saved().find("\"last_heartbeat\":"), std::string::npos) << saved();
+}
+
+TEST_F(SmtpModuleChannel, AModuleLoadedToRunACommandStartsNoHeartbeat) {
+  core().set_setting("notify", "changes");
+  core().set_setting("heartbeat", "1h");
+  ASSERT_TRUE(load());
+  PB::Metrics::MetricsMessage::Response metrics;
+  module_.fetchMetrics(&metrics);
+  EXPECT_EQ(metrics.bundles_size(), 0);
+}
+
+TEST_F(SmtpModuleChannel, AHeartbeatOnATargetThatMailsEveryResultIsAnErrorAndIgnored) {
+  core().set_setting("heartbeat", "1h");
+  {
+    // An error at load, once: not on every result the policy is read for.
+    nscapi::test_helpers::stdout_capture out;
+    ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::normalStart));
+    EXPECT_TRUE(out.contains("SMTP target default: heartbeat = 1h is ignored: heartbeat needs notify = changes")) << out.str();
+    submit("disk");
+    const std::string said = out.str();
+    EXPECT_EQ(said.find("heartbeat", said.find("heartbeat needs") + 20), std::string::npos) << said;
+  }
+  PB::Metrics::MetricsMessage::Response metrics;
+  module_.fetchMetrics(&metrics);
+  EXPECT_EQ(metrics.bundles_size(), 0) << "no queue, no heartbeat";
+  // And every result is still sent as it arrives.
+  EXPECT_NE(submit("disk").payload(0).result().message().find("SMTP send failed"), std::string::npos);
+}
+
+TEST_F(SmtpModuleChannel, AHeartbeatThatIsNotATimeIsAnError) {
+  core().set_setting("notify", "changes");
+  core().set_setting("heartbeat", "daily");
+  {
+    nscapi::test_helpers::stdout_capture out;
+    ASSERT_TRUE(module_.loadModuleEx("", NSCAPI::normalStart));
+    EXPECT_TRUE(out.contains("heartbeat = daily is not a time")) << out.str();
+  }
+  PB::Metrics::MetricsMessage::Response metrics;
+  module_.fetchMetrics(&metrics);
+  EXPECT_EQ(metrics.bundles_size(), 0) << "no heartbeat, and no result yet";
+}

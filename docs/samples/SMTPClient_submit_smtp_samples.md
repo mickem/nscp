@@ -133,6 +133,52 @@ tracked check that stops reporting is mailed about, so deleting many schedules
 at once sends one mail each. The hours the agent itself was stopped do not
 count towards the 200.
 
+**Mail a summary every day, so that a dead agent is noticed:**
+
+```ini
+[/settings/smtp/client/targets/mail]
+notify = changes
+heartbeat = 24h
+```
+
+With `notify = changes` nothing is mailed while all is well - and nothing is
+mailed by an agent that is not running either. A heartbeat mails a summary of
+the target every 24 hours, whatever happened, so the day it does not arrive
+says something is wrong. Captured against a test listener, with `heartbeat = 25s`
+and one check failing on purpose:
+
+```
+Subject: [Heartbeat] NSClient++ on web01.example.com: 3 checks, 1 problem
+
+NSClient++ on web01.example.com is running: 3 checks, 1 problem.
+
+Open problems:
+  disk is CRITICAL since 2026-12-19 10:56:18 (19s)
+
+A heartbeat is mailed every 25s while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail server.
+
+-- 
+NSClient++ on web01.example.com, 2026-12-19 10:56:38
+```
+
+and, once the check was fine again:
+
+```
+Subject: [Heartbeat] NSClient++ on web01.example.com: 3 checks, no problems
+
+NSClient++ on web01.example.com is running: 3 checks, no problems.
+
+No check has a problem open.
+
+A heartbeat is mailed every 25s while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail server.
+
+-- 
+NSClient++ on web01.example.com, 2026-12-19 10:57:27
+```
+
+The heartbeat only helps if someone, or a mail rule or a service that expects
+it, notices when it does not come: an agent that is down cannot say so.
+
 **A password with `security = none` is refused, not sent in the clear:**
 
 ```

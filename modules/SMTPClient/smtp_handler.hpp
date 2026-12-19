@@ -35,6 +35,7 @@ struct smtp_target_object : nscapi::targets::target_object {
     set_property_string("minimum status", "warning");
     set_property_string("forget after", "48h");
     set_property_bool("notify removed", false);
+    set_property_string("heartbeat", "0");
   }
   smtp_target_object(const nscapi::settings_objects::object_instance& other, const std::string& alias, const std::string& path) : parent(other, alias, path) {}
 
@@ -156,7 +157,13 @@ struct smtp_target_object : nscapi::targets::target_object {
         .add_bool("notify removed", sh::bool_fun_key([this](auto value) { this->set_property_bool("notify removed", value); }, false), "NOTIFY REMOVED",
                   "With `notify = changes`: mail every tracked check that stops reporting (see `forget after`) once more before it is forgotten, "
                   "as kind `removed` with status UNKNOWN - in its incident's thread when one is open, as a mail of its own otherwise. Removing many "
-                  "schedules at once sends one mail per check. Off (default) only logs a warning for a check with an incident open.");
+                  "schedules at once sends one mail per check. Off (default) only logs a warning for a check with an incident open.")
+
+        .add_string("heartbeat", sh::string_fun_key([this](auto value) { this->set_property_string("heartbeat", value); }, "0"), "HEARTBEAT",
+                    "With `notify = changes`: how often to mail a summary of the target even when nothing changed, e.g. 24h, so that a "
+                    "mail that does not arrive says the agent is not running or cannot reach the server. Kind `heartbeat`: how many checks "
+                    "are tracked and the incidents open. Counted from the last heartbeat, or from when the target started; none is sent at "
+                    "start-up. 0 (default) sends none. Ignored, with an error in the log, on a target with `notify = all`.");
 
     // Without these the keys above are declared but never registered or read:
     // the core reported them as "not used by any loaded module" and every

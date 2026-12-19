@@ -445,10 +445,11 @@ TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
   EXPECT_EQ(t->get_property_string("confirm"), "1");
   EXPECT_EQ(t->get_property_string("remind every"), "0");
   EXPECT_EQ(t->get_property_string("minimum status"), "warning");
+  EXPECT_EQ(t->get_property_string("heartbeat"), "0") << "no heartbeat";
 }
 
 TEST_F(SmtpTargetSettings, TheNotificationPolicyIsReadAndInherited) {
-  set("default", {{"notify", "changes"}, {"remind every", "4h"}});
+  set("default", {{"notify", "changes"}, {"remind every", "4h"}, {"heartbeat", "24h"}});
   set("db-team", {{"recipient", "db@example.com"}, {"confirm", "2"}, {"minimum status", "critical"}});
 
   const auto t = load("db-team");
@@ -457,6 +458,7 @@ TEST_F(SmtpTargetSettings, TheNotificationPolicyIsReadAndInherited) {
   EXPECT_EQ(t->get_property_string("confirm"), "2");
   EXPECT_EQ(t->get_property_string("remind every"), "4h");
   EXPECT_EQ(t->get_property_string("minimum status"), "critical");
+  EXPECT_EQ(t->get_property_string("heartbeat"), "24h");
 }
 
 TEST_F(SmtpTargetSettings, ATargetInheritsWhatItLeavesOutFromItsParent) {
@@ -1130,4 +1132,90 @@ TEST(SmtpNotification, WhatIsKeptForARemovalIsSmallAndComesBack) {
 
   EXPECT_FALSE(smtp_client::restore_for_removal("not json", back, host));
   EXPECT_FALSE(smtp_client::restore_for_removal("[1]", back, host));
+}
+
+// --- The heartbeat: a summary of the target, in no thread ---------------------
+
+namespace {
+notification::state heartbeat_about(const std::size_t open) {
+  notification::state st;
+  st.kind = "heartbeat";
+  st.checks = 12;
+  st.problems = static_cast<long long>(open);
+  st.summary = open == 0 ? "12 checks, no problems" : "12 checks, " + std::to_string(open) + (open == 1 ? " problem" : " problems");
+  st.every = "1d";
+  if (open > 0) st.open.push_back(notification::incident_line{"disk_c", "CRITICAL", "2026-12-15 09:00:00", "1h"});
+  if (open > 1) st.open.push_back(notification::incident_line{"mem", "WARNING", "", ""});
+  return st;
+}
+smtp::message heartbeat_for(const notification::state &st, std::map<std::string, std::string> options = {}) {
+  const client::notify::status worst = st.open.empty() ? client::notify::status::ok : client::notify::status::critical;
+  return notification_for(st, std::move(options), smtp_client::heartbeat_result(worst, st));
+}
+}  // namespace
+
+TEST(SmtpHeartbeat, TheDefaultSubjectSummarisesTheTarget) {
+  EXPECT_EQ(heartbeat_for(heartbeat_about(1)).subject, "[Heartbeat] NSClient++ on web01: 12 checks, 1 problem");
+  EXPECT_EQ(heartbeat_for(heartbeat_about(0)).subject, "[Heartbeat] NSClient++ on web01: 12 checks, no problems");
+  // A subject of the target's own is the target's: rendered as it is.
+  EXPECT_EQ(heartbeat_for(heartbeat_about(1), {{"subject", "${kind}: ${alias} ${status} ${checks}/${problems}"}}).subject,
+            "heartbeat: NSClient++ CRITICAL 12/1");
+}
+
+TEST(SmtpHeartbeat, ItIsInNoThread) {
+  const smtp::message msg = heartbeat_for(heartbeat_about(1));
+  EXPECT_EQ(msg.message_id, "") << "a random id of its own, made by send()";
+  EXPECT_EQ(msg.in_reply_to, "");
+}
+
+TEST(SmtpHeartbeat, TheBuiltInMailListsTheOpenProblems) {
+  const smtp::message msg = heartbeat_for(heartbeat_about(2));
+  EXPECT_EQ(msg.body,
+            "NSClient++ on web01 is running: 12 checks, 2 problems.\n"
+            "\n"
+            "Open problems:\n"
+            "  disk_c is CRITICAL since 2026-12-15 09:00:00 (1h)\n"
+            "  mem is WARNING\n"
+            "\n"
+            "A heartbeat is mailed every 1d while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail "
+            "server.\n"
+            "\n"
+            "-- \n"
+            "NSClient++ on web01, 2026-12-15 10:00:00\n");
+  EXPECT_NE(msg.html.find("NSClient++ on web01 is running: 12 checks, 2 problems"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("background:#c62828"), std::string::npos) << "the worst open status: " << msg.html;
+  EXPECT_NE(
+      msg.html.find("<td style=\"padding:2px 12px 2px 0\">disk_c</td><td style=\"padding:2px 12px 2px 0\">CRITICAL</td><td>2026-12-15 09:00:00 (1h)</td>"),
+      std::string::npos)
+      << msg.html;
+  EXPECT_NE(msg.html.find(">mem</td><td style=\"padding:2px 12px 2px 0\">WARNING</td><td></td>"), std::string::npos) << msg.html;
+  EXPECT_EQ(msg.html.find(">Check<"), std::string::npos) << "about no check: " << msg.html;
+  EXPECT_EQ(msg.html.find("<pre"), std::string::npos) << msg.html;
+}
+
+TEST(SmtpHeartbeat, NothingOpenIsSaidSo) {
+  const smtp::message msg = heartbeat_for(heartbeat_about(0));
+  EXPECT_NE(msg.body.find("is running: 12 checks, no problems.\n\nNo check has a problem open.\n\nA heartbeat"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.body.find("Open problems"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find("background:#2e7d32"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("No check has a problem open."), std::string::npos) << msg.html;
+}
+
+TEST(SmtpHeartbeat, ALongListEndsWithHowManyMore) {
+  notification::state st = heartbeat_about(1);
+  st.more = 7;
+  const smtp::message msg = heartbeat_for(st);
+  EXPECT_NE(msg.body.find("  disk_c is CRITICAL since 2026-12-15 09:00:00 (1h)\n  and 7 more\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find("and 7 more</td>"), std::string::npos) << msg.html;
+  // What a one-line template of the target's own has to go on.
+  EXPECT_EQ(heartbeat_for(st, {{"template", "${output}"}}).body, "12 checks, 1 problem\ndisk_c is CRITICAL since 2026-12-15 09:00:00 (1h)\nand 7 more");
+}
+
+TEST(SmtpHeartbeat, EveryOtherMailIsAsItWas) {
+  for (const char *kind : {"problem", "reminder", "change", "recovery", "removed"}) {
+    const smtp::message m = notification_for(about(kind));
+    EXPECT_EQ(m.body.find("heartbeat"), std::string::npos) << kind << ": " << m.body;
+    EXPECT_EQ(m.html.find("heartbeat"), std::string::npos) << kind;
+    EXPECT_EQ(m.html.find("is running"), std::string::npos) << kind;
+  }
 }

@@ -145,6 +145,28 @@ file for the agent to read.
 What a target with no template of its own sends. The text:
 
 ```mustache
+{{#is_heartbeat}}
+NSClient++ on {{host}} is running: {{summary}}.
+
+{{#has_open}}
+Open problems:
+{{#open}}
+  {{alias}} is {{status}}{{#since}} since {{since}} ({{duration}}){{/since}}
+{{/open}}
+{{#more}}
+  and {{more}} more
+{{/more}}
+{{/has_open}}
+{{^has_open}}
+No check has a problem open.
+{{/has_open}}
+
+A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail server.
+
+-- 
+NSClient++ on {{host}}, {{time}}
+{{/is_heartbeat}}
+{{^is_heartbeat}}
 {{alias}} on {{host}} is {{status}}
 
 {{#is_removed}}
@@ -168,6 +190,7 @@ Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:
 
 -- 
 NSClient++ on {{host}}, check "{{command}}", {{time}}
+{{/is_heartbeat}}
 ```
 
 and the HTML, with its styles inline because mail clients drop `<style>` blocks:
@@ -175,6 +198,26 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
 ```html
 <div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:720px">
   <div style="padding:12px 16px;color:#fff;font-size:16px;font-weight:600;background:{{#is_ok}}#2e7d32{{/is_ok}}{{#is_warning}}#ed6c02{{/is_warning}}{{#is_critical}}#c62828{{/is_critical}}{{#is_unknown}}#616161{{/is_unknown}}">
+{{#is_heartbeat}}
+    NSClient++ on {{host}} is running: {{summary}}
+  </div>
+{{#has_open}}
+  <table style="border-collapse:collapse;margin:12px 0">
+    <tr style="text-align:left;color:#666"><th style="padding:2px 12px 2px 0">Open problem</th><th style="padding:2px 12px 2px 0">Status</th><th>Since</th></tr>
+{{#open}}
+    <tr><td style="padding:2px 12px 2px 0">{{alias}}</td><td style="padding:2px 12px 2px 0">{{status}}</td><td>{{#since}}{{since}} ({{duration}}){{/since}}</td></tr>
+{{/open}}
+{{#more}}
+    <tr><td colspan="3" style="padding:2px 12px 2px 0;color:#666">and {{more}} more</td></tr>
+{{/more}}
+  </table>
+{{/has_open}}
+{{^has_open}}
+  <p style="margin:12px 0">No check has a problem open.</p>
+{{/has_open}}
+  <p style="margin:0 0 12px;color:#666">A heartbeat is mailed every {{every}} while the agent runs. If one does not arrive, the agent is not running or cannot reach the mail server.</p>
+{{/is_heartbeat}}
+{{^is_heartbeat}}
     {{alias}} on {{host}} is {{status}}
   </div>
   <table style="border-collapse:collapse;margin:12px 0">
@@ -200,9 +243,16 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
 {{/lines}}
   </table>
 {{/has_perf}}
+{{/is_heartbeat}}
   <div style="margin-top:16px;color:#999;font-size:12px">NSClient++ on {{host}}, {{time}}</div>
 </div>
 ```
+
+The `{{#is_heartbeat}}` part is the [heartbeat](#a-heartbeat) mail, which is
+about the target rather than one check; every other mail is the
+`{{^is_heartbeat}}` part. A template of your own that leaves the heartbeat out
+renders a heartbeat with its other fields: alias `NSClient++`, command
+`heartbeat`, and as output the summary and the open problems, one a line.
 
 To change the layout, save these as `alert.html` and `alert.txt`, edit them, and
 point `template file` and `text template file` at them.
@@ -224,6 +274,7 @@ remind every = 4h
 minimum status = critical
 forget after = 48h
 notify removed = true
+heartbeat = 24h
 ```
 
 | Key | Default | Meaning |
@@ -234,6 +285,7 @@ notify removed = true
 | `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
 | `forget after` | `48h` | How long a check may go without a result before it counts as removed and is forgotten (`48h`, `8d`). Set it longer than the longest interval of the checks the target is sent. `0` never forgets: only the bound of 1000 checks per target does. At most ten years; a longer time is logged when the module loads and read as ten years. A value that is not a time is logged when the module loads and read as `48h`. |
 | `notify removed` | `false` | Mail every tracked check that stops reporting once more, as `removed`, before it is forgotten - whatever it last said. Off, only a check with an incident open is mentioned, as a warning in the log. Removing many schedules at once sends one mail per check. |
+| `heartbeat` | `0` | How often to mail a summary of the target even when nothing changed (`24h`, `7d`), so that one that does not arrive can be noticed; see [A heartbeat](#a-heartbeat). `0` sends none. At most ten years. A value that is not a time is logged when the module loads and sends none; so is a heartbeat on a target with `notify = all`, which it is ignored on. |
 
 !!! warning "The schedule must report every status"
     A target with `notify = changes` decides what to mail from the results it
@@ -258,6 +310,12 @@ with `source`):
 | reminder | `[REMINDER] disk on web01 is CRITICAL` | During an incident nothing changed for `remind every`. Sent from the module's own timer, not on the next result. |
 | recovery | `[RECOVERY] disk on web01 is OK` | The check counts as `OK` again. This closes the incident. |
 | removed | `[REMOVED] disk on web01 is UNKNOWN` | The check has not reported for `forget after`, and `notify removed` is set: sent for every tracked check, whatever it last said. It is forgotten, and an open incident is closed. |
+
+and, about the target rather than one check, when `heartbeat` is set:
+
+| Mail | Subject | When |
+|------|---------|------|
+| heartbeat | `[Heartbeat] NSClient++ on web01: 12 checks, 1 problem` | `heartbeat` has passed since the last one. See [A heartbeat](#a-heartbeat). |
 
 A check whose first result is `OK` sends nothing, and one whose first result is
 a problem sends a problem mail once it is confirmed. A problem is confirmed by
@@ -315,7 +373,8 @@ script — are tracked. `submit_smtp` from the command line or over REST, and
 
 The module publishes the queues as metrics: `smtp` bundle, `queued` (a gauge),
 `sent`, `failed` and `dropped` (counters since the agent started), one sample
-per target with the label `target`.
+per target with the label `target`. A heartbeat waiting to be retried counts in
+`queued`, and its attempts in `sent` and `failed`.
 
 ###### A check that stops reporting
 
@@ -361,6 +420,69 @@ names, status, host and the start of the output, at most 512 bytes, or 1 KiB
 for a check with an incident open. With the bound of 1000 checks that keeps
 a target's saved state under 2 MiB (under 1 MiB with no incident open).
 
+###### A heartbeat
+
+With `notify = changes` a healthy host sends nothing, and so does an agent that
+has stopped, crashed or lost its way to the mail server. `heartbeat` tells the
+two apart: every `heartbeat` (say `24h`) the target mails a summary of itself,
+whatever happened, so a day without one is the news.
+
+```ini
+[/settings/SMTP/client/targets/default]
+notify = changes
+heartbeat = 24h
+```
+
+!!! warning "A dead agent cannot report itself"
+    The heartbeat only says the agent was alive when it was sent. An agent
+    that is down sends nothing - no heartbeat either - and nothing in the
+    agent can change that. A heartbeat only helps if someone, or something
+    (a mail rule, a ticket system, a dead man's switch service), notices the
+    mail that did not come.
+
+The mail is kind `heartbeat`. Its status is `OK` when no incident is open, and
+otherwise the worst of the open ones (`UNKNOWN` counts as worse than
+`WARNING`); with the default subject it reads
+`[Heartbeat] NSClient++ on web01: 12 checks, 1 problem` (a subject of the
+target's own is rendered as it is, against the fields below). The body says how
+many checks the target tracks and how many have an incident open, then one line
+per open incident - its alias, the status the recipient was told, and since
+when - worst first, at most 20 and then "and N more". Only incidents the
+recipient was told about count: a problem not yet confirmed, or below
+`minimum status`, was never mailed and is not listed. A heartbeat is in no
+incident's thread: it has a `Message-ID` of its own and no `In-Reply-To`.
+
+| Field | Meaning |
+|-------|---------|
+| `is_heartbeat` | Set for a heartbeat, so a template can branch on it. |
+| `checks` | How many checks the target tracks. |
+| `problems` | How many of them have an incident open. |
+| `summary` | Both in words: `12 checks, 1 problem`, `3 checks, no problems`. |
+| `every` | The `heartbeat` setting, as a duration: `1d`. |
+| `has_open` | Whether any incident is open. |
+| `open` | The open incidents, worst first: `alias`, `status`, and `since` and `duration` - absent while the check has moved on and the mail that says so has not gone out yet. |
+| `more` | How many open incidents `open` leaves out; absent when none are. |
+
+When a heartbeat is due:
+
+- `heartbeat` after the last one went out, or, when none has, after the target
+  first started with no saved state. None is sent when the agent starts or
+  the settings are reloaded: the time of the last heartbeat is saved with the
+  rest of the state, and moved on by the time the agent was down like every
+  other clock there (see below). A heartbeat owed when the agent stopped and
+  not sent yet is sent once it is back.
+- The target's queue starts when the module loads, not on the first result,
+  so a heartbeat goes out even if no schedule reports.
+- It is sent from the target's own queue, after the checks' mails. At most one
+  is waiting at a time; it takes no room in the queue of 100 and is never
+  dropped. A heartbeat the server does not take is retried like any other
+  mail (5 seconds, 10, 20, ... up to every 5 minutes), and the next one is
+  counted from when it did go out.
+
+A heartbeat goes to the target's recipients and says no more about the host than
+the alert mails do: names, statuses and times of checks that were mailed
+about already.
+
 ###### When the agent is not running
 
 Time the agent did not live through does not count as silence. The saved state
@@ -373,8 +495,8 @@ not moved, so `since` and `duration` stay true. The same goes for a host that
 was suspended or a clock set forward while the agent ran. State saved in the
 future or more than a year ago moves nothing.
 
-An agent that is down sends nothing: no problem, no reminder, no recovery and
-no removal, for any check, until it runs again. That is a limit of mailing
+An agent that is down sends nothing: no problem, no reminder, no recovery, no
+removal and no heartbeat, for any check, until it runs again. That is a limit of mailing
 from the monitored host itself, not something a setting can change; watch the
 agent from somewhere else if that matters.
 

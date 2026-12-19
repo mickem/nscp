@@ -22,6 +22,15 @@
 //              removed`): in the incident's thread when one is open, a mail
 //              of its own otherwise
 //
+// and, about the target rather than one check:
+//
+//   heartbeat  `heartbeat` has passed since the last heartbeat went out (or,
+//              when none has, since the target started with nothing saved):
+//              how many checks are tracked, and the incidents open. With
+//              changes only, a healthy host and a dead agent both send
+//              nothing; a heartbeat that does not arrive is what tells them
+//              apart (heartbeat_due(), summarize()).
+//
 // The rules, in the order they apply to a result:
 //
 //   - The first `confirm` results after the agent started (or after the
@@ -71,6 +80,7 @@
 #include <stdexcept>
 #include <str/format.hpp>
 #include <string>
+#include <vector>
 
 namespace client {
 namespace notify {
@@ -83,7 +93,7 @@ enum class mode { all, changes };
 // Nagios codes, so a PB::Common::ResultCode converts by value.
 enum class status { ok = 0, warning = 1, critical = 2, unknown = 3 };
 
-enum class kind { none, problem, reminder, recovery, change, removed };
+enum class kind { none, problem, reminder, recovery, change, removed, heartbeat };
 
 inline const char *kind_name(const kind k) {
   switch (k) {
@@ -97,6 +107,8 @@ inline const char *kind_name(const kind k) {
       return "change";
     case kind::removed:
       return "removed";
+    case kind::heartbeat:
+      return "heartbeat";
     default:
       return "none";
   }
@@ -159,7 +171,7 @@ inline boost::optional<status> parse_status(const std::string &value) {
 // still the same check.
 inline std::chrono::seconds default_forget_after() { return std::chrono::hours(48); }
 
-// The longest `remind every` or `forget after` taken as written. The clock
+// The longest `remind every`, `forget after` or `heartbeat` taken as written. The clock
 // counts in units far smaller than a second, and a time of a few hundred
 // years does not fit it: compared with one, every check would count as
 // silent for too long. Ten years is as good as never.
@@ -173,20 +185,23 @@ struct policy {
   // 0 never forgets: only the bound on the checks tracked does.
   std::chrono::seconds forget_after = default_forget_after();
   bool notify_removed = false;
+  // How often the target mails a summary of itself; 0 never. Only with
+  // notify = changes.
+  std::chrono::seconds heartbeat{0};
 
   bool tracks() const { return notify == mode::changes; }
   bool operator==(const policy &o) const {
     return notify == o.notify && confirm == o.confirm && remind_every == o.remind_every && minimum == o.minimum && forget_after == o.forget_after &&
-           notify_removed == o.notify_removed;
+           notify_removed == o.notify_removed && heartbeat == o.heartbeat;
   }
   bool operator!=(const policy &o) const { return !(*this == o); }
 };
 
-// The six target keys as written, into a policy. A value that does not
+// The seven target keys as written, into a policy. A value that does not
 // parse keeps that key's default and says so in `problems`: a typo in
 // `notify` must not leave a target silent, so it reads as `all`.
 inline policy parse_policy(const std::string &notify, const std::string &confirm, const std::string &remind_every, const std::string &minimum,
-                           const std::string &forget_after, const std::string &notify_removed, std::string &problems) {
+                           const std::string &forget_after, const std::string &notify_removed, const std::string &heartbeat, std::string &problems) {
   policy p;
   const auto complain = [&problems](const std::string &what) {
     if (!problems.empty()) problems += "; ";
@@ -244,13 +259,38 @@ inline policy parse_policy(const std::string &notify, const std::string &confirm
     else if (r != "false" && r != "0" && r != "no" && r != "off")
       complain("notify removed = " + notify_removed + " is neither true nor false; using false");
   }
+  if (!heartbeat.empty()) {
+    try {
+      const long long seconds = str::format::stox_as_time_sec<long long>(heartbeat, "s");
+      if (seconds < 0) throw std::out_of_range("heartbeat");
+      p.heartbeat = std::chrono::seconds(seconds);
+      if (p.heartbeat > longest_time()) {
+        p.heartbeat = longest_time();
+        complain("heartbeat = " + heartbeat + " is longer than 10 years; using 10 years");
+      }
+    } catch (const std::exception &) {
+      complain("heartbeat = " + heartbeat + " is not a time (24h, 7d, 0); no heartbeat is sent");
+    }
+    // A target that mails every result already says it is alive with every
+    // mail, and has no notifier to send one from.
+    if (p.heartbeat.count() > 0 && !p.tracks()) {
+      complain("heartbeat = " + heartbeat + " is ignored: heartbeat needs notify = changes");
+      p.heartbeat = std::chrono::seconds(0);
+    }
+  }
   return p;
+}
+
+// The six keys before `heartbeat`, without one.
+inline policy parse_policy(const std::string &notify, const std::string &confirm, const std::string &remind_every, const std::string &minimum,
+                           const std::string &forget_after, const std::string &notify_removed, std::string &problems) {
+  return parse_policy(notify, confirm, remind_every, minimum, forget_after, notify_removed, std::string(), problems);
 }
 
 // The first four keys alone, the other two at their defaults.
 inline policy parse_policy(const std::string &notify, const std::string &confirm, const std::string &remind_every, const std::string &minimum,
                            std::string &problems) {
-  return parse_policy(notify, confirm, remind_every, minimum, std::string(), std::string(), problems);
+  return parse_policy(notify, confirm, remind_every, minimum, std::string(), std::string(), std::string(), problems);
 }
 
 // One alias of one target.
@@ -411,10 +451,107 @@ inline notification::state describe(const entry &e, const kind k, const std::str
   return st;
 }
 
+// --- the heartbeat -------------------------------------------------------------
+//
+// A summary of the target, mailed every `heartbeat`: it says the agent is
+// alive, and what is wrong as far as the recipient was told. It is about no
+// check in particular and in no incident's thread. When it is due is counted
+// from `from`: when the last heartbeat went out, or when the target first
+// started with no saved state (so none is sent at start-up, or by a settings
+// reload, which saves and reads the state back).
+
+inline bool heartbeat_due(const policy &p, const time_point from, const time_point now) {
+  if (!p.tracks() || p.heartbeat.count() <= 0 || from == time_point()) return false;
+  return now - from >= p.heartbeat;
+}
+
+// One open incident, as a heartbeat lists it: the status the recipient was
+// told, and since when the check has been in it - unset when the check has
+// moved on and the mail that says so has not gone out yet.
+struct heartbeat_line {
+  std::string alias;
+  status told = status::ok;
+  boost::optional<time_point> since;
+};
+
+struct heartbeat_summary {
+  // Checks tracked, and of them those with an incident open.
+  std::size_t checks = 0;
+  std::size_t open = 0;
+  // The worst status among the open incidents; OK with none open.
+  status worst = status::ok;
+  // The open incidents, worst first and then by name, at most the number
+  // summarize() was given; `more` is how many were left out.
+  std::vector<heartbeat_line> incidents;
+  std::size_t more = 0;
+};
+
+// How many open incidents a heartbeat lists before it says "and N more".
+inline std::size_t heartbeat_lines() { return 20; }
+
+inline heartbeat_summary summarize(const std::map<std::string, entry> &entries, const std::size_t max_lines = heartbeat_lines()) {
+  heartbeat_summary s;
+  s.checks = entries.size();
+  std::vector<heartbeat_line> open;
+  for (const auto &kv : entries) {
+    const entry &e = kv.second;
+    // Only what the recipient was told of: a problem not confirmed yet, or
+    // below `minimum status`, was never mailed and is not an incident.
+    if (!e.notified) continue;
+    heartbeat_line line;
+    line.alias = kv.first;
+    line.told = e.notified.value();
+    if (e.current && e.current.value() == line.told) line.since = e.since;
+    if (severity(line.told) > severity(s.worst)) s.worst = line.told;
+    open.push_back(line);
+  }
+  s.open = open.size();
+  // Stable: the map already has them by name.
+  std::stable_sort(open.begin(), open.end(), [](const heartbeat_line &a, const heartbeat_line &b) { return severity(a.told) > severity(b.told); });
+  if (open.size() > max_lines) {
+    s.more = open.size() - max_lines;
+    open.resize(max_lines);
+  }
+  s.incidents = std::move(open);
+  return s;
+}
+
+// "12 checks, 1 problem": what the default subject says.
+inline std::string summary_text(const heartbeat_summary &s) {
+  std::string out = std::to_string(s.checks) + (s.checks == 1 ? " check, " : " checks, ");
+  if (s.open == 0) return out + "no problems";
+  return out + std::to_string(s.open) + (s.open == 1 ? " problem" : " problems");
+}
+
+// The document fields of a heartbeat mail: kind, the counts and the open
+// incidents. No incident: it threads on nothing.
+inline notification::state describe_heartbeat(const heartbeat_summary &s, const std::chrono::seconds every, const time_point now) {
+  notification::state st;
+  st.kind = kind_name(kind::heartbeat);
+  st.checks = static_cast<long long>(s.checks);
+  st.problems = static_cast<long long>(s.open);
+  st.summary = summary_text(s);
+  st.every = notification::format_duration(every.count());
+  st.more = static_cast<long long>(s.more);
+  for (const heartbeat_line &l : s.incidents) {
+    notification::incident_line line;
+    line.alias = l.alias;
+    line.status = status_name(l.told);
+    if (l.since) {
+      line.since = notification::format_local_time(to_time_t(l.since.value()));
+      line.duration = notification::format_duration(std::chrono::duration_cast<std::chrono::seconds>(now - l.since.value()).count());
+    }
+    st.open.push_back(line);
+  }
+  return st;
+}
+
 // --- saved state -------------------------------------------------------------
 //
-// One JSON object per target: {"version": 1, "saved_at": <when>, "aliases":
-// {"<alias>": {...}}}, times as seconds since the epoch. What is saved is
+// One JSON object per target: {"version": 1, "saved_at": <when>,
+// "last_heartbeat": <when>, "aliases": {"<alias>": {...}}}, times as seconds
+// since the epoch. last_heartbeat is only there for a target with a heartbeat,
+// and is when the next one is counted from. What is saved is
 // what survives a restart; seen_since_start is deliberately not in it. A file
 // written before saved_at existed, or with the `interval` an older build
 // kept, reads the same way: the interval is ignored, and no saved_at shifts
@@ -516,7 +653,7 @@ inline void shift(entry &e, const std::chrono::seconds down) {
   if (e.last_sent != time_point()) e.last_sent += down;
 }
 
-inline std::string serialize(const entry_map &entries, const time_point saved_at = time_point()) {
+inline std::string serialize(const entry_map &entries, const time_point saved_at = time_point(), const time_point last_heartbeat = time_point()) {
   boost::json::object aliases;
   for (const auto &kv : entries) {
     const entry &e = kv.second;
@@ -540,6 +677,7 @@ inline std::string serialize(const entry_map &entries, const time_point saved_at
   boost::json::object root;
   root["version"] = 1;
   if (saved_at != time_point()) root["saved_at"] = detail::seconds_of(saved_at);
+  if (last_heartbeat != time_point()) root["last_heartbeat"] = detail::seconds_of(last_heartbeat);
   root["aliases"] = std::move(aliases);
   return boost::json::serialize(root);
 }
@@ -547,12 +685,16 @@ inline std::string serialize(const entry_map &entries, const time_point saved_at
 // The saved state, as of `now`: every check's clocks moved on by the time the
 // agent was down. Whether a check has been silent too long is for the
 // notifier to decide, with the target's `forget after`. Throws
-// std::exception on anything that is not a file this wrote.
-inline entry_map deserialize(const std::string &text, const time_point now) {
+// std::exception on anything that is not a file this wrote. `last_heartbeat`
+// is set to the saved one, moved on the same way, or to nothing when none was
+// saved (a file from before heartbeats, or a target without one).
+inline entry_map deserialize(const std::string &text, const time_point now, time_point &last_heartbeat) {
   const boost::json::value root = boost::json::parse(text);
   const boost::json::object &r = root.as_object();
   if (detail::get_int(r, "version") != 1) throw std::runtime_error("unknown version");
   const std::chrono::seconds down = time_stands_still(detail::at_seconds(detail::get_int(r, "saved_at")), now);
+  last_heartbeat = time_point();
+  if (const long long beat = detail::get_int(r, "last_heartbeat")) last_heartbeat = detail::at_seconds(beat) + down;
   entry_map out;
   for (const auto &kv : r.at("aliases").as_object()) {
     const boost::json::object &o = kv.value().as_object();
@@ -577,6 +719,11 @@ inline entry_map deserialize(const std::string &text, const time_point now) {
     out[std::string(kv.key())] = e;
   }
   return out;
+}
+
+inline entry_map deserialize(const std::string &text, const time_point now) {
+  time_point ignored;
+  return deserialize(text, now, ignored);
 }
 
 }  // namespace notify

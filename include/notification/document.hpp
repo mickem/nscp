@@ -49,6 +49,20 @@
 //   incident    the id of one problem-to-recovery span; the mails of one
 //               incident share it
 // All but kind and kind_title are absent for a result.
+//
+// A heartbeat (kind heartbeat, kind_title Heartbeat, is_heartbeat) is about
+// the target rather than a check. Its status is OK with no incident open and
+// the worst open one otherwise, it has no incident, and it adds:
+//
+//   checks      how many checks the target tracks
+//   problems    how many of them have an incident open
+//   summary     both in words: "12 checks, 1 problem"
+//   every       how often a heartbeat is sent: 24h, 1d
+//   has_open    whether any incident is open
+//   open[]      the open incidents, worst first: alias, status (what the
+//               recipient was told), since and duration (absent when the check
+//               has moved on and the mail saying so has not gone out yet)
+//   more        how many open incidents open[] leaves out; absent for none
 
 #include <boost/date_time/c_local_time_adjustor.hpp>
 #include <boost/date_time/posix_time/posix_time.hpp>
@@ -60,6 +74,7 @@
 #include <str/format.hpp>
 #include <str/xtos.hpp>
 #include <string>
+#include <vector>
 
 namespace notification {
 
@@ -78,6 +93,14 @@ inline std::string status_name(const PB::Common::ResultCode code) {
 
 // What a mail is about, beyond the result it carries. Default-constructed it
 // is a plain result: every result sent as it arrives.
+// One open incident, as a heartbeat lists it.
+struct incident_line {
+  std::string alias;
+  std::string status;
+  std::string since;
+  std::string duration;
+};
+
 struct state {
   std::string kind = "result";
   std::string previous;
@@ -85,6 +108,13 @@ struct state {
   std::string duration;
   long long count = 0;
   std::string incident;
+  // A heartbeat's alone.
+  long long checks = 0;
+  long long problems = 0;
+  std::string summary;
+  std::string every;
+  std::vector<incident_line> open;
+  long long more = 0;
 };
 
 inline std::string kind_title(const std::string &kind) {
@@ -93,6 +123,8 @@ inline std::string kind_title(const std::string &kind) {
   if (kind == "recovery") return "RECOVERY";
   if (kind == "change") return "CHANGE";
   if (kind == "removed") return "REMOVED";
+  // Not an alert: not shouted.
+  if (kind == "heartbeat") return "Heartbeat";
   // A result has no kind worth a word: the bracket says who sent it, as the
   // subject always has.
   return "NSClient++";
@@ -198,6 +230,7 @@ inline mustache::value build_document(const PB::Commands::QueryResponseMessage::
   doc.set("is_recovery", about.kind == "recovery");
   doc.set("is_change", about.kind == "change");
   doc.set("is_removed", about.kind == "removed");
+  doc.set("is_heartbeat", about.kind == "heartbeat");
   // Left out rather than set empty: `${since}` in a one-line template then
   // stays as written for a result, the way an unknown name does, and a
   // Mustache section on it is simply false.
@@ -207,6 +240,24 @@ inline mustache::value build_document(const PB::Commands::QueryResponseMessage::
     if (!about.duration.empty()) doc.set("duration", about.duration);
     if (about.count > 0) doc.set("count", about.count);
     if (!about.incident.empty()) doc.set("incident", about.incident);
+  }
+  if (about.kind == "heartbeat") {
+    doc.set("checks", about.checks);
+    doc.set("problems", about.problems);
+    doc.set("summary", about.summary);
+    if (!about.every.empty()) doc.set("every", about.every);
+    doc.set("has_open", !about.open.empty());
+    mustache::value open = mustache::value::list();
+    for (const incident_line &l : about.open) {
+      mustache::value item = mustache::value::object();
+      item.set("alias", l.alias);
+      item.set("status", l.status);
+      if (!l.since.empty()) item.set("since", l.since);
+      if (!l.duration.empty()) item.set("duration", l.duration);
+      open.push_back(std::move(item));
+    }
+    doc.set("open", std::move(open));
+    if (about.more > 0) doc.set("more", about.more);
   }
   return doc;
 }
