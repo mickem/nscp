@@ -131,8 +131,8 @@ test alert on web01.example.com is WARNING
 
 This is a test alert sent with `nscp smtp test`. Nothing is wrong: the figures below are made up to show what an alert looks like.
 
-  C: used = 91%, warn 85, crit 95
-  C: free = 22.4GB, warn 37.5, crit 12.5
+  C: used = 91%, warn 85%, crit 95%
+  C: free = 22.4GB, warn 37.5GB, crit 12.5GB
 
 -- 
 NSClient++ on web01.example.com, check "check_drivesize", 2026-12-19 10:57:19
