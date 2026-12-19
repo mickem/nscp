@@ -17,7 +17,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-import { NscpInstance, itOnUnix, describeWithModules } from "@fixtures/index";
+import { NscpInstance, itOnUnix, itOnWindows, describeWithModules } from "@fixtures/index";
 
 jest.setTimeout(180_000);
 
@@ -346,6 +346,60 @@ describeWithModules("CheckDisk")("CheckDisk file access modes", () => {
       expect(code).toBe(UNKNOWN);
       expect(out).toMatch(/expected any, allowed or predefined/);
       await setAccess("any");
+    });
+  });
+
+  // --- the pattern cannot carry the scan to another server or a device --------
+  //
+  // The Windows scanner appends `pattern` to the folder it walks. In `any`
+  // mode a pattern may carry separators, so the joined search string - not
+  // only the root - has to stay on the root that was checked: `\` joined with
+  // `\server\share\*` is a share on a server nothing was held against.
+  describe("pattern joined to the root", () => {
+    afterAll(() => setAccess("any"));
+
+    itOnWindows("refuses a pattern which turns the root into another server or a pipe", async () => {
+      await setAccess("any");
+      for (const pattern of ["\\nscp-it-evil\\share\\*", "/nscp-it-evil/share/*", "\\.\\pipe\\*", "\\localhost\\IPC$\\x"]) {
+        const { out, code } = await query("check_files", ["path=\\", `pattern=${pattern}`]);
+        expect(code).toBe(UNKNOWN);
+        expect(out).toMatch(/Refusing pattern/);
+      }
+    });
+
+    itOnWindows("still scans a sub-folder named in the pattern", async () => {
+      await setAccess("any");
+      const { out } = await query("check_files", [`path=${allowedDir}`, "pattern=sub\\*.*", "empty-state=ok"]);
+      expect(out).not.toMatch(/Refusing pattern/);
+    });
+  });
+
+  // --- a device or a pipe is refused, not reported as an empty folder --------
+  describe("device and pipe names", () => {
+    itOnWindows("check_files, check_single_file and check_disk_write refuse one by name", async () => {
+      await setAccess("any");
+      for (const name of ["\\\\.\\pipe\\nscp-it-pipe", "\\\\localhost\\IPC$\\nscp-it-pipe"]) {
+        // ignore-missing and empty-state=ok must not turn the refusal into OK.
+        const files = await query("check_files", [`path=${name}`, "ignore-missing=true", "empty-state=ok"]);
+        expect(files.code).toBe(UNKNOWN);
+        expect(files.out).toMatch(/Refusing .*names a device or a pipe/);
+
+        const single = await query("check_single_file", [`file=${name}`, "ignore-missing=true"]);
+        expect(single.code).toBe(UNKNOWN);
+        expect(single.out).toMatch(/Refusing .*names a device or a pipe/);
+
+        const write = await query("check_disk_write", [`file=${name}`]);
+        expect(write.code).toBe(UNKNOWN);
+        expect(write.out).toMatch(/Refusing .*names a device or a pipe/);
+      }
+    });
+
+    itOnWindows("check_disk_write still writes, reads back and removes an ordinary file", async () => {
+      await setAccess("any");
+      const target = path.join(scratch, "write-test-\u00e5\u00e4\u00f6.tmp");
+      const { out } = await query("check_disk_write", [`file=${target}`, "size=4k"]);
+      expect(out).not.toMatch(/failed to|Refusing/);
+      expect(fs.existsSync(target)).toBe(false);
     });
   });
 });
