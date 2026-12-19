@@ -48,7 +48,12 @@ struct connection_data : socket_helpers::connection_info {
   std::string template_string;
   std::string template_file;       // a Mustache template for the body; wins over template_string
   std::string text_template_file;  // a Mustache template for the text alternative of an HTML body
-  std::string format;              // "html" | "text": whether an HTML body may be sent at all
+  // The same three for a heartbeat (notify = changes, `heartbeat`), which
+  // never uses the alert ones above; empty means the built-in ones.
+  std::string heartbeat_subject;
+  std::string heartbeat_template_file;
+  std::string heartbeat_text_template_file;
+  std::string format;  // "html" | "text": whether an HTML body may be sent at all
 
   connection_data(client::destination_container arguments, client::destination_container sender_container) {
     address = arguments.address.host;
@@ -87,6 +92,10 @@ struct connection_data : socket_helpers::connection_info {
     // and this names a file the agent reads and mails out.
     template_file = arguments.get_settings_only_data("template file");
     text_template_file = arguments.get_settings_only_data("text template file");
+    heartbeat_subject = arguments.get_string_data("heartbeat subject");
+    // Settings-only for the same reason as `template file`.
+    heartbeat_template_file = arguments.get_settings_only_data("heartbeat template file");
+    heartbeat_text_template_file = arguments.get_settings_only_data("heartbeat text template file");
     format = arguments.get_string_data("format");
     if (format.empty()) format = "html";
 
@@ -127,6 +136,8 @@ struct connection_data : socket_helpers::connection_info {
     ss << ", template-len: " << template_string.size();
     if (!template_file.empty()) ss << ", template-file: " << template_file;
     if (!text_template_file.empty()) ss << ", text-template-file: " << text_template_file;
+    if (!heartbeat_template_file.empty()) ss << ", heartbeat-template-file: " << heartbeat_template_file;
+    if (!heartbeat_text_template_file.empty()) ss << ", heartbeat-text-template-file: " << heartbeat_text_template_file;
     ss << ", format: " << format;
     return ss.str();
   }
@@ -217,6 +228,12 @@ inline std::string render_default_template(const char* text, const mustache::val
 // document, and the incident the mail threads on. The mail that opens an
 // incident takes its Message-ID from it; the ones after it name that id in
 // In-Reply-To and References.
+//
+// A heartbeat (kind heartbeat) is about the target, not a check, and is
+// built from its own settings in the same order: `heartbeat subject`,
+// `heartbeat template file` and `heartbeat text template file`, and the
+// built-in heartbeat ones where they are not set. It never uses the alert
+// `subject`, `template` or `template file`, which are written for a check.
 inline smtp::message build_message(const connection_data& con, const ::PB::Commands::QueryResponseMessage_Response& p, const std::string& time,
                                    const notification::state& about = notification::state()) {
   const mustache::value document = notification::build_document(p, con.sender_hostname, time, about);
@@ -228,8 +245,18 @@ inline smtp::message build_message(const connection_data& con, const ::PB::Comma
   smtp::message msg;
   msg.from = con.sender;
   msg.to = smtp::detail::split_recipients(con.recipient_str);
+  const bool heartbeat = about.kind == "heartbeat";
+  const std::string subject_template =
+      heartbeat ? (con.heartbeat_subject.empty() ? std::string(defaults::heartbeat_subject) : con.heartbeat_subject) : con.subject_template;
+  const std::string& template_file = heartbeat ? con.heartbeat_template_file : con.template_file;
+  const std::string& text_template_file = heartbeat ? con.heartbeat_text_template_file : con.text_template_file;
+  // There is no one-line body template for a heartbeat.
+  const std::string template_string = heartbeat ? std::string() : con.template_string;
+  const char* const default_html = heartbeat ? defaults::heartbeat_html_template : defaults::html_template;
+  const char* const default_text = heartbeat ? defaults::heartbeat_text_template : defaults::text_template;
+
   // A header is one line, whatever the check printed.
-  msg.subject = notification::single_line(notification::render_line(con.subject_template, document));
+  msg.subject = notification::single_line(notification::render_line(subject_template, document));
   if (!about.incident.empty()) {
     const std::string thread = smtp::detail::thread_message_id(about.incident, con.sender, con.ehlo_name());
     if (about.kind == "problem")
@@ -239,21 +266,21 @@ inline smtp::message build_message(const connection_data& con, const ::PB::Comma
   }
 
   std::string html;
-  if (!con.template_file.empty()) {
-    if (!is_html_template(con.template_file)) {
-      msg.body = render_template_file(con.template_file, document, false);
+  if (!template_file.empty()) {
+    if (!is_html_template(template_file)) {
+      msg.body = render_template_file(template_file, document, false);
       return msg;
     }
-    html = render_template_file(con.template_file, document, true);
-  } else if (!con.template_string.empty()) {
-    msg.body = notification::render_line(notification::expand_newlines(con.template_string), document);
+    html = render_template_file(template_file, document, true);
+  } else if (!template_string.empty()) {
+    msg.body = notification::render_line(notification::expand_newlines(template_string), document);
     return msg;
   } else {
-    html = render_default_template(defaults::html_template, document, true);
-    msg.body = render_default_template(defaults::text_template, document, false);
+    html = render_default_template(default_html, document, true);
+    msg.body = render_default_template(default_text, document, false);
   }
-  if (!con.text_template_file.empty())
-    msg.body = render_template_file(con.text_template_file, document, false);
+  if (!text_template_file.empty())
+    msg.body = render_template_file(text_template_file, document, false);
   else if (msg.body.empty())
     msg.body = html_to_text(html);
   if (want_html) msg.html = html;
@@ -272,6 +299,16 @@ inline PB::Commands::QueryResponseMessage::Response sample_result() {
   PB::Commands::QueryResponseMessage::Response::Line* line = result.add_lines();
   line->set_message("This is a test alert sent with `nscp smtp test`. Nothing is wrong: the figures below are made up to show what an alert looks like.");
   nscapi::protobuf::functions::parse_performance_data(line, "'C: used'=91%;85;95;0;100 'C: free'=22.4GB;37.5;12.5;0;250");
+  return result;
+}
+
+// What a heartbeat's document is built from besides its own fields
+// (notification::state): its status alone. notification::build_document()
+// reads the status, and the is_ok ... is_unknown flags the title is coloured
+// by, from a result; everything else a heartbeat shows is in `about`.
+inline PB::Commands::QueryResponseMessage::Response heartbeat_result(const client::notify::status status) {
+  PB::Commands::QueryResponseMessage::Response result;
+  result.set_result(static_cast<PB::Common::ResultCode>(static_cast<int>(status)));
   return result;
 }
 

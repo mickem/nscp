@@ -128,6 +128,30 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
       builtIn: "false",
       help: "With changes, mail every tracked check that stops reporting once more before it is forgotten, as REMOVED and UNKNOWN (in the problem's thread when one is open). Removing many schedules at once sends one mail per check. Off only logs a warning for an open problem.",
     },
+    heartbeat: {
+      label: "Heartbeat every",
+      kind: "text",
+      builtIn: "0",
+      help: "With changes, how often to mail a summary of the target even when nothing changed: 24h, 7d. A heartbeat that does not arrive says the agent is down or cannot reach the server, which the agent itself cannot. 0 sends none.",
+    },
+    "heartbeat subject": {
+      label: "Heartbeat subject",
+      kind: "text",
+      builtIn: "[${kind_title}] NSClient++ on ${host}: ${summary}",
+      help: "The subject of a heartbeat mail: ${summary}, ${checks}, ${problems}, ${status}, ${host}. A heartbeat never uses the alert subject.",
+    },
+    "heartbeat template file": {
+      label: "Heartbeat template file",
+      kind: "text",
+      builtIn: "",
+      help: "A Mustache template for the body of a heartbeat mail: {{summary}}, and {{#open}}{{alias}} {{status}} {{since}}{{/open}} for the open problems. A file named .html is an HTML body; any other is plain text. Empty sends the built-in heartbeat mail.",
+    },
+    "heartbeat text template file": {
+      label: "Heartbeat text template file",
+      kind: "text",
+      builtIn: "",
+      help: "A Mustache template for the plain-text alternative of an HTML heartbeat body. Empty uses the HTML without its tags.",
+    },
     "allow recipient override": {
       label: "Let a request choose From and To",
       kind: "bool",
@@ -144,7 +168,18 @@ export const SMTP_CLIENT_TARGETS: TargetSpec = {
     },
     {
       title: "When to mail",
-      keys: ["notify", "confirm", "remind every", "minimum status", "forget after", "notify removed"],
+      keys: [
+        "notify",
+        "confirm",
+        "remind every",
+        "minimum status",
+        "forget after",
+        "notify removed",
+        "heartbeat",
+        "heartbeat subject",
+        "heartbeat template file",
+        "heartbeat text template file",
+      ],
     },
   ],
   risks: (v) => {

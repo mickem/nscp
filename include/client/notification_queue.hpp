@@ -52,7 +52,12 @@
 // agent was not running at all is not counted either: the saved state says
 // when it was saved, and load() moves the clocks on by the time since.
 //
-// Reminders are due on this thread's clock, not on the next result.
+// Reminders are due on this thread's clock, not on the next result. So is
+// the heartbeat (a target's `heartbeat`): when heartbeat_due() says so, a
+// summary of the target (summarize()) is sent from this thread, after the
+// checks' mails. At most one is waiting at a time; it is not in the queue, so
+// it takes no room there and is never dropped, and it is retried with the
+// same backoff. When the last one went out is saved with the state.
 //
 // The notifier keeps no file of its own. Its state is handed to `write_state`
 // when it stops - the agent exits, the module is unloaded, the settings are
@@ -298,6 +303,16 @@ class notifier {
       log(log_level::warning, std::to_string(removals_waiting) + " removal mails wait for room in the queue (at most " + std::to_string(opts_.max_queued) +
                                   " mails are queued); they are sent as it empties");
     removals_waiting_ = removals_waiting;
+    if (opts_.rules.tracks() && opts_.rules.heartbeat.count() > 0) {
+      // Nothing saved to count from: from now, the start.
+      if (last_heartbeat_ == time_point()) last_heartbeat_ = now;
+      if (!heartbeat_waiting_ && heartbeat_due(opts_.rules, last_heartbeat_, now)) {
+        heartbeat_waiting_ = true;
+        heartbeat_attempts_ = 0;
+        heartbeat_next_ = now;
+        update_queued();
+      }
+    }
 
     while (!stopping_) {
       auto due = queue_.begin();
@@ -379,6 +394,7 @@ class notifier {
       }
       update_queued();
     }
+    if (heartbeat_waiting_ && !stopping_ && heartbeat_next_ <= now) send_heartbeat(lock, at);
 
     time_point next = now + std::chrono::hours(1);
     for (const auto &i : queue_) {
@@ -403,6 +419,12 @@ class notifier {
     }
     // Removals waiting for room: the queue may have emptied in this pass.
     if (removals_waiting_ > 0) next = (std::min)(next, now + std::chrono::seconds(1));
+    if (heartbeat_waiting_) {
+      next = (std::min)(next, heartbeat_next_);
+    } else if (opts_.rules.tracks() && opts_.rules.heartbeat.count() > 0 && last_heartbeat_ != time_point()) {
+      const time_point beat = last_heartbeat_ + opts_.rules.heartbeat;
+      if (beat > now) next = (std::min)(next, beat);
+    }
     return (std::max)(next, now);
   }
 
@@ -483,13 +505,15 @@ class notifier {
     try {
       const std::string text = opts_.read_state();
       if (text.empty()) return;
-      entry_map loaded = deserialize(text, now);
+      time_point last_heartbeat;
+      entry_map loaded = deserialize(text, now, last_heartbeat);
       // Kept for removals this target no longer mails.
       if (!opts_.rules.notify_removed) {
         for (auto &kv : loaded) kv.second.kept.clear();
       }
       std::lock_guard<std::mutex> lock(mutex_);
       entries_ = std::move(loaded);
+      last_heartbeat_ = last_heartbeat;
       // State from a build with a larger bound.
       make_room(opts_.max_tracked);
     } catch (const std::exception &e) {
@@ -507,7 +531,10 @@ class notifier {
       // Closed and saved: the state belongs to the notifier that replaced
       // this one.
       if (retired_) return false;
-      text = serialize(entries_, now);
+      // Only a target with a heartbeat saves when the last one went out: one
+      // that turns it on starts counting afresh rather than from a time long
+      // gone.
+      text = serialize(entries_, now, opts_.rules.heartbeat.count() > 0 ? last_heartbeat_ : time_point());
     }
     std::string error = "it was not taken";
     try {
@@ -539,6 +566,12 @@ class notifier {
     return ss.str();
   }
   static std::size_t max_key_length() { return 256; }
+  // When the next heartbeat is counted from: when the last one went out, or
+  // the start. Nothing before the first pass of a target with a heartbeat.
+  time_point last_heartbeat() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return last_heartbeat_;
+  }
   std::size_t tracked() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return entries_.size();
@@ -612,6 +645,42 @@ class notifier {
     log(log_level::warning, "the clock moved " + std::to_string(gap.count()) + "s ahead of this agent (a suspended host, or a clock that was set); " +
                                 "not counting it against the checks");
     for (auto &kv : entries_) shift(kv.second, gap);
+    if (last_heartbeat_ != time_point()) last_heartbeat_ += gap;
+  }
+  // Send the heartbeat that is waiting: the summary as it is now. The last
+  // heartbeat moves only when it went out; a failure backs off like any
+  // other mail. Caller holds mutex_, through `lock`.
+  void send_heartbeat(std::unique_lock<std::mutex> &lock, time_point &at) {
+    message_type msg;
+    msg.what = kind::heartbeat;
+    const heartbeat_summary summary = summarize(entries_);
+    msg.told = summary.worst;
+    msg.about = describe_heartbeat(summary, opts_.rules.heartbeat, at);
+    lock.unlock();
+    std::string error;
+    bool ok = false;
+    const std::chrono::steady_clock::time_point began = stopwatch_();
+    try {
+      ok = send_(msg, error);
+    } catch (const std::exception &e) {
+      error = e.what();
+    } catch (...) {
+      error = "the send threw something that is not an exception";
+    }
+    const std::chrono::seconds took = std::chrono::duration_cast<std::chrono::seconds>(stopwatch_() - began);
+    if (took.count() > 0) at += took;
+    lock.lock();
+    if (ok) {
+      ++stats_->sent;
+      last_heartbeat_ = at;
+      heartbeat_waiting_ = false;
+    } else {
+      ++stats_->failed;
+      heartbeat_next_ = at + backoff(++heartbeat_attempts_);
+      log(log_level::warning, "could not send the heartbeat mail (attempt " + std::to_string(heartbeat_attempts_) + ", next in " +
+                                  std::to_string(std::chrono::duration_cast<std::chrono::seconds>(heartbeat_next_ - at).count()) + "s): " + error);
+    }
+    update_queued();
   }
   // Whether there is a result to say a mail about `alias` with, restoring
   // one from what was kept when there is not. Caller holds mutex_.
@@ -722,7 +791,7 @@ class notifier {
     }
     push_item(alias, k, k == kind::problem ? make_id_() : e.incident, now);
   }
-  void update_queued() { stats_->queued = static_cast<long long>(queue_.size()); }
+  void update_queued() { stats_->queued = static_cast<long long>(queue_.size()) + (heartbeat_waiting_ ? 1 : 0); }
   void log(const log_level level, const std::string &text) const {
     if (!log_) return;
     try {
@@ -758,6 +827,12 @@ class notifier {
   // Removal mails that waited for room in the queue on the last pass.
   std::size_t removals_waiting_ = 0;
   unsigned long long generation_ = 0;
+  // The heartbeat: when the next one is counted from, and the one waiting to
+  // go out, if any.
+  time_point last_heartbeat_;
+  bool heartbeat_waiting_ = false;
+  unsigned heartbeat_attempts_ = 0;
+  time_point heartbeat_next_;
 
   std::shared_ptr<boost::thread> thread_;
 };

@@ -100,6 +100,7 @@ describe("e-mail alerts on changes only", () => {
     setFlag("nag", "critical");
     setFlag("retry", "critical");
     setFlag("alt", "alternate");
+    setFlag("pulse", "critical");
 
     nscp = new NscpInstance({ workDir, pathOverrides: { scripts } });
     await nscp.configure({
@@ -159,6 +160,16 @@ describe("e-mail alerts on changes only", () => {
         interval: "1h",
         "run on startup": "true",
       },
+      // Mails a summary every 3s, to its own recipient: one check broken,
+      // one fine. Its alert body is a one-line template of its own, which
+      // the heartbeat does not use.
+      "/settings/SMTP/client/targets/beat": {
+        heartbeat: "3s",
+        recipient: "beat@example.com",
+        template: "alert: ${alias} is ${status}",
+      },
+      "/settings/scheduler/schedules/pulse": { command: "check_flag pulse", target: "beat" },
+      "/settings/scheduler/schedules/calm": { command: "check_flag calm", target: "beat" },
     });
     nscp.start();
   });
@@ -302,6 +313,41 @@ describe("e-mail alerts on changes only", () => {
     expect(removed.parts[0].body).not.toContain("recovery");
     // Nothing else about it: an OK check sends no other mail.
     expect(allFor(server, "quiet")).toHaveLength(1);
+  });
+
+  it("mails a heartbeat that summarises the target, in no thread", async () => {
+    const subject = `[Heartbeat] NSClient++ on ${HOST}: 2 checks, 1 problem`;
+    const deadline = Date.now() + 30_000;
+    let beat: SmtpConversation | undefined;
+    // The first may go out before both checks have reported.
+    while (!(beat = server.delivered.find((m) => subjectOf(m) === subject))) {
+      if (Date.now() > deadline) {
+        throw new Error(`no heartbeat; got: ${JSON.stringify(server.delivered.map(subjectOf))}`);
+      }
+      await sleep(100);
+    }
+    expect(beat.rcptTo).toEqual(["beat@example.com"]);
+    const mail = parseMail(beat.data ?? "");
+    expect(mail.headers["in-reply-to"]).toBeUndefined();
+    expect(mail.headers["references"]).toBeUndefined();
+    expect(mail.headers["message-id"]).not.toMatch(/nscp-incident/);
+    expect(mail.parts[0].body).toContain(`NSClient++ on ${HOST} is running: 2 checks, 1 problem.`);
+    expect(mail.parts[0].body).toMatch(
+      /\nOpen problems:\n {2}pulse is CRITICAL since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(\d+s\)\n/,
+    );
+    expect(mail.parts[0].body).toContain("A heartbeat is mailed every 3s while the agent runs.");
+    expect(mail.parts[1].body).toContain("is running: 2 checks, 1 problem");
+    expect(mail.parts[1].body).toContain("#c62828");
+
+    // The problem itself was mailed once, with the target's alert template;
+    // the heartbeats keep coming without mailing it again.
+    await sleep(4_000);
+    const problems = mails(server, "PROBLEM", "pulse");
+    expect(problems).toHaveLength(1);
+    expect(parseMail(problems[0].data ?? "").parts[0].body).toContain("alert: pulse is CRITICAL");
+    const beats = server.delivered.filter((m) => subjectOf(m).startsWith("[Heartbeat] "));
+    expect(beats.length).toBeGreaterThan(1);
+    expect(beats.every((m) => m.rcptTo.join() === "beat@example.com")).toBe(true);
   });
 });
 

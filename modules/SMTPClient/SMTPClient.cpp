@@ -32,16 +32,16 @@ SMTPClient::SMTPClient()
 SMTPClient::~SMTPClient() { stop_notifiers(); }
 
 namespace {
-// The notification policy of a configured target: its six keys as the
+// The notification policy of a configured target: its seven keys as the
 // settings have them, never as a request does.
 client::notify::policy policy_of(const client::destination_container &target, std::string &problems) {
   return client::notify::parse_policy(target.get_string_data("notify"), target.get_string_data("confirm"), target.get_string_data("remind every"),
                                       target.get_string_data("minimum status"), target.get_string_data("forget after"),
-                                      target.get_string_data("notify removed"), problems);
+                                      target.get_string_data("notify removed"), target.get_string_data("heartbeat"), problems);
 }
 }  // namespace
 
-bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
+bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   std::wstring template_string, sender, recipient;
   // Entered again on the live module by a settings reload: whatever the
   // previous load started stops first, and a target's notifier is created
@@ -110,14 +110,25 @@ bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode) {
     // `default` is kept as a template rather than an object, so it is named.
     std::set<std::string> names{"default"};
     for (const std::string &name : client_.targets.get_alias_list()) names.insert(name);
+    std::map<std::string, client::notify::policy> beating;
     for (const std::string &name : names) {
       std::string problems;
-      policy_of(client_.get_target(name), problems);
+      const client::destination_container target = client_.get_target(name);
+      const client::notify::policy rules = policy_of(target, problems);
       if (!problems.empty()) NSC_LOG_ERROR("SMTP target " + name + ": " + problems);
+      // Keyed as handleNotification() keys the target's results.
+      if (rules.heartbeat.count() > 0) beating[target.configured_target.empty() ? name : target.configured_target] = rules;
     }
     {
       std::lock_guard<std::mutex> lock(notifiers_mutex_);
       accepting_ = true;
+    }
+    // A target with a heartbeat starts its notifier now rather than on its
+    // first result: the heartbeat is what says the agent is alive, and must
+    // not wait for a schedule to report. Not for a module loaded only to run
+    // a command (dontStart), which would start a thread for nothing.
+    if (mode != NSCAPI::dontStart) {
+      for (const auto &kv : beating) notifier_for(kv.first, kv.second);
     }
 
     nscapi::core_helper core(get_core(), get_id());
@@ -222,7 +233,13 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
   const std::shared_ptr<smtp_client::smtp_client_handler> handler = handler_;
   const auto n = std::make_shared<notifier_type>(
       opts,
-      [handler](const notifier_type::message_type &m, std::string &error) {
+      [this, handler, target](const notifier_type::message_type &m, std::string &error) {
+        // About the target, not a result: it goes from the target as it is
+        // configured, about this agent. Safe on the notifier's thread for
+        // the same reason `restore` is: the notifiers are stopped before the
+        // targets are read again or cleared.
+        if (m.what == client::notify::kind::heartbeat)
+          return handler->send_notification(client_.get_sender(), client_.get_target(target), smtp_client::heartbeat_result(m.told), m.about, error);
         if (m.what == client::notify::kind::removed)
           return handler->send_notification(m.payload.sender, m.payload.target, smtp_client::removed_result(m.payload.result), m.about, error);
         return handler->send_notification(m.payload.sender, m.payload.target, m.payload.result, m.about, error);
