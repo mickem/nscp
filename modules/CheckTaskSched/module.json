@@ -13,6 +13,9 @@
 	},
 
 	"facts" : true,
+	"discovery" : {
+		"host.tasks"	: { "kind": "presence", "description": "The scheduled tasks of this host: path, name, and whether each is enabled or hidden" }
+	},
 	"commands" : {
 		"check_tasksched"	: "Check status of scheduled jobs.",
 		"CheckTaskSched"	: "Legacy version of check_tasksched"

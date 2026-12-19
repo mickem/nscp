@@ -51,6 +51,20 @@ void CheckTaskSched::fetchFacts(const nscapi::facts::request &request, nscapi::f
   }
 }
 
+void CheckTaskSched::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "host.tasks") {
+    // The reader behind the tasks.scheduled fact set; what it throws is
+    // reported as a failed probe by the generated glue.
+    for (const task_facts::task &t : task_facts::gather()) {
+      if (t.id.empty()) continue;
+      auto record = response.record(t.id);
+      record.value("name", t.name).value("folder", t.folder).value("enabled", t.enabled);
+      // Not known on the legacy Task Scheduler API.
+      if (t.hidden >= 0) record.value("hidden", t.hidden == 1);
+    }
+  }
+}
+
 void log_args(const PB::Commands::QueryRequestMessage::Request &request) {
   std::stringstream ss;
   for (int i = 0; i < request.arguments_size(); i++) {
