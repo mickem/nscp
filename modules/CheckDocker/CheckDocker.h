@@ -4,12 +4,15 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 #include <nscapi/nscapi_facts_helper.hpp>
 #include <nscapi/plugin.hpp>
 #include <nscapi/protobuf/command.hpp>
+#include <nscapi/protobuf/diagnostics.hpp>
 #include <nscapi/settings/snapshot.hpp>
 
 #include "check_docker.hpp"
+#include "docker_diagnostics.hpp"
 
 class CheckDocker : public nscapi::impl::simple_plugin {
   // The module's connection defaults, swapped whole on every load and read
@@ -21,6 +24,11 @@ class CheckDocker : public nscapi::impl::simple_plugin {
   std::atomic<bool> facts_daemon_{false};
   std::atomic<bool> facts_containers_{false};
   std::atomic<bool> facts_images_{false};
+  // The docker.containers diagnostics reader ([/settings/docker/diagnostics]
+  // containers), on a thread of its own; null while the section is off.
+  // Swapped whole on every load, read by fetchDiagnostics on the core's
+  // thread, hence the atomic load/store.
+  std::shared_ptr<docker_diagnostics::collector> diagnostics_;
 
  public:
   CheckDocker() {}
@@ -31,6 +39,9 @@ class CheckDocker : public nscapi::impl::simple_plugin {
 
   // Host facts
   void fetchFacts(const nscapi::facts::request &request, nscapi::facts::response &response);
+
+  // Diagnostics: copies the reader's last refresh, never asks the daemon.
+  void fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response);
 
   // Check commands
   void check_docker(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
