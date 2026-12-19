@@ -26,7 +26,7 @@ lua             5.4.8     unrecorded
 tinyxml2        10.1.0    {COMMIT}
 check_nsclient-x64          1.1.1   {DIGEST_B}
 check_nsclient-linux-arm64  1.1.1   {DIGEST_B}
-sqlite          3.53.4    {DIGEST_A}
+sqlite          3.55.0    {DIGEST_A}
 """
 
 
@@ -102,10 +102,10 @@ class SbomTest(unittest.TestCase):
         self.assertEqual((key, variant), ('check_nsclient-linux', 'arm64'))
 
     def test_sqlite_url_carries_the_release_year_and_file_number(self):
-        bom, _ = self.generate('--component', 'sqlite=3.53.4')
-        c = self.component(bom, 'sqlite@3.53.4')
+        bom, _ = self.generate('--component', 'sqlite=3.55.0')
+        c = self.component(bom, 'sqlite@3.55.0')
         self.assertEqual(c['externalReferences'][0]['url'],
-                         'https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip')
+                         'https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip')
         self.assertEqual(c['licenses'], [{'license': {'id': 'blessing'}}])
         self.assertEqual(sbom.version7('3.8.11.1'), '3081100')
         self.assertEqual(sbom.version7('3.54'), '3540000')

@@ -46,7 +46,7 @@ COMMIT_RE = re.compile(r'^[0-9a-f]{40}$')
 # Metadata for every name in the manifest. `download` entries are verified by
 # the SHA-256 of the file at `url`, `git` entries by the commit the tag `ref`
 # resolved to. `{version}`, `{version_}` (dots as underscores), `{version0}`
-# (dots removed), `{version7}` (sqlite.org's file number: 3.53.4 is 3530400),
+# (dots removed), `{version7}` (sqlite.org's file number: 3.55.0 is 3550000),
 # `{year}` (the table entry's `years`, by version) and `{variant}` (the manifest name past the table key, e.g.
 # `x64` in check_nsclient-x64) are substituted. The URLs must match the ones
 # the composite actions under .github/actions/ fetch.
@@ -102,7 +102,7 @@ COMPONENTS = {
         # version does not say. A version missing here fails the SBOM rather
         # than naming a URL nobody fetched: add it with the SQLITE_YEAR the
         # Windows workflows pass to .github/actions/sqlite.
-        'years': {'3.53.4': '2026', '3.55.0': '2026'},
+        'years': {'3.55.0': '2026'},
         'url': 'https://www.sqlite.org/{year}/sqlite-amalgamation-{version7}.zip',
     },
     'boost': {
@@ -247,7 +247,7 @@ def lookup(name):
 
 
 def version7(version):
-    """sqlite.org's number for a version: 3.53.4 is 3530400."""
+    """sqlite.org's number for a version: 3.55.0 is 3550000."""
     parts = (version.split('.') + ['0', '0'])[:3]
     try:
         major, minor, patch = (int(p) for p in parts)

@@ -19,7 +19,7 @@ runs:
   using: composite
   steps:
     # sqlite.org names the archive by a number, not the dotted version:
-    # 3.53.4 is 3530400 (major, then minor and patch as two digits each, then
+    # 3.55.0 is 3550000 (major, then minor and patch as two digits each, then
     # 00). The amalgamation is the whole library as one sqlite3.c - the GitHub
     # mirror carries the sources it is generated from, but generating it needs
     # a Tcl the runners do not have.

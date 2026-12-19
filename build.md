@@ -640,23 +640,11 @@ mkdir miniz-%MINIZ_VERSION%
 del miniz.zip
 ```
 
-#### Download SQLite
+#### SQLite
 
-SQLite does not require building either: the build compiles the amalgamation, the whole library as one `sqlite3.c`.
-
-**Do not use a version newer than 3.53.x for the XP build.** From 3.54.0 SQLite calls `GetTickCount64` and the SRW
-lock functions, which Windows XP does not have, and there is no option to turn that off. The result builds only if
-the XP API level is lifted, and then does not start on XP. 3.53.4 is the newest 3.53 release sqlite.org offers as
-a download.
-
-```commandline
-SET SQLITE_NUMBER=3530400
-SET SQLITE_YEAR=2026
-cd %BUILD_FOLDER%
-curl -L https://www.sqlite.org/%SQLITE_YEAR%/sqlite-amalgamation-%SQLITE_NUMBER%.zip --output sqlite.zip
-7z x sqlite.zip
-del sqlite.zip
-```
+The XP build does not use SQLite: pass `-DNSCP_WITH_SQLITE=OFF` (see [Building without SQLite](#building-without-sqlite)).
+From 3.54.0 SQLite calls `GetTickCount64` and the SRW lock functions, which Windows XP does not have, and there is no
+option to turn that off.
 
 ### Build installer library
 
@@ -696,7 +684,6 @@ SET(LUA_SOURCE_DIR "BUILD_FOLDER/lua-VERSION/src")
 SET(CRYPTOPP_ROOT "BUILD_FOLDER/CRYPTOPP_VERSION")
 SET(TINY_XML2_SOURCE_DIR "BUILD_FOLDER/tinyxml2-VERSION")
 SET(MINIZ_INCLUDE_DIR "BUILD_FOLDER/miniz-VERSION")
-SET(SQLITE_SOURCE_DIR "BUILD_FOLDER/sqlite-amalgamation-NUMBER")
 ```
 
 ### Build NSClient++
@@ -705,7 +692,7 @@ SET(SQLITE_SOURCE_DIR "BUILD_FOLDER/sqlite-amalgamation-NUMBER")
 cd %BUILD_FOLDER%
 mkdir nscp
 cd nscp
-cmake %SOURCE_ROOT% -T v141_xp -G "Visual Studio 17" -A Win32 -DBUILD_VERSION=%NSCP_VERSION%
+cmake %SOURCE_ROOT% -T v141_xp -G "Visual Studio 17" -A Win32 -DBUILD_VERSION=%NSCP_VERSION% -DNSCP_WITH_SQLITE=OFF
 msbuild nscp.sln /p:Configuration=Release /p:Platform=Win32
 ```
 

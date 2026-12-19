@@ -46,17 +46,13 @@ protobuf        21.12     29b0f6b6d5714f212b8549cd0cb6fc531672630e41fb99d445421b
 cryptopp        8.9.0     4cc0ccc324625b80b695fcd3dee63a66f1a460d3e51b71640cdbfc4cd1a3779c
 miniz           3.1.1     cb28402bb2af93bdc331b60d16807e89727d1712a2d0a7ba0cac79a3e406fe40
 
-# sqlite-amalgamation-<number>.zip from www.sqlite.org, one line per Windows
-# build: 3.55.0 for x64/x86/ARM64 and 3.53.4 for legacy XP, which cannot use
-# anything newer (see build-windows-legacy.yml). sqlite.org publishes a
+# sqlite-amalgamation-<number>.zip from www.sqlite.org, for the x64, x86 and
+# ARM64 builds; the legacy XP build has no SQLite. sqlite.org publishes a
 # SHA3-256 on its download page, for the current release only, and no SHA-256
-# at all. The 3.55.0 file was checked against that SHA3-256
+# at all. The file was checked against that SHA3-256
 # (d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214) before
-# its SHA-256 was taken. 3.53.4 was no longer on the page: its digest records
-# the bytes a fetch returned, whose sqlite3.h names the check-in (bf7c7f3003...)
-# that the version-3.53.4 tag of the source tree carries.
+# its SHA-256 was taken.
 sqlite          3.55.0    c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782  # file matches the SHA3-256 on the sqlite.org download page
-sqlite          3.53.4    1e71ddf93849c6a6ecf58b827c0692073d2dd7ee40196158068f7b29f422e87d
 
 # boost_1_86_0.tar.gz, fetched and verified by .github/actions/boost for
 # every Windows build (x86, x64, ARM64 and legacy XP). The digest is the

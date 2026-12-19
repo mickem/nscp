@@ -57,12 +57,11 @@ env:
   GOOGLE_TEST_VERSION: 1.12.1
   MONGOOSE_VERSION: "7.24"
   MINIZ_VERSION: "3.1.1"
-  # Not the version the legacy XP build uses: that one cannot go past 3.53.x
-  # (see build-windows-legacy.yml), and there is no reason to hold this one
-  # back with it - the file format is the same. SQLITE_YEAR is the year the
-  # version was released in, which sqlite.org puts in the download path; a
-  # bump also needs the year in build/python/sbom.py and the digest in
-  # .github/dependency-checksums.txt.
+  # The legacy XP build has no SQLite (NSCP_WITH_SQLITE=OFF, see
+  # build-windows-legacy.yml), so nothing holds this version back.
+  # SQLITE_YEAR is the year the version was released in, which sqlite.org
+  # puts in the download path; a bump also needs the year in
+  # build/python/sbom.py and the digest in .github/dependency-checksums.txt.
   SQLITE_VERSION: "3.55.0"
   SQLITE_YEAR: "2026"
   MARIADB_CONNECTOR_VERSION: 3.4.9
