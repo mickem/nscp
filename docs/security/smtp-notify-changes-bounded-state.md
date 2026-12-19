@@ -16,7 +16,7 @@ for `forget after` (two days by default, never with `0`) with a copy of its
 result, growing memory and the saved state without limit. This hardens the
 feature before it first ships:
 
-- **At most 5000 checks are tracked per target.** A new check past that makes
+- **At most 1000 checks are tracked per target.** A new check past that makes
   room by forgetting the one heard from longest ago that has no incident open
   and no mail owed, or failing that the one heard from longest ago. What was
   forgotten is logged as one warning per pass of the target's thread, with a
@@ -30,7 +30,7 @@ feature before it first ships:
   a kilobyte each. What is saved of it with the state, only when the
   target sets `notify removed` (so a `removed` mail can be sent after a
   restart), is at most 512 bytes, or 1 KiB for a check with an incident
-  open: a target's saved state stays under 8 MiB at the bound of 5000
+  open: a target's saved state stays under 2 MiB at the bound of 1000
   checks.
 - **The bound does not send mail.** A check forgotten to make room sends no
   `removed` mail, so a flood of names cannot be turned into a flood of mail;
