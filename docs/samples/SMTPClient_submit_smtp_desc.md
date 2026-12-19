@@ -232,7 +232,7 @@ notify removed = true
 | `confirm` | `1` | How many results in a row a status takes before it counts. A check that changes status more often than that sends nothing. To open an incident any problem at or above `minimum status` counts, so a check alternating between `WARNING` and `CRITICAL` is a problem after `confirm` results. |
 | `remind every` | `0` | How long a problem may last before it is mailed again (`4h`, `30m`, `90s`). `0` never reminds. |
 | `minimum status` | `warning` | The least a problem has to be to be mailed: `warning` (any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. |
-| `forget after` | `48h` | How long a check may go without a result before it counts as removed and is forgotten (`48h`, `8d`). Set it longer than the longest interval of the checks the target is sent. `0` never forgets: only the bound of 5000 checks per target does. A value that is not a time is logged when the module loads and read as `48h`. |
+| `forget after` | `48h` | How long a check may go without a result before it counts as removed and is forgotten (`48h`, `8d`). Set it longer than the longest interval of the checks the target is sent. `0` never forgets: only the bound of 5000 checks per target does. At most ten years; a longer time is logged when the module loads and read as ten years. A value that is not a time is logged when the module loads and read as `48h`. |
 | `notify removed` | `false` | Mail every tracked check that stops reporting once more, as `removed`, before it is forgotten - whatever it last said. Off, only a check with an incident open is mentioned, as a warning in the log. Removing many schedules at once sends one mail per check. |
 
 !!! warning "The schedule must report every status"
@@ -289,9 +289,12 @@ per check, the one that brings the recipient up to date. Past 100 checks waiting
 at once the oldest mail is dropped, with a warning in the log. It is still
 owed: a result of that check queues it again once the queue has room.
 
-What each target knows is kept in `${cache-folder}/notifications/smtp-<target>.json`,
-so a restart does not repeat a problem that was already mailed or forget to
-send its recovery. A file that cannot be read is logged and ignored.
+What each target knows is kept in memory, and saved in the agent's storage
+(`nsclient.db`) when the agent stops, so a restart does not repeat a problem
+that was already mailed or forget to send its recovery. Nothing is written
+while the agent runs: an agent that crashed, or was killed, starts with what
+it knew at its last clean stop, so a problem that began since then is mailed
+again. Saved state that cannot be read is logged and ignored.
 
 A target tracks at most 5000 checks. A new check past that makes room by
 forgetting the one heard from longest ago that has no incident open and no
@@ -301,13 +304,9 @@ host together are longer than 256 bytes is tracked under the start of that
 name and a hash of all of it, and the result kept for a check's next mail is
 cut to 64 KiB (its output, marked as cut, without performance data), so a
 sender that varies its names or sends huge results cannot grow the agent's
-memory or the state file without limit. A name that is not valid UTF-8 is
-saved with `?` for the bytes that are not, so it cannot make the file
+memory or the saved state without limit. A name that is not valid UTF-8 is
+saved with `?` for the bytes that are not, so it cannot make the saved state
 unreadable.
-
-A target whose name is not just lower-case letters, digits, `.`, `-` and `_`
-has the other characters replaced by `_` in the file name and a hash of the
-name added (`smtp-ops_team~1f3a….json`), so no two targets share a file.
 
 Only results that arrive on the module's channel — from a schedule or a
 script — are tracked. `submit_smtp` from the command line or over REST, and
@@ -356,24 +355,23 @@ since none came.
     within 5000 send nothing.
 
 The last result is kept in memory for the mail. With `notify removed = true`
-a short summary of it is also saved in the state file, so a check removed by
+a short summary of it is also saved with the state, so a check removed by
 the restart or settings reload that dropped it can still be mailed about:
 names, status, host and the start of the output, at most 512 bytes, or 1 KiB
 for a check with an incident open. With the bound of 5000 checks that keeps
-a target's state file under 8 MiB (under 5 MiB with no incident open).
+a target's saved state under 8 MiB (under 5 MiB with no incident open).
 
 ###### When the agent is not running
 
-Time the agent did not live through does not count as silence. The state file
+Time the agent did not live through does not count as silence. The saved state
 says when it was saved, and when the agent starts again every check's clocks
 — when it was last heard from, and when the recipient was last told, which is
 what reminders count from — are moved on by the time it was down: a check that
 was 1 hour from its next reminder when the agent stopped is 1 hour from it
 when the agent is back, however long that took. When the problem began is
 not moved, so `since` and `duration` stay true. The same goes for a host that
-was suspended or a clock set forward while the agent ran. A file without that
-time (from an earlier build), or one saved in the future or more than a year
-ago, moves nothing.
+was suspended or a clock set forward while the agent ran. State saved in the
+future or more than a year ago moves nothing.
 
 An agent that is down sends nothing: no problem, no reminder, no recovery and
 no removal, for any check, until it runs again. That is a limit of mailing

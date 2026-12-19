@@ -105,7 +105,7 @@ alone sends nothing here, since `minimum status` is `critical`.
 
 The scheduler is not held up by a slow or unreachable mail server: these
 mails are queued per target and retried with a growing delay, and the state is
-kept in `${cache-folder}/notifications/smtp-mail.json` so a restart neither
+saved in the agent's storage when the agent stops, so a restart neither
 repeats a problem nor forgets one.
 
 **Say so when a check stops reporting, for a weekly check too:**
