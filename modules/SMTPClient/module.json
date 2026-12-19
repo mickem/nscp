@@ -22,6 +22,8 @@
 
 	"channels" : "raw",
 
+	"metrics" : "produce",
+
 	"command line exec" : "raw",
 
 	"log messages" : false

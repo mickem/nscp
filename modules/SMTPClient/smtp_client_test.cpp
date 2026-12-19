@@ -440,6 +440,23 @@ TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
   EXPECT_EQ(t->get_property_string("format", "html"), "html");
   EXPECT_FALSE(t->get_property_bool("insecure-skip-verify", true));
   EXPECT_FALSE(t->get_property_bool("allow recipient override", true));
+  // Every result is sent, as it arrives.
+  EXPECT_EQ(t->get_property_string("notify"), "all");
+  EXPECT_EQ(t->get_property_string("confirm"), "1");
+  EXPECT_EQ(t->get_property_string("remind every"), "0");
+  EXPECT_EQ(t->get_property_string("minimum status"), "warning");
+}
+
+TEST_F(SmtpTargetSettings, TheNotificationPolicyIsReadAndInherited) {
+  set("default", {{"notify", "changes"}, {"remind every", "4h"}});
+  set("db-team", {{"recipient", "db@example.com"}, {"confirm", "2"}, {"minimum status", "critical"}});
+
+  const auto t = load("db-team");
+  ASSERT_TRUE(t);
+  EXPECT_EQ(t->get_property_string("notify"), "changes");
+  EXPECT_EQ(t->get_property_string("confirm"), "2");
+  EXPECT_EQ(t->get_property_string("remind every"), "4h");
+  EXPECT_EQ(t->get_property_string("minimum status"), "critical");
 }
 
 TEST_F(SmtpTargetSettings, ATargetInheritsWhatItLeavesOutFromItsParent) {
