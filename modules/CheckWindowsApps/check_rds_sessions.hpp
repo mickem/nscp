@@ -11,6 +11,9 @@ namespace check_rds {
 // performance counter sets.
 void check_rds_sessions(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
 void check_rds_session_load(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
+// Per-session RDP transport and graphics quality, from the counter sets
+// Windows still calls "RemoteFX Network" and "RemoteFX Graphics".
+void check_rds_experience(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
 void check_rds_broker(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);
 
 }  // namespace check_rds
