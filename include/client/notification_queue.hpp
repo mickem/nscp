@@ -40,9 +40,9 @@
 // are mailed over a few passes, one mail each, rather than dropped.
 //
 // What is kept is at most kept_bytes per check (kept_bytes_open with an
-// incident open). With the bounds as they are - 5000 checks, keys of 256
-// bytes, 1 KiB kept - the saved state of a target stays under 8 MiB (7.3 MiB
-// measured, NotificationForget.WhatIsKeptIsBounded), and under 5 MiB when no
+// incident open). With the bounds as they are - 1000 checks, keys of 256
+// bytes, 1 KiB kept - the saved state of a target stays under 2 MiB (1.5 MiB
+// measured, NotificationForget.WhatIsKeptIsBounded), and under 1 MiB when no
 // incident is open.
 //
 // Time is the wall clock, which can move: a host that was suspended, or a
@@ -150,7 +150,7 @@ class notifier {
     // The checks tracked at most. A new one past it makes room by
     // forgetting the one heard from longest ago that has no incident open
     // and no mail owed, or failing that the one heard from longest ago.
-    std::size_t max_tracked = 5000;
+    std::size_t max_tracked = 1000;
     std::chrono::seconds first_retry{5};
     std::chrono::seconds max_retry{300};
     // What of a result is saved, so a `removed` mail can still be sent after
