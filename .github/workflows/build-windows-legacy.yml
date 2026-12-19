@@ -257,10 +257,16 @@ jobs:
       run: |
         msbuild installer_lib.sln /p:Configuration=Release /p:Platform=${{ steps.setup.outputs.platform }}
   
+    # NSCP_WITH_SQLITE=OFF: the XP build keeps the core's state in the file
+    # store. SQLite 3.54.0 and later call GetTickCount64 and the SRW lock
+    # functions, which Windows XP does not have, so this build could only ever
+    # use the 3.53 line, which is at 3.53.4 as a download while its later
+    # fixes exist as source tags only. An old pin in a legacy build is not
+    # worth carrying for what the database adds.
     - name: CMake (NSCP)
       working-directory: tmp/nscp
       run: |
-         cmake ../.. -T v141_xp  -G "Visual Studio 17" -A ${{ steps.setup.outputs.platform }} -D BUILD_VERSION=${{ inputs.version }} -D CRT_MERGE_MODULE_NAME=Microsoft_VC143_CRT
+         cmake ../.. -T v141_xp  -G "Visual Studio 17" -A ${{ steps.setup.outputs.platform }} -D BUILD_VERSION=${{ inputs.version }} -D CRT_MERGE_MODULE_NAME=Microsoft_VC143_CRT -D NSCP_WITH_SQLITE=OFF
 
     - name: Build nsclient
       working-directory: tmp/nscp

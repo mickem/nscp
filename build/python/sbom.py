@@ -46,7 +46,8 @@ COMMIT_RE = re.compile(r'^[0-9a-f]{40}$')
 # Metadata for every name in the manifest. `download` entries are verified by
 # the SHA-256 of the file at `url`, `git` entries by the commit the tag `ref`
 # resolved to. `{version}`, `{version_}` (dots as underscores), `{version0}`
-# (dots removed) and `{variant}` (the manifest name past the table key, e.g.
+# (dots removed), `{version7}` (sqlite.org's file number: 3.55.0 is 3550000),
+# `{year}` (the table entry's `years`, by version) and `{variant}` (the manifest name past the table key, e.g.
 # `x64` in check_nsclient-x64) are substituted. The URLs must match the ones
 # the composite actions under .github/actions/ fetch.
 COMPONENTS = {
@@ -86,6 +87,23 @@ COMPONENTS = {
         'purl': 'pkg:github/richgel999/miniz@{version}',
         'kind': 'download',
         'url': 'https://github.com/richgel999/miniz/releases/download/{version}/miniz-{version}.zip',
+    },
+    'sqlite': {
+        'name': 'SQLite',
+        'supplier': 'SQLite Consortium',
+        'homepage': 'https://www.sqlite.org',
+        # Public domain; "blessing" is the SPDX id for the dedication its
+        # sources carry in place of a licence.
+        'license': 'blessing',
+        'purl': 'pkg:generic/sqlite@{version}',
+        'cpe': 'cpe:2.3:a:sqlite:sqlite:{version}:*:*:*:*:*:*:*',
+        'kind': 'download',
+        # sqlite.org files a release under the year it came out in, which the
+        # version does not say. A version missing here fails the SBOM rather
+        # than naming a URL nobody fetched: add it with the SQLITE_YEAR the
+        # Windows workflows pass to .github/actions/sqlite.
+        'years': {'3.55.0': '2026'},
+        'url': 'https://www.sqlite.org/{year}/sqlite-amalgamation-{version7}.zip',
     },
     'boost': {
         'name': 'Boost',
@@ -228,9 +246,25 @@ def lookup(name):
                     f'add one next to its line in {MANIFEST_NAME}')
 
 
-def expand(template, version, variant):
+def version7(version):
+    """sqlite.org's number for a version: 3.55.0 is 3550000."""
+    parts = (version.split('.') + ['0', '0'])[:3]
+    try:
+        major, minor, patch = (int(p) for p in parts)
+    except ValueError:
+        return version
+    return f'{major}{minor:02d}{patch:02d}00'
+
+
+def expand(template, version, variant, years=None):
+    year = ''
+    if '{year}' in template:
+        if not years or version not in years:
+            raise SbomError(f'no release year is recorded for version {version}, which the URL {template} needs')
+        year = years[version]
     return template.format(version=version, version_=version.replace('.', '_'),
-                           version0=version.replace('.', ''), variant=variant)
+                           version0=version.replace('.', ''), version7=version7(version),
+                           year=year, variant=variant)
 
 
 def check_manifest(manifest):
@@ -244,6 +278,13 @@ def check_manifest(manifest):
             problems.append(str(e))
             continue
         used.add(key)
+        if 'url' in meta:
+            # A URL that cannot be written for this version (sqlite.org needs
+            # the release year) is a bump that was only half made.
+            try:
+                expand(meta['url'], version, '', meta.get('years'))
+            except SbomError as e:
+                problems.append(f'{name}: {e}')
         if value == 'unrecorded':
             problems.append(f'{name} {version} is unrecorded: the build downloads it unverified')
         elif meta['kind'] == 'download' and not SHA256_RE.match(value):
@@ -280,7 +321,7 @@ def manifest_component(manifest, name, version):
     component['purl'] = expand(meta['purl'], version, variant)
     if 'cpe' in meta:
         component['cpe'] = expand(meta['cpe'], version, variant)
-    url = expand(meta['url'], version, variant)
+    url = expand(meta['url'], version, variant, meta.get('years'))
     properties = [prop('manifest-name', name)]
     if value == 'unrecorded':
         print(f'warning: {name} {version} is unrecorded in {MANIFEST_NAME}; '
