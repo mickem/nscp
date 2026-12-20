@@ -62,14 +62,71 @@ std::string argument(const std::string &key_value) {
   return key_value.find(' ') == std::string::npos ? key_value : "\"" + key_value + "\"";
 }
 
+// FNV-1a, as eight hex digits: a short stable stand-in for a name an id
+// cannot carry.
+std::string hash8(const std::string &text) {
+  unsigned int h = 2166136261u;
+  for (const char c : text) {
+    h ^= static_cast<unsigned char>(c);
+    h *= 16777619u;
+  }
+  const char *const digits = "0123456789abcdef";
+  std::string out(8, '0');
+  for (int i = 7; i >= 0; --i, h >>= 4) out[i] = digits[h & 0xf];
+  return out;
+}
+
+// `prefix` + the name as an id. A name with no ASCII letter or digit in it
+// (Cyrillic, CJK) would leave the bare prefix, the same for every such name,
+// so it gets a hash of the name instead.
+std::string named_id(const std::string &prefix, const std::string &name) {
+  const std::string part = slug(name);
+  return prefix + (part.empty() ? "x" + hash8(name) : part);
+}
+
+const std::size_t max_id = 64;
+
 struct collector {
   std::vector<check> out;
   std::set<std::string> taken;
+  std::vector<std::string> *notes = nullptr;
 
-  void add(check c) {
-    if (!valid_id(c.id) || c.command.empty() || !taken.insert(c.id).second) return;
+  void note(const std::string &text) {
+    if (notes != nullptr) notes->push_back(text);
+  }
+
+  // False when the check was not added: it cannot be named, or is the same
+  // command line as one already there.
+  bool add(check c) {
+    if (c.command.empty()) return false;
+    // Too long for an id: cut, with a hash of the whole so two long names
+    // that share a beginning stay apart.
+    if (c.id.size() > max_id) c.id = c.id.substr(0, max_id - 9) + "_" + hash8(c.id);
+    if (!valid_id(c.id)) {
+      note("The check " + c.command_line() + " was left out: nothing usable to name it by.");
+      return false;
+    }
+    if (taken.count(c.id) > 0) {
+      // The same check twice (two tasks of one title, a volume listed
+      // twice) is one check. Two different checks under one name - names
+      // that differ only in what an id cannot carry - both stay, the later
+      // one numbered.
+      for (const check &other : out) {
+        if (other.id == c.id && other.command_line() == c.command_line()) return false;
+      }
+      const std::string base = c.id.substr(0, max_id - 4);
+      int n = 2;
+      while (n < 1000 && taken.count(base + "_" + std::to_string(n)) > 0) ++n;
+      if (n >= 1000) {
+        note("The check " + c.command_line() + " was left out: too many checks share the name " + c.id + ".");
+        return false;
+      }
+      c.id = base + "_" + std::to_string(n);
+    }
+    taken.insert(c.id);
     if (c.interval.empty()) c.interval = default_interval;
     out.push_back(c);
+    return true;
   }
 };
 
@@ -92,7 +149,7 @@ void service_checks(const host &found, const std::function<bool(const std::strin
     // is not a problem when it is stopped.
     if (rule == nullptr || !starts_automatically(s.start_type) || !writable(s.name)) continue;
     check c;
-    c.id = "service_" + slug(s.name);
+    c.id = named_id("service_", s.name);
     c.module = "CheckSystem";
     c.command = "check_service";
     c.arguments = argument("service=" + s.name);
@@ -106,8 +163,13 @@ void service_checks(const host &found, const std::function<bool(const std::strin
 
 // --- Volumes ----------------------------------------------------------------
 
-void volume_checks(const host &found, const std::function<bool(const std::string &)> &available, collector &to) {
-  if (!available("CheckDisk")) return;
+// True when every volume the host listed got its own check, so a check of
+// all drives would add nothing. A cd-rom is not a volume that fills up and
+// does not count; a volume whose drive cannot be written on an alias line
+// (one mounted in a folder, a path with a space) does.
+bool volume_checks(const host &found, const std::function<bool(const std::string &)> &available, collector &to) {
+  if (!available("CheckDisk")) return false;
+  bool all = !found.volumes.empty();
   for (const volume &v : found.volumes) {
     std::string kind;
     check c;
@@ -121,10 +183,14 @@ void volume_checks(const host &found, const std::function<bool(const std::string
       c.tier = tier_optional;
       kind = "Remote";
     } else {
+      if (v.type != "cdrom") all = false;
       continue;
     }
     const std::string drive = drive_argument(v.id);
-    if (drive.empty()) continue;
+    if (drive.empty()) {
+      all = false;
+      continue;
+    }
     c.id = drive_id(v.id);
     c.module = "CheckDisk";
     c.command = "check_drivesize";
@@ -136,6 +202,7 @@ void volume_checks(const host &found, const std::function<bool(const std::string
     if (v.type == "removable") c.why += " Optional: the volume may not be there.";
     to.add(c);
   }
+  return all;
 }
 
 // --- The checks of modules whose software is here ---------------------------
@@ -193,7 +260,7 @@ void task_checks(const host &found, const std::function<bool(const std::string &
     const std::string name = t.name.empty() ? t.id.substr(t.id.find_last_of('\\') + 1) : t.name;
     if (!writable(name)) continue;
     check c;
-    c.id = "task_" + slug(name);
+    c.id = named_id("task_", name);
     c.module = "CheckTaskSched";
     c.command = "check_tasksched";
     // By title: a path has backslashes, which an alias line reads as escapes.
@@ -301,20 +368,23 @@ bool starts_automatically(const std::string &start_type) {
   return how.compare(0, 4, "auto") == 0 || how.compare(0, 7, "delayed") == 0 || how.compare(0, 7, "enabled") == 0;
 }
 
-std::vector<check> recommend(const host &found, const std::function<bool(const std::string &module)> &available) {
+std::vector<check> recommend(const host &found, const std::function<bool(const std::string &module)> &available, std::vector<std::string> *notes) {
   collector to;
+  to.notes = notes;
   service_checks(found, available, to);
-  volume_checks(found, available, to);
+  const bool every_volume = volume_checks(found, available, to);
   module_checks(found, available, to);
   task_checks(found, available, to);
   event_checks(found, available, to);
   // After what was found: the checks every host is offered, by name. Never
   // preselected - nothing on this host speaks for them in particular.
-  // And not a general check whose command something found already got: with
-  // a check_drivesize per volume, "check_drivesize for all drives" adds
-  // nothing but a second alert for the same full disk.
+  // One is left out: check_drivesize for all drives, when every volume got a
+  // check of its own and "all drives" would only be a second alert for the
+  // same full disk. The others stay whatever was found - a check of one
+  // service does not watch the rest, nor do one role's event ids stand in
+  // for the errors in the log.
   std::set<std::string> covered;
-  for (const check &c : to.out) covered.insert(c.command);
+  if (every_volume) covered.insert("check_drivesize");
   for (const discovery_recommender::baseline_rule &b : discovery_recommender::baseline()) {
     if (!available(b.module)) continue;
     for (const std::string &command : b.commands) {

@@ -80,6 +80,7 @@ TEST(CheckSuggestions, TheFactsTheProbesReportBecomeTheChecks) {
   services.record("MSSQLSERVER").value("display_name", "SQL Server (MSSQLSERVER)").value("start_type", "auto").value("state", "running");
   services.record("Themes").value("start_type", "auto").value("state", "running");
   host.answers["host.services"] = probe_answer(services, "host.services");
+  host.answers["host.software"] = probe_answer(nscapi::discovery::response(), "host.software");
   nscapi::discovery::response volumes;
   volumes.record("C:\\").value("filesystem", "NTFS").value("type", "fixed").value("size_bytes", 107374182400ll);
   host.answers["host.volumes"] = probe_answer(volumes, "host.volumes");
@@ -114,15 +115,20 @@ TEST(CheckSuggestions, TheFactsTheProbesReportBecomeTheChecks) {
   EXPECT_TRUE(cpu->baseline);
 }
 
-TEST(CheckSuggestions, AProbeNobodyAnswersIsNoFactsAndOneThatFailedIsANote) {
+TEST(CheckSuggestions, AFailedProbeAndAnUnansweredSystemProbeAreNotes) {
   probe_agent host;
   nscapi::discovery::response failed;
   failed.failed("no volumes could be read\n");
   host.answers["host.volumes"] = probe_answer(failed, "host.volumes");
   const da::check_suggestions all = da::suggest_checks(host.get());
-  // The probes no module answers here have nothing to say.
-  ASSERT_EQ(all.notes.size(), 1u);
-  EXPECT_EQ(all.notes[0], "host.volumes: no volumes could be read");
+  // The system module answers host.services and host.software on every
+  // platform: nobody answering means it is not loaded, and that is said, as
+  // `--suggest` says it. host.tasks has no module on some platforms and is
+  // simply no facts.
+  ASSERT_EQ(all.notes.size(), 3u);
+  EXPECT_EQ(all.notes[0], "host.services: No loaded module answers the probe host.services");
+  EXPECT_EQ(all.notes[1], "host.software: No loaded module answers the probe host.software");
+  EXPECT_EQ(all.notes[2], "host.volumes: no volumes could be read");
   for (const discovery_checks::check &p : all.found) EXPECT_TRUE(p.baseline) << p.id;
 }
 

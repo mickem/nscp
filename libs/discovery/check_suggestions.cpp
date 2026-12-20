@@ -18,7 +18,8 @@ const std::vector<std::string> &fact_modules() {
   return all;
 }
 
-std::vector<std::map<std::string, std::string>> read_records(const agent &agent, const std::string &probe, std::vector<std::string> &notes) {
+std::vector<std::map<std::string, std::string>> read_records(const agent &agent, const std::string &probe, std::vector<std::string> &notes,
+                                                             const bool required) {
   std::vector<std::map<std::string, std::string>> out;
   std::string envelope;
   // Busy is somebody else asking the same thing: wait, as suggest() does.
@@ -34,8 +35,18 @@ std::vector<std::map<std::string, std::string>> read_records(const agent &agent,
     return out;
   }
   const PB::Discovery::DiscoveryResponseMessage::Response &payload = message.payload(0);
-  // No module answers it: not this platform, or the module is not loaded.
-  if (!payload.found()) return out;
+  // No module answers it. For a probe of a module this platform may not
+  // have, that is simply no facts; for one the system module answers on
+  // every platform it means the module did not load, and nothing about the
+  // host was looked at.
+  if (!payload.found()) {
+    if (required) {
+      std::string reason = payload.result().message();
+      while (!reason.empty() && (reason.back() == '\n' || reason.back() == '\r' || reason.back() == ' ')) reason.pop_back();
+      notes.push_back(probe + ": " + (reason.empty() ? "no loaded module answers the probe" : reason));
+    }
+    return out;
+  }
   if (payload.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK) {
     std::string reason = payload.result().message();
     while (!reason.empty() && (reason.back() == '\n' || reason.back() == '\r' || reason.back() == ' ')) reason.pop_back();
@@ -73,7 +84,7 @@ std::vector<std::map<std::string, std::string>> read_records(const agent &agent,
 check_suggestions suggest_checks(const agent &agent) {
   check_suggestions out;
   discovery_checks::host host;
-  for (const std::map<std::string, std::string> &r : read_records(agent, "host.services", out.notes)) {
+  for (const std::map<std::string, std::string> &r : read_records(agent, "host.services", out.notes, true)) {
     discovery_checks::service s;
     s.name = r.at("id");
     for (const std::pair<const std::string, std::string> &f : r) {
@@ -83,7 +94,7 @@ check_suggestions suggest_checks(const agent &agent) {
     }
     host.services.push_back(s);
   }
-  for (const std::map<std::string, std::string> &r : read_records(agent, "host.software", out.notes)) host.software.insert(r.at("id"));
+  for (const std::map<std::string, std::string> &r : read_records(agent, "host.software", out.notes, true)) host.software.insert(r.at("id"));
   for (const std::map<std::string, std::string> &r : read_records(agent, "host.volumes", out.notes)) {
     discovery_checks::volume v;
     v.id = r.at("id");
@@ -111,7 +122,7 @@ check_suggestions suggest_checks(const agent &agent) {
     host.tasks.push_back(t);
   }
   const modules known = list_modules(agent);
-  out.found = discovery_checks::recommend(host, [&](const std::string &m) { return known.available.count(m) > 0; });
+  out.found = discovery_checks::recommend(host, [&](const std::string &m) { return known.available.count(m) > 0; }, &out.notes);
   return out;
 }
 

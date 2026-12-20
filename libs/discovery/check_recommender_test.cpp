@@ -262,25 +262,84 @@ TEST(CheckRecommender, NoEventChecksWithoutTheEventLogModule) {
   EXPECT_NE(find(all, "service_w3svc"), nullptr);
 }
 
-TEST(CheckRecommender, AGeneralCheckIsLeftOutWhenWhatWasFoundAlreadyUsesItsCommand) {
+TEST(CheckRecommender, TheGeneralDriveCheckIsLeftOutOnlyWhenEveryVolumeGotItsOwn) {
   dc::host host;
-  host.volumes = {volume("C:\\", "fixed"), volume("D:\\", "fixed")};
+  host.volumes = {volume("C:\\", "fixed"), volume("D:\\", "fixed"), volume("E:\\", "cdrom")};
+  // A check per drive (a cd-rom does not fill up): no "all drives" beside them.
+  EXPECT_NE(find(dc::recommend(host, everything), "disk_c"), nullptr);
+  EXPECT_EQ(find(dc::recommend(host, everything), "drivesize"), nullptr);
+
+  // A volume mounted in a folder cannot be written on an alias line and got
+  // no check: only the general one watches it.
+  host.volumes.push_back(volume("C:\\mount\\data\\", "fixed"));
+  EXPECT_NE(find(dc::recommend(host, everything), "drivesize"), nullptr);
+  host.volumes.pop_back();
+  // The same for a kind of volume no check is proposed for.
+  host.volumes.push_back(volume("R:\\", "ramdisk"));
+  EXPECT_NE(find(dc::recommend(host, everything), "drivesize"), nullptr);
+  // And with no volume found at all.
+  EXPECT_NE(find(dc::recommend(dc::host(), everything), "drivesize"), nullptr);
+}
+
+TEST(CheckRecommender, AFoundServiceOrEventCheckDoesNotStandInForTheGeneralOne) {
+  dc::host host;
+  host.services = {service("W3SVC", "auto", "running"), service("sshd", "auto", "running")};
   const std::vector<dc::check> all = dc::recommend(host, everything);
-  // A check per drive: no "all drives" beside them.
-  EXPECT_NE(find(all, "disk_c"), nullptr);
-  EXPECT_EQ(find(all, "drivesize"), nullptr);
-  // Nothing was found for these, so they are still offered.
+  EXPECT_NE(find(all, "service_w3svc"), nullptr);
+  EXPECT_NE(find(all, "events_iis_web_server"), nullptr);
+  // One service is not every service, and four event ids are not the log.
   EXPECT_NE(find(all, "service"), nullptr);
   EXPECT_NE(find(all, "eventlog"), nullptr);
-  EXPECT_NE(find(all, "cpu"), nullptr);
+}
 
-  host.services = {service("W3SVC", "auto", "running")};
-  const std::vector<dc::check> with_role = dc::recommend(host, everything);
-  EXPECT_EQ(find(with_role, "service"), nullptr);
-  EXPECT_EQ(find(with_role, "eventlog"), nullptr);
+// --- Ids ---------------------------------------------------------------------------
 
-  // And with no volume found, the general drive check is there.
-  EXPECT_NE(find(dc::recommend(dc::host(), everything), "drivesize"), nullptr);
+TEST(CheckRecommender, NamesAnIdCannotCarryStillGetTheirOwnCheck) {
+  dc::host host;
+  // Two tasks named in Cyrillic and one in CJK: nothing in them an id keeps.
+  host.tasks = {task("\\\xd0\x91\xd1\x8d\xd0\xba\xd0\xb0\xd0\xbf", "\xd0\x91\xd1\x8d\xd0\xba\xd0\xb0\xd0\xbf"),
+                task("\\\xd0\x9e\xd1\x82\xd1\x87\xd1\x91\xd1\x82", "\xd0\x9e\xd1\x82\xd1\x87\xd1\x91\xd1\x82"),
+                task("\\\xe5\xa4\x87\xe4\xbb\xbd", "\xe5\xa4\x87\xe4\xbb\xbd")};
+  std::vector<std::string> notes;
+  const std::vector<dc::check> all = found_only(dc::recommend(host, everything, &notes));
+  ASSERT_EQ(all.size(), 3u);
+  EXPECT_TRUE(notes.empty());
+  std::set<std::string> ids;
+  for (const dc::check &c : all) {
+    EXPECT_TRUE(dc::valid_id(c.id)) << c.id;
+    EXPECT_EQ(c.id.compare(0, 6, "task_x"), 0) << c.id;
+    EXPECT_EQ(c.id.size(), 14u) << c.id;
+    EXPECT_TRUE(ids.insert(c.id).second) << c.id;
+  }
+  // The same host gives the same ids.
+  EXPECT_EQ(found_only(dc::recommend(host, everything))[0].id, all[0].id);
+}
+
+TEST(CheckRecommender, NamesThatMakeTheSameIdAreNumberedAndTheSameCheckIsOne) {
+  dc::host host;
+  host.services = {service("nginx", "enabled", "running")};
+  // Differ only in what an id drops: two checks. The same title in two
+  // folders is one check, which watches both.
+  host.tasks = {task("\\Nightly backup", "Nightly backup"), task("\\Nightly-backup", "Nightly-backup"), task("\\A\\Job", "Job"), task("\\B\\Job", "Job")};
+  const std::vector<dc::check> all = found_only(dc::recommend(host, everything));
+  ASSERT_NE(find(all, "task_nightly_backup"), nullptr);
+  ASSERT_NE(find(all, "task_nightly_backup_2"), nullptr);
+  EXPECT_EQ(find(all, "task_nightly_backup")->arguments, "\"filter=title = 'Nightly backup'\"");
+  EXPECT_EQ(find(all, "task_nightly_backup_2")->arguments, "\"filter=title = 'Nightly-backup'\"");
+  EXPECT_NE(find(all, "task_job"), nullptr);
+  EXPECT_EQ(find(all, "task_job_2"), nullptr);
+}
+
+TEST(CheckRecommender, ALongNameIsCutToAnIdThatStaysItsOwn) {
+  dc::host host;
+  const std::string name(80, 'a');
+  host.tasks = {task("\\" + name + "1", name + "1"), task("\\" + name + "2", name + "2")};
+  const std::vector<dc::check> all = found_only(dc::recommend(host, everything));
+  ASSERT_EQ(all.size(), 2u);
+  EXPECT_EQ(all[0].id.size(), 64u);
+  EXPECT_TRUE(dc::valid_id(all[0].id));
+  EXPECT_TRUE(dc::valid_id(all[1].id));
+  EXPECT_NE(all[0].id, all[1].id);
 }
 
 // --- The whole list -------------------------------------------------------------

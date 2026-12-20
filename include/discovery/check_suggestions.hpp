@@ -30,8 +30,11 @@ struct check_suggestions {
 const std::vector<std::string> &fact_modules();
 
 // The records of one presence probe as text fields, `id` among them. A probe
-// nobody answers is no records; one that failed is a note.
-std::vector<std::map<std::string, std::string>> read_records(const agent &agent, const std::string &probe, std::vector<std::string> &notes);
+// that failed is a note. One nobody answers is no records, and a note too
+// when it is `required`: the system module's probes are answered on every
+// platform, so silence there means the module is not loaded.
+std::vector<std::map<std::string, std::string>> read_records(const agent &agent, const std::string &probe, std::vector<std::string> &notes,
+                                                             bool required = false);
 
 // Read the facts - services, software, volumes, scheduled tasks - and work
 // out the checks.
