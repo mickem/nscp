@@ -908,10 +908,9 @@ elseif(NSCP_COVERAGE)
     )
 endif()
 
-# Not with a compiler cache (below): /MP makes MSBuild hand every source of a
-# target to one compiler, and ccache passes such an invocation straight
-# through. Build with msbuild /m then, or nothing runs in parallel: the v141
-# toolset's compile task predates UseMultiToolTask.
+# Not with a compiler cache (below): the compiler is then started once per
+# source, which leaves /MP nothing to parallelise. Build with msbuild /m, or nothing
+# runs in parallel: the v141 toolset's compile task predates UseMultiToolTask.
 if(MSVC AND NOT NSCP_COMPILER_CACHE_DIR)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /MP")
     message(STATUS "Added parallel build arguments")
@@ -922,9 +921,11 @@ endif()
 # holding ccache.exe under the name cl.exe; MSBuild is pointed at it and
 # ccache finds the real compiler on the PATH MSBuild hands it.
 #
-#  - /MP is left off above: ccache cannot cache an invocation that names
-#    several sources. UseMultiToolTask starts one compiler per file in
-#    parallel on v142 and later, and is ignored by v141.
+#  - ccache cannot cache an invocation that names several sources, which is
+#    what MSBuild hands the compiler. build/cmake/compiler-cache.props makes
+#    it one invocation per source; /MP has nothing left to do and is left off
+#    above. UseMultiToolTask runs those invocations in parallel on v142 and
+#    later and is ignored by v141, hence msbuild /m.
 #  - TrackFileAccess is MSBuild's own incremental-build tracker; it cannot
 #    follow the compiler through the wrapper, and a CI build starts from a
 #    clean tree anyway.
@@ -947,11 +948,16 @@ if(MSVC AND NSCP_COMPILER_CACHE_DIR)
         )
     endif()
     file(TO_NATIVE_PATH "${NSCP_COMPILER_CACHE_DIR}" _nscp_cache_dir)
+    file(TO_NATIVE_PATH
+         "${CMAKE_SOURCE_DIR}/build/cmake/compiler-cache.props"
+         _nscp_cache_props
+    )
     set(CMAKE_VS_GLOBALS
         "CLToolExe=cl.exe"
         "CLToolPath=${_nscp_cache_dir}"
         "TrackFileAccess=false"
         "UseMultiToolTask=true"
+        "ForceImportBeforeCppTargets=${_nscp_cache_props}"
     )
     message(STATUS "Compiling through the compiler cache in ${_nscp_cache_dir}")
 endif()
