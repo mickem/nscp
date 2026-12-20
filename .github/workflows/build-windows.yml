@@ -460,6 +460,7 @@ jobs:
         if [ "${{ inputs.architecture }}" != "x64" ] || [ "${{ inputs.sign }}" = "true" ] || [ "${{ inputs.extract-docs }}" = "true" ]; then
           echo "enabled=false" >> "$GITHUB_OUTPUT"
           echo "cmake=" >> "$GITHUB_OUTPUT"
+          echo "msbuild=" >> "$GITHUB_OUTPUT"
           exit 0
         fi
         # Not in .github/dependency-checksums.txt: that file lists what ends
@@ -486,6 +487,7 @@ jobs:
           echo "CCACHE_COMPILERCHECK=content"
         } >> "$GITHUB_ENV"
         echo "enabled=true" >> "$GITHUB_OUTPUT"
+        echo "msbuild=/m" >> "$GITHUB_OUTPUT"
         # Quoted for pwsh, like the SDK argument above.
         echo "cmake=\"-DNSCP_COMPILER_CACHE_DIR=${workspace}/tmp/ccache-bin\"" >> "$GITHUB_OUTPUT"
 
@@ -505,11 +507,15 @@ jobs:
 
     # Docs-only builds skip this: the extraction step below builds just the
     # targets extract_doc_sources depends on (nscp, the modules, the scripts).
+    # Under the compiler cache /MP is off (see NSCP_COMPILER_CACHE_DIR in
+    # CMakeLists.txt) and the v141 toolset's compile task predates
+    # UseMultiToolTask, so the compiler runs one file at a time; /m builds
+    # projects side by side instead.
     - name: Build nsclient
       if: ${{ !inputs.extract-docs }}
       working-directory: tmp/nscp
       run: |
-        msbuild NSCP.sln /p:Configuration=RelWithDebInfo /p:Platform=${{ steps.setup.outputs.platform }}
+        msbuild NSCP.sln /p:Configuration=RelWithDebInfo /p:Platform=${{ steps.setup.outputs.platform }} ${{ steps.ccache.outputs.msbuild }}
 
     - name: ccache statistics
       if: always() && steps.ccache.outputs.enabled == 'true'
