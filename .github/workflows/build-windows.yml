@@ -479,9 +479,11 @@ jobs:
         workspace=$(cygpath -m "$GITHUB_WORKSPACE")
         {
           echo "CCACHE_DIR=$(cygpath -w "$GITHUB_WORKSPACE/.ccache")"
-          # Compressed objects with embedded debug information; the entry
-          # GitHub stores is about this size.
-          echo "CCACHE_MAXSIZE=600M"
+          # Compressed objects with embedded debug information. 600M held
+          # about two fifths of one build and evicted the rest as it went.
+          echo "CCACHE_MAXSIZE=2G"
+          # zstd level; the default of 1 is what filled 600M.
+          echo "CCACHE_COMPRESSLEVEL=6"
           # The v141 toolset is installed by this job, so cl.exe has a new
           # timestamp on every run; identify the compiler by its contents.
           echo "CCACHE_COMPILERCHECK=content"
