@@ -129,6 +129,7 @@ class stub_core {
     paths_.clear();
     storage_.clear();
     storage_fails_ = false;
+    settings_query_hook_ = nullptr;
   }
 
   // Have the store refuse every request from here on, as a core that could
@@ -167,6 +168,13 @@ class stub_core {
   // per-command answers.
   typedef std::function<bool(const PB::Commands::QueryRequestMessage &, PB::Commands::QueryResponseMessage &)> query_handler;
   void set_query_handler(query_handler handler) { query_handler_ = std::move(handler); }
+
+  // Called with the path of every settings read, on the thread that makes it,
+  // before it is answered: lets a test hold a module's load at a chosen point
+  // (a settings reload half-way through) and see what a call made meanwhile
+  // gets. Set it before the load starts and clear it once that has returned.
+  typedef std::function<void(const std::string &path)> settings_query_hook;
+  void set_settings_query_hook(settings_query_hook hook) { settings_query_hook_ = std::move(hook); }
 
   // ----- what the module logged --------------------------------------------
 
@@ -436,6 +444,7 @@ class stub_core {
       } else if (in.has_query()) {
         const PB::Settings::SettingsRequestMessage::Request::Query &query = in.query();
         const std::string path = query.node().path();
+        if (self.settings_query_hook_) self.settings_query_hook_(path);
         if (query.include_keys()) {
           // get_keys(path): the key names under it, in `nodes`.
           const std::vector<std::string> *keys = self.find_list(self.keys_, path);
@@ -597,6 +606,7 @@ class stub_core {
   std::vector<PB::Commands::QueryRequestMessage> queries_;
   std::map<std::string, PB::Commands::QueryResponseMessage> query_answers_;
   query_handler query_handler_;
+  settings_query_hook settings_query_hook_;
   std::map<std::string, std::string> paths_;
   std::vector<registered_key> updated_settings_;
   std::vector<std::string> registered_paths_;
