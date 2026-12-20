@@ -449,6 +449,23 @@ TEST_P(StorageBackendTest, metadata_sent_with_a_put_is_ignored) {
   EXPECT_EQ(PB::Storage::Storage::Entry::PERSISTENT, entries.front().lifetime());
 }
 
+// Both backends answer a get for one key with that key alone.
+TEST_P(StorageBackendTest, a_get_for_one_key_answers_with_that_entry_only) {
+  put(kWeb, "ctx", "a", "1");
+  put(kWeb, "ctx", "b", "2");
+  PB::Storage::StorageRequestMessage request;
+  auto *payload = request.add_payload();
+  payload->set_plugin_id(kWeb);
+  payload->mutable_get()->set_context("ctx");
+  payload->mutable_get()->set_key("b");
+  const auto response = run(request);
+  ASSERT_EQ(1, response.payload_size());
+  ASSERT_EQ(1, response.payload(0).get().entry_size());
+  EXPECT_EQ("b", response.payload(0).get().entry(0).key());
+  EXPECT_EQ("2", response.payload(0).get().entry(0).value());
+  EXPECT_EQ((kv{{"a", "1"}, {"b", "2"}}), get(kWeb, "ctx"));
+}
+
 INSTANTIATE_TEST_SUITE_P(Backends, StorageBackendTest, ::testing::ValuesIn(backends()),
                          [](const ::testing::TestParamInfo<std::string> &info) { return info.param; });
 
@@ -1209,6 +1226,91 @@ TEST_F(SqliteStorageTest, a_read_is_recorded_at_most_once_a_minute) {
   now_ = kT0;
   get(kWeb, "ctx");
   EXPECT_EQ(std::to_string(kT0 + 60), last_read());
+}
+
+// A transient entry's expiry is counted from last_read, so a read inside the
+// granularity still has to be recorded or the entry expires while in use.
+TEST_F(SqliteStorageTest, every_read_of_a_transient_entry_counts_toward_its_expiry) {
+  now_ = kT0;
+  put_entry(kWeb, transient_entry("ctx", "key", "value", 30));
+  // Polled every ten seconds, well inside the 60 s granularity.
+  for (int t = 10; t <= 200; t += 10) {
+    now_ = kT0 + t;
+    const auto entries = get_entries(kWeb, "ctx");
+    ASSERT_EQ(1u, entries.size()) << "at " << t;
+    EXPECT_EQ(now_, entries.front().last_read());
+    EXPECT_EQ(now_ + 30, entries.front().expires());
+  }
+  {
+    raw_db db(db_file());
+    EXPECT_EQ(std::to_string(kT0 + 200), db.one("SELECT last_read FROM entries"));
+  }
+  // Left alone, it goes when it said it would.
+  now_ = kT0 + 229;
+  EXPECT_EQ(1u, get_entries(kWeb, "ctx").size());
+  now_ = kT0 + 259;
+  EXPECT_TRUE(get(kWeb, "ctx").empty());
+}
+
+// A read is a use of what it returns, and of nothing else in the context.
+TEST_F(SqliteStorageTest, reading_one_key_does_not_keep_the_rest_of_its_context_alive) {
+  now_ = kT0;
+  put(kWeb, "state", "last_run", "1");
+  put_entry(kWeb, transient_entry("state", "token", "t", 100));
+  auto get_key = [this](const std::string &key) {
+    PB::Storage::StorageRequestMessage request;
+    auto *payload = request.add_payload();
+    payload->set_plugin_id(kWeb);
+    payload->mutable_get()->set_context("state");
+    payload->mutable_get()->set_key(key);
+    const auto response = run(request);
+    kv ret;
+    for (const auto &p : response.payload()) {
+      EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, p.result().code());
+      for (const auto &e : p.get().entry()) ret[e.key()] = e.value();
+    }
+    return ret;
+  };
+  // The other key is read every minute; the token never is.
+  for (int t = 60; t <= 120; t += 60) {
+    now_ = kT0 + t;
+    EXPECT_EQ((kv{{"last_run", "1"}}), get_key("last_run"));
+  }
+  {
+    raw_db db(db_file());
+    EXPECT_EQ("<null>", db.one("SELECT coalesce(last_read, '<null>') FROM entries WHERE key = 'token'"));
+  }
+  EXPECT_TRUE(get_key("token").empty());
+  EXPECT_TRUE(get_key("no such key").empty());
+  EXPECT_EQ((kv{{"last_run", "1"}}), get(kWeb, "state"));
+
+  // Reading the whole context is a use of everything in it.
+  put_entry(kWeb, transient_entry("state", "token", "t", 100));
+  for (int t = 180; t <= 480; t += 60) {
+    now_ = kT0 + t;
+    EXPECT_EQ((kv{{"last_run", "1"}, {"token", "t"}}), get(kWeb, "state")) << "at " << t;
+  }
+}
+
+// An entry of the module's own that has expired but not been deleted yet must
+// not stand in for the one an import brings in under the same key.
+TEST_F(SqliteStorageTest, an_expired_entry_does_not_win_over_an_imported_one) {
+  now_ = kT0;
+  put_entry(kWeb, transient_entry("web.sessions", "sessions", "expired", 100));
+  // An older agent's file turns up, and is imported while the entry is
+  // still alive, so the prune at open leaves it.
+  storage_test::write_store_file(legacy_file(), 2, {{"WEBServer", "web.sessions", "sessions", "imported"}});
+  now_ = kT0 + 50;
+  reopen();
+  {
+    raw_db db(db_file());
+    EXPECT_EQ("2", db.one("SELECT count(*) FROM entries"));
+  }
+  // It expires before the module's first call (and before the next prune).
+  now_ = kT0 + 150;
+  EXPECT_EQ((kv{{"sessions", "imported"}}), get(kWeb, "web.sessions"));
+  raw_db db(db_file());
+  EXPECT_EQ("1", db.one("SELECT count(*) FROM entries"));
 }
 
 TEST_F(SqliteStorageTest, a_put_replaces_the_lifetime) {

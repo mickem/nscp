@@ -654,7 +654,9 @@ deleted once it has gone unused - neither written nor read - for `ttl` seconds, 
 tokens of an outside service), so it does not stay in the store for good when the script stops
 using it. A `ttl` above 0 makes the entry transient on its own; a negative one raises an error.
 Every write sets the lifetime afresh, so writing a transient key again without `transient` makes
-it permanent. Once an entry has expired it reads as never stored. (The XP build keeps every entry
+it permanent. Once an entry has expired it reads as never stored. A read is a use of what it
+returns: `get_string` counts for the one key it asks for, while `get_all` reads - and so keeps
+alive - every transient entry in the context. (The XP build keeps every entry
 for good: there `transient` and `ttl` are accepted and do nothing.)
 
 ```lua

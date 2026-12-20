@@ -285,6 +285,6 @@ struct storage_wrapper {
   py::dict get_all(std::string context);
 
  private:
-  nscapi::core_helper::storage_map read(const std::string &context);
+  nscapi::core_helper::storage_map read(const std::string &context, const std::string &key = std::string());
 };
 }  // namespace script_wrapper

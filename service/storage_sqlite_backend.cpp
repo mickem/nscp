@@ -54,7 +54,8 @@
 //          expires at max(last_written, last_read) + ttl_seconds (see
 //          expired_condition). created is kept when an entry is written
 //          over, last_written is the time of the last put, last_read that of
-//          the last read, recorded at most every last_read_granularity_seconds
+//          the last read - every read of a transient entry, and for a persistent
+//          one at most every last_read_granularity_seconds
 //          (NULL: never read).
 //          Times are unix seconds.
 namespace {
@@ -234,7 +235,8 @@ storage_sqlite_backend::storage_sqlite_backend(path_instance path, logging::logg
       upsert_meta_(nullptr),
       touch_entries_(nullptr),
       prune_entries_(nullptr),
-      drop_expired_(nullptr) {}
+      drop_expired_(nullptr),
+      drop_owner_expired_(nullptr) {}
 
 storage_sqlite_backend::~storage_sqlite_backend() {
   try {
@@ -630,14 +632,16 @@ int storage_sqlite_backend::prepare_statements(std::string &error) {
            "last_written = excluded.last_written"},
       {&select_entries_,
        "SELECT key, value, binary_data, private_data, lifetime, ttl_seconds, created, last_written, last_read FROM entries "
-       "WHERE owner_id = ?1 AND context = ?2 AND NOT " +
+       "WHERE owner_id = ?1 AND context = ?2 AND (?4 = '' OR key = ?4) AND NOT " +
            expired_condition("?3") + " ORDER BY key"},
       {&touch_entries_,
-       "UPDATE entries SET last_read = ?3 WHERE owner_id = ?1 AND context = ?2 AND (last_read IS NULL OR last_read + " +
-           str::xtos(last_read_granularity_seconds) + " <= ?3) AND NOT " + expired_condition("?3")},
+       "UPDATE entries SET last_read = ?3 WHERE owner_id = ?1 AND context = ?2 AND (?4 = '' OR key = ?4) AND (last_read IS NULL OR last_read + " +
+           str::xtos(last_read_granularity_seconds) + " <= ?3 OR (lifetime = " + str::xtos(kTransient) + " AND last_read < ?3)) AND NOT " +
+           expired_condition("?3")},
       {&has_entries_, "SELECT 1 FROM entries WHERE owner_id = ?1 AND context = ?2 AND NOT " + expired_condition("?3") + " LIMIT 1"},
       {&prune_entries_, "DELETE FROM entries WHERE " + expired_condition("?1")},
       {&drop_expired_, "DELETE FROM entries WHERE owner_id = ?1 AND context = ?2 AND " + expired_condition("?3")},
+      {&drop_owner_expired_, "DELETE FROM entries WHERE owner_id = ?1 AND " + expired_condition("?2")},
       {&move_entries_, "UPDATE entries SET owner_id = ?1 WHERE owner_id = ?2 AND context = ?3"},
       {&select_meta_, "SELECT value FROM meta WHERE key = ?1"},
       {&upsert_meta_, "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value"},
@@ -655,7 +659,7 @@ int storage_sqlite_backend::prepare_statements(std::string &error) {
 void storage_sqlite_backend::close_database() {
   sqlite3_stmt **statements[] = {&select_owner_, &adopt_owner_,   &merge_entries_,  &delete_owner_, &any_unresolved_, &insert_owner_,
                                  &upsert_entry_, &select_entries_, &has_entries_,    &move_entries_, &select_meta_,    &upsert_meta_,
-                                 &touch_entries_, &prune_entries_, &drop_expired_};
+                                 &touch_entries_, &prune_entries_, &drop_expired_,   &drop_owner_expired_};
   for (sqlite3_stmt **s : statements) {
     sqlite3_finalize(*s);
     *s = nullptr;
@@ -822,6 +826,9 @@ bool storage_sqlite_backend::adopt_unresolved(const storage_owner &owner) {
     sqlite3_bind_int64(adopt_owner_, 3, unresolved);
     if (sqlite3_step(adopt_owner_) != SQLITE_DONE) return false;
   } else {
+    // An entry of the module's own that has expired (and is only waiting to
+    // be deleted) must not stand in for the one being moved in under its key.
+    if (!drop_expired_of(own, now())) return false;
     {
       statement_use use(merge_entries_);
       sqlite3_bind_int64(merge_entries_, 1, own);
@@ -901,7 +908,15 @@ bool storage_sqlite_backend::upsert(const std::int64_t owner_id, const PB::Stora
   return sqlite3_step(upsert_entry_) == SQLITE_DONE;
 }
 
-bool storage_sqlite_backend::select_entries(const std::int64_t owner_id, const std::string &context, entry_list &entries, const std::int64_t now) {
+bool storage_sqlite_backend::drop_expired_of(const std::int64_t owner_id, const std::int64_t now) {
+  statement_use use(drop_owner_expired_);
+  sqlite3_bind_int64(drop_owner_expired_, 1, owner_id);
+  sqlite3_bind_int64(drop_owner_expired_, 2, now);
+  return sqlite3_step(drop_owner_expired_) == SQLITE_DONE;
+}
+
+bool storage_sqlite_backend::select_entries(const std::int64_t owner_id, const std::string &context, const std::string &key, entry_list &entries,
+                                            const std::int64_t now) {
   entry_list found;
   bool stale = false;
   {
@@ -909,6 +924,7 @@ bool storage_sqlite_backend::select_entries(const std::int64_t owner_id, const s
     sqlite3_bind_int64(select_entries_, 1, owner_id);
     bind_text(select_entries_, 2, context);
     sqlite3_bind_int64(select_entries_, 3, now);
+    bind_text(select_entries_, 4, key);
     for (;;) {
       const int rc = sqlite3_step(select_entries_);
       if (rc == SQLITE_DONE) break;
@@ -928,8 +944,10 @@ bool storage_sqlite_backend::select_entries(const std::int64_t owner_id, const s
       e.set_last_written(sqlite3_column_int64(select_entries_, 7));
       const bool read = sqlite3_column_type(select_entries_, 8) != SQLITE_NULL;
       e.set_last_read(read ? sqlite3_column_int64(select_entries_, 8) : 0);
-      // The same test touch_entries_ makes.
-      if (!read || e.last_read() + last_read_granularity_seconds <= now) {
+      // The same test touch_entries_ makes: a transient entry's expiry is
+      // counted from last_read, so every read of one is recorded.
+      const bool transient = e.lifetime() == PB::Storage::Storage_Entry::TRANSIENT;
+      if (!read || e.last_read() + last_read_granularity_seconds <= now || (transient && e.last_read() < now)) {
         e.set_last_read(now);
         stale = true;
       }
@@ -942,6 +960,7 @@ bool storage_sqlite_backend::select_entries(const std::int64_t owner_id, const s
     sqlite3_bind_int64(touch_entries_, 1, owner_id);
     bind_text(touch_entries_, 2, context);
     sqlite3_bind_int64(touch_entries_, 3, now);
+    bind_text(touch_entries_, 4, key);
     if (sqlite3_step(touch_entries_) != SQLITE_DONE) return false;
   }
   for (PB::Storage::Storage_Entry &e : found) {
@@ -1036,7 +1055,7 @@ bool storage_sqlite_backend::put(const storage_owner &owner, const PB::Storage::
   return true;
 }
 
-bool storage_sqlite_backend::try_get(const storage_owner &owner, const std::string &context, entry_list &entries) {
+bool storage_sqlite_backend::try_get(const storage_owner &owner, const std::string &context, const std::string &key, entry_list &entries) {
   boost::unique_lock<boost::recursive_timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!lock.owns_lock()) {
     LOG_ERROR_CORE("FATAL ERROR: Could not get storage mutex.");
@@ -1051,7 +1070,7 @@ bool storage_sqlite_backend::try_get(const storage_owner &owner, const std::stri
   // Collected apart: a read that fails half way must not leave part of an
   // answer in `entries`.
   entry_list read;
-  if (!op.begin() || !find_owner(owner, false, owner_id, found) || (found && !select_entries(owner_id, context, read, now())) || !op.commit()) {
+  if (!op.begin() || !find_owner(owner, false, owner_id, found) || (found && !select_entries(owner_id, context, key, read, now())) || !op.commit()) {
     LOG_ERROR_CORE("Storage: " + context + " of " + owner.name() + " could not be read: " + last_error());
     return false;
   }
@@ -1118,7 +1137,7 @@ storage_backend::entry_list storage_sqlite_backend::claim_legacy(const storage_o
     bind_text(move_entries_, 3, context);
     moved = sqlite3_step(move_entries_) == SQLITE_DONE;
   }
-  if (!moved || !select_entries(owner_id, context, ret, t) || !op.commit()) {
+  if (!moved || !select_entries(owner_id, context, std::string(), ret, t) || !op.commit()) {
     LOG_ERROR_CORE("Storage: could not claim pre-upgrade entries of " + context + " for " + name + ": " + last_error());
     ret.clear();
     return ret;

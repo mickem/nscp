@@ -91,7 +91,10 @@ struct core_provider {
   // until it is written over.
   virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush, bool transient,
                            long long ttl_seconds) = 0;
-  virtual std::map<std::string, std::string> get_storage(const std::string &context) = 0;
+  // The entries of `context`, or only the one under `key` when one is given
+  // (which is then the only one that counts as read, see
+  // nscapi::core_helper::read_storage).
+  virtual std::map<std::string, std::string> get_storage(const std::string &context, const std::string &key = std::string()) = 0;
 };
 
 struct settings_provider {

@@ -55,9 +55,12 @@ class storage_sqlite_backend : public storage_backend {
   // The layout this build creates and understands. A database with a higher
   // one was written by a newer agent and is refused (moved aside).
   static const int schema_version = 1;
-  // A read records when the entry was last read (last_read), but only once
-  // the recorded time is at least this old, so reading an entry over and
-  // over does not turn every read into a write.
+  // A read records when the entry was last read (last_read). For a
+  // persistent entry, where the time is only information, it does so only
+  // once the recorded time is at least this old, so reading an entry over
+  // and over does not turn every read into a write. A transient entry's
+  // expiry is counted from it, so there every read is recorded (to the
+  // second): a coarser time would let an entry expire while it is in use.
   static constexpr std::int64_t last_read_granularity_seconds = 60;
   // Expired entries are deleted when the database is opened, and after that
   // by the first operation once this long has passed since the last time.
@@ -79,7 +82,7 @@ class storage_sqlite_backend : public storage_backend {
 
   void load() override;
   bool put(const storage_owner &owner, const PB::Storage::Storage_Entry &entry) override;
-  bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries) override;
+  bool try_get(const storage_owner &owner, const std::string &context, const std::string &key, entry_list &entries) override;
   entry_list claim_legacy(const storage_owner &owner, const std::string &context) override;
   bool save() override;
   void close() override;
@@ -133,6 +136,7 @@ class storage_sqlite_backend : public storage_backend {
   sqlite3_stmt *touch_entries_;
   sqlite3_stmt *prune_entries_;
   sqlite3_stmt *drop_expired_;
+  sqlite3_stmt *drop_owner_expired_;
 
   logging::logger_instance get_logger() const { return logger_; }
 
@@ -169,7 +173,11 @@ class storage_sqlite_backend : public storage_backend {
   // The entries of a context that have not expired, with their metadata; and
   // last_read recorded for those whose recorded read is older than the
   // granularity.
-  bool select_entries(std::int64_t owner_id, const std::string &context, entry_list &entries, std::int64_t now);
+  // With a `key`, only that entry is returned and only that one is read.
+  bool select_entries(std::int64_t owner_id, const std::string &context, const std::string &key, entry_list &entries, std::int64_t now);
+  // The owner's expired entries, in every context: gone as far as anyone can
+  // tell, and only in the way of entries moved in under the same keys.
+  bool drop_expired_of(std::int64_t owner_id, std::int64_t now);
   bool has_entries(std::int64_t owner_id, const std::string &context, bool &any, std::int64_t now);
   // Deletes the expired entries, in a transaction of its own; only outside
   // one, so a request that is rolled back cannot take the deletion with it.

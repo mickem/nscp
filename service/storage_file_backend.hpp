@@ -76,7 +76,7 @@ class storage_file_backend : public storage_backend {
   read_status read();
   void load() override;
   bool put(const storage_owner &owner, const PB::Storage::Storage_Entry &entry) override;
-  bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries) override;
+  bool try_get(const storage_owner &owner, const std::string &context, const std::string &key, entry_list &entries) override;
   entry_list claim_legacy(const storage_owner &owner, const std::string &context) override;
   bool save() override;
   void close() override {}

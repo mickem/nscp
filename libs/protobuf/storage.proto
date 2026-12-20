@@ -70,6 +70,11 @@ message StorageRequestMessage {
 		};
 		message Get {
 			string context = 1;
+			// Empty: every entry of the context. Otherwise only the entry
+			// under this key. A read is a use of what it returns, which is
+			// what keeps a TRANSIENT entry from expiring: asking for one
+			// key leaves the others to expire, asking for the context
+			// keeps all of it alive.
 			string key = 2;
 			// Answer only with what the asking module stored itself. Without
 			// it a module with nothing in the context takes over the entries

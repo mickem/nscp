@@ -162,7 +162,7 @@ bool nsclient::core::storage_file_backend::put(const storage_owner &owner, const
   return true;
 }
 
-bool nsclient::core::storage_file_backend::try_get(const storage_owner &owner, const std::string &context, entry_list &entries) {
+bool nsclient::core::storage_file_backend::try_get(const storage_owner &owner, const std::string &context, const std::string &key, entry_list &entries) {
   boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!readLock.owns_lock()) {
     LOG_ERROR_CORE("FATAL ERROR: Could not get read-mutex.");
@@ -170,7 +170,7 @@ bool nsclient::core::storage_file_backend::try_get(const storage_owner &owner, c
   }
   const std::string name = owner.name();
   for (storage_type::const_iterator it = storage_.lower_bound(mk_key(name, context)); it != storage_.end() && in_context(it->first, name, context); ++it) {
-    entries.push_back(it->second.entry);
+    if (key.empty() || it->second.entry.key() == key) entries.push_back(it->second.entry);
   }
   return true;
 }

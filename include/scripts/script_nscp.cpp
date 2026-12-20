@@ -181,12 +181,12 @@ bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, 
                            transient ? nscapi::core_helper::storage_lifetime::transient(ttl_seconds) : nscapi::core_helper::storage_lifetime::persistent());
 }
 
-std::map<std::string, std::string> scripts::nscp::core_provider_impl::get_storage(const std::string &context) {
+std::map<std::string, std::string> scripts::nscp::core_provider_impl::get_storage(const std::string &context, const std::string &key) {
   nscapi::core_helper proxy(core_, plugin_id_);
   std::map<std::string, std::string> entries;
   // own_only: a script names the context, so it must not be able to name one
   // an older agent left entries in and take them over.
-  if (!proxy.read_storage(context, entries, true)) {
+  if (!proxy.read_storage(context, entries, true, key)) {
     // Not an empty map: a script would take that for "never stored", and the
     // usual read-add-write would put its starting value over the real one.
     throw std::runtime_error("Storage could not be read (see the agent's log); nothing was returned");

@@ -628,7 +628,7 @@ int lua::storage_wrapper::get_string(lua_State *L) {
   try {
     const std::string context = storage_context(lua_instance, std::string(context_ptr, context_len));
     const std::string key(key_ptr, key_len);
-    const std::map<std::string, std::string> entries = get_core(lua_instance)->get_storage(context);
+    const std::map<std::string, std::string> entries = get_core(lua_instance)->get_storage(context, key);
     const std::map<std::string, std::string>::const_iterator it = entries.find(key);
     lua_instance.push_raw_string(it == entries.end() ? std::string(def_ptr, def_len) : it->second);
   } catch (...) {

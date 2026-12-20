@@ -21,13 +21,15 @@
   get_core()->log(NSCAPI::log_level::error, __FILE__, __LINE__, std::string("Exception in: ") + msg + utf8::utf8_from_native(ex.what()));
 
 const nscapi::core_wrapper *nscapi::core_helper::get_core() { return core_; }
-inline void add_entry(const ::PB::Storage::StorageResponseMessage::Response::Get &getter, nscapi::core_helper::storage_map &map) {
+// `key`: a core older than per-key reads answers with the whole context.
+inline void add_entry(const ::PB::Storage::StorageResponseMessage::Response::Get &getter, nscapi::core_helper::storage_map &map, const std::string &key) {
   for (const ::PB::Storage::Storage::Entry &e : getter.entry()) {
+    if (!key.empty() && e.key() != key) continue;
     map[e.key()] = e.value();
   }
 }
 
-bool nscapi::core_helper::read_storage(const std::string &context, storage_map &entries, bool own_only) {
+bool nscapi::core_helper::read_storage(const std::string &context, storage_map &entries, bool own_only, const std::string &key) {
   PB::Storage::StorageRequestMessage rrm;
   PB::Storage::StorageRequestMessage::Request *payload = rrm.add_payload();
 
@@ -36,6 +38,7 @@ bool nscapi::core_helper::read_storage(const std::string &context, storage_map &
   payload->set_plugin_id(plugin_id_);
   payload->mutable_get()->set_context(context);
   payload->mutable_get()->set_own_only(own_only);
+  if (!key.empty()) payload->mutable_get()->set_key(key);
   std::string buffer;
   if (!get_core()->storage_query(rrm.SerializeAsString(), buffer)) {
     CORE_LOG_ERROR("Failed to read stored data " + context + ": the core refused the request");
@@ -55,7 +58,7 @@ bool nscapi::core_helper::read_storage(const std::string &context, storage_map &
       CORE_LOG_ERROR("Failed to read stored data " + context + ": " + response_payload.result().message());
       ret = false;
     } else {
-      add_entry(response_payload.get(), entries);
+      add_entry(response_payload.get(), entries, key);
     }
   }
   return ret;

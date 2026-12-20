@@ -1176,21 +1176,21 @@ std::shared_ptr<script_wrapper::storage_wrapper> script_wrapper::storage_wrapper
 // script would take that for "never stored", and the usual read-add-write
 // would put its starting value over the real one. Releases the GIL for the
 // call into the core.
-nscapi::core_helper::storage_map script_wrapper::storage_wrapper::read(const std::string &context) {
+nscapi::core_helper::storage_map script_wrapper::storage_wrapper::read(const std::string &context, const std::string &key) {
   nscapi::core_helper::storage_map entries;
   bool ok;
   {
     thread_unlocker unlocker;
     // own_only: a script names the context, so it must not be able to name
     // one an older agent left entries in and take them over.
-    ok = nscapi::core_helper(core, plugin_id).read_storage(scripts::storage_context(script_name, context), entries, true);
+    ok = nscapi::core_helper(core, plugin_id).read_storage(scripts::storage_context(script_name, context), entries, true, key);
   }
   if (!ok) throw std::runtime_error("Storage could not be read (see the agent's log); nothing was returned");
   return entries;
 }
 
 std::string script_wrapper::storage_wrapper::get_string(std::string context, std::string key, std::string def) {
-  const nscapi::core_helper::storage_map entries = read(context);
+  const nscapi::core_helper::storage_map entries = read(context, key);
   const nscapi::core_helper::storage_map::const_iterator it = entries.find(key);
   return it == entries.end() ? def : it->second;
 }

@@ -139,7 +139,10 @@ class NSCAPI_EXPORT core_helper {
   // logged), and `entries` is then not to be taken for the context's content.
   // A caller that reads, changes and writes back needs this one, or a failed
   // read has it write its starting value over what was stored.
-  bool read_storage(const std::string &context, storage_map &entries, bool own_only = false);
+  // With a `key`, only that entry is read. For a transient entry the
+  // difference matters: a read is a use of what it returns, so reading the
+  // whole context keeps every transient entry in it from expiring.
+  bool read_storage(const std::string &context, storage_map &entries, bool own_only = false, const std::string &key = std::string());
 
   bool load_module(std::string name, std::string alias = "");
   bool unload_module(std::string name);

@@ -81,7 +81,11 @@ class storage_backend {
   // also expected to open itself on first use if it never was.
   virtual void load() = 0;
   virtual bool put(const storage_owner &owner, const PB::Storage::Storage_Entry &entry) = 0;
-  virtual bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries) = 0;
+  // The entries of `context`, or only the one under `key` when a key is
+  // given. Which of the two matters to a transient entry: a read is a use of
+  // exactly the entries it returns, so reading one key leaves the others in
+  // its context to expire, and reading the whole context keeps all of it.
+  virtual bool try_get(const storage_owner &owner, const std::string &context, const std::string &key, entry_list &entries) = 0;
   virtual entry_list claim_legacy(const storage_owner &owner, const std::string &context) = 0;
   // Make what has been put durable now.
   virtual bool save() = 0;
