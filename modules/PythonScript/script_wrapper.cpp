@@ -1195,7 +1195,7 @@ std::string script_wrapper::storage_wrapper::get_string(std::string context, std
   return it == entries.end() ? def : it->second;
 }
 
-bool script_wrapper::storage_wrapper::set_string(std::string context, std::string key, std::string value, bool flush) {
+bool script_wrapper::storage_wrapper::set_string(std::string context, std::string key, std::string value, bool flush, bool transient, long long ttl) {
   // The store is protobuf strings. One that is not UTF-8 (a bytes object
   // converts as it is) serializes but does not parse on the core's side,
   // which put_storage would report as a plain failure: refuse it here, where
@@ -1203,8 +1203,13 @@ bool script_wrapper::storage_wrapper::set_string(std::string context, std::strin
   if (!utf8::is_valid(script_name) || !utf8::is_valid(context) || !utf8::is_valid(key) || !utf8::is_valid(value)) {
     throw std::invalid_argument("Storage holds UTF-8 text: encode binary data (e.g. as hex) before storing it");
   }
+  // Also a ValueError.
+  if (ttl < 0) throw std::invalid_argument("ttl is a number of seconds, 0 or more (0: the default, 30 days)");
+  // A ttl on its own asks for an entry that expires as well.
+  const nscapi::core_helper::storage_lifetime lifetime = transient || ttl > 0 ? nscapi::core_helper::storage_lifetime::transient(ttl)
+                                                                             : nscapi::core_helper::storage_lifetime::persistent();
   thread_unlocker unlocker;
-  return nscapi::core_helper(core, plugin_id).put_storage(scripts::storage_context(script_name, context), key, value, false, false, flush);
+  return nscapi::core_helper(core, plugin_id).put_storage(scripts::storage_context(script_name, context), key, value, false, false, flush, lifetime);
 }
 
 py::dict script_wrapper::storage_wrapper::get_all(std::string context) {

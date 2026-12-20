@@ -67,7 +67,8 @@ nscapi::core_helper::storage_map nscapi::core_helper::get_storage_strings(std::s
   return ret;
 }
 
-bool nscapi::core_helper::put_storage(std::string context, std::string key, std::string value, bool private_data, bool binary_data, bool flush) {
+bool nscapi::core_helper::put_storage(std::string context, std::string key, std::string value, bool private_data, bool binary_data, bool flush,
+                                      storage_lifetime lifetime) {
   PB::Storage::StorageRequestMessage rrm;
   PB::Storage::StorageRequestMessage::Request *payload = rrm.add_payload();
 
@@ -77,6 +78,10 @@ bool nscapi::core_helper::put_storage(std::string context, std::string key, std:
   payload->mutable_put()->mutable_entry()->set_value(value);
   payload->mutable_put()->mutable_entry()->set_private_data(private_data);
   payload->mutable_put()->mutable_entry()->set_binary_data(binary_data);
+  if (lifetime.is_transient) {
+    payload->mutable_put()->mutable_entry()->set_lifetime(PB::Storage::Storage::Entry::TRANSIENT);
+    payload->mutable_put()->mutable_entry()->set_ttl_seconds(lifetime.ttl_seconds > 0 ? lifetime.ttl_seconds : 0);
+  }
   payload->mutable_put()->set_flush(flush);
   std::string buffer;
   if (!get_core()->storage_query(rrm.SerializeAsString(), buffer)) {

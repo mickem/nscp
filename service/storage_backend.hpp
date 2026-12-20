@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <list>
 #include <nscapi/protobuf/storage.hpp>
 #include <string>
@@ -46,9 +47,26 @@ struct storage_owner {
 // Every method is called by storage_manager, which catches whatever escapes;
 // a backend reports a failure by returning false (or an empty list) and
 // logging why, the way the store always has when its lock could not be had.
+//
+// Lifetime and metadata (the Storage.Entry fields lifetime, ttl_seconds,
+// created, last_written, last_read and expires):
+// - SQLite: put() records the entry's lifetime and TTL, replacing what the
+//   entry had (a put without a lifetime makes it persistent again). A
+//   TRANSIENT entry expires once it has not been written or read for its TTL
+//   (default_ttl_seconds when the put gives none): try_get() and
+//   claim_legacy() never return an expired entry, whether or not it has been
+//   deleted yet, and expired entries are deleted when the store is opened and
+//   from time to time after that. What they return carries the metadata.
+// - The file store: lifetime and TTL are accepted and ignored. Every entry is
+//   persistent, nothing expires, and what is returned says PERSISTENT with
+//   every time 0. None of the new fields is written to nsclient.db, so the
+//   file stays what an older agent writes and reads.
 class storage_backend {
  public:
   typedef std::list<PB::Storage::Storage_Entry> entry_list;
+
+  // How long a TRANSIENT entry may go unused when its put gives no TTL.
+  static constexpr std::int64_t default_ttl_seconds = 30LL * 24 * 60 * 60;
 
   // The name entries of a file written before storage was keyed by owning
   // module (file version < 2) are held under until a module claims them

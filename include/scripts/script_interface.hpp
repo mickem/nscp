@@ -85,7 +85,12 @@ struct core_provider {
   // entry was stored. Throws when the value is not UTF-8 text, which the
   // store cannot hold. A get throws when the store could not be read, so that
   // is never mistaken for a context with nothing in it.
-  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush) = 0;
+  // With `transient` the entry is deleted once it has gone unused (neither
+  // written nor read) for `ttl_seconds`, 0 being the core's default of 30
+  // days (see nscapi::core_helper::storage_lifetime); otherwise it is kept
+  // until it is written over.
+  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush, bool transient,
+                           long long ttl_seconds) = 0;
   virtual std::map<std::string, std::string> get_storage(const std::string &context) = 0;
 };
 

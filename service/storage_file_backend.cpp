@@ -25,10 +25,21 @@ storage_key mk_key(const std::string &owner, const std::string &context, const s
 bool in_context(const storage_key &k, const std::string &owner, const std::string &context) {
   return std::get<0>(k) == owner && std::get<1>(k) == context;
 }
+// Every entry the file store holds goes through here, from a put or from the
+// file. The file store keeps everything for good and records no times, so the
+// lifetime, TTL and metadata fields are dropped: a get then answers
+// PERSISTENT and 0 (see storage_backend), and save() writes the blocks an
+// older agent writes - nothing it would carry along without honouring it.
 nsclient::core::storage_file_backend::storage_item mk_item(const std::string &owner, const PB::Storage::Storage_Entry &entry) {
   nsclient::core::storage_file_backend::storage_item item;
   item.owner = owner;
   item.entry.CopyFrom(entry);
+  item.entry.clear_lifetime();
+  item.entry.clear_ttl_seconds();
+  item.entry.clear_created();
+  item.entry.clear_last_written();
+  item.entry.clear_last_read();
+  item.entry.clear_expires();
   return item;
 }
 

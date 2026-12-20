@@ -12,6 +12,8 @@
 #include <gtest/gtest.h>
 
 #include <boost/filesystem.hpp>
+#include <cstdint>
+#include <ctime>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -102,6 +104,35 @@ class storage_fixture {
     PB::Storage::StorageRequestMessage request;
     add_put(request, plugin_id, context, key, value, flush);
     return run(request);
+  }
+  // A put of a whole entry (lifetime, TTL and whatever else it carries).
+  PB::Storage::StorageResponseMessage put_entry(int plugin_id, const PB::Storage::Storage::Entry &entry, bool flush = false) {
+    PB::Storage::StorageRequestMessage request;
+    auto *payload = request.add_payload();
+    payload->set_plugin_id(plugin_id);
+    payload->mutable_put()->mutable_entry()->CopyFrom(entry);
+    payload->mutable_put()->set_flush(flush);
+    return run(request);
+  }
+  // The entries a get answers with, metadata and all.
+  std::vector<PB::Storage::Storage::Entry> get_entries(int plugin_id, const std::string &context, bool own_only = false) {
+    PB::Storage::StorageRequestMessage request;
+    add_get(request, plugin_id, context, own_only);
+    const PB::Storage::StorageResponseMessage response = run(request);
+    std::vector<PB::Storage::Storage::Entry> ret;
+    EXPECT_EQ(1, response.payload_size());
+    for (const auto &p : response.payload()) {
+      EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, p.result().code()) << p.result().message();
+      for (const auto &e : p.get().entry()) ret.push_back(e);
+    }
+    return ret;
+  }
+  static PB::Storage::Storage::Entry transient_entry(const std::string &context, const std::string &key, const std::string &value,
+                                                     std::int64_t ttl_seconds = 0) {
+    PB::Storage::Storage::Entry e = make_entry(context, key, value);
+    e.set_lifetime(PB::Storage::Storage::Entry::TRANSIENT);
+    e.set_ttl_seconds(ttl_seconds);
+    return e;
   }
   kv get(int plugin_id, const std::string &context, bool own_only = false) {
     PB::Storage::StorageRequestMessage request;
@@ -384,8 +415,123 @@ TEST_P(StorageBackendTest, requests_from_several_threads_at_once_are_all_stored)
   EXPECT_TRUE(logger_->errors.empty());
 }
 
+// ----- lifetime and metadata -------------------------------------------------
+
+// Every store takes a transient put: the SQLite store honours it, the file
+// store keeps the entry for good (see storage_backend). Either way it is
+// stored, and read back like any other.
+TEST_P(StorageBackendTest, a_transient_put_is_stored_and_read_back) {
+  const auto response = put_entry(kWeb, transient_entry("web.sessions", "sessions", "web-state", 3600));
+  ASSERT_EQ(1, response.payload_size());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, response.payload(0).result().code()) << response.payload(0).result().message();
+  put_entry(kWeb, transient_entry("web.sessions", "default-ttl", "x"));
+  EXPECT_EQ((kv{{"default-ttl", "x"}, {"sessions", "web-state"}}), get(kWeb, "web.sessions"));
+  restart();
+  EXPECT_EQ((kv{{"default-ttl", "x"}, {"sessions", "web-state"}}), get(kWeb, "web.sessions"));
+  EXPECT_TRUE(logger_->errors.empty());
+}
+
+// The times are the store's to say: what a put claims about them is ignored.
+TEST_P(StorageBackendTest, metadata_sent_with_a_put_is_ignored) {
+  auto entry = make_entry("ctx", "key", "value");
+  entry.set_created(5);
+  entry.set_last_written(6);
+  entry.set_last_read(7);
+  entry.set_expires(8);
+  ASSERT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, put_entry(kWeb, entry).payload(0).result().code());
+  const auto entries = get_entries(kWeb, "ctx");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("value", entries.front().value());
+  EXPECT_NE(5, entries.front().created());
+  EXPECT_NE(6, entries.front().last_written());
+  EXPECT_NE(7, entries.front().last_read());
+  EXPECT_EQ(0, entries.front().expires());
+  EXPECT_EQ(PB::Storage::Storage::Entry::PERSISTENT, entries.front().lifetime());
+}
+
 INSTANTIATE_TEST_SUITE_P(Backends, StorageBackendTest, ::testing::ValuesIn(backends()),
                          [](const ::testing::TestParamInfo<std::string> &info) { return info.param; });
+
+// ===== the file store: lifetime and metadata ================================
+
+class FileStoreLifetimeTest : public ::testing::Test, protected storage_fixture {
+ protected:
+  void SetUp() override {
+    set_up();
+    store_ = storage_test::make_file_store(path_, logger_);
+  }
+  void TearDown() override { tear_down(); }
+
+  // The blocks of nsclient.db, as written.
+  std::vector<PB::Storage::Storage::Block> read_blocks() {
+    std::vector<PB::Storage::Storage::Block> ret;
+    std::ifstream in(legacy_file().string().c_str(), std::ios::in | std::ios::binary);
+    ::google::protobuf::io::IstreamInputStream raw(&in);
+    ::google::protobuf::io::CodedInputStream coded(&raw);
+    PB::Storage::Storage::File header;
+    EXPECT_TRUE(storage_test::read_chunk(coded, header));
+    for (long long i = 0; i < header.entries(); i++) {
+      PB::Storage::Storage::Block block;
+      EXPECT_TRUE(storage_test::read_chunk(coded, block));
+      ret.push_back(block);
+    }
+    return ret;
+  }
+};
+
+// The file store keeps everything for good and records no times, so a get
+// says exactly that - and nothing of it reaches the file, which stays what an
+// older agent writes and reads.
+TEST_F(FileStoreLifetimeTest, lifetime_and_metadata_are_neither_honoured_nor_written) {
+  auto entry = transient_entry("web.sessions", "sessions", "web-state", 60);
+  entry.set_created(5);
+  entry.set_last_written(6);
+  entry.set_last_read(7);
+  entry.set_expires(8);
+  ASSERT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, put_entry(kWeb, entry).payload(0).result().code());
+
+  const auto entries = get_entries(kWeb, "web.sessions");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("web-state", entries.front().value());
+  EXPECT_EQ(PB::Storage::Storage::Entry::PERSISTENT, entries.front().lifetime());
+  EXPECT_EQ(0, entries.front().ttl_seconds());
+  EXPECT_EQ(0, entries.front().created());
+  EXPECT_EQ(0, entries.front().last_written());
+  EXPECT_EQ(0, entries.front().last_read());
+  EXPECT_EQ(0, entries.front().expires());
+
+  ASSERT_TRUE(store_->save());
+  const auto blocks = read_blocks();
+  ASSERT_EQ(1u, blocks.size());
+  // Byte for byte the entry an older agent writes.
+  EXPECT_EQ(make_entry("web.sessions", "sessions", "web-state").SerializeAsString(), blocks.front().entry().SerializeAsString());
+}
+
+// A file a newer agent wrote with those fields in it reads the same way.
+TEST_F(FileStoreLifetimeTest, metadata_found_in_the_file_is_dropped) {
+  {
+    std::ofstream out(legacy_file().string().c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
+    ::google::protobuf::io::OstreamOutputStream raw(&out);
+    ::google::protobuf::io::CodedOutputStream coded(&raw);
+    PB::Storage::Storage::File header;
+    header.set_version(nsclient::core::storage_file_backend::file_version);
+    header.set_entries(1);
+    storage_test::write_chunk(coded, header);
+    PB::Storage::Storage::Block block;
+    block.set_owner("WEBServer");
+    block.mutable_entry()->CopyFrom(transient_entry("web.sessions", "sessions", "web-state", 60));
+    block.mutable_entry()->set_created(5);
+    block.mutable_entry()->set_expires(65);
+    storage_test::write_chunk(coded, block);
+  }
+  store_->load();
+  const auto entries = get_entries(kWeb, "web.sessions");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("web-state", entries.front().value());
+  EXPECT_EQ(PB::Storage::Storage::Entry::PERSISTENT, entries.front().lifetime());
+  EXPECT_EQ(0, entries.front().created());
+  EXPECT_EQ(0, entries.front().expires());
+}
 
 #ifdef NSCP_HAVE_SQLITE
 
@@ -436,6 +582,9 @@ std::string read_file(const boost::filesystem::path &file) {
 class SqliteStorageTest : public ::testing::Test, protected storage_fixture {
  protected:
   nsclient::core::storage_sqlite_backend *backend_ = nullptr;
+  // The store's clock: every store the fixture makes reads the time here, so
+  // a test moves it rather than waiting.
+  std::int64_t now_ = static_cast<std::int64_t>(std::time(nullptr));
 
   void SetUp() override {
     set_up();
@@ -445,6 +594,7 @@ class SqliteStorageTest : public ::testing::Test, protected storage_fixture {
 
   std::shared_ptr<storage_manager> make_store() {
     backend_ = new nsclient::core::storage_sqlite_backend(path_, logger_);
+    backend_->set_clock([this]() { return now_; });
     return std::make_shared<storage_manager>(logger_, std::unique_ptr<nsclient::core::storage_backend>(backend_));
   }
   void reopen() {
@@ -606,6 +756,8 @@ TEST_F(SqliteStorageTest, a_version_2_file_is_imported_once_and_kept_as_bak) {
     EXPECT_EQ(legacy_file(), boost::filesystem::path(db.one("SELECT value FROM meta WHERE key = 'imported_from'")));
     // Only the one name the file had: which module is not known yet.
     EXPECT_EQ((std::vector<std::string>{"|CheckSystem", "|WEBServer", "|logs_a"}), db.column("SELECT plugin || '|' || alias FROM owners ORDER BY alias"));
+    // ...and everything imported is persistent.
+    EXPECT_EQ("3|0", db.one("SELECT count(*) || '|' || (sum(lifetime) + count(ttl_seconds)) FROM entries"));
   }
 
   EXPECT_EQ((kv{{"sessions", "web-state"}}), get(kWeb, "web.sessions"));
@@ -939,6 +1091,285 @@ TEST_F(SqliteStorageTest, a_first_transaction_that_is_rolled_back_stores_nothing
   EXPECT_EQ((kv{{"key", "value"}}), get(kWeb, "ctx"));
   raw_db db(db_file());
   EXPECT_EQ("1", db.one("SELECT count(*) FROM entries"));
+}
+
+// ----- lifetime, metadata and expiry -----------------------------------------
+
+namespace {
+const std::int64_t kT0 = 1700000000;  // any fixed time
+typedef nsclient::core::storage_sqlite_backend sqlite_backend;
+}  // namespace
+
+TEST_F(SqliteStorageTest, a_get_reports_when_an_entry_was_created_written_and_read) {
+  now_ = kT0;
+  put(kWeb, "ctx", "key", "first");
+  now_ = kT0 + 10;
+  auto entries = get_entries(kWeb, "ctx");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ(PB::Storage::Storage::Entry::PERSISTENT, entries.front().lifetime());
+  EXPECT_EQ(0, entries.front().ttl_seconds());
+  EXPECT_EQ(kT0, entries.front().created());
+  EXPECT_EQ(kT0, entries.front().last_written());
+  EXPECT_EQ(kT0 + 10, entries.front().last_read());
+  EXPECT_EQ(0, entries.front().expires());
+
+  // Written over: created stays, last_written moves.
+  now_ = kT0 + 100;
+  put(kWeb, "ctx", "key", "second");
+  entries = get_entries(kWeb, "ctx");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("second", entries.front().value());
+  EXPECT_EQ(kT0, entries.front().created());
+  EXPECT_EQ(kT0 + 100, entries.front().last_written());
+  EXPECT_EQ(kT0 + 100, entries.front().last_read());
+  // A persistent entry never expires.
+  now_ = kT0 + 100LL * 365 * 24 * 3600;
+  EXPECT_EQ((kv{{"key", "second"}}), get(kWeb, "ctx"));
+}
+
+TEST_F(SqliteStorageTest, a_transient_entry_expires_when_it_has_not_been_used_for_its_ttl) {
+  now_ = kT0;
+  put_entry(kWeb, transient_entry("ctx", "unused", "a", 100));
+  put_entry(kWeb, transient_entry("other", "read", "b", 100));
+  put(kWeb, "ctx", "kept", "persistent");
+  {
+    raw_db db(db_file());
+    EXPECT_EQ("1|100|<null>", db.one("SELECT lifetime || '|' || ttl_seconds || '|' || coalesce(last_read, '<null>') FROM entries WHERE key = 'unused'"));
+  }
+  // Not read in between: gone once its TTL has passed since the put...
+  now_ = kT0 + 99;
+  {
+    raw_db db(db_file());
+    EXPECT_EQ("<null>", db.one("SELECT coalesce(last_read, '<null>') FROM entries WHERE key = 'unused'"));
+  }
+  now_ = kT0 + 100;
+  EXPECT_EQ((kv{{"kept", "persistent"}}), get(kWeb, "ctx"));
+
+  // ...while reading one is using it: each read pushes its expiry out.
+  now_ = kT0 + 90;
+  auto entries = get_entries(kWeb, "other");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ(PB::Storage::Storage::Entry::TRANSIENT, entries.front().lifetime());
+  EXPECT_EQ(100, entries.front().ttl_seconds());
+  EXPECT_EQ(kT0 + 90, entries.front().last_read());
+  EXPECT_EQ(kT0 + 190, entries.front().expires());
+  now_ = kT0 + 189;
+  entries = get_entries(kWeb, "other");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ(kT0 + 289, entries.front().expires());
+  now_ = kT0 + 289;
+  EXPECT_TRUE(get(kWeb, "other").empty());
+  EXPECT_TRUE(logger_->errors.empty());
+}
+
+TEST_F(SqliteStorageTest, a_transient_put_without_a_ttl_gets_the_default_of_30_days) {
+  EXPECT_EQ(30LL * 24 * 60 * 60, nsclient::core::storage_backend::default_ttl_seconds);
+  now_ = kT0;
+  put_entry(kWeb, transient_entry("ctx", "key", "value"));
+  {
+    raw_db db(db_file());
+    EXPECT_EQ(std::to_string(nsclient::core::storage_backend::default_ttl_seconds), db.one("SELECT ttl_seconds FROM entries"));
+  }
+  now_ = kT0 + nsclient::core::storage_backend::default_ttl_seconds - 1;
+  auto entries = get_entries(kWeb, "ctx");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ(nsclient::core::storage_backend::default_ttl_seconds, entries.front().ttl_seconds());
+  EXPECT_EQ(now_ + nsclient::core::storage_backend::default_ttl_seconds, entries.front().expires());
+  // A negative TTL is no TTL.
+  put_entry(kWeb, transient_entry("ctx", "negative", "value", -5));
+  raw_db db(db_file());
+  EXPECT_EQ(std::to_string(nsclient::core::storage_backend::default_ttl_seconds), db.one("SELECT ttl_seconds FROM entries WHERE key = 'negative'"));
+}
+
+TEST_F(SqliteStorageTest, a_read_is_recorded_at_most_once_a_minute) {
+  ASSERT_EQ(60, sqlite_backend::last_read_granularity_seconds);
+  now_ = kT0;
+  put(kWeb, "ctx", "key", "value");
+  auto last_read = [this]() {
+    raw_db db(db_file());
+    return db.one("SELECT coalesce(last_read, '<null>') FROM entries");
+  };
+  EXPECT_EQ("<null>", last_read());
+  // The first read is recorded whenever it is.
+  get(kWeb, "ctx");
+  EXPECT_EQ(std::to_string(kT0), last_read());
+  // Within the granularity, nothing is written - and the answer says what
+  // the store holds.
+  now_ = kT0 + 59;
+  auto entries = get_entries(kWeb, "ctx");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ(kT0, entries.front().last_read());
+  EXPECT_EQ(std::to_string(kT0), last_read());
+  now_ = kT0 + 60;
+  entries = get_entries(kWeb, "ctx");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ(kT0 + 60, entries.front().last_read());
+  EXPECT_EQ(std::to_string(kT0 + 60), last_read());
+  // A clock that went back records nothing either.
+  now_ = kT0;
+  get(kWeb, "ctx");
+  EXPECT_EQ(std::to_string(kT0 + 60), last_read());
+}
+
+TEST_F(SqliteStorageTest, a_put_replaces_the_lifetime) {
+  now_ = kT0;
+  put_entry(kWeb, transient_entry("ctx", "key", "transient", 100));
+  // Written again without a lifetime: persistent, for good.
+  put(kWeb, "ctx", "key", "persistent");
+  {
+    raw_db db(db_file());
+    EXPECT_EQ("0|<null>", db.one("SELECT lifetime || '|' || coalesce(ttl_seconds, '<null>') FROM entries"));
+  }
+  now_ = kT0 + 1000;
+  EXPECT_EQ((kv{{"key", "persistent"}}), get(kWeb, "ctx"));
+  // ...and the other way round, with the TTL the latest put gave.
+  put_entry(kWeb, transient_entry("ctx", "key", "transient again", 50));
+  now_ = kT0 + 1049;
+  auto entries = get_entries(kWeb, "ctx");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("transient again", entries.front().value());
+  EXPECT_EQ(50, entries.front().ttl_seconds());
+  EXPECT_EQ(kT0, entries.front().created());
+  now_ = kT0 + 1049 + 50;
+  EXPECT_TRUE(get(kWeb, "ctx").empty());
+}
+
+TEST_F(SqliteStorageTest, an_expired_entry_is_never_returned_and_is_deleted_lazily) {
+  ASSERT_EQ(3600, sqlite_backend::prune_interval_seconds);
+  now_ = kT0;
+  put_entry(kWeb, transient_entry("ctx", "key", "value", 100));
+  put(kWeb, "ctx", "kept", "persistent");
+  auto rows = [this]() {
+    raw_db db(db_file());
+    return db.one("SELECT count(*) FROM entries");
+  };
+  // Expired, but the store was opened (and pruned) at kT0: the row stays
+  // until the next prune is due, and is not handed out meanwhile.
+  now_ = kT0 + 200;
+  EXPECT_EQ((kv{{"kept", "persistent"}}), get(kWeb, "ctx"));
+  EXPECT_TRUE(store_->claim_legacy(nsclient::core::storage_owner("WEBServer", ""), "ctx").empty());
+  EXPECT_EQ("2", rows());
+  logger_->debugs.clear();
+  // The first operation once the interval has passed deletes it.
+  now_ = kT0 + 3600;
+  EXPECT_EQ((kv{{"kept", "persistent"}}), get(kWeb, "ctx"));
+  EXPECT_EQ("1", rows());
+  bool logged = false;
+  for (const std::string &line : logger_->debugs) logged = logged || line.find("deleted 1 expired entries") != std::string::npos;
+  EXPECT_TRUE(logged);
+  // An owner left with nothing stays: only entries expire.
+  raw_db db(db_file());
+  EXPECT_EQ("1", db.one("SELECT count(*) FROM owners"));
+}
+
+TEST_F(SqliteStorageTest, expired_entries_are_deleted_when_the_store_is_opened) {
+  now_ = kT0;
+  put_entry(kWeb, transient_entry("ctx", "key", "value", 100));
+  put_entry(kLogA, transient_entry("ctx", "fresh", "value", 1000));
+  put(kWeb, "ctx", "kept", "persistent");
+  store_->close();
+  now_ = kT0 + 100;
+  store_ = make_store();
+  store_->load();
+  raw_db db(db_file());
+  EXPECT_EQ((std::vector<std::string>{"fresh", "kept"}), db.column("SELECT key FROM entries ORDER BY key"));
+}
+
+TEST_F(SqliteStorageTest, an_expired_entry_written_again_is_a_new_entry) {
+  now_ = kT0;
+  put_entry(kWeb, transient_entry("ctx", "key", "old", 100));
+  get(kWeb, "ctx");
+  now_ = kT0 + 200;
+  put_entry(kWeb, transient_entry("ctx", "key", "new", 100));
+  const auto entries = get_entries(kWeb, "ctx");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("new", entries.front().value());
+  EXPECT_EQ(kT0 + 200, entries.front().created());
+  EXPECT_EQ(kT0 + 200, entries.front().last_written());
+  EXPECT_EQ(kT0 + 200, entries.front().last_read());
+}
+
+// Expired is as good as not there, for the claim of pre-upgrade entries too:
+// a module whose own entries in the context have all expired takes them over,
+// keys it had included, while an own_only read takes nothing.
+TEST_F(SqliteStorageTest, a_module_whose_own_entries_expired_claims_pre_upgrade_entries) {
+  storage_test::write_store_file(legacy_file(), 1, {{"CheckSystem", "web.sessions", "sessions", "old-web-state"}});
+  now_ = kT0;
+  store_->load();
+  put_entry(kWeb, transient_entry("web.sessions", "sessions", "mine", 100));
+  EXPECT_EQ((kv{{"sessions", "mine"}}), get(kWeb, "web.sessions"));
+  now_ = kT0 + 300;
+  EXPECT_TRUE(get(kWeb, "web.sessions", true).empty());
+  const auto entries = get_entries(kWeb, "web.sessions");
+  ASSERT_EQ(1u, entries.size());
+  EXPECT_EQ("old-web-state", entries.front().value());
+  EXPECT_EQ(PB::Storage::Storage::Entry::PERSISTENT, entries.front().lifetime());
+  EXPECT_TRUE(logger_->errors.empty());
+  raw_db db(db_file());
+  EXPECT_EQ("WEBServer||old-web-state", db.one("SELECT plugin || '|' || alias || '|' || CAST(value AS TEXT) FROM owners JOIN entries ON owner_id = id"));
+}
+
+TEST_F(SqliteStorageTest, a_rolled_back_request_leaves_the_lifetime_as_it_was) {
+  now_ = kT0;
+  put(kWeb, "ctx", "key", "persistent");
+  {
+    raw_db db(db_file());
+    db.exec("CREATE TRIGGER refuse_boom BEFORE INSERT ON entries WHEN NEW.key = 'boom' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END");
+  }
+  PB::Storage::StorageRequestMessage request;
+  auto *payload = request.add_payload();
+  payload->set_plugin_id(kWeb);
+  payload->mutable_put()->mutable_entry()->CopyFrom(transient_entry("ctx", "key", "transient", 10));
+  add_put(request, kWeb, "ctx", "boom", "refused");
+  const auto response = run(request);
+  ASSERT_EQ(2, response.payload_size());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_ERROR, response.payload(0).result().code());
+  raw_db db(db_file());
+  EXPECT_EQ("persistent|0|<null>", db.one("SELECT CAST(value AS TEXT) || '|' || lifetime || '|' || coalesce(ttl_seconds, '<null>') FROM entries"));
+  now_ = kT0 + 1000;
+  EXPECT_EQ((kv{{"key", "persistent"}}), get(kWeb, "ctx"));
+}
+
+// What reaches a module through a request: every field of the entry, as the
+// store holds it.
+TEST_F(SqliteStorageTest, lifetime_and_metadata_go_through_the_request_handler) {
+  now_ = kT0;
+  auto entry = transient_entry("web.sessions", "sessions", "web-state", 3600);
+  entry.set_private_data(true);
+  entry.set_created(1);
+  entry.set_expires(2);
+  ASSERT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, put_entry(kWeb, entry, true).payload(0).result().code());
+  now_ = kT0 + 120;
+  const auto entries = get_entries(kWeb, "web.sessions");
+  ASSERT_EQ(1u, entries.size());
+  const auto &e = entries.front();
+  EXPECT_EQ("web.sessions", e.context());
+  EXPECT_EQ("sessions", e.key());
+  EXPECT_EQ("web-state", e.value());
+  EXPECT_TRUE(e.private_data());
+  EXPECT_EQ(PB::Storage::Storage::Entry::TRANSIENT, e.lifetime());
+  EXPECT_EQ(3600, e.ttl_seconds());
+  EXPECT_EQ(kT0, e.created());
+  EXPECT_EQ(kT0, e.last_written());
+  EXPECT_EQ(kT0 + 120, e.last_read());
+  EXPECT_EQ(kT0 + 120 + 3600, e.expires());
+  // ...and the same once serialised, as the response travels to a module.
+  PB::Storage::Storage::Entry parsed;
+  ASSERT_TRUE(parsed.ParseFromString(e.SerializeAsString()));
+  EXPECT_EQ(PB::Storage::Storage::Entry::TRANSIENT, parsed.lifetime());
+  EXPECT_EQ(kT0 + 120 + 3600, parsed.expires());
+}
+
+// Expiry adds nothing to a store that has nothing in it: reading still
+// creates no database.
+TEST_F(SqliteStorageTest, a_read_of_nothing_stored_still_creates_nothing_with_a_clock) {
+  now_ = kT0;
+  store_->load();
+  EXPECT_TRUE(get(kWeb, "ctx").empty());
+  now_ = kT0 + 10 * sqlite_backend::prune_interval_seconds;
+  EXPECT_TRUE(get(kWeb, "ctx").empty());
+  store_->close();
+  EXPECT_TRUE(files_starting("nsclient").empty());
 }
 
 #endif  // NSCP_HAVE_SQLITE

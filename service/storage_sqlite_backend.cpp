@@ -10,6 +10,7 @@
 #include <boost/date_time/posix_time/posix_time.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/thread/locks.hpp>
+#include <algorithm>
 #include <ctime>
 #include <map>
 #include <str/utf8.hpp>
@@ -47,9 +48,14 @@
 //          owner ('', '') under the same rule: not known, name "".
 // entries  one row per (owner, context, key). value is a BLOB so a binary
 //          value comes back byte for byte, NULs included; context and key are
-//          TEXT bound with their length, so they do too. lifetime, ttl_seconds
-//          and last_read are for entries that expire, and are left at their
-//          defaults (persistent, NULL, NULL) by this version.
+//          TEXT bound with their length, so they do too. lifetime is 0 for
+//          a persistent entry and 1 for a transient one, whose ttl_seconds
+//          (NULL for a persistent one) says how long it may go unused: it
+//          expires at max(last_written, last_read) + ttl_seconds (see
+//          expired_condition). created is kept when an entry is written
+//          over, last_written is the time of the last put, last_read that of
+//          the last read, recorded at most every last_read_granularity_seconds
+//          (NULL: never read).
 //          Times are unix seconds.
 namespace {
 const char *const kSchema[] = {
@@ -71,6 +77,20 @@ const char *const kSchema[] = {
 };
 
 std::int64_t unix_now() { return static_cast<std::int64_t>(std::time(nullptr)); }
+
+// The lifetime column: anything but TRANSIENT (an unknown value from a newer
+// caller included) is kept for good.
+const int kPersistent = 0;
+const int kTransient = 1;
+
+// The SQL that is true for an entry that has expired at the time bound to
+// `now` (a parameter, "?3"): transient, and unused for its TTL. The same
+// expression everywhere, so no statement can hand back an entry another one
+// considers gone. In an upsert's DO UPDATE the columns are the stored row's.
+std::string expired_condition(const std::string &now) {
+  return "(lifetime = " + str::xtos(kTransient) + " AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, " +
+         str::xtos(nsclient::core::storage_backend::default_ttl_seconds) + ") <= " + now + ")";
+}
 
 // Binds a string as TEXT with its length, so an embedded NUL or bytes that
 // are not UTF-8 are kept. SQLITE_STATIC: every caller steps the statement
@@ -198,6 +218,8 @@ storage_sqlite_backend::storage_sqlite_backend(path_instance path, logging::logg
       in_transaction_(false),
       deferred_begin_(false),
       has_unresolved_(false),
+      clock_(&unix_now),
+      last_prune_(0),
       select_owner_(nullptr),
       adopt_owner_(nullptr),
       merge_entries_(nullptr),
@@ -209,7 +231,10 @@ storage_sqlite_backend::storage_sqlite_backend(path_instance path, logging::logg
       has_entries_(nullptr),
       move_entries_(nullptr),
       select_meta_(nullptr),
-      upsert_meta_(nullptr) {}
+      upsert_meta_(nullptr),
+      touch_entries_(nullptr),
+      prune_entries_(nullptr),
+      drop_expired_(nullptr) {}
 
 storage_sqlite_backend::~storage_sqlite_backend() {
   try {
@@ -219,6 +244,13 @@ storage_sqlite_backend::~storage_sqlite_backend() {
 }
 
 std::string storage_sqlite_backend::get_filename() const { return path_->expand_path(file_); }
+
+void storage_sqlite_backend::set_clock(clock_type clock) {
+  boost::unique_lock<boost::recursive_timed_mutex> lock(mutex_);
+  clock_ = clock ? std::move(clock) : clock_type(&unix_now);
+}
+
+std::int64_t storage_sqlite_backend::now() const { return clock_(); }
 
 bool storage_sqlite_backend::is_in_memory() {
   boost::unique_lock<boost::recursive_timed_mutex> lock(mutex_);
@@ -299,6 +331,7 @@ bool storage_sqlite_backend::ensure_open() {
   if (result == open_result::ok) {
     in_memory_ = false;
     import_legacy_file(true);
+    prune_expired(true);
     return true;
   }
 
@@ -512,7 +545,7 @@ storage_sqlite_backend::open_result storage_sqlite_backend::create_or_check_sche
     rc = sqlite3_prepare_v2(db_, "INSERT INTO meta(key, value) VALUES ('schema_version', ?1), ('created', ?2)", -1, &seed, nullptr);
     if (rc == SQLITE_OK) {
       const std::string version = str::xtos(schema_version);
-      const std::string created = str::xtos(unix_now());
+      const std::string created = str::xtos(now());
       bind_text(seed, 1, version);
       bind_text(seed, 2, created);
       rc = sqlite3_step(seed);
@@ -565,7 +598,7 @@ storage_sqlite_backend::open_result storage_sqlite_backend::create_or_check_sche
 int storage_sqlite_backend::prepare_statements(std::string &error) {
   struct statement {
     sqlite3_stmt **target;
-    const char *sql;
+    std::string sql;
   };
   const statement statements[] = {
       {&select_owner_, "SELECT id FROM owners WHERE plugin = ?1 AND alias = ?2"},
@@ -580,18 +613,37 @@ int storage_sqlite_backend::prepare_statements(std::string &error) {
       {&delete_owner_, "DELETE FROM owners WHERE id = ?1"},
       {&any_unresolved_, "SELECT EXISTS (SELECT 1 FROM owners WHERE plugin = '' AND alias <> '')"},
       {&insert_owner_, "INSERT INTO owners(plugin, alias) VALUES (?1, ?2)"},
+      // A put replaces the value and the lifetime. An entry that had expired
+      // (but was not deleted yet) is a new one: it is created now, and was
+      // never read.
       {&upsert_entry_,
-       "INSERT INTO entries(owner_id, context, key, value, binary_data, private_data, created, last_written) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7) "
+       "INSERT INTO entries(owner_id, context, key, value, binary_data, private_data, lifetime, ttl_seconds, created, last_written) "
+       "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?8, ?9, ?7, ?7) "
        "ON CONFLICT(owner_id, context, key) DO UPDATE SET value = excluded.value, binary_data = excluded.binary_data, "
-       "private_data = excluded.private_data, last_written = excluded.last_written"},
-      {&select_entries_, "SELECT key, value, binary_data, private_data FROM entries WHERE owner_id = ?1 AND context = ?2 ORDER BY key"},
-      {&has_entries_, "SELECT 1 FROM entries WHERE owner_id = ?1 AND context = ?2 LIMIT 1"},
+       "private_data = excluded.private_data, lifetime = excluded.lifetime, ttl_seconds = excluded.ttl_seconds, "
+       "created = CASE WHEN " +
+           expired_condition("?7") +
+           " THEN excluded.created ELSE created END, "
+           "last_read = CASE WHEN " +
+           expired_condition("?7") +
+           " THEN NULL ELSE last_read END, "
+           "last_written = excluded.last_written"},
+      {&select_entries_,
+       "SELECT key, value, binary_data, private_data, lifetime, ttl_seconds, created, last_written, last_read FROM entries "
+       "WHERE owner_id = ?1 AND context = ?2 AND NOT " +
+           expired_condition("?3") + " ORDER BY key"},
+      {&touch_entries_,
+       "UPDATE entries SET last_read = ?3 WHERE owner_id = ?1 AND context = ?2 AND (last_read IS NULL OR last_read + " +
+           str::xtos(last_read_granularity_seconds) + " <= ?3) AND NOT " + expired_condition("?3")},
+      {&has_entries_, "SELECT 1 FROM entries WHERE owner_id = ?1 AND context = ?2 AND NOT " + expired_condition("?3") + " LIMIT 1"},
+      {&prune_entries_, "DELETE FROM entries WHERE " + expired_condition("?1")},
+      {&drop_expired_, "DELETE FROM entries WHERE owner_id = ?1 AND context = ?2 AND " + expired_condition("?3")},
       {&move_entries_, "UPDATE entries SET owner_id = ?1 WHERE owner_id = ?2 AND context = ?3"},
       {&select_meta_, "SELECT value FROM meta WHERE key = ?1"},
       {&upsert_meta_, "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value"},
   };
   for (const statement &s : statements) {
-    const int rc = sqlite3_prepare_v2(db_, s.sql, -1, s.target, nullptr);
+    const int rc = sqlite3_prepare_v2(db_, s.sql.c_str(), -1, s.target, nullptr);
     if (rc != SQLITE_OK) {
       error = last_error();
       return rc;
@@ -601,8 +653,9 @@ int storage_sqlite_backend::prepare_statements(std::string &error) {
 }
 
 void storage_sqlite_backend::close_database() {
-  sqlite3_stmt **statements[] = {&select_owner_,   &adopt_owner_,  &merge_entries_, &delete_owner_, &any_unresolved_, &insert_owner_,
-                                 &upsert_entry_,   &select_entries_, &has_entries_, &move_entries_,  &select_meta_,   &upsert_meta_};
+  sqlite3_stmt **statements[] = {&select_owner_, &adopt_owner_,   &merge_entries_,  &delete_owner_, &any_unresolved_, &insert_owner_,
+                                 &upsert_entry_, &select_entries_, &has_entries_,    &move_entries_, &select_meta_,    &upsert_meta_,
+                                 &touch_entries_, &prune_entries_, &drop_expired_};
   for (sqlite3_stmt **s : statements) {
     sqlite3_finalize(*s);
     *s = nullptr;
@@ -678,7 +731,7 @@ void storage_sqlite_backend::import_legacy_file(const bool may_rename) {
     LOG_ERROR_CORE("Storage: could not import " + legacy + ", it is tried again at the next start");
     return;
   }
-  const std::int64_t now = unix_now();
+  const std::int64_t now = this->now();
   std::map<std::string, std::int64_t> owners;
   bool ok = true;
   std::size_t count = 0;
@@ -838,34 +891,73 @@ bool storage_sqlite_backend::upsert(const std::int64_t owner_id, const PB::Stora
   sqlite3_bind_int(upsert_entry_, 5, entry.binary_data() ? 1 : 0);
   sqlite3_bind_int(upsert_entry_, 6, entry.private_data() ? 1 : 0);
   sqlite3_bind_int64(upsert_entry_, 7, now);
+  if (entry.lifetime() == PB::Storage::Storage_Entry::TRANSIENT) {
+    sqlite3_bind_int(upsert_entry_, 8, kTransient);
+    sqlite3_bind_int64(upsert_entry_, 9, entry.ttl_seconds() > 0 ? entry.ttl_seconds() : default_ttl_seconds);
+  } else {
+    sqlite3_bind_int(upsert_entry_, 8, kPersistent);
+    sqlite3_bind_null(upsert_entry_, 9);
+  }
   return sqlite3_step(upsert_entry_) == SQLITE_DONE;
 }
 
-bool storage_sqlite_backend::select_entries(const std::int64_t owner_id, const std::string &context, entry_list &entries) {
-  statement_use use(select_entries_);
-  sqlite3_bind_int64(select_entries_, 1, owner_id);
-  bind_text(select_entries_, 2, context);
+bool storage_sqlite_backend::select_entries(const std::int64_t owner_id, const std::string &context, entry_list &entries, const std::int64_t now) {
   entry_list found;
-  for (;;) {
-    const int rc = sqlite3_step(select_entries_);
-    if (rc == SQLITE_DONE) break;
-    if (rc != SQLITE_ROW) return false;
-    PB::Storage::Storage_Entry e;
-    e.set_context(context);
-    e.set_key(column_text(select_entries_, 0));
-    e.set_value(column_blob(select_entries_, 1));
-    e.set_binary_data(sqlite3_column_int(select_entries_, 2) != 0);
-    e.set_private_data(sqlite3_column_int(select_entries_, 3) != 0);
-    found.push_back(e);
+  bool stale = false;
+  {
+    statement_use use(select_entries_);
+    sqlite3_bind_int64(select_entries_, 1, owner_id);
+    bind_text(select_entries_, 2, context);
+    sqlite3_bind_int64(select_entries_, 3, now);
+    for (;;) {
+      const int rc = sqlite3_step(select_entries_);
+      if (rc == SQLITE_DONE) break;
+      if (rc != SQLITE_ROW) return false;
+      PB::Storage::Storage_Entry e;
+      e.set_context(context);
+      e.set_key(column_text(select_entries_, 0));
+      e.set_value(column_blob(select_entries_, 1));
+      e.set_binary_data(sqlite3_column_int(select_entries_, 2) != 0);
+      e.set_private_data(sqlite3_column_int(select_entries_, 3) != 0);
+      if (sqlite3_column_int(select_entries_, 4) == kTransient) {
+        e.set_lifetime(PB::Storage::Storage_Entry::TRANSIENT);
+        const std::int64_t ttl = sqlite3_column_type(select_entries_, 5) == SQLITE_NULL ? 0 : sqlite3_column_int64(select_entries_, 5);
+        e.set_ttl_seconds(ttl > 0 ? ttl : default_ttl_seconds);
+      }
+      e.set_created(sqlite3_column_int64(select_entries_, 6));
+      e.set_last_written(sqlite3_column_int64(select_entries_, 7));
+      const bool read = sqlite3_column_type(select_entries_, 8) != SQLITE_NULL;
+      e.set_last_read(read ? sqlite3_column_int64(select_entries_, 8) : 0);
+      // The same test touch_entries_ makes.
+      if (!read || e.last_read() + last_read_granularity_seconds <= now) {
+        e.set_last_read(now);
+        stale = true;
+      }
+      found.push_back(e);
+    }
+  }
+  if (stale) {
+    // This read is a use: it is what keeps a transient entry from expiring.
+    statement_use use(touch_entries_);
+    sqlite3_bind_int64(touch_entries_, 1, owner_id);
+    bind_text(touch_entries_, 2, context);
+    sqlite3_bind_int64(touch_entries_, 3, now);
+    if (sqlite3_step(touch_entries_) != SQLITE_DONE) return false;
+  }
+  for (PB::Storage::Storage_Entry &e : found) {
+    if (e.lifetime() == PB::Storage::Storage_Entry::TRANSIENT) {
+      e.set_expires((std::max)(e.last_written(), e.last_read()) + e.ttl_seconds());
+    }
   }
   entries.splice(entries.end(), found);
   return true;
 }
 
-bool storage_sqlite_backend::has_entries(const std::int64_t owner_id, const std::string &context, bool &any) {
+bool storage_sqlite_backend::has_entries(const std::int64_t owner_id, const std::string &context, bool &any, const std::int64_t now) {
   statement_use use(has_entries_);
   sqlite3_bind_int64(has_entries_, 1, owner_id);
   bind_text(has_entries_, 2, context);
+  sqlite3_bind_int64(has_entries_, 3, now);
   const int rc = sqlite3_step(has_entries_);
   if (rc != SQLITE_ROW && rc != SQLITE_DONE) return false;
   any = rc == SQLITE_ROW;
@@ -894,6 +986,31 @@ bool storage_sqlite_backend::write_meta(const std::string &key, const std::strin
   return sqlite3_step(upsert_meta_) == SQLITE_DONE;
 }
 
+void storage_sqlite_backend::prune_expired(const bool force) {
+  if (db_ == nullptr) return;
+  // Inside a transaction (a request's) the deletion would be undone with it
+  // if it were rolled back. The next operation outside one does it instead;
+  // begin() is one, so every request is a chance.
+  if (sqlite3_get_autocommit(db_) == 0) return;
+  const std::int64_t t = now();
+  if (!force && last_prune_ != 0 && t >= last_prune_ && t - last_prune_ < prune_interval_seconds) return;
+  last_prune_ = t;
+  sqlite_operation op(*this);
+  if (!op.begin()) return;
+  int deleted = 0;
+  {
+    statement_use use(prune_entries_);
+    sqlite3_bind_int64(prune_entries_, 1, t);
+    if (sqlite3_step(prune_entries_) != SQLITE_DONE) {
+      LOG_ERROR_CORE("Storage: could not delete expired entries: " + last_error());
+      return;
+    }
+    deleted = sqlite3_changes(db_);
+  }
+  if (!op.commit()) return;
+  if (deleted > 0) LOG_DEBUG_CORE("Storage: deleted " + str::xtos(deleted) + " expired entries");
+}
+
 // ----- the store -------------------------------------------------------------
 
 bool storage_sqlite_backend::put(const storage_owner &owner, const PB::Storage::Storage_Entry &entry) {
@@ -903,6 +1020,7 @@ bool storage_sqlite_backend::put(const storage_owner &owner, const PB::Storage::
     return false;
   }
   if (!ensure_open()) return false;
+  prune_expired(false);
   if (deferred_begin_) {
     // The request's transaction, put off until there was something to write.
     if (!exec("BEGIN IMMEDIATE")) return false;
@@ -911,7 +1029,7 @@ bool storage_sqlite_backend::put(const storage_owner &owner, const PB::Storage::
   sqlite_operation op(*this);
   std::int64_t owner_id = 0;
   bool found = false;
-  if (!op.begin() || !find_owner(owner, true, owner_id, found) || !upsert(owner_id, entry, unix_now()) || !op.commit()) {
+  if (!op.begin() || !find_owner(owner, true, owner_id, found) || !upsert(owner_id, entry, now()) || !op.commit()) {
     LOG_ERROR_CORE("Storage: " + entry.context() + "/" + entry.key() + " of " + owner.name() + " was not stored: " + last_error());
     return false;
   }
@@ -926,13 +1044,18 @@ bool storage_sqlite_backend::try_get(const storage_owner &owner, const std::stri
   }
   if (nothing_stored()) return true;
   if (!ensure_open()) return false;
+  prune_expired(false);
   sqlite_operation op(*this);
   std::int64_t owner_id = 0;
   bool found = false;
-  if (!op.begin() || !find_owner(owner, false, owner_id, found) || (found && !select_entries(owner_id, context, entries)) || !op.commit()) {
+  // Collected apart: a read that fails half way must not leave part of an
+  // answer in `entries`.
+  entry_list read;
+  if (!op.begin() || !find_owner(owner, false, owner_id, found) || (found && !select_entries(owner_id, context, read, now())) || !op.commit()) {
     LOG_ERROR_CORE("Storage: " + context + " of " + owner.name() + " could not be read: " + last_error());
     return false;
   }
+  entries.splice(entries.end(), read);
   return true;
 }
 
@@ -948,6 +1071,8 @@ storage_backend::entry_list storage_sqlite_backend::claim_legacy(const storage_o
     return ret;
   }
   if (nothing_stored() || !ensure_open()) return ret;
+  prune_expired(false);
+  const std::int64_t t = now();
   // One unit: the check that the module has nothing of its own, and the move,
   // so two modules reading the same context at once cannot both claim it
   // (and another process cannot write in between).
@@ -960,17 +1085,30 @@ storage_backend::entry_list storage_sqlite_backend::claim_legacy(const storage_o
     return ret;
   }
   bool any = false;
-  if (!found || !has_entries(legacy_id, context, any) || !any) {
+  if (!found || !has_entries(legacy_id, context, any, t) || !any) {
     return ret;
   }
   std::int64_t owner_id = 0;
   bool own = false;
-  if (!find_owner(owner, true, owner_id, found) || !has_entries(owner_id, context, own)) {
+  if (!find_owner(owner, true, owner_id, found) || !has_entries(owner_id, context, own, t)) {
     LOG_ERROR_CORE("Storage: could not claim pre-upgrade entries of " + context + " for " + name + ": " + last_error());
     return ret;
   }
   if (own) {
     return ret;
+  }
+  {
+    // What the module had here has expired, and is gone as far as anyone
+    // can tell; its rows would only be in the way of the entries moved in
+    // under the same keys.
+    statement_use use(drop_expired_);
+    sqlite3_bind_int64(drop_expired_, 1, owner_id);
+    bind_text(drop_expired_, 2, context);
+    sqlite3_bind_int64(drop_expired_, 3, t);
+    if (sqlite3_step(drop_expired_) != SQLITE_DONE) {
+      LOG_ERROR_CORE("Storage: could not claim pre-upgrade entries of " + context + " for " + name + ": " + last_error());
+      return ret;
+    }
   }
   bool moved = false;
   {
@@ -980,7 +1118,7 @@ storage_backend::entry_list storage_sqlite_backend::claim_legacy(const storage_o
     bind_text(move_entries_, 3, context);
     moved = sqlite3_step(move_entries_) == SQLITE_DONE;
   }
-  if (!moved || !select_entries(owner_id, context, ret) || !op.commit()) {
+  if (!moved || !select_entries(owner_id, context, ret, t) || !op.commit()) {
     LOG_ERROR_CORE("Storage: could not claim pre-upgrade entries of " + context + " for " + name + ": " + last_error());
     ret.clear();
     return ret;
@@ -1045,9 +1183,16 @@ bool storage_sqlite_backend::begin() {
   }
   if (nothing_stored()) {
     deferred_begin_ = true;
-  } else if (!ensure_open() || !exec("BEGIN IMMEDIATE")) {
+  } else if (!ensure_open()) {
     mutex_.unlock();
     return false;
+  } else {
+    // Before the transaction, so it is not taken back with a rollback.
+    prune_expired(false);
+    if (!exec("BEGIN IMMEDIATE")) {
+      mutex_.unlock();
+      return false;
+    }
   }
   in_transaction_ = true;
   return true;

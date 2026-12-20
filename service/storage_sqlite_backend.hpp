@@ -7,6 +7,7 @@
 
 #include <boost/thread/recursive_mutex.hpp>
 #include <cstdint>
+#include <functional>
 #include <nsclient/logger/logger.hpp>
 #include <string>
 
@@ -44,11 +45,31 @@ namespace core {
 // On the first open of a database that has not imported one yet, the file
 // store an older agent left (${data-path}/nsclient.db) is read and copied in,
 // in one transaction, and renamed nsclient.db.bak (see import_legacy_file).
+// What it imports is persistent.
+//
+// Entries are PERSISTENT unless a put says TRANSIENT; a transient entry
+// expires once it has not been written or read for its TTL (see
+// storage_backend for the contract, the constants below for the timing).
 class storage_sqlite_backend : public storage_backend {
  public:
   // The layout this build creates and understands. A database with a higher
   // one was written by a newer agent and is refused (moved aside).
   static const int schema_version = 1;
+  // A read records when the entry was last read (last_read), but only once
+  // the recorded time is at least this old, so reading an entry over and
+  // over does not turn every read into a write.
+  static constexpr std::int64_t last_read_granularity_seconds = 60;
+  // Expired entries are deleted when the database is opened, and after that
+  // by the first operation once this long has passed since the last time.
+  // There is no thread for it: an entry that has expired is never returned
+  // whether or not it has been deleted yet, so this only bounds how long its
+  // row takes up room.
+  static constexpr std::int64_t prune_interval_seconds = 60 * 60;
+
+  // Where the store's idea of "now" (unix seconds) comes from: the system
+  // clock, unless a test replaces it. Takes effect at the next operation.
+  typedef std::function<std::int64_t()> clock_type;
+  void set_clock(clock_type clock);
 
   storage_sqlite_backend(path_instance path, logging::logger_instance logger, std::string file = "${data-path}/nsclient.sqlite3",
                          std::string legacy_file = "${data-path}/nsclient.db");
@@ -93,6 +114,9 @@ class storage_sqlite_backend : public storage_backend {
   // opened and after an import, so an operation only looks for one to adopt
   // while there can be one.
   bool has_unresolved_;
+  clock_type clock_;
+  // When expired entries were last deleted (now() at the time), 0 for never.
+  std::int64_t last_prune_;
 
   sqlite3_stmt *select_owner_;
   sqlite3_stmt *adopt_owner_;
@@ -106,6 +130,9 @@ class storage_sqlite_backend : public storage_backend {
   sqlite3_stmt *move_entries_;
   sqlite3_stmt *select_meta_;
   sqlite3_stmt *upsert_meta_;
+  sqlite3_stmt *touch_entries_;
+  sqlite3_stmt *prune_entries_;
+  sqlite3_stmt *drop_expired_;
 
   logging::logger_instance get_logger() const { return logger_; }
 
@@ -137,9 +164,17 @@ class storage_sqlite_backend : public storage_backend {
   bool adopt_unresolved(const storage_owner &owner);
   bool refresh_unresolved();
   bool find_or_add_raw_owner(const std::string &plugin, const std::string &alias, std::int64_t &id);
+  std::int64_t now() const;
   bool upsert(std::int64_t owner_id, const PB::Storage::Storage_Entry &entry, std::int64_t now);
-  bool select_entries(std::int64_t owner_id, const std::string &context, entry_list &entries);
-  bool has_entries(std::int64_t owner_id, const std::string &context, bool &any);
+  // The entries of a context that have not expired, with their metadata; and
+  // last_read recorded for those whose recorded read is older than the
+  // granularity.
+  bool select_entries(std::int64_t owner_id, const std::string &context, entry_list &entries, std::int64_t now);
+  bool has_entries(std::int64_t owner_id, const std::string &context, bool &any, std::int64_t now);
+  // Deletes the expired entries, in a transaction of its own; only outside
+  // one, so a request that is rolled back cannot take the deletion with it.
+  // `force`: whether or not prune_interval_seconds has passed.
+  void prune_expired(bool force);
   bool read_meta(const std::string &key, std::string &value, bool &found);
   bool write_meta(const std::string &key, const std::string &value);
 

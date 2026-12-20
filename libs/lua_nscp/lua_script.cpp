@@ -639,16 +639,21 @@ int lua::storage_wrapper::get_string(lua_State *L) {
 int lua::storage_wrapper::set_string(lua_State *L) {
   lua_wrapper lua_instance(L);
   lua_instance.get_user_object_instance<StorageData>();
-  if (method_args(lua_instance) < 3) return lua_instance.error("Invalid syntax: set_string(context, key, value[, flush])");
+  if (method_args(lua_instance) < 3) return lua_instance.error("Invalid syntax: set_string(context, key, value[, flush[, transient[, ttl]]])");
   std::size_t context_len = 0, key_len = 0, value_len = 0;
   const char *context_ptr = storage_arg(L, 2, context_len);
   const char *key_ptr = storage_arg(L, 3, key_len);
   const char *value_ptr = storage_arg(L, 4, value_len);
   const bool flush = lua_toboolean(L, 5) != 0;
+  // An entry that expires once unused for `ttl` seconds (0 or none: the
+  // core's default, 30 days). A ttl on its own asks for that as well.
+  const long long ttl = static_cast<long long>(luaL_optinteger(L, 7, 0));
+  if (ttl < 0) return lua_instance.error("Invalid ttl: set_string(context, key, value, flush, transient, ttl) takes a ttl of 0 or more seconds");
+  const bool transient = lua_toboolean(L, 6) != 0 || ttl > 0;
   try {
     lua_instance.push_boolean(get_core(lua_instance)
                                   ->put_storage(storage_context(lua_instance, std::string(context_ptr, context_len)), std::string(key_ptr, key_len),
-                                                std::string(value_ptr, value_len), flush));
+                                                std::string(value_ptr, value_len), flush, transient, ttl));
   } catch (...) {
     return lua_instance.error(current_exception_text());
   }

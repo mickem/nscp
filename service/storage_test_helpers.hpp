@@ -73,7 +73,8 @@ class recording_logger : public nsclient::logging::logger {
   std::vector<std::string> errors;
 
   void trace(const std::string &, const char *, int, const std::string &) override {}
-  void debug(const std::string &, const char *, int, const std::string &) override {}
+  std::vector<std::string> debugs;
+  void debug(const std::string &, const char *, int, const std::string &message) override { debugs.push_back(message); }
   std::vector<std::string> infos;
   void info(const std::string &, const char *, int, const std::string &message) override { infos.push_back(message); }
   void warning(const std::string &, const char *, int, const std::string &) override {}
