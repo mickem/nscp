@@ -39,6 +39,7 @@
 		"check_swap_io"		: "Check system paging (swap) I/O rates: pages/bytes paged in and out per second.",
 		"check_network"		: "Check network interface status." ,
 		"check_temperature"	: "Check ACPI thermal zone temperatures." ,
+		"check_sensors"	: { "description": "Check the motherboard's hardware sensors: fan speeds, voltages and clocks, as published by LibreHardwareMonitor or OpenHardwareMonitor.", "experimental": true },
 		"check_cpu_frequency"	: "Check CPU clock frequency (current vs max) per processor." ,
 		"check_battery"		: "Check battery status including charge level, power source, and battery health." ,
 		"check_os_updates"	: "Check for available Windows updates via the Windows Update Agent (WUA) API.",
@@ -57,6 +58,7 @@
 		"check_printjobs"		: "Check individual Windows print jobs: document, owner, size, pages, age and spooler status of every queued job.",
 		"check_w32time"			: "Check the Windows Time service: whether the machine is following a time source at all, which one, the computed clock offset and the configured peers.",
 		"check_gpu"				: { "description" : "Check GPU load and GPU memory per adapter (busiest engine, dedicated and shared memory, processes) from the vendor-neutral Windows GPU performance counters.", "experimental" : true },
+		"check_vmware_guest"	: { "description" : "Check host contention as a VMware guest sees it: CPU stolen time, ballooned and host-swapped memory, and the limits, reservations and shares the host applies (the VM Processor / VM Memory counters VMware Tools installs).", "experimental" : true },
 
 		"checkServiceState"	: "Legacy version of check_service",
 		"checkCpu"			: "Legacy version of check_cpu",

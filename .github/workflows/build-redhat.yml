@@ -134,7 +134,7 @@ jobs:
         # Boost.JSON ("No rule to make target '/usr/lib64/libboost_json.so.1.75.0'").
         # Rocky 10 (Boost 1.83) ships it with the metapackage; naming it is a
         # no-op there.
-        retry dnf install -y --allowerasing --nobest coreutils bash file findutils gawk git boost-devel boost-json gtest-devel protobuf-compiler protobuf-devel openssl openssl-devel gmock-devel cryptopp-devel lua-devel cmake gcc-c++ python3-pip rpm-build python3-devel dbus-devel bash libzip-devel tinyxml2-devel mariadb-connector-c-devel pkgconf-pkg-config ccache zstd dotnet-sdk-8.0
+        retry dnf install -y --allowerasing --nobest coreutils bash file findutils gawk git boost-devel boost-json gtest-devel protobuf-compiler protobuf-devel openssl openssl-devel gmock-devel cryptopp-devel lua-devel cmake gcc-c++ python3-pip rpm-build python3-devel dbus-devel bash libzip-devel sqlite-devel tinyxml2-devel mariadb-connector-c-devel pkgconf-pkg-config ccache zstd dotnet-sdk-8.0
     - uses: actions/checkout@v7
 
     - name: Configure ccache

@@ -495,23 +495,39 @@ bool has_capability(const std::string& ehlo_reply, const std::string& keyword) {
 // part - nothing here is a security decision - but OpenSSL is already linked
 // so its CSPRNG is the cheapest source; a clock and a counter cover the case
 // where it refuses.
-std::string make_message_id(const std::string& from, const std::string& ehlo_name) {
-  // Right hand side: the sender's own domain, so the id lines up with the
-  // address the message claims to be from.
+namespace {
+// What of `text` may go in a message id: letters, digits, '.', '-', '_'.
+std::string id_characters(const std::string& text) {
+  std::string out;
+  for (const char c : text) {
+    const auto u = static_cast<unsigned char>(c);
+    const bool alnum = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9');
+    if (alnum || c == '.' || c == '-' || c == '_') out.push_back(c);
+  }
+  return out;
+}
+
+// Right hand side: the sender's own domain, so the id lines up with the
+// address the message claims to be from. It lands in a header, so it is held
+// to the same character set the EHLO name is held to rather than trusting
+// where it came from.
+std::string message_id_domain(const std::string& from, const std::string& ehlo_name) {
   std::string domain;
   const std::size_t at = from.rfind('@');
   if (at != std::string::npos && at + 1 < from.size()) domain = from.substr(at + 1);
   if (domain.empty()) domain = ehlo_name;
-
-  // The domain lands in a header, so hold it to the same character set the
-  // EHLO name is held to rather than trusting where it came from.
-  std::string safe_domain;
-  for (const char c : domain) {
-    const auto u = static_cast<unsigned char>(c);
-    const bool alnum = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9');
-    if (alnum || c == '.' || c == '-' || c == '_') safe_domain.push_back(c);
-  }
+  std::string safe_domain = id_characters(domain);
   if (safe_domain.empty()) safe_domain = "localhost";
+  return safe_domain;
+}
+}  // namespace
+
+std::string thread_message_id(const std::string& incident, const std::string& from, const std::string& ehlo_name) {
+  return "<nscp-incident-" + id_characters(incident) + "@" + message_id_domain(from, ehlo_name) + ">";
+}
+
+std::string make_message_id(const std::string& from, const std::string& ehlo_name) {
+  const std::string safe_domain = message_id_domain(from, ehlo_name);
 
   static const char* kHex = "0123456789abcdef";
   std::string unique;
@@ -608,7 +624,14 @@ std::string render_data(const message& msg, const std::string& message_id, const
   // the header, so it is the one that must not be able to write two.
   const std::string subject = sanitise_header(msg.subject);
   if (!subject.empty()) data << "Subject: " << encode_header_text(subject) << "\r\n";
-  data << "Message-ID: " << message_id << "\r\n";
+  data << "Message-ID: " << sanitise_header(message_id) << "\r\n";
+  if (!msg.in_reply_to.empty()) {
+    // The one mail this answers, and the thread it belongs to: an incident's
+    // thread is its first mail, so the two are the same id.
+    const std::string parent = sanitise_header(msg.in_reply_to);
+    data << "In-Reply-To: " << parent << "\r\n";
+    data << "References: " << parent << "\r\n";
+  }
   // Date header is RFC-required for many strict relays (Outlook, Gmail).
   data << "Date: " << date << "\r\n";
   // RFC 3834: this was sent by a program. It is what keeps a vacation
@@ -874,7 +897,8 @@ void send(const connection_config& cfg, const message& msg) {
   r = conn.read_reply();
   if (!reply_starts_with(r, "354")) throw smtp_exception("DATA rejected: " + detail::scrub_reply(r));
 
-  conn.write(detail::dot_stuff_and_crlf(detail::render_data(msg, detail::make_message_id(msg.from, ehlo_name), rfc5322_date(), make_boundary())) + ".\r\n");
+  const std::string message_id = msg.message_id.empty() ? detail::make_message_id(msg.from, ehlo_name) : msg.message_id;
+  conn.write(detail::dot_stuff_and_crlf(detail::render_data(msg, message_id, rfc5322_date(), make_boundary())) + ".\r\n");
   r = conn.read_reply();
   expect_status(r, '2', "end of DATA");
 

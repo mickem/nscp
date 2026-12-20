@@ -36,6 +36,8 @@ set(SRCS
     check_pagefile.cpp
     check_cpu_frequency.cpp
     check_temperature.cpp
+    check_sensors.cpp
+    ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.cpp
     check_battery.cpp
     check_network.cpp
     check_process_history.cpp
@@ -95,13 +97,19 @@ else()
         presence_services_linux.cpp
         software_source_linux.cpp
         hardware_source_linux.cpp
+        sensors_source_linux.cpp
         network_facts_linux.cpp
         pressure_source_linux.cpp
         reboot_source_linux.cpp
         process_top_source_linux.cpp
         diagnostics_source_linux.cpp
     )
-    set(PLATFORM_TEST_SRCS service_facts_linux_test.cpp systemd_units_linux_test.cpp presence_services_linux_test.cpp)
+    set(PLATFORM_TEST_SRCS
+        service_facts_linux_test.cpp
+        systemd_units_linux_test.cpp
+        presence_services_linux_test.cpp
+        sensors_source_linux_test.cpp
+    )
     set(PLATFORM_LIBS)
 endif()
 set(SRCS ${SRCS} ${PLATFORM_SRCS})
@@ -136,6 +144,8 @@ if(WIN32)
         check_pagefile.h
         check_cpu_frequency.h
         check_temperature.h
+        check_sensors.h
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.hpp
         check_battery.h
         check_network.h
         check_process_history.h
@@ -198,6 +208,9 @@ NSCP_CREATE_TEST(
         check_network_test.cpp
         check_temperature_test.cpp
         check_temperature.cpp
+        check_sensors.cpp
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.cpp
+        ${NSCP_INCLUDEDIR}/check/sensors/sensor_check_test.cpp
         check_load_test.cpp
         check_load.cpp
         check_cpu_utilization_test.cpp

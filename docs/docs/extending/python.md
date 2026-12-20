@@ -1025,7 +1025,7 @@ def init(plugin_id, plugin_alias, script_alias):
 
 ### Storage
 
-`Storage` wraps the agent's persistent store, `${data-path}/nsclient.db`: a place for state a script
+`Storage` wraps the agent's persistent store, `${data-path}/nsclient.sqlite3`: a place for state a script
 wants back after a restart (a counter, the time of the last run, the position it had read to) that
 is not configuration and so does not belong in the settings.
 
@@ -1046,8 +1046,10 @@ and a script is only ever handed entries that Python scripts wrote.
     into another. Do not load a script you do not trust next to one whose state matters.
 <!-- @formatter:on -->
 
-A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
-the write asks for it sooner (see `flush` below).
+A write is seen by the next read at once, and is in the database as soon as the call returns, so it
+survives the agent being killed. (The legacy Windows XP build, which has no SQLite, keeps the older
+`nsclient.db` file instead: there a write reaches the file when the agent shuts down, unless the
+write asks for it sooner - see `flush` below.)
 
 #### `Storage.get`
 
@@ -1083,11 +1085,11 @@ Store a value, replacing what the key held. Returns `True` when the agent confir
 value and `False` when it did not (the reason is in the agent's log), so check it for a write that
 matters.
 
-Pass `flush=True` to have the store written to disk before the call returns, for a value that
-must survive the agent being killed. It rewrites the whole file, so keep it for the writes that
-matter rather than every one. With a flush, `True` means the value is on disk: if the file could not
-be written (a full disk, a read-only data folder) the call returns `False`, and the value is held in
-memory only.
+Pass `flush=True` to have the store synced to disk before the call returns, for a value that
+must survive a power loss too (on the XP build: the agent being killed). Each flush makes the agent
+wait for the disk, so keep it for the writes that matter rather than every one. With a flush, `True`
+means the value is on disk: if it could not be written (a full disk, a read-only data folder) the
+call returns `False`; the value is stored all the same, but not known to be on disk.
 
 Values are text: convert a number with `str()`, and encode binary data (`bytes.hex()`,
 `base64`) first - `bytes` that are not UTF-8 raise a `ValueError`. There is no call to delete an

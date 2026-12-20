@@ -53,7 +53,7 @@ curl -k -s -H 'Authorization: Bearer eyJhbGciOi…' https://localhost:8443/api/v
 
 A key is valid for eight hours from the login that issued it, and survives a
 restart of the agent: the keys this endpoint has handed out are kept in
-`${data-path}/nsclient.db` and read back at the next start, with only the
+`${data-path}/nsclient.sqlite3` and read back at the next start, with only the
 SHA-256 of a key ever stored. `DELETE /api/v2/login` revokes a key
 immediately and for good. Changing the user's password or role ends their keys
 too, from the next start of the agent. `persist sessions = false` under

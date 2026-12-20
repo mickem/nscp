@@ -57,6 +57,7 @@ import {
   onWindows,
   perfOf,
   putSettings,
+  readStoreBytes,
   setupQueryNscp,
 } from "@fixtures/index";
 
@@ -617,8 +618,9 @@ describeWithModules("LUAScript")("LUAScript API", () => {
           "wrote=true get=on-disk-before-shutdown all=written=on-disk-before-shutdown",
         );
         // ${data-path} is the work dir here. The agent is still running, so
-        // only the flush can have put the value in the file.
-        const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
+        // the value is on disk because the store wrote it, not because the
+        // agent stopped (and, with the file store, only the flush can have).
+        const db = readStoreBytes(nscp.workDir);
         expect(db).toContain("on-disk-before-shutdown");
         // Stored under the script's alias, so another script's "luaapi-flush"
         // is another context.
@@ -882,8 +884,9 @@ describeWithModules("LUAScript")("LUAScript API", () => {
     const lua = (args: string[]) => nscp.run(["lua", ...args], { allowFailure: true });
 
     // One-shot `nscp client --boot` runs are a full start/stop cycle each, which
-    // the long-lived REST instance above cannot show: the store is written to
-    // ${data-path}/nsclient.db on shutdown and read back at the next start.
+    // the long-lived REST instance above cannot show: what one process stored
+    // in ${data-path} (nsclient.sqlite3, or nsclient.db without SQLite) is
+    // what the next one reads.
     it("what a script stored is there after a restart", async () => {
       const query = async (...args: string[]) =>
         (
@@ -907,6 +910,96 @@ describeWithModules("LUAScript")("LUAScript API", () => {
       );
       // A second process, which only reads.
       expect(await query("get=kept")).toContain("get=across a restart all=kept=across a restart");
+    });
+
+    // An agent upgraded from one that kept its state in nsclient.db: what the
+    // old file held is there for the module that stored it, and the file is
+    // imported once and kept as nsclient.db.bak. The file is written the way
+    // the old store wrote it (length-prefixed protobuf: a Storage.File header,
+    // then a Storage.Block per entry), as a version 2 file whose owner is the
+    // module, which is how LUAScript's state was stored.
+    it("state an older agent kept in nsclient.db is found after the upgrade", async () => {
+      const varint = (n: number): Buffer => {
+        const out: number[] = [];
+        while (n > 0x7f) {
+          out.push((n & 0x7f) | 0x80);
+          n >>>= 7;
+        }
+        out.push(n);
+        return Buffer.from(out);
+      };
+      const str = (field: number, value: string | Buffer): Buffer => {
+        const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8");
+        return Buffer.concat([varint((field << 3) | 2), varint(bytes.length), bytes]);
+      };
+      const int = (field: number, value: number): Buffer =>
+        Buffer.concat([varint(field << 3), varint(value)]);
+      const chunk = (message: Buffer): Buffer => Buffer.concat([varint(message.length), message]);
+      const entry = Buffer.concat([
+        str(1, "luaapi/luaapi-upgrade"),
+        str(2, "kept"),
+        str(3, "by the old store"),
+      ]);
+      const block = Buffer.concat([str(1, "LUAScript"), str(3, entry)]);
+      const header = Buffer.concat([int(1, 2), int(2, 1)]);
+      const legacy = path.join(nscp.workDir, "nsclient.db");
+      fs.writeFileSync(legacy, Buffer.concat([chunk(header), chunk(block)]));
+
+      const r = await nscp.run(
+        [
+          "client",
+          "--module",
+          "LUAScript",
+          "--boot",
+          "--query",
+          "lua_storage",
+          "context=luaapi-upgrade",
+          "get=kept",
+        ],
+        { allowFailure: true },
+      );
+      expect(r.all ?? "").toContain("get=by the old store all=kept=by the old store");
+
+      // The XP build has no SQLite and reads nsclient.db as it always has;
+      // every other build has moved the state into nsclient.sqlite3.
+      if (fs.existsSync(path.join(nscp.workDir, "nsclient.sqlite3"))) {
+        expect(fs.existsSync(legacy)).toBe(false);
+        expect(fs.existsSync(`${legacy}.bak`)).toBe(true);
+        // Imported once: a file that turns up again is not read a second time.
+        fs.copyFileSync(`${legacy}.bak`, legacy);
+        const again = await nscp.run(
+          [
+            "client",
+            "--module",
+            "LUAScript",
+            "--boot",
+            "--query",
+            "lua_storage",
+            "context=luaapi-upgrade",
+            "set=kept:changed since",
+            "get=kept",
+          ],
+          { allowFailure: true },
+        );
+        expect(again.all ?? "").toContain("get=changed since");
+        const after = await nscp.run(
+          [
+            "client",
+            "--module",
+            "LUAScript",
+            "--boot",
+            "--query",
+            "lua_storage",
+            "context=luaapi-upgrade",
+            "get=kept",
+          ],
+          { allowFailure: true },
+        );
+        expect(after.all ?? "").toContain("get=changed since");
+        expect(fs.existsSync(legacy)).toBe(true);
+      } else {
+        expect(fs.existsSync(legacy)).toBe(true);
+      }
     });
 
     it("a simple_cmdline handler answers `nscp client --exec`", async () => {

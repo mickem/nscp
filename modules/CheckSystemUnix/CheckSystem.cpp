@@ -43,6 +43,7 @@
 #include "check_pending_reboot.h"
 #include "check_process.h"
 #include "check_process_history.h"
+#include "check_sensors.h"
 #include "check_service.h"
 #include "check_swap_io.h"
 #include "check_temperature.h"
@@ -381,6 +382,9 @@ void CheckSystem::check_cpu_frequency(const PB::Commands::QueryRequestMessage::R
 }
 void CheckSystem::check_temperature(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   temperature_check::check_temperature(request, response);
+}
+void CheckSystem::check_sensors(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  sensors_check::check_sensors(request, response);
 }
 void CheckSystem::check_battery(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   battery_check::check_battery(request, response);

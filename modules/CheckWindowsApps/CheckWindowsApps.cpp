@@ -71,6 +71,9 @@ void CheckWindowsApps::check_rds_session_load(const PB::Commands::QueryRequestMe
                                               PB::Commands::QueryResponseMessage::Response *response) {
   check_rds::check_rds_session_load(request, response);
 }
+void CheckWindowsApps::check_rds_experience(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  check_rds::check_rds_experience(request, response);
+}
 void CheckWindowsApps::check_rds_broker(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
   check_rds::check_rds_broker(request, response);
 }

@@ -33,6 +33,7 @@
 #include "check_disk_write.hpp"
 #include "check_drive.hpp"
 #include "check_files.hpp"
+#include "check_fsrm_quota.hpp"
 #include "check_largest_files.hpp"
 #include "check_mount.hpp"
 #include "check_shadowcopy.hpp"
@@ -390,6 +391,14 @@ void CheckDisk::check_shadowcopy(const PB::Commands::QueryRequestMessage::Reques
     shadowcopy_check::check::check_shadowcopy(request, response);
   } catch (const std::exception &e) {
     nscapi::protobuf::functions::set_response_bad(*response, "Failed to check shadow copies: " + std::string(e.what()));
+  }
+}
+
+void CheckDisk::check_fsrm_quota(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
+  try {
+    fsrm_quota_check::check::check_fsrm_quota(request, response);
+  } catch (const std::exception &e) {
+    nscapi::protobuf::functions::set_response_bad(*response, "Failed to check FSRM quotas: " + std::string(e.what()));
   }
 }
 

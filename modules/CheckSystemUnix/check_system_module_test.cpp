@@ -198,6 +198,7 @@ TEST_F(CheckSystemModule, EveryCheckIsDispatched) {
       {&CheckSystem::check_os_updates, "check_os_updates"},
       {&CheckSystem::check_hostname, "check_hostname"},
       {&CheckSystem::check_temperature, "check_temperature"},
+      {&CheckSystem::check_sensors, "check_sensors"},
       {&CheckSystem::check_battery, "check_battery"},
   };
   for (const auto &c : checks) {
