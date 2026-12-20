@@ -186,7 +186,7 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
     // check: the Scheduler puts the schedule's name in the payload's alias.
     // A table, so a field added later does not need yet another argument;
     // handlers written for the four arguments simply never look at it.
-    lua_createtable(lua.L, 0, 7);
+    lua_createtable(lua.L, 0, 11);
     lua.push_string(request.alias().empty() ? request.command() : request.alias());
     lua_setfield(lua.L, -2, "alias");
     lua.push_string(request.command());
@@ -195,15 +195,48 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
       lua.push_string(request.source());
       lua_setfield(lua.L, -2, "source");
     }
-    // kind, previous, since and incident, when whoever put the result on the
-    // channel knew them (notification/metadata.hpp); absent otherwise.
+    // The header, under the names Core:simple_submit takes it by. `target`
+    // and `sender` are there when the header names one; `tags` and `metadata`
+    // always, so a handler can walk them without asking first.
+    if (!header.recipient_id().empty()) {
+      lua.push_string(header.recipient_id());
+      lua_setfield(lua.L, -2, "target");
+    }
+    if (!header.sender_id().empty()) {
+      lua.push_string(header.sender_id());
+      lua_setfield(lua.L, -2, "sender");
+    }
+    lua_createtable(lua.L, header.tags_size(), 0);
+    for (int i = 0; i < header.tags_size(); ++i) {
+      lua.push_raw_string(header.tags(i));
+      lua_rawseti(lua.L, -2, i + 1);
+    }
+    lua_setfield(lua.L, -2, "tags");
+    // Every key, as it is: what one means is between whoever set it and the
+    // handler. Raw strings, since nothing has checked what they hold.
+    lua_createtable(lua.L, 0, header.metadata_size());
+    for (const PB::Common::KeyValue &kv : header.metadata()) {
+      lua.push_raw_string(kv.key());
+      lua.push_raw_string(kv.value());
+      lua_settable(lua.L, -3);
+    }
+    lua_setfield(lua.L, -2, "metadata");
+    // kind, previous, since and incident: the nscp.notification.* metadata by
+    // its short names, and only what can be that field
+    // (notification/metadata.hpp); absent otherwise.
     for (const auto &field : notification::metadata::read(header)) {
-      // `since` is a time, in seconds since the epoch: a number to a script
-      // when it is one.
-      if (field.first == "since" && notification::metadata::problem_with(field.first, field.second).empty())
+      if (field.first == "since") {
+        // A time, in seconds since the epoch: a number to a script. An
+        // integer where Lua has 64-bit ones; before 5.3 lua_Integer follows
+        // the pointer size, and a double holds the twelve digits either way.
+#if LUA_VERSION_NUM >= 503
         lua_pushinteger(lua.L, static_cast<lua_Integer>(std::stoll(field.second)));
-      else
+#else
+        lua_pushnumber(lua.L, static_cast<lua_Number>(std::stoll(field.second)));
+#endif
+      } else {
         lua.push_string(field.second);
+      }
       lua_setfield(lua.L, -2, field.first.c_str());
     }
     if (lua.pcall(cmd_args + 5, 2, 0) != 0) {

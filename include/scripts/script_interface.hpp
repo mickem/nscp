@@ -18,6 +18,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace scripts {
 struct sample_trait {
@@ -53,15 +55,27 @@ struct script_information {
                                 typename script_trait::function_type function) = 0;
 };
 
+// What a script can say about a result it submits, beside its status: where
+// each field goes in the message is in core_provider_impl. Nothing here is
+// about one kind of handler - `metadata` takes any key.
+struct submission_info {
+  std::string alias;                                           // the result's alias
+  std::string source;                                          // the host the result is about
+  std::string target;                                          // the header's recipient_id: the target a client module sends to
+  std::string sender;                                          // the header's sender_id
+  std::vector<std::string> tags;                               // the header's tags
+  std::vector<std::pair<std::string, std::string> > metadata;  // the header's metadata, in the order given
+
+  bool empty() const { return alias.empty() && source.empty() && target.empty() && sender.empty() && tags.empty() && metadata.empty(); }
+};
+
 struct core_provider {
   virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
                                      const std::string &perf, std::string &response) = 0;
-  // The same, with what a script says about the result beside its status:
-  // `alias` and `source` of the result, and `kind`, `previous`, `since` and
-  // `incident` of the change it reports (notification/metadata.hpp). Checked
-  // by the caller.
+  // The same, with what a script says about the submission beside its status.
+  // Checked by the caller.
   virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
-                                     const std::string &perf, const std::map<std::string, std::string> &fields, std::string &response) = 0;
+                                     const std::string &perf, const submission_info &info, std::string &response) = 0;
   virtual NSCAPI::nagiosReturn simple_query(const std::string &command, const std::list<std::string> &argument, std::string &msg, std::string &perf) = 0;
   // Same as simple_query but routed to a specific target (sets the request header
   // recipient/destination), so relay modules (NRPE/NSCA/NSCP client targets) pick it up.

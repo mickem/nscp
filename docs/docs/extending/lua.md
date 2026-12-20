@@ -345,28 +345,40 @@ listens on returns `false` and `Failed to submit message: <channel>`.
 core:simple_submit("NSCA", "check_battery", "warning", "Battery low (15%)", "")
 ```
 
-The optional `fields` table says more about the result. It uses the names a
+The optional `fields` table says more about the submission. It uses the names a
 [`simple_subscription`](#registrysimple_subscription) handler reads in its metadata table, so what one
-script sets is what another reads:
+script sets is what another reads. None of it is about one kind of handler: whoever listens on the
+channel uses what it knows and ignores the rest.
 
 | Field      | Description |
 |------------|-------------|
 | `alias`    | The name the result is reported under, when it is not the command name |
 | `source`   | The host the result is about |
+| `target`   | Which target the module on the channel sends to: for a client module (NSCAClient, NRDPClient, SMTPClient, ...) the name of one of its target sections, or several separated by commas. Without it the module uses `default` |
+| `sender`   | The id of the sender, as the message header carries it |
+| `tags`     | A list of strings: `{'backup', 'nightly'}` |
+| `metadata` | A table of names and values, under any name: `{['mycompany.ticket'] = 'OPS-123'}` |
 | `kind`     | What the result reports: `problem`, `reminder`, `recovery`, `change` or `removed` |
 | `previous` | The status before this one: `OK`, `WARNING`, `CRITICAL` or `UNKNOWN` |
 | `since`    | When this status began, as a whole number of seconds since the epoch (`os.time()`) |
 | `incident` | An id for the problem-to-recovery span: at most 64 letters, digits, dots, dashes and underscores |
 
-`alias` and `source` are set on the result itself. `kind`, `previous`, `since` and `incident` travel as
-`nscp.notification.*` metadata in the request header; a handler that does not know them ignores them.
-A field that is not in the table, a value that cannot be that field, one longer than 256 bytes or one
-holding a control character raises a Lua error (`simple_submit: kind is one of ...`), and nothing is
+`alias` and `source` are set on the result itself; everything else goes in the header of the message.
+`kind`, `previous`, `since` and `incident` are short for the metadata keys `nscp.notification.kind` and
+so on, and are checked as what they are. Given both ways, the short name is the one that stands.
+
+A value is a string or a whole number, at most 256 bytes, not empty and without control characters;
+`tags` and `metadata` take at most 64 entries each. A name that is not in the table, or a value that
+cannot be its field, raises a Lua error (`simple_submit: kind is one of ...`), and nothing is
 submitted.
 
 ```lua
-core:simple_submit("MY-CHANNEL", "check_backup", "critical", "Backup failed", "", {
+-- To the target section [/settings/NSCA/client/targets/backup-nagios]
+core:simple_submit("NSCA", "check_backup", "critical", "Backup failed", "", {
   alias = "nightly backup",
+  target = "backup-nagios",
+  tags = { "backup", "nightly" },
+  metadata = { ["mycompany.ticket"] = "OPS-123" },
   kind = "problem",
   previous = "OK",
   since = os.time(),
@@ -486,7 +498,15 @@ lines, and a fifth argument, a Lua table of metadata about the submission:
 | `alias`   | The result's alias: for a scheduled check, the schedule's alias. The command name when it has none.        |
 | `command` | The originating command name, the same as the second argument.                                             |
 | `source`  | The system the result is about, when the result itself names one. Absent (`nil`) otherwise.                |
-| `kind`, `previous`, `since`, `incident` | What changed, when the producer of the result tracked it: `kind` is `problem`, `reminder`, `recovery`, `change` or `removed`, `previous` the status before this one, `since` when this status began (a number, seconds since the epoch) and `incident` the id of the problem-to-recovery span. Read from the result's `nscp.notification.*` header metadata, which a script sets with the `fields` of [`Core:simple_submit`](#coresimple_submit); absent (`nil`) when it has none, which is the case for a plain scheduled result. |
+| `target`  | The target the submission names, when it names one (the header's recipient). Absent (`nil`) otherwise.     |
+| `sender`  | The id of the sender, when the header names one. Absent (`nil`) otherwise.                                 |
+| `tags`    | The header's tags, as a list. Always a table, empty when there are none.                                   |
+| `metadata` | The header's metadata, as a table of names and values, exactly as it was set. Always a table, empty when there is none. |
+| `kind`, `previous`, `since`, `incident` | What changed, when whoever submitted the result said so: `kind` is `problem`, `reminder`, `recovery`, `change` or `removed`, `previous` the status before this one, `since` when this status began (a number, seconds since the epoch) and `incident` the id of the problem-to-recovery span. Short for the `nscp.notification.*` keys of `metadata`, and checked: a value that cannot be the field is absent (`nil`) here, though still in `metadata`. Absent when not set, which is the case for a plain scheduled result. |
+
+A script sets all of these but `command` with the `fields` of [`Core:simple_submit`](#coresimple_submit).
+Anything that can submit to the channel can set `metadata` to anything: check a value you read from it
+before you put it somewhere that matters.
 
 A schedule's alias is the name of its section, unless the section sets an `alias` key of its own. Several
 schedules that run the same command therefore differ only in `alias`, as long as they are not given the

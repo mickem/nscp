@@ -46,7 +46,7 @@ struct core_provider_impl : public core_provider {
   virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
                                      const std::string &perf, std::string &response);
   virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
-                                     const std::string &perf, const std::map<std::string, std::string> &fields, std::string &response);
+                                     const std::string &perf, const submission_info &info, std::string &response);
   virtual NSCAPI::nagiosReturn simple_query(const std::string &command, const std::list<std::string> &argument, std::string &msg, std::string &perf);
   virtual NSCAPI::nagiosReturn simple_query(const std::string &target, const std::string &command, const std::list<std::string> &argument, std::string &msg,
                                             std::string &perf);

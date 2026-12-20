@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
-#include <notification/metadata.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/protobuf/functions_exec.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
+#include <nscapi/protobuf/functions_status.hpp>
 #include <nscapi/protobuf/functions_submit.hpp>
 #include <scripts/script_nscp.hpp>
 #include <stdexcept>
@@ -64,27 +64,37 @@ void scripts::nscp::nscp_runtime_impl::unregister_command(const std::string type
 
 bool scripts::nscp::core_provider_impl::submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code,
                                                               const std::string &message, const std::string &perf, std::string &result) {
-  return submit_simple_message(channel, command, code, message, perf, std::map<std::string, std::string>(), result);
+  return submit_simple_message(channel, command, code, message, perf, submission_info(), result);
 }
 
 bool scripts::nscp::core_provider_impl::submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code,
-                                                              const std::string &message, const std::string &perf,
-                                                              const std::map<std::string, std::string> &fields, std::string &result) {
+                                                              const std::string &message, const std::string &perf, const submission_info &info,
+                                                              std::string &result) {
   std::string request, response;
-  nscapi::protobuf::functions::create_simple_submit_request(channel, command, code, message, perf, request);
-  if (!fields.empty()) {
-    // The result's own fields go on the result, where a handler reads them;
-    // what it says about the change goes in the header's metadata.
+  if (info.empty()) {
+    nscapi::protobuf::functions::create_simple_submit_request(channel, command, code, message, perf, request);
+  } else {
+    // What create_simple_submit_request builds, with the rest filled in: the
+    // result's own fields on the result, where a handler reads them, and
+    // everything about the submission in the header.
     PB::Commands::SubmitRequestMessage built;
-    built.ParseFromString(request);
-    for (const auto &field : fields) {
-      if (field.first == "alias") {
-        if (built.payload_size() > 0) built.mutable_payload(0)->set_alias(field.second);
-      } else if (field.first == "source") {
-        if (built.payload_size() > 0) built.mutable_payload(0)->set_source(field.second);
-      } else {
-        notification::metadata::write(*built.mutable_header(), field.first, field.second);
-      }
+    built.set_channel(channel);
+    auto *payload = built.add_payload();
+    payload->set_command(command);
+    payload->set_result(nscapi::protobuf::functions::nagios_status_to_gpb(code));
+    auto *line = payload->add_lines();
+    line->set_message(message);
+    if (!perf.empty()) nscapi::protobuf::functions::parse_performance_data(line, perf);
+    if (!info.alias.empty()) payload->set_alias(info.alias);
+    if (!info.source.empty()) payload->set_source(info.source);
+    PB::Common::Header *header = built.mutable_header();
+    if (!info.target.empty()) header->set_recipient_id(info.target);
+    if (!info.sender.empty()) header->set_sender_id(info.sender);
+    for (const std::string &tag : info.tags) header->add_tags(tag);
+    for (const auto &kv : info.metadata) {
+      PB::Common::KeyValue *entry = header->add_metadata();
+      entry->set_key(kv.first);
+      entry->set_value(kv.second);
     }
     built.SerializeToString(&request);
   }

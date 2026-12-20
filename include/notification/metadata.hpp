@@ -4,11 +4,10 @@
 #pragma once
 
 // What a result on a channel can say about the change it reports, for a
-// channel handler that wants to know: header metadata under these keys. A
-// producer that tracks state (client/notification_tracker.hpp) sets the ones
-// it knows; a handler reads them when they are there and carries on when
-// they are not - nothing in the core sets them, and a plain scheduled result
-// has none.
+// channel handler that wants to know: header metadata under these keys.
+// Whoever puts a result on a channel may set the ones it knows; a handler
+// reads them when they are there and carries on when they are not. Nothing
+// in the core sets them, and a plain scheduled result has none.
 //
 //   nscp.notification.kind      problem, reminder, recovery, change or removed
 //   nscp.notification.previous  the status before the current one began
@@ -16,12 +15,16 @@
 //                               since the epoch
 //   nscp.notification.incident  the id of the problem-to-recovery span
 //
+// They are ordinary header metadata: nothing but the key says what they are,
+// and anything that can submit to a channel can set them to anything. So
+// read() is where they are checked - it hands a consumer, which may put them
+// in a subject or a Message-ID, only values that problem_with() accepts. A
+// producer does well to check with problem_with() too, to tell whoever set a
+// value that cannot be instead of having it dropped on the way.
+//
 // LUAScript hands them to a simple_subscription handler as `kind`,
 // `previous`, `since` and `incident` in its metadata table, and a script sets
-// them with the table it gives Core:simple_submit. Anything that can submit
-// to a channel can set them, so a producer checks what it is given with
-// problem_with() before it writes it: a consumer may put these in a subject
-// or a Message-ID.
+// them under the same names in the table it gives Core:simple_submit.
 
 #include <algorithm>
 #include <cctype>
@@ -77,14 +80,15 @@ inline std::string problem_with(const std::string &name, const std::string &valu
   return std::string();
 }
 
-// The short names and values of the fields the header carries.
+// The short names and values of the fields the header carries. A value that
+// cannot be that field (problem_with) is left out, as if it was not set.
 inline std::vector<std::pair<std::string, std::string> > read(const PB::Common::Header &header) {
   std::vector<std::pair<std::string, std::string> > out;
   const std::string p(prefix);
   for (const std::string &name : fields()) {
     for (const PB::Common::KeyValue &kv : header.metadata()) {
-      if (kv.key() == p + name && !kv.value().empty()) {
-        out.emplace_back(name, kv.value());
+      if (kv.key() == p + name) {
+        if (problem_with(name, kv.value()).empty()) out.emplace_back(name, kv.value());
         break;
       }
     }

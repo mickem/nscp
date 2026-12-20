@@ -114,10 +114,17 @@ local function lua_submit(command, args)
 	-- What the script says about the result, when the caller names any of it:
 	-- the optional sixth argument.
 	local fields, any = {}, false
-	for _, name in ipairs({ 'alias', 'source', 'kind', 'previous', 'incident' }) do
+	for _, name in ipairs({ 'alias', 'source', 'target', 'sender', 'kind', 'previous', 'incident' }) do
 		if o[name] then fields[name] = o[name]; any = true end
 	end
 	if o.since then fields.since = tonumber(o.since) or o.since; any = true end
+	-- tags=a,b is the list; ticket=x is metadata under a key of the script's own.
+	if o.tags then
+		fields.tags = {}
+		for tag in string.gmatch(o.tags, '[^,]+') do table.insert(fields.tags, tag) end
+		any = true
+	end
+	if o.ticket then fields.metadata = { ['mycompany.ticket'] = o.ticket }; any = true end
 	local ok, resp
 	if any then
 		ok, resp = Core():simple_submit(o.channel, o.command or 'lua_submitted', o.status or 'warning',
@@ -204,6 +211,15 @@ local function on_meta(channel, command, code, lines, meta)
 		table.insert(parts, name .. '=' .. tostring(meta[name]))
 	end
 	return true, table.concat(parts, ' ') .. ' since:' .. type(meta.since)
+end
+
+-- Answers with the header fields of its metadata table.
+local function on_header(channel, command, code, lines, meta)
+	local keys = {}
+	for key, value in pairs(meta.metadata) do table.insert(keys, key .. '=' .. value) end
+	table.sort(keys)
+	return true, 'target=' .. tostring(meta.target) .. ' sender=' .. tostring(meta.sender) ..
+		' tags=' .. table.concat(meta.tags, ',') .. ' metadata=' .. table.concat(keys, ',')
 end
 
 local function on_reject(channel, command, code, lines)
@@ -361,6 +377,7 @@ reg:simple_cmdline('lua_cli_warn', lua_cli_warn, 'Answer with a warning')
 reg:simple_subscription('LUACHAN', on_submission, 'Record what is submitted')
 reg:simple_subscription('LUAREJECT', on_reject, 'Reject every submission')
 reg:simple_subscription('LUAMETA', on_meta, 'Answer with the metadata of a submission')
+reg:simple_subscription('LUAHEADER', on_header, 'Answer with the header of a submission')
 reg:simple_subscription('LUARAISE', on_raise, 'Raise from a subscription handler')
 
 lifecycle('load')

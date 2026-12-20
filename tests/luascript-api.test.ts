@@ -543,6 +543,27 @@ describeWithModules("LUAScript")("LUAScript API", () => {
         );
       });
 
+      it("reads the target, sender, tags and metadata a script set on its submission", async () => {
+        const r = await executeQuery(key, "lua_submit", {
+          channel: "LUAHEADER",
+          target: "backup-nagios",
+          sender: "db01",
+          tags: "backup,nightly",
+          ticket: "OPS-123",
+          kind: "problem",
+        });
+        expect(r.result).toBe(OK);
+        expect(messageOf(r)).toBe(
+          "submitted: true target=backup-nagios sender=db01 tags=backup,nightly " +
+            "metadata=mycompany.ticket=OPS-123,nscp.notification.kind=problem",
+        );
+      });
+
+      it("a submission that sets nothing has no target or sender, and empty tags and metadata", async () => {
+        const r = await executeQuery(key, "lua_submit", { channel: "LUAHEADER" });
+        expect(messageOf(r)).toBe("submitted: true target=nil sender=nil tags= metadata=");
+      });
+
       it("a field that cannot be is an error the script can read, and nothing is submitted", async () => {
         const r = await executeQuery(key, "lua_submit", { channel: "LUAMETA", kind: "catastrophe" });
         expect(r.result).toBe(UNKNOWN);

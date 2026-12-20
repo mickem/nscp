@@ -424,20 +424,94 @@ TEST_F(LuaScriptModule, TheMetadataCarriesWhatChangedWhenTheResultSaysSo) {
   EXPECT_EQ(plain.result().message(), "nil|nil|nil|nil");
 }
 
+// Anything that can submit to a channel can set these to anything, and a
+// handler may put them in a subject: what cannot be the field is not handed
+// over under its short name, whoever wrote it.
+TEST_F(LuaScriptModule, AChangeFieldThatCannotBeIsNotHandedToTheHandler) {
+  write_script("change_mod.lua", kChangeScript);
+  scripts({{"change_mod", "change_mod"}});
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage::Response payload;
+  payload.set_command("check_cpu");
+  PB::Commands::SubmitRequestMessage request_message;
+  notification::metadata::write(*request_message.mutable_header(), "kind", "catastrophe");
+  notification::metadata::write(*request_message.mutable_header(), "previous", "OK");
+  notification::metadata::write(*request_message.mutable_header(), "since", "yesterday");
+  notification::metadata::write(*request_message.mutable_header(), "incident", "a\r\nBcc: someone@example.com");
+  PB::Commands::SubmitResponseMessage::Response response;
+  module_.handleNotification("lua_change_channel", payload, &response, request_message);
+  EXPECT_EQ(response.result().message(), "nil|OK|nil|nil");
+}
+
+// A channel whose handler reports the header fields of its metadata.
+const char *const kHeaderScript = R"(
+function header_submit(channel, command, result, msgs, meta)
+  local keys = {}
+  for key, value in pairs(meta.metadata) do table.insert(keys, key .. '=' .. value) end
+  table.sort(keys)
+  return true, tostring(meta.target) .. '|' .. tostring(meta.sender) .. '|' .. table.concat(meta.tags, ',') .. '|' .. table.concat(keys, ',')
+end
+Registry():simple_subscription('lua_header_channel', header_submit, 'A channel that reports the header')
+)";
+
+TEST_F(LuaScriptModule, TheMetadataCarriesTheHeader) {
+  write_script("header_mod.lua", kHeaderScript);
+  scripts({{"header_mod", "header_mod"}});
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage::Response payload;
+  payload.set_command("check_cpu");
+  PB::Commands::SubmitRequestMessage request_message;
+  PB::Common::Header *header = request_message.mutable_header();
+  header->set_recipient_id("backup-nagios");
+  header->set_sender_id("db01");
+  header->add_tags("backup");
+  header->add_tags("nightly");
+  PB::Common::KeyValue *kv = header->add_metadata();
+  kv->set_key("mycompany.ticket");
+  kv->set_value("OPS-123");
+  // Every key is there as it was set, also one that cannot be its field.
+  notification::metadata::write(*header, "kind", "catastrophe");
+  PB::Commands::SubmitResponseMessage::Response response;
+  module_.handleNotification("lua_header_channel", payload, &response, request_message);
+  EXPECT_EQ(response.result().message(), "backup-nagios|db01|backup,nightly|mycompany.ticket=OPS-123,nscp.notification.kind=catastrophe");
+
+  // A plain result names no target and no sender; the two tables are there,
+  // and empty, so a handler can walk them without asking first.
+  PB::Commands::SubmitResponseMessage::Response plain;
+  module_.handleNotification("lua_header_channel", payload, &plain, PB::Commands::SubmitRequestMessage());
+  EXPECT_EQ(plain.result().message(), "nil|nil||");
+}
+
 // A script that submits a result, saying what it knows about it: the first
 // argument picks the fields.
 const char *const kSubmitScript = R"(
 local fields = {
   all = {alias = 'nightly backup', source = 'db01', kind = 'problem', previous = 'OK', since = 1797325200, incident = 'backup-db01'},
+  header = {target = 'backup-nagios', sender = 'db01', tags = {'backup', 'nightly'},
+            metadata = {['mycompany.ticket'] = 'OPS-123', ['mycompany.attempt'] = 3}},
+  short = {kind = 'problem', metadata = {['nscp.notification.kind'] = 'recovery', ['nscp.notification.previous'] = 'OK'}},
   none = {},
   unknown = {colour = 'red'},
   kind = {kind = 'catastrophe'},
   previous = {previous = 'fine'},
   since = {since = 'yesterday'},
   incident = {incident = 'a b'},
-  header = {alias = 'backup\r\nBcc: someone@example.com'},
+  linebreak = {alias = 'backup\r\nBcc: someone@example.com'},
+  nul = {alias = 'backup\0'},
   numbered = {'problem'},
   boolean = {kind = true},
+  fraction = {since = 1797325200.5},
+  huge = {since = 1e300},
+  tags = {tags = 'backup'},
+  tagnames = {tags = {first = 'backup'}},
+  tagvalue = {tags = {'backup', {}}},
+  metadata = {metadata = 'ticket'},
+  metakey = {metadata = {'OPS-123'}},
+  metavalue = {metadata = {['mycompany.ticket'] = true}},
+  metabreak = {metadata = {['mycompany.ticket'] = 'OPS\n123'}},
+  emptytarget = {target = ''},
 }
 function submit_query(command, args)
   local core = Core()
@@ -476,6 +550,43 @@ TEST_F(LuaScriptModule, AScriptSaysWhatItKnowsAboutTheResultItSubmits) {
   EXPECT_EQ(metadata_of(m), "kind=problem;previous=OK;since=1797325200;incident=backup-db01;");
 }
 
+// Nothing in the table is about one kind of handler: the target a client
+// module sends to, the sender, tags, and metadata under any key.
+TEST_F(LuaScriptModule, AScriptSetsTheHeaderOfTheResultItSubmits) {
+  write_script("submit_mod.lua", kSubmitScript);
+  scripts({{"submit_mod", "submit_mod"}});
+  ASSERT_TRUE(load());
+
+  query("lua_submit_query", {"header"});
+  ASSERT_EQ(core().submissions().size(), 1u);
+  const PB::Common::Header &header = core().submissions()[0].header();
+  EXPECT_EQ(header.recipient_id(), "backup-nagios");
+  EXPECT_EQ(header.sender_id(), "db01");
+  ASSERT_EQ(header.tags_size(), 2);
+  EXPECT_EQ(header.tags(0), "backup");
+  EXPECT_EQ(header.tags(1), "nightly");
+  std::string metadata;
+  for (const PB::Common::KeyValue &kv : header.metadata()) metadata += kv.key() + "=" + kv.value() + ";";
+  EXPECT_EQ(metadata, "mycompany.attempt=3;mycompany.ticket=OPS-123;") << "in the order of the keys, whatever the table's";
+  // What the result itself says is untouched.
+  EXPECT_EQ(core().submissions()[0].channel(), "NSCA");
+  EXPECT_EQ(core().submissions()[0].payload(0).command(), "check_backup");
+  EXPECT_EQ(core().submissions()[0].payload(0).alias(), "");
+}
+
+// kind is short for nscp.notification.kind: given both ways, the short name
+// is the one that is checked, so it is the one that stands - once.
+TEST_F(LuaScriptModule, AShortNameWinsOverTheSameKeyInTheMetadata) {
+  write_script("submit_mod.lua", kSubmitScript);
+  scripts({{"submit_mod", "submit_mod"}});
+  ASSERT_TRUE(load());
+
+  query("lua_submit_query", {"short"});
+  ASSERT_EQ(core().submissions().size(), 1u);
+  EXPECT_EQ(metadata_of(core().submissions()[0]), "kind=problem;previous=OK;");
+  EXPECT_EQ(core().submissions()[0].header().metadata_size(), 2);
+}
+
 TEST_F(LuaScriptModule, ASubmissionWithoutFieldsIsWhatItWas) {
   write_script("submit_mod.lua", kSubmitScript);
   scripts({{"submit_mod", "submit_mod"}});
@@ -495,14 +606,25 @@ TEST_F(LuaScriptModule, AFieldThatCannotBeIsAnErrorAndNothingIsSubmitted) {
   ASSERT_TRUE(load());
 
   const std::vector<std::pair<std::string, std::string> > cases{
-      {"unknown", "colour is not a notification field"},
+      {"unknown", "colour is not a field: the fields are alias, source, target, sender, tags, metadata, kind, previous, since and incident"},
       {"kind", "kind is one of problem, reminder, recovery, change and removed, not catastrophe"},
       {"previous", "previous is one of OK, WARNING, CRITICAL and UNKNOWN, not fine"},
       {"since", "since is a whole number of seconds since the epoch, not yesterday"},
       {"incident", "incident is at most 64 letters, digits, dots, dashes and underscores"},
-      {"header", "alias holds a control character"},
+      {"linebreak", "alias holds a control character"},
+      {"nul", "alias holds a control character"},
       {"numbered", "the fields are named, not numbered"},
-      {"boolean", "kind is a string or a number"},
+      {"boolean", "kind is a string or a whole number"},
+      {"fraction", "since is a string or a whole number"},
+      {"huge", "since is a string or a whole number"},
+      {"tags", "tags is a list of strings"},
+      {"tagnames", "tags is a list of strings"},
+      {"tagvalue", "a tag is a string or a whole number"},
+      {"metadata", "metadata is a table of names and values"},
+      {"metakey", "metadata is a table of names and values"},
+      {"metavalue", "metadata mycompany.ticket is a string or a whole number"},
+      {"metabreak", "metadata mycompany.ticket holds a control character"},
+      {"emptytarget", "target is empty"},
       {"string", "fields is a table"},
   };
   for (const auto &c : cases) {
