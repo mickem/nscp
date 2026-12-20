@@ -57,6 +57,9 @@ env:
   GOOGLE_TEST_VERSION: 1.12.1
   MONGOOSE_VERSION: "7.24"
   MINIZ_VERSION: "3.1.1"
+  # Build tool only (see the ccache step); nothing of it is shipped.
+  CCACHE_VERSION: 4.12.3
+  CCACHE_SHA256: 859141059ac950e1e8cd042c66f842f26b9e3a62a1669a69fe6ba180cb58bbdf
   # The legacy XP build has no SQLite (NSCP_WITH_SQLITE=OFF, see
   # build-windows-legacy.yml), so nothing holds this version back.
   # SQLITE_YEAR is the year the version was released in, which sqlite.org
@@ -441,10 +444,64 @@ jobs:
       run: |
         msbuild installer_lib.sln /p:Configuration=Release /p:Platform=${{ steps.setup.outputs.platform }}
   
+    # A compiler cache, as the Linux and macOS builds have: compiling is about
+    # an hour of this job and most of it produces objects main already
+    # produced. See NSCP_COMPILER_CACHE_DIR in CMakeLists.txt for how ccache
+    # is put in front of cl.exe under the Visual Studio generator.
+    #
+    # TRIAL: x64 only, so the x86 and legacy builds of the same run show what
+    # the compile costs without it.
+    #
+    # Never for a signed build: a release compiles every object from source.
+    - id: ccache
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "${{ inputs.architecture }}" != "x64" ] || [ "${{ inputs.sign }}" = "true" ] || [ "${{ inputs.extract-docs }}" = "true" ]; then
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          echo "cmake=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # Not in .github/dependency-checksums.txt: that file lists what ends
+        # up inside the packages, and this is a build tool that does not. The
+        # digest is pinned here instead, for the same reason.
+        zip="ccache-${CCACHE_VERSION}-windows-x86_64.zip"
+        curl -sSfL --retry 8 --retry-delay 15 --retry-max-time 300 -o "tmp/${zip}" \
+          "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/${zip}"
+        echo "${CCACHE_SHA256} *tmp/${zip}" | sha256sum --check --strict -
+        mkdir -p tmp/ccache-bin tmp/ccache-tool
+        7z x -y -otmp/ccache-dist "tmp/${zip}" > /dev/null
+        # Under the compiler's name for MSBuild, and under its own for the
+        # statistics step: called as cl.exe it only ever acts as the compiler.
+        cp "tmp/ccache-dist/ccache-${CCACHE_VERSION}-windows-x86_64/ccache.exe" tmp/ccache-bin/cl.exe
+        cp "tmp/ccache-dist/ccache-${CCACHE_VERSION}-windows-x86_64/ccache.exe" tmp/ccache-tool/ccache.exe
+        workspace=$(cygpath -m "$GITHUB_WORKSPACE")
+        {
+          echo "CCACHE_DIR=$(cygpath -w "$GITHUB_WORKSPACE/.ccache")"
+          # Compressed objects with embedded debug information; the entry
+          # GitHub stores is about this size.
+          echo "CCACHE_MAXSIZE=600M"
+          # The v141 toolset is installed by this job, so cl.exe has a new
+          # timestamp on every run; identify the compiler by its contents.
+          echo "CCACHE_COMPILERCHECK=content"
+        } >> "$GITHUB_ENV"
+        echo "enabled=true" >> "$GITHUB_OUTPUT"
+        # Quoted for pwsh, like the SDK argument above.
+        echo "cmake=\"-DNSCP_COMPILER_CACHE_DIR=${workspace}/tmp/ccache-bin\"" >> "$GITHUB_OUTPUT"
+
+    - name: Restore ccache
+      if: steps.ccache.outputs.enabled == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .ccache
+        key: ccache-win-${{ inputs.architecture }}-${{ github.sha }}
+        restore-keys: |
+          ccache-win-${{ inputs.architecture }}-
+
     - name: CMake (NSCP)
       working-directory: tmp/nscp
       run: |
-        cmake ../.. -T ${{ steps.setup.outputs.toolset }} -G "Visual Studio 17" -A ${{ steps.setup.outputs.platform }} -D BUILD_VERSION=${{ inputs.version }} -D CRT_MERGE_MODULE_NAME=Microsoft_VC143_CRT ${{ steps.cmake_options.outputs.sdk }} ${{ steps.cmake_options.outputs.extra }}
+        cmake ../.. -T ${{ steps.setup.outputs.toolset }} -G "Visual Studio 17" -A ${{ steps.setup.outputs.platform }} -D BUILD_VERSION=${{ inputs.version }} -D CRT_MERGE_MODULE_NAME=Microsoft_VC143_CRT ${{ steps.cmake_options.outputs.sdk }} ${{ steps.cmake_options.outputs.extra }} ${{ steps.ccache.outputs.cmake }}
 
     # Docs-only builds skip this: the extraction step below builds just the
     # targets extract_doc_sources depends on (nscp, the modules, the scripts).
@@ -453,6 +510,21 @@ jobs:
       working-directory: tmp/nscp
       run: |
         msbuild NSCP.sln /p:Configuration=RelWithDebInfo /p:Platform=${{ steps.setup.outputs.platform }}
+
+    - name: ccache statistics
+      if: always() && steps.ccache.outputs.enabled == 'true'
+      shell: bash
+      run: tmp/ccache-tool/ccache.exe --show-stats --verbose
+
+    # TRIAL: saved from pull requests too, so that a second run of this one
+    # can show a warm build. Before this merges it follows the Linux builds:
+    # main saves, a pull request only restores.
+    - name: Save ccache
+      if: steps.ccache.outputs.enabled == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .ccache
+        key: ccache-win-${{ inputs.architecture }}-${{ github.sha }}
 
     - name: Run tests
       if: inputs.architecture != 'arm64' && !inputs.extract-docs

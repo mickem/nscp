@@ -15,8 +15,15 @@ macro(SET_MULTITHREAD)
         # Threads compatibility
         if(MSVC)
             message(STATUS "Setting MSVC MT switches")
+            # /Z7 when compiling through a compiler cache: see
+            # NSCP_COMPILER_CACHE_DIR in the top-level CMakeLists.txt.
+            if(NSCP_COMPILER_CACHE_DIR)
+                set(NSCP_MSVC_DEBUG_INFO "/Z7")
+            else()
+                set(NSCP_MSVC_DEBUG_INFO "/Zi")
+            endif()
             set(CMAKE_CXX_FLAGS_DEBUG
-                "/D_DEBUG /${RUNTIME}d /Zi  /Ob0 /Od /RTC1"
+                "/D_DEBUG /${RUNTIME}d ${NSCP_MSVC_DEBUG_INFO}  /Ob0 /Od /RTC1"
                 CACHE STRING
                 "MSVC MT flags "
                 FORCE
@@ -40,7 +47,7 @@ macro(SET_MULTITHREAD)
             set(CMAKE_C_FLAGS_MINSIZEREL ${CMAKE_CXX_FLAGS_MINSIZEREL})
 
             set(CMAKE_CXX_FLAGS_RELWITHDEBINFO
-                "/${RUNTIME} /Zi /O2 /Ob1 /D NDEBUG"
+                "/${RUNTIME} ${NSCP_MSVC_DEBUG_INFO} /O2 /Ob1 /D NDEBUG"
                 CACHE STRING
                 "MSVC MT flags "
                 FORCE
