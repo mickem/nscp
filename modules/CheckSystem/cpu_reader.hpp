@@ -51,10 +51,22 @@ inline bool parse_number(const std::string &s, unsigned long &out) {
 }
 }  // namespace detail
 
+// A row check_cpu reports: its name, and the CPU's number (0 for the total,
+// as this reader has always given it).
+struct row {
+  std::string name;
+  int core;
+};
+
 // Maps the instance tags of the expanded "\Processor Information(*)"
 // counters (<group>,<cpu>, <group>,_Total and _Total) to the row check_cpu
-// reports them as: "total", or the CPU's number counted across every group.
-// A per-group total, and a tag that is neither, map to nothing.
+// reports them as: "total", or "core <n>" where n is the CPU's number counted
+// across every group. A per-group total, and a tag that is neither, map to
+// nothing.
+//
+// The name is the one the native reader gives the same CPU ("core 0",
+// "core 1", ...), so a `core = '...'` filter, a perfdata label or a
+// system.cpu.<core>.* metric key does not depend on which reader answered.
 //
 // Pass the tags of every counter that will be shown on the same rows (kernel
 // and total time), so a CPU gets the same row from both even if one counter
@@ -63,14 +75,14 @@ inline bool parse_number(const std::string &s, unsigned long &out) {
 // PDH numbers the CPUs of each group from 0, so taking the number after the
 // comma, as this used to, folded group 1's CPUs onto group 0's. On a host
 // with one group the numbers are the same as before.
-inline std::map<std::string, std::string> rows(const std::set<std::string> &tags) {
-  std::map<std::string, std::string> ret;
+inline std::map<std::string, row> rows(const std::set<std::string> &tags) {
+  std::map<std::string, row> ret;
   // group -> (tag, cpu within the group)
   std::map<unsigned long, std::vector<std::pair<std::string, unsigned long>>> cpus;
   for (const std::string &tag : tags) {
     const auto comma = tag.find(',');
     if (comma == std::string::npos) {
-      if (tag == "_Total") ret[tag] = "total";
+      if (tag == "_Total") ret[tag] = row{"total", 0};
       continue;
     }
     unsigned long group = 0, cpu = 0;
@@ -81,7 +93,8 @@ inline std::map<std::string, std::string> rows(const std::set<std::string> &tags
   for (const auto &group : cpus) {
     unsigned long size = 0;
     for (const auto &entry : group.second) {
-      ret[entry.first] = std::to_string(offset + entry.second);
+      const unsigned long number = offset + entry.second;
+      ret[entry.first] = row{"core " + std::to_string(number), static_cast<int>(number)};
       if (entry.second + 1 > size) size = entry.second + 1;
     }
     offset += size;

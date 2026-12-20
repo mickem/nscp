@@ -1945,6 +1945,7 @@ describeOnWindows("CheckSystem check_cpu read from PDH counters (Windows)", () =
     // A host with more than one processor group is switched to this reader
     // automatically. PDH numbers the CPUs of each group from 0, so the rows
     // are numbered across groups; on one group that is PDH's own numbering.
+    // The rows are named `core N`, as the native reader names them.
     const q = await pollQuery(
       key,
       "check_cpu",
@@ -1967,8 +1968,9 @@ describeOnWindows("CheckSystem check_cpu read from PDH counters (Windows)", () =
     const cores = rows.filter((r) => r !== "total");
     const expected = os.cpus().length;
     expect(cores).toHaveLength(expected);
-    expect([...new Set(cores)].sort((a, b) => Number(a) - Number(b))).toEqual(
-      Array.from({ length: expected }, (_, i) => String(i)),
+    const number = (r: string) => Number(r.replace(/^core /, ""));
+    expect([...new Set(cores)].sort((a, b) => number(a) - number(b))).toEqual(
+      Array.from({ length: expected }, (_, i) => `core ${i}`),
     );
   });
 });

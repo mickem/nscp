@@ -1017,13 +1017,13 @@ std::map<std::string, windows::system_info::load_entry> pdh_thread::get_cpu_load
     auto row_for = [&ret, &rows](const std::string &tag) -> windows::system_info::load_entry * {
       const auto it = rows.find(tag);
       if (it == rows.end()) return nullptr;
-      const std::string &alias = it->second;
-      if (ret.find(alias) == ret.end()) {
+      const cpu_reader::row &r = it->second;
+      if (ret.find(r.name) == ret.end()) {
         auto entry = windows::system_info::load_entry();
-        entry.core = alias == "total" ? 0 : std::stoi(alias);
-        ret[alias] = entry;
+        entry.core = r.core;
+        ret[r.name] = entry;
       }
-      return &ret[alias];
+      return &ret[r.name];
     };
     for (const auto &k : kernel) {
       if (auto *row = row_for(tag_of(k.first, "cpu_kernel"))) row->kernel = k.second;
