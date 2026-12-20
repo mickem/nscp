@@ -28,6 +28,10 @@
 #include "storage_test_helpers.hpp"
 #ifdef NSCP_HAVE_SQLITE
 #include <sqlite3.h>
+#ifndef WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "storage_sqlite_backend.hpp"
 #endif
@@ -762,6 +766,122 @@ TEST_F(SqliteStorageTest, a_save_before_anything_was_stored_creates_nothing) {
   store_->close();
   EXPECT_FALSE(boost::filesystem::exists(db_file()));
 }
+
+// ----- what a review of the first version found ------------------------------
+
+namespace {
+// nsclient.db as an older agent left it, with three entries.
+void write_old_store(const nsclient::core::path_instance &path, const nsclient::logging::logger_instance &logger) {
+  auto file_store = storage_test::make_file_store(path, logger);
+  file_store->put("WEBServer", make_entry("web.sessions", "sessions", "web-state"));
+  file_store->put("logs_a", make_entry("logfile.bookmarks", "/var/log/a", "100"));
+  file_store->put("CheckSystem", make_entry("ctx", "key", "value"));
+  ASSERT_TRUE(file_store->save());
+}
+}  // namespace
+
+TEST_F(SqliteStorageTest, an_old_file_that_was_not_read_to_the_end_is_not_recorded_as_imported) {
+  write_old_store(path_, logger_);
+  const std::string whole = read_file(legacy_file());
+  // Cut short, as a read that failed half way would leave it.
+  { std::ofstream(legacy_file().string().c_str(), std::ios::binary | std::ios::trunc) << whole.substr(0, whole.size() - 5); }
+
+  store_->load();
+  EXPECT_TRUE(boost::filesystem::exists(legacy_file()));
+  EXPECT_FALSE(boost::filesystem::exists(dir_ / "nsclient.db.bak"));
+  EXPECT_EQ(whole.substr(0, whole.size() - 5), read_file(legacy_file()));
+  EXPECT_TRUE(get(kWeb, "web.sessions").empty());
+  {
+    raw_db db(db_file());
+    EXPECT_EQ("<none>", db.one("SELECT value FROM meta WHERE key = 'imported_from'"));
+    EXPECT_EQ("0", db.one("SELECT count(*) FROM entries"));
+  }
+
+  // Put right, it is imported by the next start - without undoing what was
+  // stored in the meantime.
+  put(kSystem, "ctx", "key", "newer");
+  { std::ofstream(legacy_file().string().c_str(), std::ios::binary | std::ios::trunc) << whole; }
+  reopen();
+  EXPECT_FALSE(boost::filesystem::exists(legacy_file()));
+  EXPECT_TRUE(boost::filesystem::exists(dir_ / "nsclient.db.bak"));
+  EXPECT_EQ((kv{{"sessions", "web-state"}}), get(kWeb, "web.sessions"));
+  EXPECT_EQ((kv{{"key", "newer"}}), get(kSystem, "ctx"));
+}
+
+TEST_F(SqliteStorageTest, the_file_store_says_how_reading_its_file_went) {
+  typedef nsclient::core::storage_file_backend file_backend;
+  EXPECT_EQ(file_backend::read_status::missing, file_backend(path_, logger_).read());
+
+  write_old_store(path_, logger_);
+  const std::string whole = read_file(legacy_file());
+  EXPECT_EQ(file_backend::read_status::complete, file_backend(path_, logger_).read());
+
+  { std::ofstream(legacy_file().string().c_str(), std::ios::binary | std::ios::trunc) << whole.substr(0, whole.size() - 5); }
+  EXPECT_EQ(file_backend::read_status::incomplete, file_backend(path_, logger_).read());
+  { std::ofstream(legacy_file().string().c_str(), std::ios::binary | std::ios::trunc) << whole.substr(0, 1); }
+  EXPECT_EQ(file_backend::read_status::incomplete, file_backend(path_, logger_).read());
+  // Nothing in it is nothing lost.
+  { std::ofstream(legacy_file().string().c_str(), std::ios::binary | std::ios::trunc); }
+  EXPECT_EQ(file_backend::read_status::complete, file_backend(path_, logger_).read());
+  // There, but not a file that can be opened.
+  boost::filesystem::remove(legacy_file());
+  boost::filesystem::create_directory(legacy_file());
+  EXPECT_EQ(file_backend::read_status::incomplete, file_backend(path_, logger_).read());
+}
+
+TEST_F(SqliteStorageTest, a_database_another_process_holds_is_not_moved_aside) {
+  put(kWeb, "ctx", "key", "value");
+  store_->close();
+  {
+    // Held for writing by another connection, past the busy timeout.
+    raw_db other(db_file());
+    other.exec("BEGIN EXCLUSIVE");
+    store_ = make_store();
+    nsclient::core::storage_manager::entry_list entries;
+    EXPECT_FALSE(store_->try_get(nsclient::core::storage_owner("WEBServer", ""), "ctx", entries));
+    other.exec("COMMIT");
+  }
+  EXPECT_TRUE(files_starting("nsclient.sqlite3.").empty());
+  EXPECT_FALSE(backend_->is_in_memory());
+  // ...and it is simply there again once the other process is done.
+  EXPECT_EQ((kv{{"key", "value"}}), get(kWeb, "ctx"));
+}
+
+TEST_F(SqliteStorageTest, tables_that_are_not_ours_are_found_by_looking_at_them) {
+  put(kWeb, "ctx", "key", "value");
+  store_->close();
+  {
+    raw_db db(db_file());
+    db.exec("ALTER TABLE entries RENAME COLUMN last_written TO something_else");
+  }
+  store_ = make_store();
+  store_->load();
+  EXPECT_EQ(1u, files_starting("nsclient.sqlite3.corrupt-").size());
+  EXPECT_FALSE(backend_->is_in_memory());
+  EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_OK, put(kWeb, "ctx", "key", "value").payload(0).result().code());
+}
+
+#ifndef WIN32
+// A root run (a package script, `sudo nscp ...`) that is first to open the
+// store must not leave the unprivileged service a database it cannot write.
+TEST_F(SqliteStorageTest, a_database_created_by_root_is_handed_to_the_owner_of_its_directory) {
+  if (::geteuid() != 0) GTEST_SKIP() << "only root can give a file away";
+  const uid_t service_uid = 65534;
+  const gid_t service_gid = 65534;
+  ASSERT_EQ(0, ::chown(dir_.string().c_str(), service_uid, service_gid));
+  write_old_store(path_, logger_);
+
+  store_->load();  // imports, so creates
+  put(kWeb, "ctx", "key", "value");
+  for (const char *suffix : {"", "-wal", "-shm"}) {
+    struct stat st = {};
+    ASSERT_EQ(0, ::stat((db_file().string() + suffix).c_str(), &st)) << suffix;
+    EXPECT_EQ(service_uid, st.st_uid) << suffix;
+    EXPECT_EQ(service_gid, st.st_gid) << suffix;
+  }
+  EXPECT_TRUE(logger_->errors.empty());
+}
+#endif
 
 // An agent that stores nothing leaves nothing behind: the file store only ever
 // wrote a file when there was something to write, and installs that keep the

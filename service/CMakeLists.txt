@@ -464,6 +464,8 @@ NSCP_CREATE_TEST(
         settings_manager
         nscp_miniz
         nscp_sqlite
+        # socket_helpers::adopt_file_owner, for the SQLite store.
+        nscp_net
         expression_parser
     INCLUDES
         ${NSCP_INCLUDEDIR}

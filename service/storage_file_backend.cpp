@@ -58,7 +58,9 @@ bool write_chunk(::google::protobuf::io::CodedOutputStream &stream, const T &obj
 nsclient::core::storage_file_backend::storage_file_backend(path_instance path, logging::logger_instance logger, std::string file, std::string tmp_file)
     : path_(std::move(path)), logger_(std::move(logger)), file_(std::move(file)), tmp_file_(std::move(tmp_file)), has_changed_(false) {}
 
-void nsclient::core::storage_file_backend::load() {
+void nsclient::core::storage_file_backend::load() { read(); }
+
+nsclient::core::storage_file_backend::read_status nsclient::core::storage_file_backend::read() {
   // load() runs at boot before any plugin exists, so it does not overlap
   // put()/get(). save() no longer has that guarantee: a plugin can ask for one
   // from its own thread while requests are being served (the put `flush`
@@ -66,14 +68,25 @@ void nsclient::core::storage_file_backend::load() {
   boost::unique_lock<boost::shared_mutex> writeLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!writeLock.owns_lock()) {
     LOG_ERROR_CORE("FATAL ERROR: Could not get write-mutex.");
-    return;
+    return read_status::incomplete;
   }
 
   const std::string file = get_filename();
   std::ifstream in(file.c_str(), std::ios::in | std::ios::binary);
   if (!in.is_open()) {
-    // A fresh install has no file: an empty store, and nothing to say.
-    return;
+    // A fresh install has no file: an empty store, and nothing to say. A
+    // file that is there and cannot be opened (another account's, 0600) is
+    // not that: what it holds was not read.
+    boost::system::error_code ec;
+    const boost::filesystem::file_status status = boost::filesystem::status(file, ec);
+    if (status.type() == boost::filesystem::file_not_found) return read_status::missing;
+    LOG_ERROR_CORE("Failed to read storage: " + file + " could not be opened");
+    return read_status::incomplete;
+  }
+  if (in.peek() == std::ifstream::traits_type::eof() && !in.bad()) {
+    // An empty file holds nothing, which is not the same as holding
+    // something that could not be read.
+    return read_status::complete;
   }
 
   std::unique_ptr<google::protobuf::io::ZeroCopyInputStream> raw_in(new ::google::protobuf::io::IstreamInputStream(&in));
@@ -82,7 +95,7 @@ void nsclient::core::storage_file_backend::load() {
   ::PB::Storage::Storage::File header;
   if (read_chunk(*coded_in, header) != chunk_result::ok) {
     LOG_ERROR_CORE("Failed to read storage: " + file + " has no readable header");
-    return;
+    return read_status::incomplete;
   }
   // A file older than version 2 was written while every request resolved to
   // the plugin with id 0, so its owners are not the modules the entries
@@ -90,6 +103,7 @@ void nsclient::core::storage_file_backend::load() {
   // own contexts on its first read (claim_legacy).
   const bool legacy = header.version() < file_version;
   long long read = 0;
+  read_status status = read_status::complete;
   for (long long i = 0; i < header.entries(); i++) {
     ::PB::Storage::Storage::Block block;
     const chunk_result result = read_chunk(*coded_in, block);
@@ -97,6 +111,7 @@ void nsclient::core::storage_file_backend::load() {
       // The rest is not there to be had (a truncated file): stop rather than
       // count up to whatever the header claims.
       LOG_ERROR_CORE("Failed to read block " + str::xtos(i) + " of " + str::xtos(header.entries()) + " from storage, the rest is lost.");
+      status = read_status::incomplete;
       break;
     }
     if (result == chunk_result::unparsed) {
@@ -111,6 +126,7 @@ void nsclient::core::storage_file_backend::load() {
   // Loading a legacy file marks the store changed, so the next save writes
   // the new version even if no module has claimed anything yet.
   has_changed_ = legacy && read > 0;
+  return status;
 }
 
 bool nsclient::core::storage_file_backend::put(const storage_owner &owner, const ::PB::Storage::Storage_Entry &entry) {

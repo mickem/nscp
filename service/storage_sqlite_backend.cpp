@@ -16,6 +16,8 @@
 #include <str/xtos.hpp>
 #include <utility>
 
+#include <net/socket/socket_helpers.hpp>
+
 #include "storage_file_backend.hpp"
 
 // The schema. Final from the first version, so the changes planned on top of
@@ -108,15 +110,16 @@ struct statement_use {
   statement_use &operator=(const statement_use &) = delete;
 };
 
+// Only what says the file itself is not a usable database. A database that
+// is moved aside is replaced by an empty one, so nothing that can also mean
+// "not now" (busy, an I/O error, out of memory) or "not this statement" (the
+// generic SQLITE_ERROR, a constraint) may count. Tables that are not ours are
+// found by looking at them (check_tables), not by guessing from a code.
 bool is_corrupt_code(int rc) {
   switch (rc & 0xff) {
     case SQLITE_NOTADB:
     case SQLITE_CORRUPT:
     case SQLITE_FORMAT:
-    case SQLITE_SCHEMA:
-    case SQLITE_MISMATCH:
-    case SQLITE_CONSTRAINT:
-    case SQLITE_ERROR:  // no such table / column: not the schema we wrote
       return true;
     default:
       return false;
@@ -327,6 +330,11 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
       return open_result::failed;
     }
   }
+  bool created = false;
+  if (!memory) {
+    boost::system::error_code ec;
+    created = boost::filesystem::status(name, ec).type() == boost::filesystem::file_not_found;
+  }
   sqlite3 *db = nullptr;
   int rc = sqlite3_open_v2(sqlite_file_name(name).c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
   if (rc != SQLITE_OK) {
@@ -336,6 +344,9 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
   }
   db_ = db;
   sqlite3_busy_timeout(db_, 5000);
+  // Before anything is written: SQLite, as root, gives the -wal and -shm
+  // files it creates the owner of the database file.
+  if (created) hand_to_directory_owner(name);
 
   // journal_mode answers with the mode it ended up in; anything but WAL (a
   // file system without shared memory, or :memory:) still works, with
@@ -370,15 +381,83 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
     close_database();
     return schema;
   }
-  if (!prepare_statements(error)) {
-    // The tables are not the ones this build reads: not our database.
+  // The tables were checked above, so a failure from here on says something
+  // about this attempt (another process holding the database, an I/O error,
+  // no memory), not about the file - unless SQLite says the file is damaged.
+  // Only that moves it aside.
+  auto classify = [&](const int code) {
     close_database();
-    return open_result::corrupt;
-  }
+    if (is_busy_code(code)) return open_result::busy;
+    return is_corrupt_code(code) ? open_result::corrupt : open_result::failed;
+  };
+  rc = prepare_statements(error);
+  if (rc != SQLITE_OK) return classify(rc);
   if (!refresh_unresolved()) {
+    rc = sqlite3_errcode(db_);
     error = last_error();
-    close_database();
-    return open_result::corrupt;
+    return classify(rc);
+  }
+  if (created) hand_to_directory_owner(name);
+  return open_result::ok;
+}
+
+void storage_sqlite_backend::hand_to_directory_owner(const std::string &file) {
+  // A root run that is first to open the store (a package script, `sudo nscp
+  // ...`) would otherwise leave a root-owned database the unprivileged
+  // service cannot write - and, having imported and renamed nsclient.db,
+  // nothing else for it to read. No-op unless root, and on Windows.
+  try {
+    const std::string reference = boost::filesystem::path(file).parent_path().string();
+    for (const char *suffix : {"", "-wal", "-shm"}) {
+      const std::string target = file + suffix;
+      boost::system::error_code ec;
+      if (!boost::filesystem::is_regular_file(target, ec)) continue;
+      std::string error;
+      if (socket_helpers::adopt_file_owner(target, reference, error) == socket_helpers::owner_handoff::failed) {
+        LOG_ERROR_CORE("Storage: " + error + ". The service may not be able to write its store; fix it with: " +
+                       socket_helpers::chown_repair_hint(target, reference, false));
+      }
+    }
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE("Storage: could not hand " + file + " to the service account: " + utf8::utf8_from_native(e.what()));
+  }
+}
+
+storage_sqlite_backend::open_result storage_sqlite_backend::check_tables(std::string &error) {
+  struct table {
+    const char *name;
+    const char *sql;
+    long long columns;
+  };
+  const table tables[] = {
+      {"meta", "SELECT count(*) FROM pragma_table_info('meta') WHERE name IN ('key', 'value')", 2},
+      {"owners", "SELECT count(*) FROM pragma_table_info('owners') WHERE name IN ('id', 'plugin', 'alias')", 3},
+      {"entries",
+       "SELECT count(*) FROM pragma_table_info('entries') WHERE name IN ('owner_id', 'context', 'key', 'value', 'binary_data', 'private_data', "
+       "'lifetime', 'ttl_seconds', 'created', 'last_written', 'last_read')",
+       11},
+  };
+  for (const table &t : tables) {
+    sqlite3_stmt *stmt = nullptr;
+    long long found = -1;
+    int rc = sqlite3_prepare_v2(db_, t.sql, -1, &stmt, nullptr);
+    if (rc == SQLITE_OK) {
+      rc = sqlite3_step(stmt);
+      if (rc == SQLITE_ROW) {
+        found = sqlite3_column_int64(stmt, 0);
+        rc = SQLITE_OK;
+      }
+    }
+    if (rc != SQLITE_OK) error = last_error();
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_OK) {
+      if (is_busy_code(rc)) return open_result::busy;
+      return is_corrupt_code(rc) ? open_result::corrupt : open_result::failed;
+    }
+    if (found != t.columns) {
+      error = std::string("its ") + t.name + " table is not the one NSClient++ creates";
+      return open_result::corrupt;
+    }
   }
   return open_result::ok;
 }
@@ -472,13 +551,18 @@ storage_sqlite_backend::open_result storage_sqlite_backend::create_or_check_sche
       error = "no valid schema_version (" + version + ")";
       return open_result::corrupt;
     }
+    const open_result tables = check_tables(error);
+    if (tables != open_result::ok) {
+      sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+      return tables;
+    }
   }
   rc = sqlite3_exec(db_, "COMMIT", nullptr, nullptr, &message);
   if (rc != SQLITE_OK) return fail(rc);
   return open_result::ok;
 }
 
-bool storage_sqlite_backend::prepare_statements(std::string &error) {
+int storage_sqlite_backend::prepare_statements(std::string &error) {
   struct statement {
     sqlite3_stmt **target;
     const char *sql;
@@ -507,12 +591,13 @@ bool storage_sqlite_backend::prepare_statements(std::string &error) {
       {&upsert_meta_, "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value"},
   };
   for (const statement &s : statements) {
-    if (sqlite3_prepare_v2(db_, s.sql, -1, s.target, nullptr) != SQLITE_OK) {
+    const int rc = sqlite3_prepare_v2(db_, s.sql, -1, s.target, nullptr);
+    if (rc != SQLITE_OK) {
       error = last_error();
-      return false;
+      return rc;
     }
   }
-  return true;
+  return SQLITE_OK;
 }
 
 void storage_sqlite_backend::close_database() {
@@ -577,7 +662,16 @@ void storage_sqlite_backend::import_legacy_file(const bool may_rename) {
   // The reader the file store itself uses, so the format is parsed in one
   // place: entries of a pre-version-2 file come out under the legacy owner.
   storage_file_backend reader(path_, logger_, legacy_file_, legacy_file_ + ".tmp");
-  reader.load();
+  const storage_file_backend::read_status read = reader.read();
+  if (read == storage_file_backend::read_status::missing) return;
+  if (read != storage_file_backend::read_status::complete) {
+    // Not recorded as imported and not renamed: a file this account may not
+    // read, or a read that failed half way, is as good as new once that is
+    // put right, and recording it now would leave its entries behind for
+    // good.
+    LOG_ERROR_CORE("Storage: " + legacy + " could not be read to the end, so nothing was imported from it. It is left in place and tried again at the next start.");
+    return;
+  }
 
   sqlite_operation op(*this);
   if (!op.begin()) {

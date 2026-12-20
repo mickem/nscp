@@ -119,7 +119,14 @@ class storage_sqlite_backend : public storage_backend {
   bool nothing_stored() const;
   open_result open_database(const std::string &name, std::string &error);
   open_result create_or_check_schema(std::string &error);
-  bool prepare_statements(std::string &error);
+  // What the tables must have for this build to read them (see kSchema).
+  open_result check_tables(std::string &error);
+  // An SQLite result code: SQLITE_OK, or why a statement was not prepared.
+  int prepare_statements(std::string &error);
+  // A database this process has just created is for the service: when a root
+  // run made it (a CLI command, a package script), hand it to the owner of
+  // the directory it is in.
+  void hand_to_directory_owner(const std::string &file);
   void close_database();
   bool move_aside(const std::string &file, const std::string &tag, std::string &moved_to);
   void import_legacy_file(bool may_rename);

@@ -62,6 +62,14 @@ class storage_file_backend : public storage_backend {
   storage_file_backend(path_instance path, logging::logger_instance logger, std::string file = "${data-path}/nsclient.db",
                        std::string tmp_file = "${data-path}/nsclient.tmp");
 
+  // How reading the file went. `incomplete` is a file that is there but could
+  // not be opened, has no readable header, or ended (or failed) before the
+  // entries its header counts were read: whatever was read is held, but it is
+  // not all the file should have had.
+  enum class read_status { missing, complete, incomplete };
+  // load(), for a caller that has to know (the SQLite store's import, which
+  // must not record a file as imported when it was not read).
+  read_status read();
   void load() override;
   bool put(const storage_owner &owner, const PB::Storage::Storage_Entry &entry) override;
   bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries) override;
