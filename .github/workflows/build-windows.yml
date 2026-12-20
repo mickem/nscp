@@ -524,11 +524,10 @@ jobs:
       shell: bash
       run: tmp/ccache-tool/ccache.exe --show-stats --verbose
 
-    # TRIAL: saved from pull requests too, so that a second run of this one
-    # can show a warm build. Before this merges it follows the Linux builds:
-    # main saves, a pull request only restores.
+    # As in the Linux builds: main saves, a pull request only restores. A
+    # full entry is well over a gigabyte of the repository's 10 GB.
     - name: Save ccache
-      if: steps.ccache.outputs.enabled == 'true'
+      if: github.event_name != 'pull_request' && steps.ccache.outputs.enabled == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ccache
