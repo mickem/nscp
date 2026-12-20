@@ -19,6 +19,8 @@ cmake_output.txt
 nsclient.log
 nsclient.fatal
 nsclient.db
+nsclient.db.bak
+nsclient.sqlite3*
 
 # ─── Python ───────────────────────────────────────────────────────────────────
 *.pyc

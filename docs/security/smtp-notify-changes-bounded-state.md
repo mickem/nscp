@@ -7,7 +7,7 @@ action: none
 ---
 `notify = changes`, new in this release, makes an SMTP target remember every
 check it is sent results for: its state is held in memory and saved in the
-agent's storage (`nsclient.db`) when the agent stops, keyed by the result's
+agent's storage (`nsclient.sqlite3`) when the agent stops, keyed by the result's
 alias and the host it names. Before the release only the mail queue was
 bounded. A peer that can submit results to the module's channel (a relayed
 passive result, a script) could vary the alias or the source and make the

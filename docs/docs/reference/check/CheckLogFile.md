@@ -376,8 +376,8 @@ check_logfile file=/var/log/app.log "filter=column1 like 'ERROR'" "warning=count
 ```
 
 Positions are kept per file, so `file=` may be repeated as usual; each file is
-tracked on its own. They are written to `${data-path}/nsclient.db` when
-NSClient++ shuts down and restored on start, so a restart does not re-report
+tracked on its own. They are kept in the agent's store, `${data-path}/nsclient.sqlite3`,
+written when NSClient++ shuts down and restored on start, so a restart does not re-report
 everything.
 
 Because an automatic name covers the expressions, editing the filter starts a
@@ -438,7 +438,7 @@ re-reported line for:
   bookmark names — a script which puts a timestamp in the name, or automatic
   names for a filter which keeps changing — the least recently used positions
   are dropped, and the files they tracked are read in full the next time that
-  name shows up. A dropped position is also cleared from `nsclient.db` on the
+  name shows up. A dropped position is also cleared from the store on the
   next shutdown, so the store does not grow forever.
 
 Real-time monitoring (`/settings/logfile/real-time/checks`) is the other way to

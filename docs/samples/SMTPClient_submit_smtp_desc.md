@@ -301,7 +301,7 @@ at once the oldest mail is dropped, with a warning in the log. It is still
 owed: a result of that check queues it again once the queue has room.
 
 What each target knows is kept in memory, and saved in the agent's storage
-(`nsclient.db`) when the agent stops, so a restart does not repeat a problem
+(`nsclient.sqlite3`) when the agent stops, so a restart does not repeat a problem
 that was already mailed or forget to send its recovery. Nothing is written
 while the agent runs: an agent that crashed, or was killed, starts with what
 it knew at its last clean stop, so a problem that began since then is mailed

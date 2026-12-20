@@ -208,7 +208,7 @@ bool WEBServer::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
           "When false (the default) any role named `anonymous` registered via /settings/WEB/server/roles is ignored and the WEB server never answers an "
           "unauthenticated request. Set to true only if you intentionally want to expose endpoints (via the `anonymous` role grants) without authentication.")
       .add_bool("persist sessions", nscapi::settings_helper::bool_fun_key([this](auto value) { this->persist_sessions_ = value; }, true), "PERSIST SESSIONS",
-                "When true (the default) the sessions handed out by /api/v2/login are kept in ${data-path}/nsclient.db and restored at the next "
+                "When true (the default) the sessions handed out by /api/v2/login are kept in ${data-path}/nsclient.sqlite3 and restored at the next "
                 "start, so a restart does not log every web user out. Only the SHA-256 of each session key is stored, a session is only restored "
                 "while the user's password and role are unchanged, and logging one out removes it from the file straight away. Set to false to keep "
                 "sessions in memory only: every restart then ends every session, which is also the way to invalidate all of them at once without "
