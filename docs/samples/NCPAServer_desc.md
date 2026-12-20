@@ -1,18 +1,32 @@
 `NCPAServer` serves the [Nagios Cross-Platform Agent](https://github.com/NagiosEnterprises/ncpa) (NCPA) HTTP API on
 port `5693`, so Nagios Core and Nagios XI can poll NSClient++ with the stock `check_ncpa.py` plugin and the XI NCPA
 wizard, unmodified. The module measures nothing itself: it authenticates the request with the NCPA token and answers
-it from the agent's own checks.
+it from what the agent already has - its checks, and the metrics its system module collects.
 
-This first release serves the `plugins/` node, which puts every NSClient++ check, alias and external script behind
-`check_ncpa.py -M plugins/<name>`. The built-in NCPA node tree (`cpu/`, `memory/`, `disk/`, `interface/`,
-`services/`, `processes/`, `system/`, `user/`) is not served yet; asking for one of those nodes is answered the way
-NCPA answers any node that does not exist.
+Two parts of the NCPA API are served:
 
-To use this module you need to enable it and give it a token:
+*   The **built-in nodes** `cpu/`, `memory/`, `system/` and `user/`, with NCPA's own check semantics (`-w`, `-c`,
+    `-u`, `aggregate=`), so the checks a Nagios XI wizard or an existing NCPA service definition sends work as they
+    are. See [The built-in nodes](#the-built-in-nodes).
+*   The **`plugins/` node**, which puts every NSClient++ check, alias and external script behind
+    `check_ncpa.py -M plugins/<name>`.
+
+`disk/`, `interface/`, `services/` and `processes/` are not served yet; asking for one of those nodes is answered the
+way NCPA answers any node that does not exist.
+
+The quickest way to set it up is the install command, which enables the module and the system module, publishes the
+metrics the built-in nodes are answered from, and stores the token hashed:
+
+```
+nscp ncpa install --token <a long random string> --allowed-hosts 127.0.0.1,192.168.0.10
+```
+
+To do the same by hand, enable the modules and give the server a token:
 
 ```
 [/modules]
 NCPAServer = enabled
+CheckSystem = enabled
 
 [/settings/default]
 allowed hosts = 127.0.0.1,192.168.0.10
@@ -40,7 +54,7 @@ check_ncpa.py -H agent.example.com -t '<token>' -M plugins -l
 
 The answer is the check's own output, unchanged: the Nagios exit code becomes `returncode` and the message, followed by
 `|` and the performance data, becomes `stdout`. The `-w`, `-c`, `-u` and `-n` options of `check_ncpa.py` do not
-apply to `plugins/`: the thresholds belong in the check's own arguments.
+apply to `plugins/`, unlike the built-in nodes: the thresholds belong in the check's own arguments.
 
 `check_ncpa.py -M plugins -l` lists the queries the server exposes, aliases included.
 
@@ -56,6 +70,66 @@ name, joined with spaces and split again. The quoting rules are those of the NSC
 
 A backslash is never an escape, not even before a quote, so `"path=C:\Temp\"` ends where it appears to. To pass a
 double quote, put the value in single quotes.
+
+#### The built-in nodes
+
+```
+check_ncpa.py -H agent.example.com -t '<token>' -M cpu/percent -w 80 -c 90 -q 'aggregate=avg'
+check_ncpa.py -H agent.example.com -t '<token>' -M memory/virtual -w 80 -c 90
+check_ncpa.py -H agent.example.com -t '<token>' -M memory/swap/percent -w 50 -c 80
+check_ncpa.py -H agent.example.com -t '<token>' -M system/uptime
+check_ncpa.py -H agent.example.com -t '<token>' -M user/count -w 5 -c 10
+check_ncpa.py -H agent.example.com -t '<token>' -M memory -l
+```
+
+```
+OK: Percent was 0.20 % | 'percent'=0.20%;80;90;
+OK: Memory usage was 20.10 % (Available: 12.55 GiB, Total: 15.71 GiB, Free: 12.55 GiB, Used: 3.16 GiB) | 'available'=12.55GiB;;; 'total'=15.71GiB;;; 'percent'=20.10%;80;90; 'free'=12.55GiB;;; 'used'=3.16GiB;;;
+OK: Uptime was 49 minutes 1 second | 'uptime'=2941.00s;;;
+```
+
+| Node                      | Serves                                                                               |
+|---------------------------|--------------------------------------------------------------------------------------|
+| `cpu/percent`             | Load per core, in percent; `aggregate=avg` (or `max`, `min`, `sum`) makes it one value |
+| `cpu/user`, `system`, `idle` | The share of each core's time spent in user code, in the kernel and idle          |
+| `cpu/count`               | The number of cores                                                                  |
+| `memory/virtual`          | Physical memory: `total`, `available`, `free`, `used`, `percent`                     |
+| `memory/swap`             | Swap (the page file on Windows): `total`, `free`, `used`, `percent`                  |
+| `system`                  | `uptime`, `node`, `system`, `release`, `version`, `machine`, `processor`, `time`, `timezone`, `agent_version` |
+| `user`                    | `count` and `list`: the users logged on                                              |
+
+`-w` and `-c` take Nagios ranges (`80`, `10:`, `@10:20`), `-u` scales a byte value (`k`, `M`, `G`, `T`, `Ki`, `Mi`,
+`Gi`, `Ti`, or `B` for whole bytes) and a request that names no unit gets `default units`, which is `Gi` as in the
+configuration a stock NCPA agent ships with.
+
+The cpu and memory nodes and `system/uptime` are answered from the metrics the system module (`CheckSystem`)
+publishes, so that module has to be loaded and its `cpu`, `mem` and `uptime` metrics sections published at `full`:
+
+```
+[/settings/system/unix/metrics]   ; /settings/system/windows/metrics on Windows
+cpu = full
+mem = full
+uptime = full
+```
+
+`full` is the default, `nscp ncpa install` writes it out, and the NCPA server page of the web UI shows whether it
+holds and sets it. When a section is missing after the agent has started, the log says which one:
+`NCPA: the metrics the built-in tree is answered from are incomplete: ...`. Until the first metrics round after a
+start (`metrics interval` under `[/settings/core]`, 10 seconds by default) these nodes answer as nodes that do not
+exist.
+
+##### Differences from a real NCPA agent
+
+*   `cpu/user`, `cpu/system` and `cpu/idle` are percentages of the last sample; NCPA reports milliseconds of CPU time
+    since boot. `cpu/percent`, the node the wizard and nearly every service definition use, means the same in both.
+*   The CPU load is the average over the five seconds before the last metrics round, and a round runs every
+    `metrics interval` (10 seconds by default); NCPA measures for half a second while the request waits.
+*   `memory/swap` has no `swapped_in` and `swapped_out`, and `user` has no `countlist`.
+*   A literal `delta=False` (or `0`, `no`, `off`) is read as "no delta"; a real agent reads any value at all, that
+    one included, as "delta". `check_ncpa.py` sends `delta=1` or nothing, which mean the same in both.
+*   A request without a token is answered with `{"error": "Incorrect credentials given."}`; a real agent redirects it
+    to its login page. `check_ncpa.py` reports both as a failure.
+*   `system/agent_version` is the NSClient++ version, or `hidden` with `expose version = false`.
 
 #### Securing the server
 

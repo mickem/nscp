@@ -10,6 +10,7 @@ import PanelShell, { AdvancedSection, KeyField, PanelSection } from "../kit/Pane
 import RiskBanner from "../kit/RiskBanner.tsx";
 import type { FieldSpec } from "../kit/socketServer.ts";
 import { usePanel } from "../kit/usePanel.ts";
+import TreeMetricsNotice from "./TreeMetricsNotice.tsx";
 import {
   argumentsRisk,
   NCPA_LOG,
@@ -149,6 +150,24 @@ export default function NcpaPage() {
           To vary a check without accepting arguments, give each variant a name: an alias in Check
           helpers with the arguments fixed, which the poller then runs without arguments.
         </Explainer>
+      </PanelSection>
+
+      <PanelSection title="Built-in nodes">
+        <TreeMetricsNotice />
+        <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+          {f({
+            key: "default units",
+            label: "Default units",
+            kind: "text",
+            help: "The prefix memory values are scaled to when a poll names none: k, M, G, T or Ki, Mi, Gi, Ti; B for whole bytes. NCPA ships with Gi.",
+          })}
+          {f({
+            key: "expose version",
+            label: "Expose version",
+            kind: "bool",
+            help: "Answer system/agent_version with the agent's version; off answers \"hidden\".",
+          })}
+        </Stack>
       </PanelSection>
 
       <PanelSection title="Transport security">

@@ -1,0 +1,1 @@
+{"root": ["cpu", "disk", "interface", "memory", "plugins", "processes", "services", "system", "user"]}

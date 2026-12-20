@@ -3,7 +3,9 @@
  * check_ncpa.py drives it (GET /api/<node path>/<arg>/<arg>?token=...&check=1),
  * without Docker. Covers the token gate (primary, backup, wrong, missing, none
  * configured), the `plugins/` node (listing, dispatch, argument handling and
- * the `allow arguments` / `plugins` policies), the NCPA error shapes, a POST
+ * the `allow arguments` / `plugins` policies), the built-in node tree (cpu,
+ * memory, system, user: walks, checks, units, aggregate), `nscp ncpa
+ * install`, the NCPA error shapes, a POST
  * form body, `allowed hosts`, `bind to`, the refusal to serve the token in
  * clear when there is no certificate (and plain HTTP when asked for it), and
  * the hashed form of the token that `nscp ncpa token --set` stores.
@@ -211,9 +213,9 @@ describe("NCPA server", () => {
     });
 
     it("answers a node that is not served yet as a missing node", async () => {
-      const res = await get(`/api/cpu/percent?token=${TOKEN}&check=1`).expect(200);
+      const res = await get(`/api/disk/logical?token=${TOKEN}&check=1`).expect(200);
       expect(res.body.returncode).toBe(3);
-      expect(res.body.stdout).toContain("The node (cpu) requested does not exist.");
+      expect(res.body.stdout).toContain("The node (disk) requested does not exist.");
     });
 
     it("takes the token and parameters from a POST form body", async () => {
@@ -254,6 +256,264 @@ describe("NCPA server", () => {
 
     it("does not answer outside /api", async () => {
       await get(`/apix?token=${TOKEN}`).expect(404);
+    });
+  });
+
+  // The built-in tree is answered from the metrics the system module
+  // publishes. The expected shapes and lines are those of a real NCPA 3.1.2
+  // agent, captured under fixtures/ncpa-golden.
+  describe("the built-in tree", () => {
+    let nscp: NscpInstance;
+    const SYSTEM = "CheckSystem";
+
+    /** Poll until the first metrics round has reached the module. */
+    async function waitForTree(): Promise<void> {
+      const deadline = Date.now() + 60_000;
+      while (Date.now() < deadline) {
+        const res = await get(`/api/memory/virtual/total?token=${TOKEN}`);
+        if (res.status === 200 && res.body.total !== undefined) return;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      throw new Error("the NCPA tree never got a metrics snapshot");
+    }
+
+    beforeAll(async () => {
+      nscp = await startNcpa(
+        { token: TOKEN },
+        {
+          "/modules": {
+            NCPAServer: "enabled",
+            CheckHelpers: "enabled",
+            CheckExternalScripts: "enabled",
+            [SYSTEM]: "enabled",
+          },
+          // The snapshot is handed over every `metrics interval`, 10 s by default.
+          "/settings/core": { "metrics interval": "1s" },
+        },
+      );
+      await waitForTree();
+    });
+
+    afterAll(async () => {
+      await nscp.stop();
+    });
+
+    it("lists the tree and the plugins at the root", async () => {
+      const res = await get(`/api?token=${TOKEN}`).expect(200);
+      expect(Object.keys(res.body)).toEqual(["root"]);
+      expect(Object.keys(res.body.root).sort()).toEqual(["cpu", "memory", "plugins", "system", "user"]);
+      expect(res.body.root.plugins).toContain("check_ok");
+    });
+
+    it("refuses a check on the root and on a node without a check, as NCPA does", async () => {
+      const root = await get(`/api?token=${TOKEN}&check=1`).expect(200);
+      expect(root.body).toEqual({
+        returncode: 3,
+        stdout: "UNKNOWN: Unable to run check on node without check method. Requested 'root' node.",
+      });
+      const cpu = await get(`/api/cpu?token=${TOKEN}&check=1`).expect(200);
+      expect(cpu.body.stdout).toBe(
+        "UNKNOWN: Unable to run check on node without check method. Requested 'cpu' node.",
+      );
+    });
+
+    it("walks cpu as per-core lists", async () => {
+      const res = await get(`/api/cpu?token=${TOKEN}`).expect(200);
+      const cpu = res.body.cpu;
+      expect(Object.keys(cpu)).toEqual(["count", "idle", "percent", "system", "user"]);
+      const cores = cpu.count[0][0];
+      expect(cores).toBe(os.cpus().length);
+      expect(cpu.count[1]).toBe("cores");
+      for (const key of ["idle", "percent", "system", "user"]) {
+        expect(cpu[key][0]).toHaveLength(cores);
+        expect(cpu[key][1]).toBe("%");
+      }
+    });
+
+    it("checks cpu/percent per core, and as one value with aggregate=avg", async () => {
+      const each = await get(`/api/cpu/percent/?token=${TOKEN}&check=1&warning=101&critical=102`).expect(200);
+      expect(each.body.returncode).toBe(0);
+      expect(each.body.stdout).toMatch(/^OK: Percent was \d+\.\d\d %/);
+      expect(each.body.stdout).toContain(os.cpus().length > 1 ? "'percent_0'=" : "'percent'=");
+      // What the Nagios XI wizard sends.
+      const avg = await get(
+        `/api/cpu/percent/?token=${TOKEN}&check=1&warning=101&critical=102&aggregate=avg`,
+      ).expect(200);
+      expect(avg.body.stdout).toMatch(/^OK: Percent was \d+\.\d\d % \| 'percent'=\d+\.\d\d%;101;102;$/);
+    });
+
+    it("trips a threshold", async () => {
+      // A core count is never above a million and never below zero.
+      const crit = await get(`/api/cpu/count?token=${TOKEN}&check=1&critical=1000000:`).expect(200);
+      expect(crit.body.returncode).toBe(2);
+      expect(crit.body.stdout).toMatch(/^CRITICAL: Count was \d+ cores \| 'count'=\d+;;1000000:;$/);
+      const warn = await get(`/api/cpu/count?token=${TOKEN}&check=true&warning=@1:1000000`).expect(200);
+      expect(warn.body.returncode).toBe(1);
+    });
+
+    it("answers a malformed threshold as NCPA does", async () => {
+      const res = await get(`/api/cpu/percent?token=${TOKEN}&check=1&warning=abc`).expect(200);
+      expect(res.body).toEqual({ returncode: 3, stdout: "Improper warning/critical format." });
+    });
+
+    it("reports memory in GiB by default, as a stock NCPA agent", async () => {
+      const res = await get(`/api/memory/virtual?token=${TOKEN}`).expect(200);
+      const v = res.body.virtual;
+      expect(Object.keys(v)).toEqual(["available", "total", "percent", "free", "used"]);
+      expect(v.total[1]).toBe("GiB");
+      expect(v.total[0]).toBeCloseTo(os.totalmem() / 2 ** 30, 0);
+      expect(v.percent[1]).toBe("%");
+    });
+
+    it("checks memory/virtual with the line and perfdata of the real agent", async () => {
+      const res = await get(`/api/memory/virtual/?token=${TOKEN}&check=1&warning=101&critical=102`).expect(200);
+      expect(res.body.returncode).toBe(0);
+      expect(res.body.stdout).toMatch(
+        /^OK: Memory usage was \d+\.\d\d % \(Available: \d+\.\d\d GiB, Total: \d+\.\d\d GiB, Free: \d+\.\d\d GiB, Used: \d+\.\d\d GiB\) \| 'available'=\d+\.\d\dGiB;;; 'total'=\d+\.\d\dGiB;;; 'percent'=\d+\.\d\d%;101;102; 'free'=\d+\.\d\dGiB;;; 'used'=\d+\.\d\dGiB;;;$/,
+      );
+    });
+
+    it("lets check_ncpa -u override the default units", async () => {
+      const res = await get(`/api/memory/virtual/total?token=${TOKEN}&check=1&units=M`).expect(200);
+      expect(res.body.stdout).toMatch(/^OK: Total was \d+\.\d\d MB \| 'total'=\d+\.\d\dMB;;;$/);
+    });
+
+    it("serves memory/swap", async () => {
+      const res = await get(`/api/memory/swap?token=${TOKEN}`).expect(200);
+      expect(Object.keys(res.body.swap)).toEqual(["used", "total", "percent", "free"]);
+      const check = await get(`/api/memory/swap?token=${TOKEN}&check=1`).expect(200);
+      expect(check.body.stdout).toMatch(/^OK: Swap usage was \d+\.\d\d % \(Used: /);
+    });
+
+    it("reads a literal delta=False as no delta", async () => {
+      // Some check_ncpa.py versions send it when -d is not given.
+      const res = await get(`/api/cpu/count?token=${TOKEN}&check=1&delta=False`).expect(200);
+      expect(res.body.stdout).toMatch(/^OK: Count was \d+ cores \|/);
+    });
+
+    it("walks system and checks the uptime as words", async () => {
+      const res = await get(`/api/system?token=${TOKEN}`).expect(200);
+      const system = res.body.system;
+      expect(Object.keys(system)).toEqual([
+        "node", "machine", "uptime", "version", "time", "release", "timezone", "agent_version", "system", "processor",
+      ]);
+      expect(system.node.toLowerCase()).toBe(os.hostname().toLowerCase());
+      expect(system.system).toBe(onWindows ? "Windows" : os.type());
+      expect(system.uptime[1]).toBe("s");
+      expect(system.timezone).toHaveLength(2);
+      expect(Math.abs(system.time - Date.now() / 1000)).toBeLessThan(60);
+      expect(system.agent_version).toMatch(/^\d+(\.\d+)+\S*$/);
+      const check = await get(`/api/system/uptime?token=${TOKEN}&check=1`).expect(200);
+      expect(check.body.stdout).toMatch(/^OK: Uptime was .*\d+ (second|minute|hour|day)s? .*\| 'uptime'=\d+\.00s;;;$/);
+    });
+
+    it("walks and checks user", async () => {
+      const res = await get(`/api/user?token=${TOKEN}`).expect(200);
+      expect(res.body.user.count[1]).toBe("users");
+      expect(res.body.user.list[0]).toHaveLength(res.body.user.count[0]);
+      const check = await get(`/api/user/count?token=${TOKEN}&check=1&warning=100000&critical=100000`).expect(200);
+      expect(check.body.stdout).toMatch(/^OK: Count was \d+ users \| 'count'=\d+;100000;100000;$/);
+    });
+
+    it("answers a child that does not exist like NCPA, in list and in check mode", async () => {
+      const list = await get(`/api/cpu/nosuchchild?token=${TOKEN}`).expect(200);
+      expect(list.body).toEqual({
+        error: {
+          path: "/api/cpu/nosuchchild",
+          code: 100,
+          message: "The node requested does not exist.",
+          node: "nosuchchild",
+        },
+      });
+      const check = await get(`/api/cpu/nosuchchild?token=${TOKEN}&check=1`).expect(200);
+      expect(check.body).toEqual({
+        returncode: 3,
+        stdout: "UNKNOWN: The node (nosuchchild) requested does not exist.",
+      });
+    });
+
+    it("does not serve the tree without the token", async () => {
+      const res = await get(`/api/cpu/percent?token=nope`).expect(200);
+      expect(res.body).toEqual({ error: "Incorrect credentials given." });
+    });
+  });
+
+  describe("the built-in tree with other settings", () => {
+    let nscp: NscpInstance;
+
+    beforeAll(async () => {
+      nscp = await startNcpa(
+        { token: TOKEN, "default units": "B", "expose version": false },
+        {
+          "/modules": {
+            NCPAServer: "enabled",
+            CheckHelpers: "enabled",
+            CheckExternalScripts: "enabled",
+            ["CheckSystem"]: "enabled",
+          },
+          "/settings/core": { "metrics interval": "1s" },
+        },
+      );
+    });
+
+    afterAll(async () => {
+      await nscp.stop();
+    });
+
+    it("reports whole bytes with default units = B", async () => {
+      const deadline = Date.now() + 60_000;
+      let body: { total?: [number, string] } = {};
+      while (Date.now() < deadline && body.total === undefined) {
+        body = (await get(`/api/memory/virtual/total?token=${TOKEN}`)).body;
+        if (body.total === undefined) await new Promise((r) => setTimeout(r, 500));
+      }
+      expect(body.total?.[1]).toBe("B");
+      expect(Number.isInteger(body.total?.[0])).toBe(true);
+    });
+
+    it("hides the version but keeps the node", async () => {
+      const res = await get(`/api/system/agent_version?token=${TOKEN}`).expect(200);
+      expect(res.body).toEqual({ agent_version: "hidden" });
+    });
+  });
+
+  describe("nscp ncpa install", () => {
+    let nscp: NscpInstance;
+    const METRICS = onWindows ? "/settings/system/windows/metrics" : "/settings/system/unix/metrics";
+
+    beforeAll(() => {
+      nscp = new NscpInstance();
+    });
+
+    afterAll(async () => {
+      await nscp.stop();
+    });
+
+    it("enables the modules, pins the metrics the tree reads and stores the token hashed", async () => {
+      const r = await nscp.run(["ncpa", "install", "--token", TOKEN, "--allowed-hosts", "127.0.0.1"]);
+      expect(r.all).toContain("Enabled NCPAServer");
+      expect(r.all).not.toContain(TOKEN);
+      expect(iniValue(nscp.settingsFile, "/modules", "NCPAServer")).toBe("enabled");
+      expect(iniValue(nscp.settingsFile, "/modules", "CheckSystem")).toBe("enabled");
+      for (const section of ["cpu", "mem", "uptime"]) {
+        expect(iniValue(nscp.settingsFile, METRICS, section)).toBe("full");
+      }
+      expect(storedHashMatches(iniValue(nscp.settingsFile, "/settings/NCPA/server", "token"), TOKEN)).toBe(true);
+      expect(iniValue(nscp.settingsFile, "/settings/default", "allowed hosts")).toBe("127.0.0.1");
+    });
+
+    it("the agent then serves the tree", async () => {
+      await nscp.waitForPortFree(PORT, { timeoutMs: 30_000 });
+      nscp.start();
+      await nscp.waitForPort(PORT, { timeoutMs: 30_000 });
+      // The default metrics interval is 10 s: wait for the first round.
+      const deadline = Date.now() + 60_000;
+      let stdout = "";
+      while (Date.now() < deadline && !stdout.startsWith("OK: Memory usage was")) {
+        stdout = (await get(`/api/memory/virtual?token=${TOKEN}&check=1`)).body.stdout ?? "";
+        if (!stdout.startsWith("OK: Memory usage was")) await new Promise((r) => setTimeout(r, 1000));
+      }
+      expect(stdout).toMatch(/^OK: Memory usage was \d+\.\d\d % \(Available: \d+\.\d\d GiB/);
     });
   });
 

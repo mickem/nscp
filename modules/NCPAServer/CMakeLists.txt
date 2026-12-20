@@ -9,13 +9,30 @@ CREATE_MODULE(SRCS ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set(SRCS
     ${SRCS}
     "${TARGET}.cpp"
+    ncpa_check.cpp
     ncpa_controller.cpp
+    ncpa_nodes.cpp
     ncpa_protocol.cpp
     ncpa_sources.cpp
+    ncpa_tree.cpp
     # The token is stored hashed (pbkdf2-sha256$...) and verified through the
     # same helper as the WEB and check_nt passwords.
     ${NSCP_INCLUDEDIR}/nscp/password_hash.cpp
     ${NSCP_DEF_PLUGIN_CPP}
+)
+
+# Only the machine's identity and its logon sessions are platform specific:
+# the node tree, the check rendering and the HTTP layer are shared.
+if(WIN32)
+    set(NCPA_SYSINFO_SRC ncpa_sysinfo_win.cpp)
+    set(NCPA_SYSINFO_LIBS Wtsapi32)
+else()
+    set(NCPA_SYSINFO_SRC ncpa_sysinfo_unix.cpp)
+    set(NCPA_SYSINFO_LIBS)
+endif()
+set(SRCS
+    ${SRCS}
+    ${NCPA_SYSINFO_SRC}
 )
 
 add_definitions(${NSCP_GLOBAL_DEFINES})
@@ -39,9 +56,12 @@ if(WIN32)
     set(SRCS
         ${SRCS}
         "${TARGET}.h"
+        ncpa_check.hpp
         ncpa_controller.hpp
+        ncpa_nodes.hpp
         ncpa_protocol.hpp
         ncpa_sources.hpp
+        ncpa_tree.hpp
         ${NSCP_INCLUDEDIR}/net/auth_rate_limiter.hpp
         ${NSCP_INCLUDEDIR}/net/socket/socket_helpers.hpp
         ${NSCP_INCLUDEDIR}/nscp/password_hash.hpp
@@ -62,6 +82,7 @@ target_link_libraries(
     ${Boost_REGEX_LIBRARY}
     ${NSCP_DEF_PLUGIN_LIB}
     ${EXTRA_LIBS}
+    ${NCPA_SYSINFO_LIBS}
     nscp_mongoose
 )
 include(${BUILD_CMAKE_FOLDER}/module.cmake)
@@ -97,9 +118,13 @@ NSCP_CREATE_TEST(
     SOURCES
         ncpa_module_test.cpp
         "${TARGET}.cpp"
+        ncpa_check.cpp
         ncpa_controller.cpp
+        ncpa_nodes.cpp
         ncpa_protocol.cpp
         ncpa_sources.cpp
+        ncpa_tree.cpp
+        ${NCPA_SYSINFO_SRC}
         ${NSCP_INCLUDEDIR}/nscp/password_hash.cpp
         ${NSCP_DEF_PLUGIN_CPP}
     LIBRARIES
@@ -111,9 +136,35 @@ NSCP_CREATE_TEST(
         ${Boost_REGEX_LIBRARY}
         ${NSCP_DEF_PLUGIN_LIB}
         ${EXTRA_LIBS}
+        ${NCPA_SYSINFO_LIBS}
         nscp_mongoose
     INCLUDES
         ${NSCP_INCLUDEDIR}
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/mongoose-cpp
+)
+
+# The node tree and the check rendering (Nagios ranges, units, aggregate,
+# delta, the stdout and perfdata text) are dispatch-free too, and so are the
+# builders that turn a metrics snapshot into the cpu, memory, system and user
+# nodes: they walk PB::Metrics messages, hence the protobuf library.
+NSCP_CREATE_TEST(
+    ncpa_tree_test
+    SOURCES
+        ncpa_check_test.cpp
+        ncpa_tree_test.cpp
+        ncpa_nodes_test.cpp
+        ncpa_check.cpp
+        ncpa_tree.cpp
+        ncpa_nodes.cpp
+        ${NCPA_SYSINFO_SRC}
+    LIBRARIES
+        GTest::gtest_main
+        ${Boost_JSON_LIBRARY}
+        ${Boost_REGEX_LIBRARY}
+        ${NSCP_DEF_PLUGIN_LIB}
+        ${NCPA_SYSINFO_LIBS}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
 )

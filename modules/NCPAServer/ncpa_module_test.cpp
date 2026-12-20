@@ -56,15 +56,15 @@ class NcpaModule : public ::testing::Test {
   // NSC_LOG_ERROR goes to stdout in a unit-test build, the rest to the core.
   bool logged(const std::string &needle) const { return out_.contains(needle) || nscapi::test_helpers::stub_core::instance().has_logged(needle); }
 
-  // Run one `nscp ncpa <argv...>` invocation.
-  PB::Commands::ExecuteResponseMessage::Response cli(const std::vector<std::string> &args, bool *handled = nullptr, const int target = NSCAPI::target_module,
-                                                     const std::string &command = "ncpa") {
-    PB::Commands::ExecuteRequestMessage request_message;
+  // Run one `nscp ncpa <verb> <argv...>` invocation the way the core hands it
+  // over for a module that declares its verbs under "cli": the verb as the
+  // command and only the verb's own arguments.
+  PB::Commands::ExecuteResponseMessage::Response cli(const std::vector<std::string> &args, bool *handled = nullptr) {
     PB::Commands::ExecuteRequestMessage::Request request;
-    request.set_command(command);
-    for (const std::string &a : args) request.add_arguments(a);
+    request.set_command(args.front());
+    for (std::size_t i = 1; i < args.size(); ++i) request.add_arguments(args[i]);
     PB::Commands::ExecuteResponseMessage::Response response;
-    const bool ret = module_.commandLineExec(target, request, &response, request_message);
+    const bool ret = args.front() == "install" ? module_.cli_install(request, &response) : module_.cli_token(request, &response);
     if (handled != nullptr) *handled = ret;
     return response;
   }
@@ -287,29 +287,88 @@ TEST_F(NcpaModule, TokenHelpIsAGoodResponse) {
   EXPECT_TRUE(core().updated_settings().empty());
 }
 
-// `nscp --module NCPAServer token ...` names the subcommand as the command.
-TEST_F(NcpaModule, TheSubcommandMayArriveAsTheCommand) {
-  ASSERT_TRUE(load());
+// ============================================================================
+// `nscp ncpa install`
+// ============================================================================
 
-  cli({"token", "--set", "s3cret"}, nullptr, NSCAPI::target_module, "token");
-  EXPECT_TRUE(core().was_updated("token"));
+const char *const kSystem = "CheckSystem";
+#ifdef WIN32
+const char *const kMetrics = "/settings/system/windows/metrics";
+#else
+const char *const kMetrics = "/settings/system/unix/metrics";
+#endif
+
+bool wrote(nscapi::test_helpers::stub_core &core, const std::string &path, const std::string &key, const std::string &value) {
+  for (const auto &u : core.updated_settings()) {
+    if (u.path == path && u.key == key && u.default_value == value) return true;
+  }
+  return false;
 }
 
-TEST_F(NcpaModule, AnUnknownSubcommandAnswersWithUsage) {
+// The built-in tree is answered from the system module's metrics, so install
+// enables that module and pins the sections the tree reads to `full`.
+TEST_F(NcpaModule, InstallEnablesTheModulesAndTheMetricsTheTreeReads) {
   ASSERT_TRUE(load());
 
-  bool handled = false;
-  const PB::Commands::ExecuteResponseMessage::Response r = cli({"rotate"}, &handled);
-  EXPECT_TRUE(handled);
-  EXPECT_NE(r.result(), PB::Common::ResultCode::OK);
-  EXPECT_EQ(r.message(), "Usage: nscp ncpa token --help");
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_TRUE(wrote(core(), "/modules", "NCPAServer", "enabled"));
+  EXPECT_TRUE(wrote(core(), "/modules", kSystem, "enabled"));
+  EXPECT_TRUE(wrote(core(), kMetrics, "cpu", "full"));
+  EXPECT_TRUE(wrote(core(), kMetrics, "mem", "full"));
+  EXPECT_TRUE(wrote(core(), kMetrics, "uptime", "full"));
+  // Nothing it was not asked for.
+  EXPECT_FALSE(core().was_updated("token"));
+  EXPECT_FALSE(core().was_updated("allowed hosts"));
+  EXPECT_FALSE(core().was_updated("port"));
+  EXPECT_FALSE(core().was_updated("default units"));
+  EXPECT_NE(r.message().find("No token given"), std::string::npos) << r.message();
 }
 
-// Outside module mode a command that is not ours is left to other modules.
-TEST_F(NcpaModule, AForeignCommandIsNotClaimed) {
+TEST_F(NcpaModule, InstallStoresTheTokenHashedAndTheRestAsGiven) {
   ASSERT_TRUE(load());
 
-  bool handled = true;
-  cli({}, &handled, NSCAPI::target_any, "something-else");
-  EXPECT_FALSE(handled);
+  const PB::Commands::ExecuteResponseMessage::Response r =
+      cli({"install", "--token", "s3cret", "--allowed-hosts", "10.0.0.5", "--port", "5700", "--default-units", "G"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  const std::string stored = core().updated_value("token");
+  EXPECT_EQ(stored.rfind("pbkdf2-sha256$", 0), 0u) << stored;
+  EXPECT_EQ(r.message().find("s3cret"), std::string::npos) << r.message();
+  EXPECT_TRUE(wrote(core(), "/settings/default", "allowed hosts", "10.0.0.5"));
+  EXPECT_TRUE(wrote(core(), kRoot, "port", "5700"));
+  EXPECT_TRUE(wrote(core(), kRoot, "default units", "G"));
+}
+
+TEST_F(NcpaModule, InstallHelpWritesNothing) {
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--help"});
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK);
+  EXPECT_NE(r.message().find("allowed-hosts"), std::string::npos) << r.message();
+  EXPECT_TRUE(core().updated_settings().empty());
+}
+
+// ============================================================================
+// The built-in tree's settings and its metrics
+// ============================================================================
+
+TEST_F(NcpaModule, TheTreeKeysDefaultToWhatAStockNcpaAgentDoes) {
+  ASSERT_TRUE(load());
+
+  EXPECT_EQ(core().default_for(kRoot, "default units"), "Gi");
+  EXPECT_EQ(core().default_for(kRoot, "expose version"), "true");
+}
+
+TEST_F(NcpaModule, AnIncompleteSnapshotIsReportedOnceWithTheFix) {
+  ASSERT_TRUE(load());
+
+  // Nothing publishes metrics: every round is empty.
+  const PB::Metrics::MetricsMessage empty;
+  for (int i = 0; i < 40; ++i) module_.submitMetrics(empty);
+
+  EXPECT_TRUE(logged("the metrics the built-in tree is answered from are incomplete"));
+  EXPECT_TRUE(logged("nscp ncpa install"));
+  EXPECT_TRUE(logged(kMetrics));
 }

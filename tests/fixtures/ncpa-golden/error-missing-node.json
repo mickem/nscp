@@ -1,0 +1,1 @@
+{"error": {"path": "/api/nosuchnode", "code": 100, "message": "The node requested does not exist.", "node": "nosuchnode"}}
