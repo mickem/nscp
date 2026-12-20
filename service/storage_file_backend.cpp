@@ -72,6 +72,16 @@ nsclient::core::storage_file_backend::read_status nsclient::core::storage_file_b
   }
 
   const std::string file = get_filename();
+  {
+    // Something else under that name (a directory) opens as an empty stream
+    // on some platforms, which would read as "nothing stored".
+    boost::system::error_code ec;
+    const boost::filesystem::file_type type = boost::filesystem::status(file, ec).type();
+    if (type != boost::filesystem::file_not_found && type != boost::filesystem::regular_file && type != boost::filesystem::status_error) {
+      LOG_ERROR_CORE("Failed to read storage: " + file + " is not a file");
+      return read_status::incomplete;
+    }
+  }
   std::ifstream in(file.c_str(), std::ios::in | std::ios::binary);
   if (!in.is_open()) {
     // A fresh install has no file: an empty store, and nothing to say. A
