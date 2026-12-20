@@ -155,7 +155,7 @@ jobs:
         fi
 
     - name: Restore ccache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ccache
         key: ccache-macos-arm64-${{ github.sha }}
@@ -270,6 +270,18 @@ jobs:
         if [ -n "${CCACHE_LAUNCHER:-}" ]; then ccache --show-stats; fi
         echo "--- files the extraction changed ---"
         git -C "$GITHUB_WORKSPACE" status --short -- docs/reference
+
+    # Only main and the scheduled builds write the cache. A pull request reads
+    # main's entry, which is all it could ever share: an entry saved from a
+    # pull request is readable by that pull request alone, and with the commit
+    # in the key every push left another copy - five build variants at 200 to
+    # 350 MB each, which is what kept the repository at its 10 GB cache limit.
+    - name: Save ccache
+      if: github.event_name != 'pull_request' && env.CCACHE_LAUNCHER != ''
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .ccache
+        key: ccache-macos-arm64-${{ github.sha }}
 
     - name: Upload the extracted documentation
       if: inputs.extract-docs

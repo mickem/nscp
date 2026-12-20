@@ -151,12 +151,14 @@ jobs:
         fi
 
     - name: Restore ccache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ccache
-        # The sha in the key makes every run write a fresh entry; restore-keys
-        # then picks the most recent one for this distro/arch. A branch also
-        # sees main's caches, so a new branch starts warm.
+        # The sha in the key gives every saved entry its own name (an entry
+        # cannot be overwritten); restore-keys then picks the most recent one
+        # for this distro/arch. A branch also sees main's caches, so a pull
+        # request starts warm without saving one of its own - see "Save
+        # ccache" below.
         key: ccache-deb-${{ matrix.distro }}-${{ matrix.distro_version }}-${{ matrix.arch }}-${{ github.sha }}
         restore-keys: |
           ccache-deb-${{ matrix.distro }}-${{ matrix.distro_version }}-${{ matrix.arch }}-
@@ -318,6 +320,18 @@ jobs:
         if [ -n "${CCACHE_LAUNCHER:-}" ]; then ccache --zero-stats; fi
         make -j"$(nproc)" extract_doc_sources
         if [ -n "${CCACHE_LAUNCHER:-}" ]; then ccache --show-stats; fi
+
+    # Only main and the scheduled builds write the cache. A pull request reads
+    # main's entry, which is all it could ever share: an entry saved from a
+    # pull request is readable by that pull request alone, and with the commit
+    # in the key every push left another copy - five build variants at 200 to
+    # 350 MB each, which is what kept the repository at its 10 GB cache limit.
+    - name: Save ccache
+      if: github.event_name != 'pull_request' && env.CCACHE_LAUNCHER != ''
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .ccache
+        key: ccache-deb-${{ matrix.distro }}-${{ matrix.distro_version }}-${{ matrix.arch }}-${{ github.sha }}
 
     - name: Upload the extracted documentation
       if: inputs.extract-docs && matrix.distro == 'ubuntu' && matrix.arch == 'x64'
