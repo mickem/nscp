@@ -908,7 +908,10 @@ elseif(NSCP_COVERAGE)
     )
 endif()
 
-if(MSVC)
+# Not with a compiler cache (below): /MP makes MSBuild hand every source of a
+# target to one compiler, and ccache passes such an invocation straight
+# through. UseMultiToolTask gives the same parallelism one file at a time.
+if(MSVC AND NOT NSCP_COMPILER_CACHE_DIR)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /MP")
     message(STATUS "Added parallel build arguments")
 endif()
@@ -918,8 +921,8 @@ endif()
 # holding ccache.exe under the name cl.exe; MSBuild is pointed at it and
 # ccache finds the real compiler on the PATH MSBuild hands it.
 #
-#  - UseMultiToolTask starts one compiler per source file. ccache cannot cache
-#    an invocation that names several, which is what /MP batches are.
+#  - UseMultiToolTask starts one compiler per source file, and /MP is left off
+#    above: ccache cannot cache an invocation that names several sources.
 #  - TrackFileAccess is MSBuild's own incremental-build tracker; it cannot
 #    follow the compiler through the wrapper, and a CI build starts from a
 #    clean tree anyway.
