@@ -23,7 +23,13 @@
 #endif
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
+#include <cstdio>
 #include <fstream>
+#ifdef WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <settings/settings_core.hpp>
 #include <str/format.hpp>
 
@@ -802,9 +808,11 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
       ("module", po::value<std::string>()->default_value(""),
        "With --run: the module that answers (its alias, or its name), when several loaded modules answer the probe.")
       ("suggest", "Show the modules worth enabling on this host, from what is installed and running on it, and whether each is enabled.")
+      ("suggest-checks", "Show the checks worth adding on this host, each with what was found that it is proposed for. Writes nothing.")
       ("enable-suggested", "Enable every suggested module that is not enabled yet and save the configuration. "
                            "A running service loads them when it is restarted.")
-      ("json", "Print the answer as the JSON the REST API gives (/api/v2/discovery) instead of text. Not used by --enable-suggested.")
+      ("json", "Print the answer as JSON (what /api/v2/discovery gives, where it has the question) instead of text. "
+               "Not used by --enable-suggested.")
     ;
     // clang-format on
     po::options_description all("Allowed options (discovery)");
@@ -816,7 +824,8 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
 
     if (process_common_options("discovery", all)) return 1;
 
-    const int actions = static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("enable-suggested"));
+    const int actions =
+        static_cast<int>(vm.count("list") + vm.count("run") + vm.count("suggest") + vm.count("suggest-checks") + vm.count("enable-suggested"));
     // Anything left over is a stray token: refused rather than ignored, since
     // one beside --enable-suggested is most likely a misread option.
     if (actions != 1 || !unknown_options.empty()) {
@@ -824,9 +833,9 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
       if (!unknown_options.empty()) {
         std::cerr << "Unrecognised argument: " << utf8::cvt<std::string>(unknown_options.front()) << std::endl;
       } else if (actions == 0) {
-        std::cerr << "Say what to do: --list, --run <probe>, --suggest or --enable-suggested" << std::endl;
+        std::cerr << "Say what to do: --list, --run <probe>, --suggest, --suggest-checks or --enable-suggested" << std::endl;
       } else {
-        std::cerr << "Only one of --list, --run, --suggest and --enable-suggested can be given" << std::endl;
+        std::cerr << "Only one of --list, --run, --suggest, --suggest-checks and --enable-suggested can be given" << std::endl;
       }
       return 1;
     }
@@ -837,6 +846,7 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
     if (vm.count("list")) return discovery_cli.list(json);
     if (vm.count("run")) return discovery_cli.run(vm["run"].as<std::string>(), vm["module"].as<std::string>(), json);
     if (vm.count("suggest")) return discovery_cli.suggest(json);
+    if (vm.count("suggest-checks")) return discovery_cli.suggest_checks(json);
     return discovery_cli.enable_suggested();
   } catch (const std::exception &e) {
     std::cerr << "Unable to parse command line (discovery): " << utf8::utf8_from_native(e.what()) << std::endl;

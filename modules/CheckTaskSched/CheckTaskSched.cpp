@@ -3,6 +3,7 @@
 
 #include "CheckTaskSched.h"
 
+#include <algorithm>
 #include <boost/program_options.hpp>
 #include <map>
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -48,6 +49,26 @@ void CheckTaskSched::fetchFacts(const nscapi::facts::request &request, nscapi::f
     task_facts::publish(task_facts::gather(), std::time(nullptr), response);
   } catch (const std::exception &e) {
     response.error(task_facts::set_tasks, std::string("Failed to enumerate scheduled tasks: ") + e.what());
+  }
+}
+
+void CheckTaskSched::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "host.tasks") {
+    // The reader behind the tasks.scheduled fact set; what it throws is
+    // reported as a failed probe by the generated glue. Answered whether or
+    // not that fact set is switched on - a probe is asked for, a fact set is
+    // collected - and held to the same number of records, in the same order.
+    std::vector<task_facts::task> tasks = task_facts::gather();
+    std::sort(tasks.begin(), tasks.end(), [](const task_facts::task &a, const task_facts::task &b) { return a.id < b.id; });
+    std::size_t listed = 0;
+    for (const task_facts::task &t : tasks) {
+      if (t.id.empty()) continue;
+      if (++listed > task_facts::max_tasks) break;
+      auto record = response.record(t.id);
+      record.value("name", t.name).value("folder", t.folder).value("enabled", t.enabled);
+      // Not known on the legacy Task Scheduler API.
+      if (t.hidden >= 0) record.value("hidden", t.hidden == 1);
+    }
   }
 }
 

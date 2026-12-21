@@ -28,5 +28,8 @@
 	},
 	"metrics" : "produce",
 	"diagnostics" : "produce",
-	"facts" : true
+	"facts" : true,
+	"discovery" : {
+		"host.volumes"	: { "kind": "presence", "description": "The volumes of this host: drive, file system, type and size" }
+	}
 }

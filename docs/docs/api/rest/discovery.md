@@ -243,6 +243,8 @@ them and `nscp discovery --enable-suggested` enables them.
 |--------------------|--------|-------------------------------|---------------------------------------------------------------------------------------------|---------------|
 | `host.services`    | presence | CheckSystem                 | The services on this host and whether they run: the service manager on Windows, systemd on Linux, launchd on macOS | `display_name`, `start_type`, `state` |
 | `host.software`    | presence | CheckSystem                 | The installed software by name: the uninstall registry on Windows, dpkg, rpm or pacman on Linux | `version`, `publisher`, `source` |
+| `host.volumes`     | presence | CheckDisk                   | The volumes of this host, as the `storage` fact set lists them. The id is the `drive` of `check_drivesize`. A remote volume is listed without its size | `device`, `filesystem`, `type`, `label`, `size_bytes` |
+| `host.tasks`       | presence | CheckTaskSched              | The scheduled tasks of this host, as the `tasks` fact set lists them: Task Scheduler tasks by full path on Windows, systemd timers by unit on Linux. No actions, arguments, accounts or run results | `name`, `folder`, `enabled`, `hidden` |
 | `pdh.counters`     | detail | CheckSystem (Windows)         | Every counter of every PDH object, as `\object\counter`, without instances                  | `object`, `counter` |
 | `mssql.instances`  | detail | CheckMSSQL (Windows)          | The SQL Server instances installed on this machine, read from the registry; no login used. The id is the server to connect to: `localhost` or `localhost\NAME` | `instance`, `instance_id`, `version`, `edition` |
 | `mssql.databases`  | detail | CheckMSSQL (Windows)          | The databases the configured login sees on the configured server                              | `recovery_model`, `collation`, `read_only`, `compatibility_level` |
@@ -274,6 +276,71 @@ The same probes are reachable from the `nscp test` console: `discover` lists
 them, `discover <probe>` runs one and `discover <probe> <module>` runs it on
 the named module.
 
+## Proposed checks
+
+The presence probes also answer a second question: which checks are worth
+adding on this host. No module proposes a check: the modules report what is
+on the host, and one table of rules in the agent turns that into checks,
+each saying what it was proposed for. `nscp discovery --suggest-checks`
+prints them and writes nothing; there is no REST endpoint for it yet.
+
+!!! warning "Experimental"
+    The rules, the ids and the output may still change.
+
+```
+$ nscp discovery --suggest-checks
+Found on this host:
+  service_w3svc (recommended): check_service service=W3SVC
+    IIS web server: the service W3SVC starts automatically and is running.
+  disk_c (recommended): check_drivesize drive=C:
+    Fixed volume C: (NTFS, 150 GB): free space.
+  iis_app_pools (recommended): check_iis_app_pools
+    IIS web server: the service W3SVC is running.
+  task_nightly (recommended): check_tasksched "filter=title = 'Nightly'"
+    Scheduled task \Backup\Nightly is enabled: the result of its last run.
+  events_iis_web_server (recommended): check_eventlog file=System scan-range=-24h "filter=id in (5002, 5009, 5010, 5011) and source like 'WAS'" "critical=count > 0"
+    IIS web server (service W3SVC): an application pool that was disabled or a worker process that died in the System log (event 5002, 5009, 5010, 5011).
+For every host:
+  cpu: check_cpu
+    CPU, memory, uptime and services: worth watching on every host.
+  ...
+```
+
+| Found on the host                                                    | Read from        | Proposed                                                              |
+|----------------------------------------------------------------------|------------------|-----------------------------------------------------------------------|
+| A service of software the rules know (SQL Server, IIS, Docker, MySQL, PostgreSQL, nginx, ...) that starts automatically | `host.services` | `check_service service=<name>` |
+| A fixed volume; a removable or remote one as `optional`              | `host.volumes`   | `check_drivesize drive=<drive>`                                       |
+| Software a module is suggested for, running or starting automatically; only installed as `optional` | `host.services`, `host.software` | That module's checks, e.g. `check_mssql_backup`, `check_docker` |
+| An enabled, visible Windows scheduled task outside `\Microsoft\`; one that looks like a software updater as `optional`. Not a systemd timer | `host.tasks` | `check_tasksched "filter=title = '<name>'"` |
+| A Windows role with events known to mean trouble (SQL Server, IIS, Active Directory, DNS server, failover cluster) | `host.services` | `check_eventlog` for those event ids over the last 24 hours |
+
+The checks every host could have (`check_cpu`, `check_memory`, ...) follow,
+flagged `baseline`: they are offered, and say nothing about this host. The
+general `check_drivesize` is left out when every volume the host reported
+got a check of its own; if one did not (a volume mounted in a folder, a
+kind of volume nothing is proposed for) it stays, as the only check
+watching that volume. No other general check gives way: a check for one
+service is not a check of the services.
+
+A service started by hand, a disabled task, a systemd timer (nothing tells
+the operator's from the distribution's) and software the rules do not know
+get nothing: the rules only speak for what they recognise. A proposed check
+runs on the command's default thresholds, and an event check looks 24 hours
+back, so it stays critical for a day after the event.
+
+`nscp discovery --suggest-checks --json` prints the list:
+
+| Field       | Meaning                                                                                   |
+|-------------|-------------------------------------------------------------------------------------------|
+| `id`        | A stable, plain name (`service_w3svc`, `disk_c`), usable as the name of an alias or a schedule entry. Never the name of a command. A name with nothing an id can carry (one written in Cyrillic, say) gets a hash of it instead (`task_x1a2b3c4d`), and two names that come out the same are numbered (`task_nightly_backup_2`). |
+| `module`    | The module the command belongs to.                                                        |
+| `command`   | The check command.                                                                        |
+| `arguments` | What is typed after it, e.g. `drive=C:`. Empty for a check that runs on its defaults.     |
+| `why`       | What was found on the host that the check is proposed for.                                |
+| `tier`      | `recommended` or `optional`. `optional` is something found that is less certain to matter: a removable volume, software that is installed but not running. |
+| `interval`  | A suggested schedule for a monitoring system the results are submitted to, e.g. `5m`.     |
+| `baseline`  | `true` for a check offered to every host rather than found on this one.                   |
+
 ## From the command line
 
 `nscp discovery` answers the same questions without the web server, a login
@@ -286,10 +353,12 @@ modules the configuration enables, asks, and exits.
 | `nscp discovery --run <probe>`                      | Runs one probe and prints its records. Nothing is kept.              |
 | `nscp discovery --run <probe> --module <module>`    | The same, on the named module (its alias, or its name) when several answer the probe. |
 | `nscp discovery --suggest`                          | Shows the [suggested modules](#suggested-modules), why, and whether each is enabled. |
+| `nscp discovery --suggest-checks`                   | Shows the [checks proposed](#proposed-checks) for what was found on this host, each with its reason. Writes nothing. |
 | `nscp discovery --enable-suggested`                 | Enables every suggested module that is not enabled yet, and saves the configuration. |
 
 `--json` prints what the REST API answers instead of text (a listed probe has
-no `url`), for `--list`, `--run` and `--suggest`. The exit code is 0, or 1
+no `url`), for `--list`, `--run` and `--suggest`; for `--suggest-checks` it
+prints `{"checks": [...], "notes": [...]}`, which has no REST endpoint yet. The exit code is 0, or 1
 when the command could not be answered. For `--run` that is a probe nothing
 answers, one that failed, or one that several modules answer and no
 `--module` picked; with `--json` the refusal goes to stderr, so stdout is

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <nscapi/nscapi_discovery_helper.hpp>
 #include <atomic>
 #include <check/path_access_policy.hpp>
 #include <memory>
@@ -81,6 +82,9 @@ class CheckDisk : public nscapi::impl::simple_plugin {
 
   // Diagnostics: copies the growth-spots walker's last round, never walks.
   void fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response);
+  // Discovery probes (module.json "discovery"): `host.volumes`, the volumes
+  // of this host, which the check recommender reads.
+  void fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response);
 
   // Legacy checks
   void checkDriveSize(PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response);

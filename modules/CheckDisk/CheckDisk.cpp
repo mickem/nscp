@@ -303,6 +303,22 @@ bool CheckDisk::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   return true;
 }
 
+void CheckDisk::fetchDiscovery(const nscapi::discovery::request &request, nscapi::discovery::response &response) {
+  if (request.probe() == "host.volumes") {
+    // The volumes the `storage` fact set lists: the selection check_drivesize
+    // drive=* makes, so every id is a drive the check accepts.
+    for (const storage_facts::volume &v : storage_facts::gather()) {
+      if (v.id.empty()) continue;
+      response.record(v.id)
+          .value("device", v.device)
+          .value("filesystem", v.filesystem)
+          .value("type", v.type)
+          .value("label", v.label)
+          .value("size_bytes", static_cast<long long>(v.size_bytes));
+    }
+  }
+}
+
 void CheckDisk::fetchDiagnostics(PB::Diagnostics::DiagnosticsMessage *response) {
   // Copies the last round; nothing while the section is off, which is how
   // the core learns it was switched off.
