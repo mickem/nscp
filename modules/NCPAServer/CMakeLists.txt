@@ -158,6 +158,9 @@ NSCP_CREATE_TEST(
         ncpa_tree.cpp
         ncpa_nodes.cpp
         ${NCPA_SYSINFO_SRC}
+        # The Windows system-info source converts wide strings; the module gets
+        # this from NSCP_DEF_PLUGIN_CPP.
+        ${NSCP_INCLUDEDIR}/str/utf8.cpp
     LIBRARIES
         GTest::gtest_main
         ${Boost_JSON_LIBRARY}
