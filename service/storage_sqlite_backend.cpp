@@ -52,7 +52,7 @@
 //          a persistent entry and 1 for a transient one, whose ttl_seconds
 //          (NULL for a persistent one) says how long it may go unused: it
 //          expires at max(last_written, last_read) + ttl_seconds (see
-//          expired_condition). created is kept when an entry is written
+//          the note on SQL below). created is kept when an entry is written
 //          over, last_written is the time of the last put, last_read that of
 //          the last read - every read of a transient entry, and for a persistent
 //          one at most every last_read_granularity_seconds
@@ -84,14 +84,22 @@ std::int64_t unix_now() { return static_cast<std::int64_t>(std::time(nullptr)); 
 const int kPersistent = 0;
 const int kTransient = 1;
 
-// The SQL that is true for an entry that has expired at the time bound to
-// `now` (a parameter, "?3"): transient, and unused for its TTL. The same
-// expression everywhere, so no statement can hand back an entry another one
-// considers gone. In an upsert's DO UPDATE the columns are the stored row's.
-std::string expired_condition(const std::string &now) {
-  return "(lifetime = " + str::xtos(kTransient) + " AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, " +
-         str::xtos(nsclient::core::storage_backend::default_ttl_seconds) + ") <= " + now + ")";
-}
+// Every statement is a string literal, complete where it stands, with every
+// value bound as a parameter: no SQL in this file is put together at run
+// time, from constants or from anything else, so there is nothing for a later
+// change to slip a value into. The price is that the test for "this entry has
+// expired at the time bound to ?N" is written out in each statement that
+// needs it:
+//
+//   (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?N)
+//
+// transient, and unused for its TTL. Keep the copies identical but for the
+// parameter, or one statement hands back an entry another considers gone.
+// The numbers in them are these constants, which is checked here because the
+// literals cannot refer to them:
+static_assert(kTransient == 1, "the SQL literals say lifetime = 1");
+static_assert(nsclient::core::storage_backend::default_ttl_seconds == 2592000, "the SQL literals say coalesce(ttl_seconds, 2592000)");
+static_assert(nsclient::core::storage_sqlite_backend::last_read_granularity_seconds == 60, "the SQL literals say last_read + 60");
 
 // Binds a string as TEXT with its length, so an embedded NUL or bytes that
 // are not UTF-8 are kept. SQLITE_STATIC: every caller steps the statement
@@ -600,7 +608,8 @@ storage_sqlite_backend::open_result storage_sqlite_backend::create_or_check_sche
 int storage_sqlite_backend::prepare_statements(std::string &error) {
   struct statement {
     sqlite3_stmt **target;
-    std::string sql;
+    // A literal, never a std::string: see the note on SQL at the top.
+    const char *sql;
   };
   const statement statements[] = {
       {&select_owner_, "SELECT id FROM owners WHERE plugin = ?1 AND alias = ?2"},
@@ -617,37 +626,46 @@ int storage_sqlite_backend::prepare_statements(std::string &error) {
       {&insert_owner_, "INSERT INTO owners(plugin, alias) VALUES (?1, ?2)"},
       // A put replaces the value and the lifetime. An entry that had expired
       // (but was not deleted yet) is a new one: it is created now, and was
-      // never read.
+      // never read. In the DO UPDATE the bare columns are the stored row's.
       {&upsert_entry_,
        "INSERT INTO entries(owner_id, context, key, value, binary_data, private_data, lifetime, ttl_seconds, created, last_written) "
        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?8, ?9, ?7, ?7) "
        "ON CONFLICT(owner_id, context, key) DO UPDATE SET value = excluded.value, binary_data = excluded.binary_data, "
        "private_data = excluded.private_data, lifetime = excluded.lifetime, ttl_seconds = excluded.ttl_seconds, "
-       "created = CASE WHEN " +
-           expired_condition("?7") +
-           " THEN excluded.created ELSE created END, "
-           "last_read = CASE WHEN " +
-           expired_condition("?7") +
-           " THEN NULL ELSE last_read END, "
-           "last_written = excluded.last_written"},
+       "created = CASE WHEN (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?7) "
+       "THEN excluded.created ELSE created END, "
+       "last_read = CASE WHEN (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?7) "
+       "THEN NULL ELSE last_read END, "
+       "last_written = excluded.last_written"},
       {&select_entries_,
        "SELECT key, value, binary_data, private_data, lifetime, ttl_seconds, created, last_written, last_read FROM entries "
-       "WHERE owner_id = ?1 AND context = ?2 AND (?4 = '' OR key = ?4) AND NOT " +
-           expired_condition("?3") + " ORDER BY key"},
+       "WHERE owner_id = ?1 AND context = ?2 AND (?4 = '' OR key = ?4) "
+       "AND NOT (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?3) "
+       "ORDER BY key"},
+      // Every read of a transient entry is recorded (its expiry counts from
+      // it); of a persistent one, once the recorded time is 60 s old.
       {&touch_entries_,
-       "UPDATE entries SET last_read = ?3 WHERE owner_id = ?1 AND context = ?2 AND (?4 = '' OR key = ?4) AND (last_read IS NULL OR last_read + " +
-           str::xtos(last_read_granularity_seconds) + " <= ?3 OR (lifetime = " + str::xtos(kTransient) + " AND last_read < ?3)) AND NOT " +
-           expired_condition("?3")},
-      {&has_entries_, "SELECT 1 FROM entries WHERE owner_id = ?1 AND context = ?2 AND NOT " + expired_condition("?3") + " LIMIT 1"},
-      {&prune_entries_, "DELETE FROM entries WHERE " + expired_condition("?1")},
-      {&drop_expired_, "DELETE FROM entries WHERE owner_id = ?1 AND context = ?2 AND " + expired_condition("?3")},
-      {&drop_owner_expired_, "DELETE FROM entries WHERE owner_id = ?1 AND " + expired_condition("?2")},
+       "UPDATE entries SET last_read = ?3 WHERE owner_id = ?1 AND context = ?2 AND (?4 = '' OR key = ?4) "
+       "AND (last_read IS NULL OR last_read + 60 <= ?3 OR (lifetime = 1 AND last_read < ?3)) "
+       "AND NOT (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?3)"},
+      {&has_entries_,
+       "SELECT 1 FROM entries WHERE owner_id = ?1 AND context = ?2 "
+       "AND NOT (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?3) "
+       "LIMIT 1"},
+      {&prune_entries_,
+       "DELETE FROM entries WHERE (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?1)"},
+      {&drop_expired_,
+       "DELETE FROM entries WHERE owner_id = ?1 AND context = ?2 "
+       "AND (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?3)"},
+      {&drop_owner_expired_,
+       "DELETE FROM entries WHERE owner_id = ?1 "
+       "AND (lifetime = 1 AND max(last_written, coalesce(last_read, 0)) + coalesce(ttl_seconds, 2592000) <= ?2)"},
       {&move_entries_, "UPDATE entries SET owner_id = ?1 WHERE owner_id = ?2 AND context = ?3"},
       {&select_meta_, "SELECT value FROM meta WHERE key = ?1"},
       {&upsert_meta_, "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value"},
   };
   for (const statement &s : statements) {
-    const int rc = sqlite3_prepare_v2(db_, s.sql.c_str(), -1, s.target, nullptr);
+    const int rc = sqlite3_prepare_v2(db_, s.sql, -1, s.target, nullptr);
     if (rc != SQLITE_OK) {
       error = last_error();
       return rc;
