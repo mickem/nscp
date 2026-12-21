@@ -279,10 +279,12 @@ struct storage_wrapper {
   std::string get_string(std::string context, std::string key, std::string def = "");
   // Held in memory and written at shutdown; with `flush` the core rewrites
   // the file before returning. True only when the core said it was stored.
-  bool set_string(std::string context, std::string key, std::string value, bool flush = false);
+  // With `transient` (or a `ttl` above 0) the entry is deleted once it has
+  // gone unused for `ttl` seconds, 0 being the core's default of 30 days.
+  bool set_string(std::string context, std::string key, std::string value, bool flush = false, bool transient = false, long long ttl = 0);
   py::dict get_all(std::string context);
 
  private:
-  nscapi::core_helper::storage_map read(const std::string &context);
+  nscapi::core_helper::storage_map read(const std::string &context, const std::string &key = std::string());
 };
 }  // namespace script_wrapper

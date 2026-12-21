@@ -865,7 +865,11 @@ bool NSClientT::stop_nsclient() {
   } catch (...) {
     LOG_ERROR_CORE("Unknown exception raised when unloading non msg plugins");
   }
+  // The file store is written here; the SQLite store has every entry written
+  // already and only checkpoints. Then let go of it: the database is closed
+  // cleanly (its -wal folded back in) before the process goes.
   storage_manager_->save();
+  storage_manager_->close();
 #ifdef WIN32
   LOG_DEBUG_CORE("Stopping: COM helper");
   try {

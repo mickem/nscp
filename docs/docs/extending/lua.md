@@ -323,7 +323,7 @@ for _, line in ipairs(lines) do nscp.info(line) end
 #### `Core:simple_submit`
 
 ```lua
-ok, response = core:simple_submit(channel, command, code, message, perf)
+ok, response = core:simple_submit(channel, command, code, message, perf[, fields])
 ```
 
 Submit a passive check result on a channel (e.g. `"NSCA"`, `"NRDP"`).
@@ -335,6 +335,7 @@ Submit a passive check result on a channel (e.g. `"NSCA"`, `"NRDP"`).
 | `code`    | Status string (`"ok"`, `"warning"`, ...)         |
 | `message` | Message text                                     |
 | `perf`    | Performance data string                          |
+| `fields`  | Optional table: what the script knows about the result beside its status (below) |
 
 `ok` is `true` when every handler on the channel accepted the result, and `response` is what it
 answered. A handler that rejects it makes `ok` `false`, with the handler's message; a channel nobody
@@ -342,6 +343,47 @@ listens on returns `false` and `Failed to submit message: <channel>`.
 
 ```lua
 core:simple_submit("NSCA", "check_battery", "warning", "Battery low (15%)", "")
+```
+
+The optional `fields` table says more about the submission. It uses the names a
+[`simple_subscription`](#registrysimple_subscription) handler reads in its metadata table, so what one
+script sets is what another reads. None of it is about one kind of handler: whoever listens on the
+channel uses what it knows and ignores the rest.
+
+| Field      | Description |
+|------------|-------------|
+| `alias`    | The name the result is reported under, when it is not the command name |
+| `source`   | The host the result is about |
+| `target`   | Which target the module on the channel sends to: for a client module (NSCAClient, NRDPClient, SMTPClient, ...) the name of one of its target sections, or several separated by commas. Without it the module uses `default` |
+| `sender`   | The id of the sender, as the message header carries it |
+| `tags`     | A list of strings: `{'backup', 'nightly'}` |
+| `metadata` | A table of names and values, under any name: `{['mycompany.ticket'] = 'OPS-123'}` |
+| `kind`     | What the result reports: `problem`, `reminder`, `recovery`, `change` or `removed` |
+| `previous` | The status before this one: `OK`, `WARNING`, `CRITICAL` or `UNKNOWN` |
+| `since`    | When this status began, as a whole number of seconds since the epoch (`os.time()`) |
+| `incident` | An id for the problem-to-recovery span: at most 64 letters, digits, dots, dashes and underscores |
+
+`alias` and `source` are set on the result itself; everything else goes in the header of the message.
+`kind`, `previous`, `since` and `incident` are short for the metadata keys `nscp.notification.kind` and
+so on, and are checked as what they are. Given both ways, the short name is the one that stands.
+
+A value is a string or a whole number, at most 256 bytes, not empty and without control characters;
+`tags` and `metadata` take at most 64 entries each. A name that is not in the table, or a value that
+cannot be its field, raises a Lua error (`simple_submit: kind is one of ...`), and nothing is
+submitted.
+
+```lua
+-- To the target section [/settings/NSCA/client/targets/backup-nagios]
+core:simple_submit("NSCA", "check_backup", "critical", "Backup failed", "", {
+  alias = "nightly backup",
+  target = "backup-nagios",
+  tags = { "backup", "nightly" },
+  metadata = { ["mycompany.ticket"] = "OPS-123" },
+  kind = "problem",
+  previous = "OK",
+  since = os.time(),
+  incident = "backup-db01",
+})
 ```
 
 #### `Core:reload`
@@ -456,6 +498,15 @@ lines, and a fifth argument, a Lua table of metadata about the submission:
 | `alias`   | The result's alias: for a scheduled check, the schedule's alias. The command name when it has none.        |
 | `command` | The originating command name, the same as the second argument.                                             |
 | `source`  | The system the result is about, when the result itself names one. Absent (`nil`) otherwise.                |
+| `target`  | The target the submission names, when it names one (the header's recipient). Absent (`nil`) otherwise.     |
+| `sender`  | The id of the sender, when the header names one. Absent (`nil`) otherwise.                                 |
+| `tags`    | The header's tags, as a list. Always a table, empty when there are none.                                   |
+| `metadata` | The header's metadata, as a table of names and values, exactly as it was set. Always a table, empty when there is none. |
+| `kind`, `previous`, `since`, `incident` | What changed, when whoever submitted the result said so: `kind` is `problem`, `reminder`, `recovery`, `change` or `removed`, `previous` the status before this one, `since` when this status began (a number, seconds since the epoch) and `incident` the id of the problem-to-recovery span. Short for the `nscp.notification.*` keys of `metadata`, and checked: a value that cannot be the field is absent (`nil`) here, though still in `metadata`. Absent when not set, which is the case for a plain scheduled result. |
+
+A script sets all of these but `command` with the `fields` of [`Core:simple_submit`](#coresimple_submit).
+Anything that can submit to the channel can set `metadata` to anything: check a value you read from it
+before you put it somewhere that matters.
 
 A schedule's alias is the name of its section, unless the section sets an `alias` key of its own. Several
 schedules that run the same command therefore differ only in `alias`, as long as they are not given the
@@ -602,7 +653,7 @@ config:register_key("/settings/my_script", "interval", "int",
 
 ### Storage
 
-`Storage()` wraps the agent's persistent store, `${data-path}/nsclient.db`: a place for state a
+`Storage()` wraps the agent's persistent store, `${data-path}/nsclient.sqlite3`: a place for state a
 script wants back after a restart (a counter, the time of the last run, the position it had read
 to) that is not configuration and so does not belong in the settings.
 
@@ -620,34 +671,50 @@ A script run with `nscp lua execute` has no alias and is stored under its file n
 can a script reach what another module stored: the agent keeps the store per module, and a script
 is only ever handed entries that Lua scripts wrote.
 
-A write is seen by the next read at once. It reaches the file when the agent shuts down, unless
-the write asks for it sooner (see `flush` below).
+A write is seen by the next read at once, and is in the database as soon as the call returns, so it
+survives the agent being killed. (The legacy Windows XP build, which has no SQLite, keeps the older
+`nsclient.db` file instead: there a write reaches the file when the agent shuts down, unless the
+write asks for it sooner - see `flush` below.)
 
 #### `Storage:set_string`
 
 ```lua
 ok = store:set_string(context, key, value)
 ok = store:set_string(context, key, value, flush)
+ok = store:set_string(context, key, value, flush, transient)
+ok = store:set_string(context, key, value, flush, transient, ttl)
 ```
 
 Store a value, replacing what the key held. Returns `true` when the agent confirmed it stored the
 value and `false` when it did not (the reason is in the agent's log), so check it for a write that
 matters.
 
-Pass `true` as `flush` to have the store written to disk before the call returns, for a value that
-must survive the agent being killed. It rewrites the whole file, so keep it for the writes that
-matter rather than every one. With a flush, `true` means the value is on disk: if the file could not
-be written (a full disk, a read-only data folder) the call returns `false`, and the value is held in
-memory only.
+Pass `true` as `flush` to have the store synced to disk before the call returns, for a value that
+must survive a power loss too (on the XP build: the agent being killed). Each flush makes the agent
+wait for the disk, so keep it for the writes that matter rather than every one. With a flush, `true`
+means the value is on disk: if it could not be written (a full disk, a read-only data folder) the
+call returns `false`; the value is stored all the same, but not known to be on disk.
 
 Values are UTF-8 text: a number is stored as its text, and binary data has to be encoded (as hex,
 say) first - a string that is not UTF-8 raises an error. There is no call to delete an entry;
 store an empty string and treat that as unset.
 
+An entry is kept until it is written over, unless `transient` is `true`: a transient entry is
+deleted once it has gone unused - neither written nor read - for `ttl` seconds, 30 days when no
+`ttl` (or `0`) is given. Use it for state that is worthless once it is that old (a cache, the
+tokens of an outside service), so it does not stay in the store for good when the script stops
+using it. A `ttl` above 0 makes the entry transient on its own; a negative one raises an error.
+Every write sets the lifetime afresh, so writing a transient key again without `transient` makes
+it permanent. Once an entry has expired it reads as never stored. A read is a use of what it
+returns: `get_string` counts for the one key it asks for, while `get_all` reads - and so keeps
+alive - every transient entry in the context. (The XP build keeps every entry
+for good: there `transient` and `ttl` are accepted and do nothing.)
+
 ```lua
 local store = Storage()
 store:set_string("state", "last_run", tostring(os.time()))
 store:set_string("state", "acknowledged", "disk C:", true) -- written now
+store:set_string("cache", "token", token, false, true, 3600) -- gone after an hour unused
 ```
 
 #### `Storage:get_string`

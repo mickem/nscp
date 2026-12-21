@@ -25,8 +25,8 @@
 //
 // The checks every host could have (check_cpu, check_memory, ...) are not
 // evidence of anything: they are listed apart, flagged `baseline`, and never
-// preselected. One whose command is already proposed for something found -
-// check_drivesize on a host whose volumes each got one - is left out.
+// preselected. check_drivesize for all drives is left out of them when every
+// volume of the host got a check of its own.
 //
 // Pure: the facts and the module list come in as arguments.
 namespace discovery_checks {
@@ -133,7 +133,9 @@ bool starts_automatically(const std::string &start_type);
 // software, volumes, the checks of modules whose software is here, scheduled
 // tasks, events of the roles the host has), then the checks every host is
 // offered. Only for modules this installation can load (`available`); ids
-// are unique.
-std::vector<check> recommend(const host &found, const std::function<bool(const std::string &module)> &available);
+// are unique - two checks whose names make the same id are numbered. A check
+// that had to be left out is said in `notes`, when given.
+std::vector<check> recommend(const host &found, const std::function<bool(const std::string &module)> &available,
+                             std::vector<std::string> *notes = nullptr);
 
 }  // namespace discovery_checks

@@ -26,7 +26,7 @@
  * | Core:query_target / query_forward            | nrpe-loopback.test.ts (they need an NRPE client and server)       |
  * | nscp.sleep / nscp.getSetting                 | lua_sleep, lua_settings_bad                                       |
  * | Settings:*                                   | register_path/key on /api/v2/settings/descriptions, get/set/section/save |
- * | Storage:*                                    | lua_storage: set/get/get_all, a flush, a restart; lua_storage_edge |
+ * | Storage:*                                    | lua_storage: set/get/get_all, a flush, a restart; lua_storage_edge; lua_storage_lifetime (transient, ttl) |
  * | top-level code / on_start / main             | the lifecycle trace, `nscp lua execute`, a reload                 |
  * | Error paths                                  | error(), no return, a bad status, a short return, scripts that fail to load or start |
  * | /api/v2/scripts/lua, `nscp lua` verbs        | PUT, GET, list, DELETE, traversal; add/list/show/delete/install    |
@@ -57,6 +57,7 @@ import {
   onWindows,
   perfOf,
   putSettings,
+  readStoreBytes,
   setupQueryNscp,
 } from "@fixtures/index";
 
@@ -517,6 +518,59 @@ describeWithModules("LUAScript")("LUAScript API", () => {
         expect(seen).toMatch(/^LUACHAN\|check_warning\|warning\|via channel=/m);
       });
 
+      it("reads what a script said about the result it submitted", async () => {
+        const r = await executeQuery(key, "lua_submit", {
+          channel: "LUAMETA",
+          command: "check_backup",
+          status: "critical",
+          alias: "nightly backup",
+          source: "db01",
+          kind: "problem",
+          previous: "OK",
+          since: "1797325200",
+          incident: "backup-db01",
+        });
+        expect(r.result).toBe(OK);
+        expect(messageOf(r)).toBe(
+          "submitted: true alias=nightly backup command=check_backup source=db01 kind=problem previous=OK " +
+            "since=1797325200 incident=backup-db01 since:number",
+        );
+      });
+
+      it("a submission that says nothing about its result has no change fields", async () => {
+        const r = await executeQuery(key, "lua_submit", { channel: "LUAMETA", command: "check_backup" });
+        expect(messageOf(r)).toBe(
+          "submitted: true alias=check_backup command=check_backup source=nil kind=nil previous=nil since=nil incident=nil since:nil",
+        );
+      });
+
+      it("reads the target, sender, tags and metadata a script set on its submission", async () => {
+        const r = await executeQuery(key, "lua_submit", {
+          channel: "LUAHEADER",
+          target: "backup-nagios",
+          sender: "db01",
+          tags: "backup,nightly",
+          ticket: "OPS-123",
+          kind: "problem",
+        });
+        expect(r.result).toBe(OK);
+        expect(messageOf(r)).toBe(
+          "submitted: true target=backup-nagios sender=db01 tags=backup,nightly " +
+            "metadata=mycompany.ticket=OPS-123,nscp.notification.kind=problem",
+        );
+      });
+
+      it("a submission that sets nothing has no target or sender, and empty tags and metadata", async () => {
+        const r = await executeQuery(key, "lua_submit", { channel: "LUAHEADER" });
+        expect(messageOf(r)).toBe("submitted: true target=nil sender=nil tags= metadata=");
+      });
+
+      it("a field that cannot be is an error the script can read, and nothing is submitted", async () => {
+        const r = await executeQuery(key, "lua_submit", { channel: "LUAMETA", kind: "catastrophe" });
+        expect(r.result).toBe(UNKNOWN);
+        expect(messageOf(r)).toMatch(/simple_submit: kind is one of problem, reminder, recovery, change and removed, not catastrophe$/);
+      });
+
       it("a handler that returns false fails the submission", async () => {
         const res = await checkAndForward(key, { command: "check_ok", channel: "LUAREJECT" });
         expect(res.result).not.toBe(OK);
@@ -617,8 +671,9 @@ describeWithModules("LUAScript")("LUAScript API", () => {
           "wrote=true get=on-disk-before-shutdown all=written=on-disk-before-shutdown",
         );
         // ${data-path} is the work dir here. The agent is still running, so
-        // only the flush can have put the value in the file.
-        const db = fs.readFileSync(path.join(nscp.workDir, "nsclient.db")).toString("latin1");
+        // the value is on disk because the store wrote it, not because the
+        // agent stopped (and, with the file store, only the flush can have).
+        const db = readStoreBytes(nscp.workDir);
         expect(db).toContain("on-disk-before-shutdown");
         // Stored under the script's alias, so another script's "luaapi-flush"
         // is another context.
@@ -628,8 +683,30 @@ describeWithModules("LUAScript")("LUAScript API", () => {
       it("refuses what is not UTF-8 text, and keeps a NUL and multi-byte text whole", async () => {
         const r = await executeQuery(key, "lua_storage_edge");
         expect(messageOf(r)).toMatch(
-          /^binary: ok=false err=.*Storage holds UTF-8 text.* \| short: ok=false err=.*api_fixture\.lua:\d+: Invalid syntax: set_string\(context, key, value\[, flush\]\) \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
+          /^binary: ok=false err=.*Storage holds UTF-8 text.* \| short: ok=false err=.*api_fixture\.lua:\d+: Invalid syntax: set_string\(context, key, value\[, flush\[, transient\[, ttl\]\]\]\) \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
         );
+      });
+
+      // When an entry expires is the store's to enforce, and is covered by
+      // the core's unit tests with a clock they control; what is checked
+      // here is that the optional arguments are taken, refused when they make
+      // no sense, and leave the entry readable like any other.
+      it("takes an entry that expires: a transient flag and a ttl", async () => {
+        const r = await executeQuery(key, "lua_storage_lifetime");
+        expect(messageOf(r)).toMatch(
+          /^transient=true ttl=true both=true persistent=true \| negative: ok=false err=.*Invalid ttl.* \| not a number: ok=false err=.*number expected.* \| all=both=c,persistent=d,transient=a,ttl=b$/,
+        );
+      });
+
+      it("a transient put through REST-style arguments is read back", async () => {
+        const r = await executeQuery(key, "lua_storage", {
+          context: "luaapi-transient",
+          set: "token:short-lived",
+          transient: "true",
+          ttl: "3600",
+          get: "token",
+        });
+        expect(messageOf(r)).toBe("wrote=true get=short-lived all=token=short-lived");
       });
     });
 
@@ -882,8 +959,9 @@ describeWithModules("LUAScript")("LUAScript API", () => {
     const lua = (args: string[]) => nscp.run(["lua", ...args], { allowFailure: true });
 
     // One-shot `nscp client --boot` runs are a full start/stop cycle each, which
-    // the long-lived REST instance above cannot show: the store is written to
-    // ${data-path}/nsclient.db on shutdown and read back at the next start.
+    // the long-lived REST instance above cannot show: what one process stored
+    // in ${data-path} (nsclient.sqlite3, or nsclient.db without SQLite) is
+    // what the next one reads.
     it("what a script stored is there after a restart", async () => {
       const query = async (...args: string[]) =>
         (
@@ -907,6 +985,120 @@ describeWithModules("LUAScript")("LUAScript API", () => {
       );
       // A second process, which only reads.
       expect(await query("get=kept")).toContain("get=across a restart all=kept=across a restart");
+    });
+
+    it("an entry that expires is there after a restart while it is still in use", async () => {
+      const query = async (...args: string[]) =>
+        (
+          await nscp.run(
+            [
+              "client",
+              "--module",
+              "LUAScript",
+              "--boot",
+              "--query",
+              "lua_storage",
+              "context=luaapi-restart-transient",
+              ...args,
+            ],
+            { allowFailure: true },
+          )
+        ).all ?? "";
+
+      expect(await query("set=token:for an hour", "transient=true", "ttl=3600", "get=token")).toContain(
+        "wrote=true get=for an hour all=token=for an hour",
+      );
+      expect(await query("get=token")).toContain("get=for an hour all=token=for an hour");
+    });
+
+    // An agent upgraded from one that kept its state in nsclient.db: what the
+    // old file held is there for the module that stored it, and the file is
+    // imported once and kept as nsclient.db.bak. The file is written the way
+    // the old store wrote it (length-prefixed protobuf: a Storage.File header,
+    // then a Storage.Block per entry), as a version 2 file whose owner is the
+    // module, which is how LUAScript's state was stored.
+    it("state an older agent kept in nsclient.db is found after the upgrade", async () => {
+      const varint = (n: number): Buffer => {
+        const out: number[] = [];
+        while (n > 0x7f) {
+          out.push((n & 0x7f) | 0x80);
+          n >>>= 7;
+        }
+        out.push(n);
+        return Buffer.from(out);
+      };
+      const str = (field: number, value: string | Buffer): Buffer => {
+        const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8");
+        return Buffer.concat([varint((field << 3) | 2), varint(bytes.length), bytes]);
+      };
+      const int = (field: number, value: number): Buffer =>
+        Buffer.concat([varint(field << 3), varint(value)]);
+      const chunk = (message: Buffer): Buffer => Buffer.concat([varint(message.length), message]);
+      const entry = Buffer.concat([
+        str(1, "luaapi/luaapi-upgrade"),
+        str(2, "kept"),
+        str(3, "by the old store"),
+      ]);
+      const block = Buffer.concat([str(1, "LUAScript"), str(3, entry)]);
+      const header = Buffer.concat([int(1, 2), int(2, 1)]);
+      const legacy = path.join(nscp.workDir, "nsclient.db");
+      fs.writeFileSync(legacy, Buffer.concat([chunk(header), chunk(block)]));
+
+      const r = await nscp.run(
+        [
+          "client",
+          "--module",
+          "LUAScript",
+          "--boot",
+          "--query",
+          "lua_storage",
+          "context=luaapi-upgrade",
+          "get=kept",
+        ],
+        { allowFailure: true },
+      );
+      expect(r.all ?? "").toContain("get=by the old store all=kept=by the old store");
+
+      // The XP build has no SQLite and reads nsclient.db as it always has;
+      // every other build has moved the state into nsclient.sqlite3.
+      if (fs.existsSync(path.join(nscp.workDir, "nsclient.sqlite3"))) {
+        expect(fs.existsSync(legacy)).toBe(false);
+        expect(fs.existsSync(`${legacy}.bak`)).toBe(true);
+        // Imported once: a file that turns up again is not read a second time.
+        fs.copyFileSync(`${legacy}.bak`, legacy);
+        const again = await nscp.run(
+          [
+            "client",
+            "--module",
+            "LUAScript",
+            "--boot",
+            "--query",
+            "lua_storage",
+            "context=luaapi-upgrade",
+            "set=kept:changed since",
+            "get=kept",
+          ],
+          { allowFailure: true },
+        );
+        expect(again.all ?? "").toContain("get=changed since");
+        const after = await nscp.run(
+          [
+            "client",
+            "--module",
+            "LUAScript",
+            "--boot",
+            "--query",
+            "lua_storage",
+            "context=luaapi-upgrade",
+            "get=kept",
+          ],
+          { allowFailure: true },
+        );
+        expect(after.all ?? "").toContain("get=changed since");
+        expect(fs.existsSync(legacy)).toBe(true);
+      } else {
+        expect(fs.existsSync(legacy)).toBe(true);
+      }
     });
 
     it("a simple_cmdline handler answers `nscp client --exec`", async () => {

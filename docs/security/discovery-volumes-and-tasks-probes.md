@@ -14,7 +14,10 @@ presence probes report, and two probes are new for it:
   systemd timers by unit on Linux - with whether each is enabled or hidden.
   No actions, arguments, accounts or run results.
 
-Both answer what the `storage` and `tasks` fact sets already hold. Over REST
+Both report what the `storage` and `tasks` fact sets hold, but they are not
+governed by those settings: a probe answers whether or not its fact set is
+enabled, so turning a fact set off does not hide the list from a caller who
+holds the grant. `host.tasks` stops at the fact set's 2500 records. Over REST
 they sit behind `discovery.run`, which only the built-in `full` role holds,
 like the
 [other probes](#discovery-a-new-admin-only-api-that-tells-its-caller-what-is-on-the-host).

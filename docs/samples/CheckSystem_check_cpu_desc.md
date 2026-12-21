@@ -55,6 +55,8 @@ way to make `check_cpu` match it. In this mode the Windows details above do not 
 * `disable = cpu` has no effect on it; `disable = pdh` stops those counters from being collected.
 * PDH counters are sometimes missing or have broken indexes, so this mode is not as dependable as
   the default.
+* The cores are named `core 0`, `core 1`, ..., as in the default mode, and numbered across
+  processor groups, so a second group's CPUs continue after the first's.
 
 To read `% Processor Time` itself once, use `check_pdh` with `averages=true`. See *Instantaneous
 versus averaged counters* in the `check_pdh` reference.

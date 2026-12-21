@@ -315,10 +315,12 @@ For every host:
 | A Windows role with events known to mean trouble (SQL Server, IIS, Active Directory, DNS server, failover cluster) | `host.services` | `check_eventlog` for those event ids over the last 24 hours |
 
 The checks every host could have (`check_cpu`, `check_memory`, ...) follow,
-flagged `baseline`: they are offered, and say nothing about this host. One
-whose command something found already uses is left out, so a host with a
-`check_drivesize` per volume is not also offered `check_drivesize` for all
-drives.
+flagged `baseline`: they are offered, and say nothing about this host. The
+general `check_drivesize` is left out when every volume the host reported
+got a check of its own; if one did not (a volume mounted in a folder, a
+kind of volume nothing is proposed for) it stays, as the only check
+watching that volume. No other general check gives way: a check for one
+service is not a check of the services.
 
 A service started by hand, a disabled task, a systemd timer (nothing tells
 the operator's from the distribution's) and software the rules do not know
@@ -330,7 +332,7 @@ back, so it stays critical for a day after the event.
 
 | Field       | Meaning                                                                                   |
 |-------------|-------------------------------------------------------------------------------------------|
-| `id`        | A stable, plain name (`service_w3svc`, `disk_c`), usable as the name of an alias or a schedule entry. Never the name of a command. |
+| `id`        | A stable, plain name (`service_w3svc`, `disk_c`), usable as the name of an alias or a schedule entry. Never the name of a command. A name with nothing an id can carry (one written in Cyrillic, say) gets a hash of it instead (`task_x1a2b3c4d`), and two names that come out the same are numbered (`task_nightly_backup_2`). |
 | `module`    | The module the command belongs to.                                                        |
 | `command`   | The check command.                                                                        |
 | `arguments` | What is typed after it, e.g. `drive=C:`. Empty for a check that runs on its defaults.     |

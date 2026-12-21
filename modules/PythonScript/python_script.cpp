@@ -68,7 +68,8 @@ BOOST_PYTHON_MODULE(NSCP) {
       .def("get", &script_wrapper::storage_wrapper::create)
       .staticmethod("get")
       .def("get_string", &script_wrapper::storage_wrapper::get_string, (py::arg("context"), py::arg("key"), py::arg("default") = std::string()))
-      .def("set_string", &script_wrapper::storage_wrapper::set_string, (py::arg("context"), py::arg("key"), py::arg("value"), py::arg("flush") = false))
+      .def("set_string", &script_wrapper::storage_wrapper::set_string,
+           (py::arg("context"), py::arg("key"), py::arg("value"), py::arg("flush") = false, py::arg("transient") = false, py::arg("ttl") = 0LL))
       .def("get_all", &script_wrapper::storage_wrapper::get_all);
 
   py::enum_<script_wrapper::status>("status")

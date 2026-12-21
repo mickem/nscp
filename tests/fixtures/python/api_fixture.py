@@ -246,7 +246,10 @@ def py_storage(args):
     wrote = ''
     if 'set' in o:
         k, v = o['set'].split(':', 1)
-        if o.get('flush') == 'true':
+        if o.get('transient') == 'true' or 'ttl' in o:
+            wrote = 'wrote=%s ' % st.set_string(ctx, k, v, flush=o.get('flush') == 'true',
+                                                transient=o.get('transient') == 'true', ttl=int(o.get('ttl', '0')))
+        elif o.get('flush') == 'true':
             wrote = 'wrote=%s ' % st.set_string(ctx, k, v, flush=True)
         else:
             wrote = 'wrote=%s ' % st.set_string(ctx, k, v)
@@ -287,6 +290,25 @@ def py_storage_edge(args):
         len(st.get_string('pyapi-edge', 'nul')),
         st.get_string('pyapi-edge', 'utf8'),
         st.get_string('pyapi-edge', 'no such key')))
+
+
+def py_storage_lifetime(args):
+    """Entries that expire: the optional transient flag and ttl of set_string."""
+    st = Storage.get()
+    ctx = 'pyapi-lifetime'
+    transient_ok = st.set_string(ctx, 'transient', 'a', transient=True)
+    ttl_ok = st.set_string(ctx, 'ttl', 'b', ttl=3600)
+    both_ok = st.set_string(ctx, 'both', 'c', True, True, 60)
+    persistent_ok = st.set_string(ctx, 'persistent', 'd', False)
+    try:
+        st.set_string(ctx, 'negative', 'e', transient=True, ttl=-1)
+        negative = 'stored'
+    except Exception as e:
+        negative = '%s: %s' % (type(e).__name__, e)
+    stored = st.get_all(ctx)
+    return (status.OK, 'transient=%s ttl=%s both=%s persistent=%s | negative: %s | all=%s' % (
+        transient_ok, ttl_ok, both_ok, persistent_ok, negative,
+        ','.join('%s=%s' % (k, stored[k]) for k in sorted(stored))))
 
 
 # --- command line --------------------------------------------------------------------
@@ -333,6 +355,7 @@ def init(pid, plugin_alias, script_alias):
     reg.simple_function('py_settings_bad', py_settings_bad, 'Typed reads of the wrong type')
     reg.simple_function('py_storage', py_storage, 'Storage set_string/get_string/get_all')
     reg.simple_function('py_storage_edge', py_storage_edge, 'What Storage refuses and what it keeps whole')
+    reg.simple_function('py_storage_lifetime', py_storage_lifetime, 'Storage set_string with a transient flag and a ttl')
 
     reg.simple_cmdline('py_cli_echo', py_cli_echo)
     reg.simple_cmdline('py_cli_fail', py_cli_fail)

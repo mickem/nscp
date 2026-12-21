@@ -110,8 +110,9 @@ LockPersonality=yes
 # 0640 for files the service creates. Not for the log file, where one is asked
 # for - the logger creates that itself with an explicit 0640
 # (simple_file_logger.cpp), which no umask in play here would change. It is the bare ofstream writers that this
-# covers, because a C++ ofstream asks for 0666 and lets the umask decide:
-# nsclient.db (storage_manager.cpp), and fleet.ini, applied-state.json and the
+# covers, because a C++ ofstream asks for 0666 and lets the umask decide (as
+# does SQLite, with 0644): nsclient.sqlite3 and its -wal/-shm (or nsclient.db
+# in a build without SQLite), and fleet.ini, applied-state.json and the
 # unsealed contents of a bundle (fleet_sync.cpp). Those hold settings and
 # fleet-delivered material, i.e. the same disclosure as the configuration file
 # the packages ship 0640, and under the manager's usual 0022 they would land

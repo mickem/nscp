@@ -18,6 +18,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace scripts {
 struct sample_trait {
@@ -53,9 +55,27 @@ struct script_information {
                                 typename script_trait::function_type function) = 0;
 };
 
+// What a script can say about a result it submits, beside its status: where
+// each field goes in the message is in core_provider_impl. Nothing here is
+// about one kind of handler - `metadata` takes any key.
+struct submission_info {
+  std::string alias;                                           // the result's alias
+  std::string source;                                          // the host the result is about
+  std::string target;                                          // the header's recipient_id: the target a client module sends to
+  std::string sender;                                          // the header's sender_id
+  std::vector<std::string> tags;                               // the header's tags
+  std::vector<std::pair<std::string, std::string> > metadata;  // the header's metadata, in the order given
+
+  bool empty() const { return alias.empty() && source.empty() && target.empty() && sender.empty() && tags.empty() && metadata.empty(); }
+};
+
 struct core_provider {
   virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
                                      const std::string &perf, std::string &response) = 0;
+  // The same, with what a script says about the submission beside its status.
+  // Checked by the caller.
+  virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
+                                     const std::string &perf, const submission_info &info, std::string &response) = 0;
   virtual NSCAPI::nagiosReturn simple_query(const std::string &command, const std::list<std::string> &argument, std::string &msg, std::string &perf) = 0;
   // Same as simple_query but routed to a specific target (sets the request header
   // recipient/destination), so relay modules (NRPE/NSCA/NSCP client targets) pick it up.
@@ -85,8 +105,16 @@ struct core_provider {
   // entry was stored. Throws when the value is not UTF-8 text, which the
   // store cannot hold. A get throws when the store could not be read, so that
   // is never mistaken for a context with nothing in it.
-  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush) = 0;
-  virtual std::map<std::string, std::string> get_storage(const std::string &context) = 0;
+  // With `transient` the entry is deleted once it has gone unused (neither
+  // written nor read) for `ttl_seconds`, 0 being the core's default of 30
+  // days (see nscapi::core_helper::storage_lifetime); otherwise it is kept
+  // until it is written over.
+  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush, bool transient,
+                           long long ttl_seconds) = 0;
+  // The entries of `context`, or only the one under `key` when one is given
+  // (which is then the only one that counts as read, see
+  // nscapi::core_helper::read_storage).
+  virtual std::map<std::string, std::string> get_storage(const std::string &context, const std::string &key = std::string()) = 0;
 };
 
 struct settings_provider {

@@ -53,10 +53,23 @@ TEST(cpu_reader, cpu_disabled_is_never_overridden) {
 TEST(cpu_reader, one_group_numbers_cpus_as_pdh_does) {
   const auto rows = cpu_reader::rows({"0,0", "0,1", "0,_Total", "_Total"});
   ASSERT_EQ(rows.size(), 3u);
-  EXPECT_EQ(rows.at("0,0"), "0");
-  EXPECT_EQ(rows.at("0,1"), "1");
-  EXPECT_EQ(rows.at("_Total"), "total");
+  EXPECT_EQ(rows.at("0,0").name, "core 0");
+  EXPECT_EQ(rows.at("0,0").core, 0);
+  EXPECT_EQ(rows.at("0,1").name, "core 1");
+  EXPECT_EQ(rows.at("0,1").core, 1);
+  EXPECT_EQ(rows.at("_Total").name, "total");
+  EXPECT_EQ(rows.at("_Total").core, 0);
   EXPECT_EQ(rows.count("0,_Total"), 0u);
+}
+
+// The native reader names a CPU "core <n>"; the PDH rows use the same names,
+// so filters, perfdata labels and metric keys do not depend on the reader.
+TEST(cpu_reader, rows_are_named_as_the_native_reader_names_them) {
+  const auto rows = cpu_reader::rows({"0,0", "0,1", "0,2", "_Total"});
+  for (const auto &r : rows) {
+    if (r.first == "_Total") continue;
+    EXPECT_EQ(r.second.name, "core " + std::to_string(r.second.core));
+  }
 }
 
 // PDH numbers the CPUs of each group from 0: group 1's CPU 0 used to land on
@@ -70,17 +83,24 @@ TEST(cpu_reader, a_second_group_continues_the_numbering) {
   tags.insert("_Total");
   const auto rows = cpu_reader::rows(tags);
   EXPECT_EQ(rows.size(), 97u);
-  EXPECT_EQ(rows.at("0,47"), "47");
-  EXPECT_EQ(rows.at("1,0"), "48");
-  EXPECT_EQ(rows.at("1,47"), "95");
-  EXPECT_EQ(rows.at("_Total"), "total");
+  EXPECT_EQ(rows.at("0,47").name, "core 47");
+  EXPECT_EQ(rows.at("1,0").name, "core 48");
+  EXPECT_EQ(rows.at("1,0").core, 48);
+  EXPECT_EQ(rows.at("1,47").name, "core 95");
+  EXPECT_EQ(rows.at("1,47").core, 95);
+  EXPECT_EQ(rows.at("_Total").name, "total");
+  // Every CPU of both groups gets a name of its own.
+  std::set<std::string> names;
+  for (const auto &r : rows) names.insert(r.second.name);
+  EXPECT_EQ(names.size(), 97u);
 }
 
 TEST(cpu_reader, groups_of_different_sizes) {
   const auto rows = cpu_reader::rows({"1,1", "0,2", "0,0", "0,1", "1,0"});
-  EXPECT_EQ(rows.at("0,2"), "2");
-  EXPECT_EQ(rows.at("1,0"), "3");
-  EXPECT_EQ(rows.at("1,1"), "4");
+  EXPECT_EQ(rows.at("0,2").name, "core 2");
+  EXPECT_EQ(rows.at("1,0").name, "core 3");
+  EXPECT_EQ(rows.at("1,1").name, "core 4");
+  EXPECT_EQ(rows.at("1,1").core, 4);
 }
 
 // Kernel and total time are numbered from one set of tags, so a CPU only one
@@ -88,14 +108,14 @@ TEST(cpu_reader, groups_of_different_sizes) {
 TEST(cpu_reader, a_cpu_missing_from_one_counter_keeps_the_numbering) {
   // kernel has 0,0 0,1 0,2; total lacks 0,1. The union decides the rows.
   const auto rows = cpu_reader::rows({"0,0", "0,1", "0,2", "1,0"});
-  EXPECT_EQ(rows.at("0,2"), "2");
-  EXPECT_EQ(rows.at("1,0"), "3");
+  EXPECT_EQ(rows.at("0,2").name, "core 2");
+  EXPECT_EQ(rows.at("1,0").name, "core 3");
 }
 
 // Instance names come from the system; nothing in them may throw.
 TEST(cpu_reader, odd_instance_names_are_skipped_not_thrown) {
-  std::map<std::string, std::string> rows;
+  std::map<std::string, cpu_reader::row> rows;
   EXPECT_NO_THROW(rows = cpu_reader::rows({"0,99999999999999999999", "99999999999999999999,0", "x,1", "0,", ",0", "0,1", "core"}));
   EXPECT_EQ(rows.size(), 1u);
-  EXPECT_EQ(rows.at("0,1"), "1");
+  EXPECT_EQ(rows.at("0,1").name, "core 1");
 }

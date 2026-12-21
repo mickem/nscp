@@ -111,8 +111,28 @@ end
 
 local function lua_submit(command, args)
 	local o = kv(args)
-	local ok, resp = Core():simple_submit(o.channel, o.command or 'lua_submitted', o.status or 'warning',
-		o.message or 'from lua', o.perf or '')
+	-- What the script says about the result, when the caller names any of it:
+	-- the optional sixth argument.
+	local fields, any = {}, false
+	for _, name in ipairs({ 'alias', 'source', 'target', 'sender', 'kind', 'previous', 'incident' }) do
+		if o[name] then fields[name] = o[name]; any = true end
+	end
+	if o.since then fields.since = tonumber(o.since) or o.since; any = true end
+	-- tags=a,b is the list; ticket=x is metadata under a key of the script's own.
+	if o.tags then
+		fields.tags = {}
+		for tag in string.gmatch(o.tags, '[^,]+') do table.insert(fields.tags, tag) end
+		any = true
+	end
+	if o.ticket then fields.metadata = { ['mycompany.ticket'] = o.ticket }; any = true end
+	local ok, resp
+	if any then
+		ok, resp = Core():simple_submit(o.channel, o.command or 'lua_submitted', o.status or 'warning',
+			o.message or 'from lua', o.perf or '', fields)
+	else
+		ok, resp = Core():simple_submit(o.channel, o.command or 'lua_submitted', o.status or 'warning',
+			o.message or 'from lua', o.perf or '')
+	end
 	local code = 'critical'
 	if ok then code = 'ok' end
 	return code, 'submitted: ' .. tostring(ok) .. ' ' .. tostring(resp), ''
@@ -184,6 +204,24 @@ local function on_submission(channel, command, code, lines)
 	return true, 'recorded'
 end
 
+-- Answers with its metadata table, so whoever submitted reads it back.
+local function on_meta(channel, command, code, lines, meta)
+	local parts = {}
+	for _, name in ipairs({ 'alias', 'command', 'source', 'kind', 'previous', 'since', 'incident' }) do
+		table.insert(parts, name .. '=' .. tostring(meta[name]))
+	end
+	return true, table.concat(parts, ' ') .. ' since:' .. type(meta.since)
+end
+
+-- Answers with the header fields of its metadata table.
+local function on_header(channel, command, code, lines, meta)
+	local keys = {}
+	for key, value in pairs(meta.metadata) do table.insert(keys, key .. '=' .. value) end
+	table.sort(keys)
+	return true, 'target=' .. tostring(meta.target) .. ' sender=' .. tostring(meta.sender) ..
+		' tags=' .. table.concat(meta.tags, ',') .. ' metadata=' .. table.concat(keys, ',')
+end
+
 local function on_reject(channel, command, code, lines)
 	return false, 'rejected by lua'
 end
@@ -245,7 +283,9 @@ local function lua_storage(command, args)
 	local wrote = ''
 	if o.set then
 		local k, v = string.match(o.set, '^([^:]*):(.*)$')
-		wrote = 'wrote=' .. tostring(st:set_string(ctx, k, v, o.flush == 'true')) .. ' '
+		local ttl = nil
+		if o.ttl then ttl = tonumber(o.ttl) end
+		wrote = 'wrote=' .. tostring(st:set_string(ctx, k, v, o.flush == 'true', o.transient == 'true', ttl)) .. ' '
 	end
 	local all = st:get_all(ctx)
 	local keys = {}
@@ -268,6 +308,27 @@ local function lua_storage_edge(command, args)
 		tostring(bin_ok), tostring(bin_err), tostring(short_ok), tostring(short_err),
 		#st:get_string('luaapi-edge', 'nul', ''), st:get_string('luaapi-edge', 'utf8', ''),
 		st:get_string('luaapi-edge', 'no such key')), ''
+end
+
+-- Entries that expire: the optional transient flag and ttl of set_string.
+local function lua_storage_lifetime(command, args)
+	local st = Storage()
+	local ctx = 'luaapi-lifetime'
+	local transient_ok = st:set_string(ctx, 'transient', 'a', false, true)
+	local ttl_ok = st:set_string(ctx, 'ttl', 'b', false, false, 3600)
+	local both_ok = st:set_string(ctx, 'both', 'c', true, true, 60)
+	local persistent_ok = st:set_string(ctx, 'persistent', 'd', false, false)
+	local neg_ok, neg_err = pcall(function() return st:set_string(ctx, 'negative', 'e', false, true, -1) end)
+	local nan_ok, nan_err = pcall(function() return st:set_string(ctx, 'nan', 'f', false, true, 'soon') end)
+	local all = st:get_all(ctx)
+	local keys = {}
+	for k in pairs(all) do table.insert(keys, k) end
+	table.sort(keys)
+	local parts = {}
+	for _, k in ipairs(keys) do table.insert(parts, k .. '=' .. all[k]) end
+	return 'ok', string.format('transient=%s ttl=%s both=%s persistent=%s | negative: ok=%s err=%s | not a number: ok=%s err=%s | all=%s',
+		tostring(transient_ok), tostring(ttl_ok), tostring(both_ok), tostring(persistent_ok),
+		tostring(neg_ok), tostring(neg_err), tostring(nan_ok), tostring(nan_err), table.concat(parts, ',')), ''
 end
 
 -- --- command line -----------------------------------------------------------------------
@@ -331,6 +392,7 @@ reg:simple_query('lua_settings_bad', lua_settings_bad, 'Typed reads of the wrong
 reg:simple_query('lua_settings_save', lua_settings_save, 'Settings:save')
 reg:simple_query('lua_storage', lua_storage, 'Storage set_string/get_string/get_all')
 reg:simple_query('lua_storage_edge', lua_storage_edge, 'What Storage refuses and what it keeps whole')
+reg:simple_query('lua_storage_lifetime', lua_storage_lifetime, 'Storage set_string with a transient flag and a ttl')
 
 reg:simple_cmdline('lua_cli_echo', lua_cli_echo, 'Echo the arguments back')
 reg:simple_cmdline('lua_cli_fail', lua_cli_fail, 'Raise from a command-line handler')
@@ -338,6 +400,8 @@ reg:simple_cmdline('lua_cli_warn', lua_cli_warn, 'Answer with a warning')
 
 reg:simple_subscription('LUACHAN', on_submission, 'Record what is submitted')
 reg:simple_subscription('LUAREJECT', on_reject, 'Reject every submission')
+reg:simple_subscription('LUAMETA', on_meta, 'Answer with the metadata of a submission')
+reg:simple_subscription('LUAHEADER', on_header, 'Answer with the header of a submission')
 reg:simple_subscription('LUARAISE', on_raise, 'Raise from a subscription handler')
 
 lifecycle('load')

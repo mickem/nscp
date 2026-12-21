@@ -45,6 +45,8 @@ struct core_provider_impl : public core_provider {
 
   virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
                                      const std::string &perf, std::string &response);
+  virtual bool submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code, const std::string &message,
+                                     const std::string &perf, const submission_info &info, std::string &response);
   virtual NSCAPI::nagiosReturn simple_query(const std::string &command, const std::list<std::string> &argument, std::string &msg, std::string &perf);
   virtual NSCAPI::nagiosReturn simple_query(const std::string &target, const std::string &command, const std::list<std::string> &argument, std::string &msg,
                                             std::string &perf);
@@ -57,8 +59,8 @@ struct core_provider_impl : public core_provider {
   virtual bool submit(const std::string target, const std::string &request, std::string &response);
   virtual bool reload(const std::string module);
   virtual void log(NSCAPI::log_level::level, const std::string file, int line, const std::string message);
-  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush);
-  virtual std::map<std::string, std::string> get_storage(const std::string &context);
+  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush, bool transient, long long ttl_seconds);
+  virtual std::map<std::string, std::string> get_storage(const std::string &context, const std::string &key = std::string());
 };
 struct nscp_runtime_impl : public nscp_runtime_interface {
   int plugin_id;

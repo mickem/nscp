@@ -36,6 +36,9 @@ set(service_SRCS
     registry_query_handler.cpp
     storage_query_handler.cpp
     storage_manager.cpp
+    storage_file_backend.cpp
+    # Empty unless NSCP_HAVE_SQLITE (linking nscp_sqlite defines it).
+    storage_sqlite_backend.cpp
     cli_parser.cpp
     settings_client.cpp
     discovery_client.cpp
@@ -92,6 +95,9 @@ if(WIN32)
         scheduler_handler.hpp
         path_manager.hpp
         storage_manager.hpp
+        storage_backend.hpp
+        storage_file_backend.hpp
+        storage_sqlite_backend.hpp
         commands.hpp
         exec_registry.hpp
         channels.hpp
@@ -252,6 +258,9 @@ target_link_libraries(
     settings_manager
     expression_parser
     nscp_miniz
+    # The store (storage_manager): SQLite when the build has it, and an empty
+    # target that selects the file store when it was configured without.
+    nscp_sqlite
     ${Boost_JSON_LIBRARY}
     nscp_net
     # `nscp discovery`: what /api/v2/discovery answers, shared with WEBServer.
@@ -441,9 +450,15 @@ NSCP_CREATE_TEST(
         # The core's key/value store and the handler plugins reach it through.
         # Here rather than in a target of its own because the handler needs a
         # plugin_manager, which this target already builds.
+        # The file store is built and tested in every build; the SQLite store
+        # and its tests only when nscp_sqlite brings SQLite (NSCP_HAVE_SQLITE).
         storage_manager.cpp
+        storage_file_backend.cpp
+        storage_sqlite_backend.cpp
         storage_query_handler.cpp
         storage_test.cpp
+        storage_backend_test.cpp
+        storage_test_helpers.hpp
         ${NSCP_INCLUDEDIR}/bytes/unzip.cpp
         path_manager.cpp
         ${service_test_SRCS}
@@ -460,6 +475,9 @@ NSCP_CREATE_TEST(
         ${Boost_THREAD_LIBRARY}
         settings_manager
         nscp_miniz
+        nscp_sqlite
+        # socket_helpers::adopt_file_owner, for the SQLite store.
+        nscp_net
         expression_parser
     INCLUDES
         ${NSCP_INCLUDEDIR}

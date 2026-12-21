@@ -106,12 +106,29 @@ class NSCAPI_EXPORT core_helper {
   bool emit_event(std::string module, std::string event, std::map<std::string, std::string> data, std::string &error);
 
   typedef std::map<std::string, std::string> storage_map;
+  // How long the core keeps a stored entry. Persistent (the default) is until
+  // it is written over. Transient is until it has gone unused - neither
+  // written nor read - for `ttl_seconds` (0: the core's default, 30 days);
+  // the core then deletes it, and never returns it once it has expired. For
+  // state that is worthless once it is that old (a session table, a cache),
+  // so it does not stay in the store for good after its owner stops using
+  // it. A put sets the lifetime afresh: a later put without one makes the
+  // entry persistent again. A core without SQLite (the Windows XP build)
+  // keeps every entry for good.
+  struct storage_lifetime {
+    bool is_transient;
+    long long ttl_seconds;
+
+    static storage_lifetime persistent() { return storage_lifetime{false, 0}; }
+    static storage_lifetime transient(long long ttl_seconds = 0) { return storage_lifetime{true, ttl_seconds}; }
+  };
   // With `flush` the core writes the whole store to disk before returning,
   // instead of waiting for the shutdown save. Use it for state that must not
   // be lost if the process is killed; it rewrites nsclient.db, so it is for
   // rare events (a session being revoked), not for every put.
   // True only when the core answered that the entry was stored.
-  bool put_storage(std::string context, std::string key, std::string value, bool private_data, bool binary_data, bool flush = false);
+  bool put_storage(std::string context, std::string key, std::string value, bool private_data, bool binary_data, bool flush = false,
+                   storage_lifetime lifetime = storage_lifetime::persistent());
   // With `own_only` the answer never includes entries left in the context by
   // an agent older than per-module owners, which a module otherwise takes
   // over on its first read. For a caller whose context is not its own choice
@@ -122,7 +139,10 @@ class NSCAPI_EXPORT core_helper {
   // logged), and `entries` is then not to be taken for the context's content.
   // A caller that reads, changes and writes back needs this one, or a failed
   // read has it write its starting value over what was stored.
-  bool read_storage(const std::string &context, storage_map &entries, bool own_only = false);
+  // With a `key`, only that entry is read. For a transient entry the
+  // difference matters: a read is a use of what it returns, so reading the
+  // whole context keeps every transient entry in it from expiring.
+  bool read_storage(const std::string &context, storage_map &entries, bool own_only = false, const std::string &key = std::string());
 
   bool load_module(std::string name, std::string alias = "");
   bool unload_module(std::string name);

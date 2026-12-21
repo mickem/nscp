@@ -79,11 +79,12 @@ describe("nscp discovery --suggest-checks", () => {
       expect(c.arguments).toMatch(/^drive=/);
       expect(c.why).toContain("volume");
     }
-    // A general check is not offered beside found checks of the same
-    // command: no "all drives" next to a check per drive.
-    for (const c of body.checks.filter((p) => p.baseline)) {
-      expect(found.map((f) => f.command)).not.toContain(c.command);
-    }
+    // Only the general drive check gives way to what was found (when every
+    // volume got a check of its own): one found service or event check is
+    // not every service, so that general check is always offered. (The drive rule is unit tested:
+    // CheckDisk, and so the general drive check, is not on every platform.)
+    const general = body.checks.filter((p) => p.baseline).map((c) => c.command);
+    expect(general).toContain("check_service");
     // Everything found comes before what every host is offered.
     const firstBaseline = body.checks.findIndex((c) => c.baseline);
     expect(body.checks.slice(firstBaseline).every((c) => c.baseline)).toBe(true);

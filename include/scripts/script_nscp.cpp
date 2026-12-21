@@ -5,6 +5,7 @@
 #include <nscapi/protobuf/functions_exec.hpp>
 #include <nscapi/protobuf/functions_perfdata.hpp>
 #include <nscapi/protobuf/functions_query.hpp>
+#include <nscapi/protobuf/functions_status.hpp>
 #include <nscapi/protobuf/functions_submit.hpp>
 #include <scripts/script_nscp.hpp>
 #include <stdexcept>
@@ -63,8 +64,40 @@ void scripts::nscp::nscp_runtime_impl::unregister_command(const std::string type
 
 bool scripts::nscp::core_provider_impl::submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code,
                                                               const std::string &message, const std::string &perf, std::string &result) {
+  return submit_simple_message(channel, command, code, message, perf, submission_info(), result);
+}
+
+bool scripts::nscp::core_provider_impl::submit_simple_message(const std::string channel, const std::string command, const NSCAPI::nagiosReturn code,
+                                                              const std::string &message, const std::string &perf, const submission_info &info,
+                                                              std::string &result) {
   std::string request, response;
-  nscapi::protobuf::functions::create_simple_submit_request(channel, command, code, message, perf, request);
+  if (info.empty()) {
+    nscapi::protobuf::functions::create_simple_submit_request(channel, command, code, message, perf, request);
+  } else {
+    // What create_simple_submit_request builds, with the rest filled in: the
+    // result's own fields on the result, where a handler reads them, and
+    // everything about the submission in the header.
+    PB::Commands::SubmitRequestMessage built;
+    built.set_channel(channel);
+    auto *payload = built.add_payload();
+    payload->set_command(command);
+    payload->set_result(nscapi::protobuf::functions::nagios_status_to_gpb(code));
+    auto *line = payload->add_lines();
+    line->set_message(message);
+    if (!perf.empty()) nscapi::protobuf::functions::parse_performance_data(line, perf);
+    if (!info.alias.empty()) payload->set_alias(info.alias);
+    if (!info.source.empty()) payload->set_source(info.source);
+    PB::Common::Header *header = built.mutable_header();
+    if (!info.target.empty()) header->set_recipient_id(info.target);
+    if (!info.sender.empty()) header->set_sender_id(info.sender);
+    for (const std::string &tag : info.tags) header->add_tags(tag);
+    for (const auto &kv : info.metadata) {
+      PB::Common::KeyValue *entry = header->add_metadata();
+      entry->set_key(kv.first);
+      entry->set_value(kv.second);
+    }
+    built.SerializeToString(&request);
+  }
   // A channel nobody listens to leaves no response to parse, and parsing the
   // empty one threw - out of a Lua call as an error instead of the (false, why)
   // the script is told to expect. Answered the way core_helper answers it.
@@ -90,8 +123,8 @@ NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::simple_query(const std::
   return nscapi::protobuf::functions::parse_simple_query_response(response, msg, perf, nscapi::protobuf::functions::no_truncation);
 }
 
-NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::simple_query(const std::string &target, const std::string &command, const std::list<std::string> &argument,
-                                                                    std::string &msg, std::string &perf) {
+NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::simple_query(const std::string &target, const std::string &command,
+                                                                     const std::list<std::string> &argument, std::string &msg, std::string &perf) {
   std::string request, response;
   PB::Commands::QueryRequestMessage message;
   auto *header = message.mutable_header();
@@ -111,7 +144,7 @@ NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::simple_query(const std::
 }
 
 NSCAPI::nagiosReturn scripts::nscp::core_provider_impl::query_forward(const std::string &forward_command, const std::string &target, const std::string &command,
-                                                                     const std::list<std::string> &argument, std::string &msg, std::string &perf) {
+                                                                      const std::list<std::string> &argument, std::string &msg, std::string &perf) {
   std::string request, response;
   PB::Commands::QueryRequestMessage message;
   auto *header = message.mutable_header();
@@ -168,7 +201,8 @@ void scripts::nscp::core_provider_impl::log(NSCAPI::log_level::level level, cons
   core_->log(level, file, line, message);
 }
 
-bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush) {
+bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush, bool transient,
+                                                    long long ttl_seconds) {
   // The store is protobuf strings. One that is not UTF-8 serializes but does
   // not parse on the core's side, which put_storage would report as a plain
   // failure: refuse it here, where the script can be told why.
@@ -176,15 +210,16 @@ bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, 
     throw std::invalid_argument("Storage holds UTF-8 text: encode binary data (e.g. as hex) before storing it");
   }
   nscapi::core_helper proxy(core_, plugin_id_);
-  return proxy.put_storage(context, key, value, false, false, flush);
+  return proxy.put_storage(context, key, value, false, false, flush,
+                           transient ? nscapi::core_helper::storage_lifetime::transient(ttl_seconds) : nscapi::core_helper::storage_lifetime::persistent());
 }
 
-std::map<std::string, std::string> scripts::nscp::core_provider_impl::get_storage(const std::string &context) {
+std::map<std::string, std::string> scripts::nscp::core_provider_impl::get_storage(const std::string &context, const std::string &key) {
   nscapi::core_helper proxy(core_, plugin_id_);
   std::map<std::string, std::string> entries;
   // own_only: a script names the context, so it must not be able to name one
   // an older agent left entries in and take them over.
-  if (!proxy.read_storage(context, entries, true)) {
+  if (!proxy.read_storage(context, entries, true, key)) {
     // Not an empty map: a script would take that for "never stored", and the
     // usual read-add-write would put its starting value over the real one.
     throw std::runtime_error("Storage could not be read (see the agent's log); nothing was returned");
