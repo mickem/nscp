@@ -7,6 +7,7 @@
 #include <client/command_line_parser.hpp>
 #include <client/notification_queue.hpp>
 #include <condition_variable>
+#include <ctime>
 #include <map>
 #include <mutex>
 #include <nscapi/nscapi_plugin_impl.hpp>
@@ -18,6 +19,9 @@ namespace sh = nscapi::settings_helper;
 
 namespace smtp_client {
 struct smtp_client_handler;
+}
+namespace notification {
+struct context;
 }
 
 class SMTPClient : public nscapi::impl::simple_plugin {
@@ -41,11 +45,15 @@ class SMTPClient : public nscapi::impl::simple_plugin {
 
   // What a target with `notify = changes` keeps of a result until its mail
   // goes out: the result, and the two containers a submission would have
-  // been sent with.
+  // been sent with. And when the result arrived, which is what the context
+  // of its mail (`include context`) is matched against when the mail is
+  // built; it is not part of what the notifier saves, so a result restored
+  // after a restart has none and its mail goes without context.
   struct notification_payload {
     PB::Commands::QueryResponseMessage::Response result;
     client::destination_container sender;
     client::destination_container target;
+    std::time_t received = 0;
   };
   typedef client::notify::notifier<notification_payload> notifier_type;
 
@@ -93,6 +101,7 @@ class SMTPClient : public nscapi::impl::simple_plugin {
   void add_target(client::configuration &config, std::string key, std::string args);
   std::shared_ptr<notifier_type> notifier_for(const std::string &target, const client::notify::policy &rules, const std::shared_ptr<settings_state> &from);
   void stop_notifiers();
+  bool read_context(std::time_t received, notification::context &out);
   std::shared_ptr<settings_state> settings();
   void loaded();
 };

@@ -4,6 +4,7 @@
 #include "SMTPClient.h"
 
 #include <boost/program_options.hpp>
+#include <ctime>
 #include <memory>
 #include <net/socket/socket_helpers.hpp>
 #include <nscapi/macros.hpp>
@@ -41,7 +42,42 @@ client::notify::policy policy_of(const client::destination_container &target, st
                                       target.get_string_data("minimum status"), target.get_string_data("forget after"),
                                       target.get_string_data("notify removed"), target.get_string_data("heartbeat"), problems);
 }
+
+// A target's `include context`, read like its policy: from the target as it
+// is configured, before anything a request carries is applied to it. A value
+// that is not known is no context, and is said in `problems`.
+smtp_client::context_mode context_of(const client::destination_container &target, std::string &problems) {
+  smtp_client::context_mode mode = smtp_client::context_mode::none;
+  const std::string asked = target.get_string_data("include context");
+  if (!smtp_client::parse_context_mode(asked, mode))
+    problems = "include context = " + asked + " is not known (none or diagnostics): mails are sent without context";
+  return mode;
+}
+smtp_client::context_mode context_of(const client::destination_container &target) {
+  std::string problems;
+  return context_of(target, problems);
+}
 }  // namespace
+
+// What the machine looked like at its latest failed check, for a mail about
+// a result received at `received`: asked of the core when the mail is built,
+// on the thread that builds it, and never kept for a mail that waits. False
+// for none, whatever the reason - the mail goes out without.
+bool SMTPClient::read_context(const std::time_t received, notification::context &out) {
+  std::string why;
+  try {
+    const nscapi::core_wrapper *core = get_core();
+    const smtp_client::failure_source source{[core](const unsigned long long since, const unsigned int limit) { return core->get_failures(since, limit); },
+                                             [core](const unsigned long long index) { return core->get_failure_context(index); }};
+    if (smtp_client::read_failure_context(source, received, out, why)) return true;
+  } catch (const std::exception &e) {
+    why = e.what();
+  } catch (...) {
+    why = "unknown error";
+  }
+  NSC_DEBUG_MSG("SMTP: the mail is sent without context: " + why);
+  return false;
+}
 
 bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   std::wstring template_string, sender, recipient;
@@ -133,6 +169,9 @@ bool SMTPClient::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
       const client::destination_container target = config.get_target(name);
       const client::notify::policy rules = policy_of(target, problems);
       if (!problems.empty()) NSC_LOG_ERROR("SMTP target " + name + ": " + problems);
+      std::string context_problems;
+      context_of(target, context_problems);
+      if (!context_problems.empty()) NSC_LOG_ERROR("SMTP target " + name + ": " + context_problems);
       // Keyed as handleNotification() keys the target's results.
       if (rules.heartbeat.count() > 0) beating[target.configured_target.empty() ? name : target.configured_target] = rules;
     }
@@ -272,13 +311,16 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
     if (!smtp_client::restore_for_removal(kept, result, host)) return false;
     client::destination_container sender = from->client.get_sender();
     if (!host.empty()) sender.set_host(host);
-    out = notification_payload{result, sender, from->client.get_target(target)};
+    // No receive time: what the machine looks like now is not what it looked
+    // like when this result arrived.
+    out = notification_payload{result, sender, from->client.get_target(target), 0};
     return true;
   };
   const std::shared_ptr<smtp_client::smtp_client_handler> handler = from->handler;
+  const bool with_context = context_of(from->client.get_target(target)) == smtp_client::context_mode::diagnostics;
   const auto n = std::make_shared<notifier_type>(
       opts,
-      [from, handler, target](const notifier_type::message_type &m, std::string &error) {
+      [this, from, handler, target, with_context](const notifier_type::message_type &m, std::string &error) {
         // About the target, not a result: it goes from the target as it is
         // configured, about this agent - in the settings this notifier was
         // made from, which a reload does not touch: it publishes new ones.
@@ -286,7 +328,14 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
           return handler->send_notification(from->client.get_sender(), from->client.get_target(target), smtp_client::heartbeat_result(m.told), m.about, error);
         if (m.what == client::notify::kind::removed)
           return handler->send_notification(m.payload.sender, m.payload.target, smtp_client::removed_result(m.payload.result), m.about, error);
-        return handler->send_notification(m.payload.sender, m.payload.target, m.payload.result, m.about, error);
+        // Read now, when the mail is built, rather than held with the result
+        // for as long as the mail waits: a queue of mails is then a queue of
+        // results, whatever the diagnostics weigh. A mail that is retried
+        // reads it again, and gets none once the failure it belongs to is no
+        // longer the newest by much.
+        notification::context extra;
+        const bool has_context = with_context && smtp_client::wants_context(m.about.kind, m.payload.result.result()) && read_context(m.payload.received, extra);
+        return handler->send_notification(m.payload.sender, m.payload.target, m.payload.result, m.about, error, has_context ? &extra : nullptr);
       },
       [](const client::notify::log_level level, const std::string &text) {
         if (level == client::notify::log_level::error) {
@@ -440,8 +489,13 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
     std::string configured;
     client::notify::policy rules;
   };
+  struct direct_target {
+    std::string name;
+    bool context;
+  };
   std::vector<tracked_target> tracked;
-  std::vector<std::string> direct;
+  std::vector<direct_target> direct;
+  bool direct_context = false;
   // A target is told about a result once, however many of the names resolve
   // to it: `default` twice, or a name that is not a target and so is the
   // default one. Counted twice, one result would confirm a problem alone.
@@ -454,17 +508,36 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
       const std::string configured = d.configured_target.empty() ? t : d.configured_target;
       if (tracked_names.insert(configured).second) tracked.push_back(tracked_target{t, configured, rules});
     } else {
-      direct.push_back(t);
+      const bool context = context_of(d) == smtp_client::context_mode::diagnostics;
+      direct.push_back(direct_target{t, context});
+      direct_context = direct_context || context;
     }
   }
-  if (tracked.empty()) {
+  if (tracked.empty() && !direct_context) {
     config.do_submit(request_message, *response_message);
     return;
   }
-  for (const std::string &t : direct) {
-    PB::Commands::SubmitRequestMessage one = request_message;
-    one.mutable_header()->set_recipient_id(t);
-    config.do_submit(one, *response_message);
+  // When the result arrived: what the context of its mail is matched against.
+  const std::time_t received = std::time(nullptr);
+  {
+    // The context is of the machine, so the targets that want it share one
+    // read - made only when a result that is not OK is about to be mailed,
+    // here, on the thread the mail is built on.
+    bool any_problem = false;
+    for (const PB::Commands::QueryResponseMessage::Response &p : request_message.payload())
+      any_problem = any_problem || smtp_client::wants_context("result", p.result());
+    notification::context extra;
+    bool asked = false, has_context = false;
+    for (const direct_target &t : direct) {
+      PB::Commands::SubmitRequestMessage one = request_message;
+      one.mutable_header()->set_recipient_id(t.name);
+      if (t.context && any_problem && !asked) {
+        asked = true;
+        has_context = read_context(received, extra);
+      }
+      const smtp_client::channel_context_scope scope(t.context && has_context ? &extra : nullptr);
+      config.do_submit(one, *response_message);
+    }
   }
   for (const tracked_target &t : tracked) {
     const std::shared_ptr<notifier_type> n = notifier_for(t.configured, t.rules, current);
@@ -486,7 +559,8 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
       // observe(); it then refuses the result. Not handed to the notifier
       // that replaced it: that one goes by the new settings, and this result
       // was read with the old ones.
-      const bool taken = n && n->observe(key, client::notify::to_status(static_cast<int>(p.result())), notification_payload{smtp_client::held_result(p), s, d});
+      const bool taken =
+          n && n->observe(key, client::notify::to_status(static_cast<int>(p.result())), notification_payload{smtp_client::held_result(p), s, d, received});
       if (!taken) {
         nscapi::protobuf::functions::append_simple_submit_response_payload(response_message->add_payload(), alias, false,
                                                                            "SMTPClient is reloading; the result was not tracked");

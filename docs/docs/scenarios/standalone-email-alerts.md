@@ -328,6 +328,37 @@ What does not survive:
 
 ---
 
+## Optional: what the machine looked like
+
+A problem mail says that the CPU is critical, not what was using it. The agent
+can add that: tables of the processes using the most CPU and memory, and of
+whatever else it collects, as they were when the check failed.
+
+```ini
+[/settings/core/failed checks]
+capture diagnostics = true
+
+; /settings/system/windows/diagnostics on Windows.
+[/settings/system/unix/diagnostics]
+processes = true
+
+[/settings/SMTP/client/targets/default]
+include context = diagnostics
+```
+
+The tables follow the check's own output in a problem, a change and a
+reminder; a recovery and a heartbeat do not carry them. They are a snapshot of
+the whole machine, taken on an interval and at most a couple of minutes from
+the result, and a mail simply goes without them when there is none to show.
+
+They also leave the host with the mail: process names, services with their
+executables and accounts, log messages. Turn it on for recipients who may read
+that, and not on a target with `security = none`. See
+[What the machine looked like](../reference/client/SMTPClient.md#what-the-machine-looked-like-include-context)
+for what is sent, when, and how much.
+
+---
+
 ## What it cannot do
 
 - **A dead agent cannot report itself.** When the agent is not running - the

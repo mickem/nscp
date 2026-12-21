@@ -449,6 +449,9 @@ TEST_F(SmtpTargetSettings, AnEmptySectionKeepsTheDocumentedDefaults) {
   EXPECT_EQ(t->get_property_string("heartbeat subject"), "[${kind_title}] NSClient++ on ${host}: ${summary}");
   EXPECT_EQ(t->get_property_string("heartbeat template file"), "") << "the built-in heartbeat mail";
   EXPECT_EQ(t->get_property_string("heartbeat text template file"), "");
+  // Nothing about the machine leaves it with a mail unless it is asked for.
+  EXPECT_EQ(t->get_property_string("include context"), "none");
+  EXPECT_TRUE(settings_->has_registered("include context"));
 }
 
 TEST_F(SmtpTargetSettings, TheNotificationPolicyIsReadAndInherited) {
@@ -1320,5 +1323,402 @@ TEST(SmtpHeartbeat, EveryAlertMailIsAsItWas) {
     EXPECT_EQ(m.body.find("heartbeat"), std::string::npos) << kind << ": " << m.body;
     EXPECT_EQ(m.html.find("heartbeat"), std::string::npos) << kind;
     EXPECT_EQ(m.html.find("is running"), std::string::npos) << kind;
+  }
+}
+
+// ============================================================================
+// include context: the machine's diagnostics in the mail
+// ============================================================================
+
+namespace {
+
+// Two tables as a diagnostics snapshot has them: one with rows of every cell
+// type, one with none.
+PB::Diagnostics::DiagnosticsMessage sample_snapshot(const std::string &process = "acme-indexer") {
+  PB::Diagnostics::DiagnosticsMessage snapshot;
+  PB::Diagnostics::Section *top = snapshot.add_sections();
+  top->set_name("processes.top_cpu");
+  top->set_description("Processes using the most CPU over the last second");
+  const auto column = [top](const std::string &name, const PB::Diagnostics::Column::Type type, const std::string &unit = "") {
+    PB::Diagnostics::Column *c = top->add_columns();
+    c->set_name(name);
+    c->set_type(type);
+    c->set_unit(unit);
+  };
+  column("name", PB::Diagnostics::Column::STRING);
+  column("pid", PB::Diagnostics::Column::INT);
+  column("cpu", PB::Diagnostics::Column::FLOAT, "percent");
+  column("started", PB::Diagnostics::Column::TIMESTAMP);
+  column("elevated", PB::Diagnostics::Column::BOOL);
+  PB::Diagnostics::Row *row = top->add_rows();
+  row->add_cells()->set_s(process);
+  row->add_cells()->set_i(4711);
+  row->add_cells()->set_f(87.5);
+  row->add_cells()->set_i(1797328800);  // 2026-12-15T10:00:00Z
+  row->add_cells()->set_b(true);
+  row = top->add_rows();
+  row->add_cells()->set_s("sh");
+  row->add_cells()->set_i(9);
+  // A missing value, and a row shorter than the table.
+  row->add_cells();
+
+  PB::Diagnostics::Section *services = snapshot.add_sections();
+  services->set_name("services.problems");
+  services->add_columns()->set_name("name");
+  services->add_columns()->set_name("state");
+  return snapshot;
+}
+
+notification::context sample_tables(const std::string &process = "acme-indexer") {
+  notification::context c = smtp_client::diagnostics_tables(sample_snapshot(process));
+  c.captured = "2026-12-15 09:59:58";
+  return notification::cap_context(c);
+}
+
+smtp::message message_with(const notification::context *extra, std::map<std::string, std::string> options = {},
+                           const notification::state &st = notification::state()) {
+  options["address"] = "h";
+  client::destination_container sender;
+  sender.set_host("web01");
+  return smtp_client::build_message(smtp_client::connection_data(configured_target(options), sender), disk_result(), "2026-12-15 10:00:00", st, extra);
+}
+
+}  // namespace
+
+TEST(SmtpContext, ASnapshotBecomesTablesOfText) {
+  const notification::context c = smtp_client::diagnostics_tables(sample_snapshot());
+  ASSERT_EQ(c.tables.size(), 2u);
+  EXPECT_EQ(c.tables[0].name, "processes.top_cpu");
+  EXPECT_EQ(c.tables[0].title, "Processes using the most CPU over the last second");
+  EXPECT_EQ(c.tables[0].columns, (std::vector<std::string>{"name", "pid", "cpu (percent)", "started", "elevated"}));
+  ASSERT_EQ(c.tables[0].rows.size(), 2u);
+  EXPECT_EQ(c.tables[0].rows[0], (std::vector<std::string>{"acme-indexer", "4711", "87.5", "2026-12-15T10:00:00Z", "true"}));
+  EXPECT_EQ(c.tables[0].rows[1], (std::vector<std::string>{"sh", "9", "", "", ""}));
+  // A table nobody described is called what it is named.
+  EXPECT_EQ(c.tables[1].title, "services.problems");
+  EXPECT_TRUE(c.tables[1].rows.empty());
+}
+
+TEST(SmtpContext, ATableThatCouldNotBeCollectedSaysSo) {
+  PB::Diagnostics::DiagnosticsMessage snapshot = sample_snapshot();
+  snapshot.mutable_sections(1)->set_error("the service manager did not answer");
+  EXPECT_EQ(smtp_client::diagnostics_tables(snapshot).tables[1].title, "services.problems (not collected: the service manager did not answer)");
+}
+
+TEST(SmtpContext, TheBuiltInMailPrintsTheTablesAfterThePerformanceData) {
+  const notification::context c = sample_tables();
+  const smtp::message msg = message_with(&c);
+
+  EXPECT_EQ(msg.body,
+            "disk_c on web01 is CRITICAL\n"
+            "\n"
+            "C: 37.4GB/39.3GB used\n"
+            "\n"
+            "  C: used = 37.4GB\n"
+            "\n"
+            "Diagnostics of the agent's machine, taken 2026-12-15 09:59:58:\n"
+            "\n"
+            "Processes using the most CPU over the last second\n"
+            "  name          pid   cpu (percent)  started               elevated\n"
+            "  acme-indexer  4711  87.5           2026-12-15T10:00:00Z  true\n"
+            "  sh            9\n"
+            "\n"
+            "services.problems\n"
+            "  (no rows)\n"
+            "\n"
+            "-- \n"
+            "NSClient++ on web01, check \"check_drivesize\", 2026-12-15 10:00:00\n");
+
+  const std::string::size_type perf = msg.html.find(">C: used</td>");
+  const std::string::size_type heading = msg.html.find("Diagnostics of the agent's machine, taken 2026-12-15 09:59:58</div>");
+  const std::string::size_type footer = msg.html.find("NSClient++ on web01, 2026-12-15 10:00:00</div>");
+  ASSERT_NE(perf, std::string::npos) << msg.html;
+  ASSERT_NE(heading, std::string::npos) << msg.html;
+  ASSERT_NE(footer, std::string::npos) << msg.html;
+  EXPECT_LT(perf, heading);
+  EXPECT_LT(heading, footer);
+  EXPECT_NE(msg.html.find("<div style=\"margin:12px 0 4px;font-weight:600\">Processes using the most CPU over the last second</div>\n"), std::string::npos)
+      << msg.html;
+  EXPECT_NE(msg.html.find("<tr style=\"text-align:left;color:#666\"><th style=\"padding:2px 12px 2px 0\">name</th><th style=\"padding:2px 12px 2px 0\">pid</th>"
+                          "<th style=\"padding:2px 12px 2px 0\">cpu (percent)</th>"),
+            std::string::npos)
+      << msg.html;
+  EXPECT_NE(msg.html.find("    <tr><td style=\"padding:2px 12px 2px 0\">acme-indexer</td><td style=\"padding:2px 12px 2px 0\">4711</td>"
+                          "<td style=\"padding:2px 12px 2px 0\">87.5</td>"),
+            std::string::npos)
+      << msg.html;
+  // A row is as wide as its table, empty cells included.
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">9</td><td style=\"padding:2px 12px 2px 0\"></td><td style=\"padding:2px 12px 2px 0\"></td>"
+                          "<td style=\"padding:2px 12px 2px 0\"></td></tr>\n"),
+            std::string::npos)
+      << msg.html;
+  EXPECT_NE(msg.html.find("services.problems</div>\n  <div style=\"color:#666;font-size:13px\">(no rows)</div>\n"), std::string::npos) << msg.html;
+  EXPECT_EQ(msg.html.find("more rows"), std::string::npos);
+  EXPECT_EQ(msg.html.find("truncated"), std::string::npos);
+}
+
+TEST(SmtpContext, AMailWithoutContextIsWhatItWasBefore) {
+  // The exact bodies of the tests above (SmtpDefaultMail) are unchanged; and
+  // no context, an empty one and none at all are the same mail.
+  const smtp::message before = message_for({});
+  const notification::context nothing;
+  for (const notification::context *extra : {static_cast<const notification::context *>(nullptr), &nothing}) {
+    const smtp::message msg = message_with(extra);
+    EXPECT_EQ(msg.body, before.body);
+    EXPECT_EQ(msg.html, before.html);
+  }
+  EXPECT_EQ(before.body.find("Diagnostics"), std::string::npos);
+  EXPECT_EQ(before.html.find("Diagnostics"), std::string::npos);
+  // The same for a mail about a change of state.
+  const notification::context c = sample_tables();
+  for (const char *kind : {"problem", "reminder", "change", "recovery", "removed"}) {
+    const smtp::message plain = notification_for(about(kind));
+    EXPECT_EQ(plain.body.find("Diagnostics"), std::string::npos) << kind;
+    EXPECT_EQ(plain.html.find("Diagnostics"), std::string::npos) << kind;
+    const smtp::message with = message_with(&c, {{"sender", "alerts@example.com"}}, about(kind));
+    EXPECT_EQ(with.body.compare(0, plain.body.find("\n-- \n"), plain.body, 0, plain.body.find("\n-- \n")), 0)
+        << kind << ": everything before the context is as it was\n"
+        << with.body;
+  }
+}
+
+TEST(SmtpContext, WhatWasLeftOutIsSaid) {
+  PB::Diagnostics::DiagnosticsMessage snapshot;
+  for (int t = 0; t < 12; ++t) {
+    PB::Diagnostics::Section *s = snapshot.add_sections();
+    s->set_name("table" + std::to_string(t));
+    s->add_columns()->set_name("n");
+    for (int r = 0; r < (t == 0 ? 23 : 1); ++r) s->add_rows()->add_cells()->set_i(r);
+  }
+  const notification::context c = notification::cap_context(smtp_client::diagnostics_tables(snapshot));
+  const smtp::message msg = message_with(&c);
+
+  EXPECT_NE(msg.body.find("  19\n  and 3 more rows\n\ntable1\n"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.body.find("table9\n  n\n  0\n\n(context truncated: not everything that was collected fits in a mail)\n\n-- \n"), std::string::npos) << msg.body;
+  EXPECT_EQ(msg.body.find("table10"), std::string::npos) << msg.body;
+  EXPECT_NE(msg.html.find("<div style=\"color:#666;font-size:13px\">and 3 more rows</div>\n"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find(">(context truncated: not everything that was collected fits in a mail)</div>\n"), std::string::npos) << msg.html;
+  EXPECT_EQ(msg.html.find("table10"), std::string::npos);
+}
+
+TEST(SmtpContext, ACellIsEscapedInTheHtmlAndCannotBreakOutOfItsLine) {
+  // What a process calls itself is not the agent's to trust.
+  const std::string hostile = "<script>alert('x')</script>\r\nBcc: attacker@example.com\r\n\r\n.\r\n<img src=x onerror=y> & \"q\"";
+  const notification::context c = sample_tables(hostile);
+  const smtp::message msg = message_with(&c);
+
+  EXPECT_EQ(msg.html.find("<script"), std::string::npos) << msg.html;
+  EXPECT_EQ(msg.html.find("<img"), std::string::npos) << msg.html;
+  EXPECT_NE(msg.html.find("<td style=\"padding:2px 12px 2px 0\">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; ..."), std::string::npos) << msg.html;
+  // The prompt's rendering, which this reuses, shows a cell up to its first
+  // line break; nothing after it is in the mail, in either form.
+  for (const std::string *body : {&msg.body, &msg.html}) {
+    EXPECT_EQ(body->find("Bcc:"), std::string::npos) << *body;
+    EXPECT_EQ(body->find('\r'), std::string::npos) << *body;
+    EXPECT_EQ(body->find("onerror"), std::string::npos) << *body;
+  }
+  EXPECT_NE(msg.body.find("\n  <script>alert('x')</script> ...  4711  87.5"), std::string::npos) << msg.body;
+
+  // And a cell that reaches the document with a line break in it - a table
+  // from somewhere else than a snapshot - is one line all the same.
+  notification::context raw;
+  notification::context_table t;
+  t.name = "t";
+  t.title = "one\r\ntwo";
+  t.columns = {"c"};
+  t.rows = {{"a\r\nSubject: b\n.\n<b>c</b>"}};
+  raw.tables = {t};
+  const notification::context capped = notification::cap_context(raw);
+  const smtp::message other = message_with(&capped);
+  EXPECT_NE(other.body.find("\none  two\n  c\n  a  Subject: b . <b>c</b>\n\n-- \n"), std::string::npos) << other.body;
+  EXPECT_NE(other.html.find("<td style=\"padding:2px 12px 2px 0\">a  Subject: b . &lt;b&gt;c&lt;/b&gt;</td>"), std::string::npos) << other.html;
+}
+
+TEST(SmtpContext, ATemplateFileGetsTheSameTables) {
+  const temp_template file(
+      "{{#has_context}}{{#context.tables}}{{name}}: {{#rows}}{{#.}}[{{.}}]{{/.}};{{/rows}}\n{{/context.tables}}{{/has_context}}"
+      "{{^has_context}}none{{/has_context}}",
+      ".txt");
+  const notification::context c = sample_tables();
+  EXPECT_EQ(message_with(&c, {{"template file", file.path.string()}}).body,
+            "processes.top_cpu: [acme-indexer][4711][87.5][2026-12-15T10:00:00Z][true];[sh][9][][][];\nservices.problems: \n");
+  EXPECT_EQ(message_with(nullptr, {{"template file", file.path.string()}}).body, "none");
+}
+
+TEST(SmtpContext, AHeartbeatNeverCarriesIt) {
+  const notification::context c = sample_tables();
+  notification::state st;
+  st.kind = "heartbeat";
+  st.summary = "1 check, 0 problems";
+  st.every = "24h";
+  const smtp::message with = message_with(&c, {}, st);
+  const smtp::message without = message_with(nullptr, {}, st);
+  EXPECT_EQ(with.body, without.body);
+  EXPECT_EQ(with.html, without.html);
+}
+
+TEST(SmtpContext, TheSettingIsNoneOrDiagnostics) {
+  smtp_client::context_mode mode = smtp_client::context_mode::diagnostics;
+  EXPECT_TRUE(smtp_client::parse_context_mode("", mode));
+  EXPECT_EQ(mode, smtp_client::context_mode::none);
+  EXPECT_TRUE(smtp_client::parse_context_mode("none", mode));
+  EXPECT_EQ(mode, smtp_client::context_mode::none);
+  EXPECT_TRUE(smtp_client::parse_context_mode(" Diagnostics ", mode));
+  EXPECT_EQ(mode, smtp_client::context_mode::diagnostics);
+  // Not built: a metrics snapshot is thousands of keys with no mail to put
+  // them in. Anything unknown is none, and said to be unknown.
+  for (const char *value : {"metrics", "all", "true", "diagnostic"}) {
+    mode = smtp_client::context_mode::diagnostics;
+    EXPECT_FALSE(smtp_client::parse_context_mode(value, mode)) << value;
+    EXPECT_EQ(mode, smtp_client::context_mode::none) << value;
+  }
+}
+
+TEST(SmtpContext, OnlyAMailThatSaysSomethingIsWrongCarriesIt) {
+  using PB::Common::ResultCode;
+  for (const char *kind : {"problem", "change", "reminder"}) EXPECT_TRUE(smtp_client::wants_context(kind, ResultCode::CRITICAL)) << kind;
+  for (const char *kind : {"recovery", "removed", "heartbeat"}) {
+    EXPECT_FALSE(smtp_client::wants_context(kind, ResultCode::OK)) << kind;
+    EXPECT_FALSE(smtp_client::wants_context(kind, ResultCode::UNKNOWN)) << kind;
+  }
+  EXPECT_TRUE(smtp_client::wants_context("result", ResultCode::WARNING));
+  EXPECT_TRUE(smtp_client::wants_context("result", ResultCode::CRITICAL));
+  EXPECT_TRUE(smtp_client::wants_context("result", ResultCode::UNKNOWN));
+  EXPECT_FALSE(smtp_client::wants_context("result", ResultCode::OK));
+}
+
+// --- Reading it from the core -------------------------------------------------
+
+namespace {
+
+// The failed-check log as the core answers for it: one entry, the newest.
+struct fake_failures {
+  std::int64_t timestamp = 1000;
+  PB::Failures::DiagnosticsContext::State listed = PB::Failures::DiagnosticsContext::CAPTURED;
+  PB::Failures::DiagnosticsContext::State held = PB::Failures::DiagnosticsContext::CAPTURED;
+  bool has_entry = true;
+  bool answers = true;
+  bool garbage = false;
+  bool entry_gone = false;
+  std::vector<std::string> calls;
+
+  std::string answer(const bool with_snapshot, const PB::Failures::DiagnosticsContext::State state) const {
+    if (!answers) return "";
+    if (garbage) return "\xFF\xFF not a message";
+    PB::Failures::FailuresResponseMessage message;
+    PB::Failures::FailuresResponseMessage::Response *payload = message.add_payload();
+    payload->set_enabled(true);
+    if (has_entry && !(with_snapshot && entry_gone)) {
+      PB::Failures::FailedCheck *entry = payload->add_entries();
+      entry->set_index(7);
+      entry->set_timestamp(timestamp);
+      entry->mutable_diagnostics()->set_state(state);
+      entry->mutable_diagnostics()->set_captured_at(timestamp - 2);
+      if (with_snapshot && state == PB::Failures::DiagnosticsContext::CAPTURED) entry->mutable_diagnostics()->mutable_snapshot()->CopyFrom(sample_snapshot());
+    }
+    return message.SerializeAsString();
+  }
+  smtp_client::failure_source source() {
+    return smtp_client::failure_source{[this](const unsigned long long since, const unsigned int limit) {
+                                         calls.push_back("list " + std::to_string(since) + " " + std::to_string(limit));
+                                         return answer(false, listed);
+                                       },
+                                       [this](const unsigned long long index) {
+                                         calls.push_back("entry " + std::to_string(index));
+                                         return answer(true, held);
+                                       }};
+  }
+};
+
+}  // namespace
+
+TEST(SmtpContextRead, TheNewestFailuresSnapshotIsRead) {
+  fake_failures core;
+  notification::context out;
+  std::string why;
+  ASSERT_TRUE(smtp_client::read_failure_context(core.source(), 1003, out, why)) << why;
+  // The newest entry is asked for, then that entry with its snapshot.
+  EXPECT_EQ(core.calls, (std::vector<std::string>{"list 0 1", "entry 7"}));
+  ASSERT_EQ(out.tables.size(), 2u);
+  EXPECT_EQ(out.tables[0].name, "processes.top_cpu");
+  EXPECT_EQ(out.captured, notification::format_local_time(998));
+  EXPECT_FALSE(out.truncated);
+}
+
+TEST(SmtpContextRead, AFailureTooFarFromTheResultIsNotItsContext) {
+  for (const std::time_t received : {std::time_t(880), std::time_t(1120)}) {
+    fake_failures core;
+    notification::context out;
+    std::string why;
+    EXPECT_TRUE(smtp_client::read_failure_context(core.source(), received, out, why)) << "120 seconds either way is the same moment: " << why;
+  }
+  for (const std::time_t received : {std::time_t(879), std::time_t(1121), std::time_t(5000)}) {
+    fake_failures core;
+    notification::context out;
+    std::string why;
+    EXPECT_FALSE(smtp_client::read_failure_context(core.source(), received, out, why)) << received;
+    EXPECT_NE(why.find("away from the result"), std::string::npos) << why;
+    EXPECT_TRUE(out.empty());
+    // The snapshot is not fetched to find that out.
+    EXPECT_EQ(core.calls, (std::vector<std::string>{"list 0 1"}));
+  }
+  // A result restored after a restart has no receive time.
+  fake_failures core;
+  notification::context out;
+  std::string why;
+  EXPECT_FALSE(smtp_client::read_failure_context(core.source(), 0, out, why));
+  EXPECT_TRUE(core.calls.empty());
+}
+
+TEST(SmtpContextRead, WhateverCannotBeReadIsNoContextAndAReason) {
+  const auto read = [](fake_failures &core) {
+    notification::context out;
+    std::string why;
+    EXPECT_FALSE(smtp_client::read_failure_context(core.source(), 1000, out, why));
+    EXPECT_TRUE(out.empty());
+    EXPECT_FALSE(why.empty());
+    return why;
+  };
+  {
+    // A core that predates the call answers nothing.
+    fake_failures core;
+    core.answers = false;
+    EXPECT_NE(read(core).find("did not answer"), std::string::npos);
+  }
+  {
+    fake_failures core;
+    core.garbage = true;
+    EXPECT_NE(read(core).find("could not be read"), std::string::npos);
+  }
+  {
+    fake_failures core;
+    core.has_entry = false;
+    EXPECT_NE(read(core).find("no entry"), std::string::npos);
+  }
+  for (const auto state : {PB::Failures::DiagnosticsContext::DISABLED, PB::Failures::DiagnosticsContext::NONE, PB::Failures::DiagnosticsContext::EVICTED,
+                           PB::Failures::DiagnosticsContext::TOO_LARGE}) {
+    // `capture diagnostics` off, no round yet, released, too large.
+    fake_failures core;
+    core.listed = state;
+    const std::string why = read(core);
+    EXPECT_NE(why.find("has no diagnostics"), std::string::npos) << why;
+    EXPECT_EQ(core.calls.size(), 1u);
+  }
+  {
+    // Released between the two calls.
+    fake_failures core;
+    core.held = PB::Failures::DiagnosticsContext::EVICTED;
+    EXPECT_NE(read(core).find("are gone (evicted)"), std::string::npos);
+  }
+  {
+    // The entry itself fell out of the log between the two calls.
+    fake_failures core;
+    core.entry_gone = true;
+    EXPECT_NE(read(core).find("no entry"), std::string::npos);
+  }
+  {
+    notification::context out;
+    std::string why;
+    EXPECT_FALSE(smtp_client::read_failure_context(smtp_client::failure_source(), 1000, out, why));
   }
 }
