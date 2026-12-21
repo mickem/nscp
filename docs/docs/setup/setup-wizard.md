@@ -210,8 +210,8 @@ know get nothing: the rules only speak for what they recognise, and they are a t
 
 **Nothing is preselected because every host could have it.** `check_cpu`, `check_memory`, `check_uptime` and the
 other general checks are listed under *For every host* and added only when asked for: by name (`--checks
-cpu,memory`), with `--checks all`, or at the prompt. One whose command a found check already uses is not
-listed: a host with a `check_drivesize` per volume is not also offered `check_drivesize` for all drives.
+cpu,memory`), with `--checks all`, or at the prompt. The general `check_drivesize` is not listed when
+every volume already got a check of its own; the other general checks always are.
 
 `--modules suggested` also enables the module of a recommended check, so a host with scheduled tasks gets
 CheckTaskSched.
