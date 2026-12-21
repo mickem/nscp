@@ -60,7 +60,9 @@ class storage_manager {
   // The entries of `context`, or false when the store could not be read: an
   // empty list alone would say "nothing stored", and a caller that then
   // writes its starting value loses what was there.
-  bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries);
+  // With a `key`, only that entry: and only that entry counts as read (see
+  // storage_backend::try_get).
+  bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries, const std::string &key = std::string());
   // As try_get, for a caller to whom a failed read and an empty context are
   // the same thing.
   entry_list get(const storage_owner &owner, const std::string &context);

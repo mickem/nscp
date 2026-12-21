@@ -16,6 +16,31 @@ message Storage {
 		string value = 3;
 		bool binary_data = 4;
 		bool private_data = 5;
+
+		// How long the store keeps the entry. Set on a put; a put replaces
+		// it, so a put that does not set it makes the entry persistent again.
+		enum Lifetime {
+			// Kept until it is overwritten (the default, and what every
+			// entry was before this field existed).
+			PERSISTENT = 0;
+			// Removed once it has not been used - written or read - for
+			// ttl_seconds: it expires at max(last_written, last_read) +
+			// ttl_seconds, and is never returned after that.
+			TRANSIENT = 1;
+		};
+		Lifetime lifetime = 6;
+		// For a TRANSIENT put: how long the entry may go unused, in seconds.
+		// 0 (or less) is the store's default, 30 days. Ignored for PERSISTENT.
+		int64 ttl_seconds = 7;
+
+		// Filled in by the store on a Get, ignored on a Put. Unix seconds;
+		// 0 is "not known" (or, for last_read and expires, "never"). The
+		// store a build without SQLite keeps (nsclient.db) records none of
+		// this and keeps every entry: it answers PERSISTENT and 0 throughout.
+		int64 created = 8;
+		int64 last_written = 9;
+		int64 last_read = 10;
+		int64 expires = 11;
 	};
 	message Block {
 		string owner = 1;
@@ -45,6 +70,11 @@ message StorageRequestMessage {
 		};
 		message Get {
 			string context = 1;
+			// Empty: every entry of the context. Otherwise only the entry
+			// under this key. A read is a use of what it returns, which is
+			// what keeps a TRANSIENT entry from expiring: asking for one
+			// key leaves the others to expire, asking for the context
+			// keeps all of it alive.
 			string key = 2;
 			// Answer only with what the asking module stored itself. Without
 			// it a module with nothing in the context takes over the entries

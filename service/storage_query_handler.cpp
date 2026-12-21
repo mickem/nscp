@@ -117,7 +117,7 @@ void storage_query_handler::parse_get(const storage_owner &owner, const long lon
     return;
   }
   storage_manager::entry_list entries;
-  if (!storage_->try_get(owner, q.context(), entries)) {
+  if (!storage_->try_get(owner, q.context(), entries, q.key())) {
     // Not an empty answer: the caller would take that for "nothing stored".
     payload->mutable_result()->set_code(PB::Common::Result_StatusCodeType_STATUS_ERROR);
     payload->mutable_result()->set_message("The store is busy: " + q.context() + " was not read");
@@ -130,6 +130,8 @@ void storage_query_handler::parse_get(const storage_owner &owner, const long lon
     entries = storage_->claim_legacy(owner, q.context());
   }
   for (const ::PB::Storage::Storage_Entry &e : entries) {
+    // What was claimed is the whole context; the answer is still one key.
+    if (!q.key().empty() && e.key() != q.key()) continue;
     payload->mutable_get()->add_entry()->CopyFrom(e);
   }
 }

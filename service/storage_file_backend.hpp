@@ -24,6 +24,10 @@ namespace core {
 //
 // The store of a build without SQLite, and the reader the SQLite store uses
 // to import a file an older agent left behind.
+//
+// It has no notion of an entry's age: a TRANSIENT put is kept like any other,
+// nothing expires, and the metadata fields of what it returns are 0 (see
+// storage_backend). They are not written to the file either.
 class storage_file_backend : public storage_backend {
  public:
   // The layout save() writes. Version 1 (and 0, a missing file) predates
@@ -72,7 +76,7 @@ class storage_file_backend : public storage_backend {
   read_status read();
   void load() override;
   bool put(const storage_owner &owner, const PB::Storage::Storage_Entry &entry) override;
-  bool try_get(const storage_owner &owner, const std::string &context, entry_list &entries) override;
+  bool try_get(const storage_owner &owner, const std::string &context, const std::string &key, entry_list &entries) override;
   entry_list claim_legacy(const storage_owner &owner, const std::string &context) override;
   bool save() override;
   void close() override {}

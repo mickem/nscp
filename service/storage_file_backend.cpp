@@ -25,10 +25,21 @@ storage_key mk_key(const std::string &owner, const std::string &context, const s
 bool in_context(const storage_key &k, const std::string &owner, const std::string &context) {
   return std::get<0>(k) == owner && std::get<1>(k) == context;
 }
+// Every entry the file store holds goes through here, from a put or from the
+// file. The file store keeps everything for good and records no times, so the
+// lifetime, TTL and metadata fields are dropped: a get then answers
+// PERSISTENT and 0 (see storage_backend), and save() writes the blocks an
+// older agent writes - nothing it would carry along without honouring it.
 nsclient::core::storage_file_backend::storage_item mk_item(const std::string &owner, const PB::Storage::Storage_Entry &entry) {
   nsclient::core::storage_file_backend::storage_item item;
   item.owner = owner;
   item.entry.CopyFrom(entry);
+  item.entry.clear_lifetime();
+  item.entry.clear_ttl_seconds();
+  item.entry.clear_created();
+  item.entry.clear_last_written();
+  item.entry.clear_last_read();
+  item.entry.clear_expires();
   return item;
 }
 
@@ -151,7 +162,7 @@ bool nsclient::core::storage_file_backend::put(const storage_owner &owner, const
   return true;
 }
 
-bool nsclient::core::storage_file_backend::try_get(const storage_owner &owner, const std::string &context, entry_list &entries) {
+bool nsclient::core::storage_file_backend::try_get(const storage_owner &owner, const std::string &context, const std::string &key, entry_list &entries) {
   boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!readLock.owns_lock()) {
     LOG_ERROR_CORE("FATAL ERROR: Could not get read-mutex.");
@@ -159,7 +170,7 @@ bool nsclient::core::storage_file_backend::try_get(const storage_owner &owner, c
   }
   const std::string name = owner.name();
   for (storage_type::const_iterator it = storage_.lower_bound(mk_key(name, context)); it != storage_.end() && in_context(it->first, name, context); ++it) {
-    entries.push_back(it->second.entry);
+    if (key.empty() || it->second.entry.key() == key) entries.push_back(it->second.entry);
   }
   return true;
 }

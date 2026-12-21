@@ -245,7 +245,9 @@ local function lua_storage(command, args)
 	local wrote = ''
 	if o.set then
 		local k, v = string.match(o.set, '^([^:]*):(.*)$')
-		wrote = 'wrote=' .. tostring(st:set_string(ctx, k, v, o.flush == 'true')) .. ' '
+		local ttl = nil
+		if o.ttl then ttl = tonumber(o.ttl) end
+		wrote = 'wrote=' .. tostring(st:set_string(ctx, k, v, o.flush == 'true', o.transient == 'true', ttl)) .. ' '
 	end
 	local all = st:get_all(ctx)
 	local keys = {}
@@ -268,6 +270,27 @@ local function lua_storage_edge(command, args)
 		tostring(bin_ok), tostring(bin_err), tostring(short_ok), tostring(short_err),
 		#st:get_string('luaapi-edge', 'nul', ''), st:get_string('luaapi-edge', 'utf8', ''),
 		st:get_string('luaapi-edge', 'no such key')), ''
+end
+
+-- Entries that expire: the optional transient flag and ttl of set_string.
+local function lua_storage_lifetime(command, args)
+	local st = Storage()
+	local ctx = 'luaapi-lifetime'
+	local transient_ok = st:set_string(ctx, 'transient', 'a', false, true)
+	local ttl_ok = st:set_string(ctx, 'ttl', 'b', false, false, 3600)
+	local both_ok = st:set_string(ctx, 'both', 'c', true, true, 60)
+	local persistent_ok = st:set_string(ctx, 'persistent', 'd', false, false)
+	local neg_ok, neg_err = pcall(function() return st:set_string(ctx, 'negative', 'e', false, true, -1) end)
+	local nan_ok, nan_err = pcall(function() return st:set_string(ctx, 'nan', 'f', false, true, 'soon') end)
+	local all = st:get_all(ctx)
+	local keys = {}
+	for k in pairs(all) do table.insert(keys, k) end
+	table.sort(keys)
+	local parts = {}
+	for _, k in ipairs(keys) do table.insert(parts, k .. '=' .. all[k]) end
+	return 'ok', string.format('transient=%s ttl=%s both=%s persistent=%s | negative: ok=%s err=%s | not a number: ok=%s err=%s | all=%s',
+		tostring(transient_ok), tostring(ttl_ok), tostring(both_ok), tostring(persistent_ok),
+		tostring(neg_ok), tostring(neg_err), tostring(nan_ok), tostring(nan_err), table.concat(parts, ',')), ''
 end
 
 -- --- command line -----------------------------------------------------------------------
@@ -331,6 +354,7 @@ reg:simple_query('lua_settings_bad', lua_settings_bad, 'Typed reads of the wrong
 reg:simple_query('lua_settings_save', lua_settings_save, 'Settings:save')
 reg:simple_query('lua_storage', lua_storage, 'Storage set_string/get_string/get_all')
 reg:simple_query('lua_storage_edge', lua_storage_edge, 'What Storage refuses and what it keeps whole')
+reg:simple_query('lua_storage_lifetime', lua_storage_lifetime, 'Storage set_string with a transient flag and a ttl')
 
 reg:simple_cmdline('lua_cli_echo', lua_cli_echo, 'Echo the arguments back')
 reg:simple_cmdline('lua_cli_fail', lua_cli_fail, 'Raise from a command-line handler')

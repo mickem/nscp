@@ -68,10 +68,20 @@ using namespace Mongoose;
 
 
 namespace {
-// Where the web sessions are kept in nsclient.db: one row, holding the whole
-// table in session_persistence's format, replaced at every clean shutdown.
+// Where the web sessions are kept in the core's store: one row, holding the
+// whole table in session_persistence's format, replaced at every clean
+// shutdown.
 constexpr const char *kSessionStorageContext = "web.sessions";
 constexpr const char *kSessionStorageKey = "sessions";
+// The row is stored transient, with this TTL: the store deletes it once it
+// has been neither written nor read for that long. Every session in the row
+// was issued before the row was written, and a session is only valid for
+// TOKEN_EXPIRATION_HOURS from its login, so a row that old can hold nothing
+// that would still be restored. The hour on top covers the boundary second
+// and a clock that is set a little between runs. So an agent that stops
+// running WEBServer (or is down for longer than that) does not keep a table
+// of dead session hashes in its store for good.
+constexpr long long kSessionStorageTtlSeconds = HOURS_TO_SECONDS(TOKEN_EXPIRATION_HOURS + 1);
 
 // True if a WEB role's comma-separated grant string confers the bare `legacy`
 // permission - the token the deprecated /query/{name} query-dispatch route
@@ -757,9 +767,11 @@ void WEBServer::persist_sessions(const bool flush) {
   // sessions handed out by /api/v2/login are in it.
   const std::string value = persist_sessions_ ? session_persistence::serialize_sessions(session->export_sessions()) : std::string();
   // private_data: the row binds sessions to users. Hashes only, so not a
-  // credential, but not something to hand out either.
+  // credential, but not something to hand out either. Transient: see
+  // kSessionStorageTtlSeconds.
   nscapi::core_helper core(get_core(), get_id());
-  core.put_storage(kSessionStorageContext, kSessionStorageKey, value, true, false, flush);
+  core.put_storage(kSessionStorageContext, kSessionStorageKey, value, true, false, flush,
+                   nscapi::core_helper::storage_lifetime::transient(kSessionStorageTtlSeconds));
 }
 
 void WEBServer::handleLogMessage(const PB::Log::LogEntry::Entry &message) {

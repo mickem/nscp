@@ -630,6 +630,8 @@ write asks for it sooner - see `flush` below.)
 ```lua
 ok = store:set_string(context, key, value)
 ok = store:set_string(context, key, value, flush)
+ok = store:set_string(context, key, value, flush, transient)
+ok = store:set_string(context, key, value, flush, transient, ttl)
 ```
 
 Store a value, replacing what the key held. Returns `true` when the agent confirmed it stored the
@@ -646,10 +648,22 @@ Values are UTF-8 text: a number is stored as its text, and binary data has to be
 say) first - a string that is not UTF-8 raises an error. There is no call to delete an entry;
 store an empty string and treat that as unset.
 
+An entry is kept until it is written over, unless `transient` is `true`: a transient entry is
+deleted once it has gone unused - neither written nor read - for `ttl` seconds, 30 days when no
+`ttl` (or `0`) is given. Use it for state that is worthless once it is that old (a cache, the
+tokens of an outside service), so it does not stay in the store for good when the script stops
+using it. A `ttl` above 0 makes the entry transient on its own; a negative one raises an error.
+Every write sets the lifetime afresh, so writing a transient key again without `transient` makes
+it permanent. Once an entry has expired it reads as never stored. A read is a use of what it
+returns: `get_string` counts for the one key it asks for, while `get_all` reads - and so keeps
+alive - every transient entry in the context. (The XP build keeps every entry
+for good: there `transient` and `ttl` are accepted and do nothing.)
+
 ```lua
 local store = Storage()
 store:set_string("state", "last_run", tostring(os.time()))
 store:set_string("state", "acknowledged", "disk C:", true) -- written now
+store:set_string("cache", "token", token, false, true, 3600) -- gone after an hour unused
 ```
 
 #### `Storage:get_string`

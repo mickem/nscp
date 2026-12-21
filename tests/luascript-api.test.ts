@@ -26,7 +26,7 @@
  * | Core:query_target / query_forward            | nrpe-loopback.test.ts (they need an NRPE client and server)       |
  * | nscp.sleep / nscp.getSetting                 | lua_sleep, lua_settings_bad                                       |
  * | Settings:*                                   | register_path/key on /api/v2/settings/descriptions, get/set/section/save |
- * | Storage:*                                    | lua_storage: set/get/get_all, a flush, a restart; lua_storage_edge |
+ * | Storage:*                                    | lua_storage: set/get/get_all, a flush, a restart; lua_storage_edge; lua_storage_lifetime (transient, ttl) |
  * | top-level code / on_start / main             | the lifecycle trace, `nscp lua execute`, a reload                 |
  * | Error paths                                  | error(), no return, a bad status, a short return, scripts that fail to load or start |
  * | /api/v2/scripts/lua, `nscp lua` verbs        | PUT, GET, list, DELETE, traversal; add/list/show/delete/install    |
@@ -630,8 +630,30 @@ describeWithModules("LUAScript")("LUAScript API", () => {
       it("refuses what is not UTF-8 text, and keeps a NUL and multi-byte text whole", async () => {
         const r = await executeQuery(key, "lua_storage_edge");
         expect(messageOf(r)).toMatch(
-          /^binary: ok=false err=.*Storage holds UTF-8 text.* \| short: ok=false err=.*api_fixture\.lua:\d+: Invalid syntax: set_string\(context, key, value\[, flush\]\) \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
+          /^binary: ok=false err=.*Storage holds UTF-8 text.* \| short: ok=false err=.*api_fixture\.lua:\d+: Invalid syntax: set_string\(context, key, value\[, flush\[, transient\[, ttl\]\]\]\) \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
         );
+      });
+
+      // When an entry expires is the store's to enforce, and is covered by
+      // the core's unit tests with a clock they control; what is checked
+      // here is that the optional arguments are taken, refused when they make
+      // no sense, and leave the entry readable like any other.
+      it("takes an entry that expires: a transient flag and a ttl", async () => {
+        const r = await executeQuery(key, "lua_storage_lifetime");
+        expect(messageOf(r)).toMatch(
+          /^transient=true ttl=true both=true persistent=true \| negative: ok=false err=.*Invalid ttl.* \| not a number: ok=false err=.*number expected.* \| all=both=c,persistent=d,transient=a,ttl=b$/,
+        );
+      });
+
+      it("a transient put through REST-style arguments is read back", async () => {
+        const r = await executeQuery(key, "lua_storage", {
+          context: "luaapi-transient",
+          set: "token:short-lived",
+          transient: "true",
+          ttl: "3600",
+          get: "token",
+        });
+        expect(messageOf(r)).toBe("wrote=true get=short-lived all=token=short-lived");
       });
     });
 
@@ -910,6 +932,30 @@ describeWithModules("LUAScript")("LUAScript API", () => {
       );
       // A second process, which only reads.
       expect(await query("get=kept")).toContain("get=across a restart all=kept=across a restart");
+    });
+
+    it("an entry that expires is there after a restart while it is still in use", async () => {
+      const query = async (...args: string[]) =>
+        (
+          await nscp.run(
+            [
+              "client",
+              "--module",
+              "LUAScript",
+              "--boot",
+              "--query",
+              "lua_storage",
+              "context=luaapi-restart-transient",
+              ...args,
+            ],
+            { allowFailure: true },
+          )
+        ).all ?? "";
+
+      expect(await query("set=token:for an hour", "transient=true", "ttl=3600", "get=token")).toContain(
+        "wrote=true get=for an hour all=token=for an hour",
+      );
+      expect(await query("get=token")).toContain("get=for an hour all=token=for an hour");
     });
 
     // An agent upgraded from one that kept its state in nsclient.db: what the

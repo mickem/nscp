@@ -23,7 +23,7 @@
  * | Registry.event / event_pb                   | a real-time cpu filter's events reach both handlers              |
  * | Registry.fetch_metrics / submit_metrics     | the script's own metric comes back to its submit handler         |
  * | Settings.*                                  | register_path/key on /api/v2/settings/descriptions, get/set/section |
- * | Storage.*                                   | py_storage: set/get/get_all, a flush, a restart; py_storage_edge |
+ * | Storage.*                                   | py_storage: set/get/get_all, a flush, a restart; py_storage_edge; py_storage_lifetime (transient, ttl) |
  * | __main__ / init / shutdown, both aliases    | the lifecycle trace, `nscp py execute`, a reload                 |
  * | Error paths                                 | raise, None, wrong shape, short tuple, a script that does not parse |
  * | /api/v2/scripts/py, `nscp py` verbs         | PUT, GET, list, DELETE, traversal; add/list/show/delete/install  |
@@ -736,6 +736,28 @@ describeWithModules("PythonScript")("PythonScript API", () => {
         expect(messageOf(r)).toMatch(
           /^foreign: RuntimeError: Storage\.get\(\) has to be called by the script itself.* \| named: \w+ \| binary: ValueError: Storage holds UTF-8 text.* \| nul=3 \| utf8=räksmörgås \| no default=\[\]$/,
         );
+      });
+
+      // When an entry expires is the store's to enforce, and is covered by
+      // the core's unit tests with a clock they control; what is checked
+      // here is that the optional arguments are taken, refused when they make
+      // no sense, and leave the entry readable like any other.
+      it("takes an entry that expires: a transient flag and a ttl", async () => {
+        const r = await executeQuery(key, "py_storage_lifetime");
+        expect(messageOf(r)).toMatch(
+          /^transient=True ttl=True both=True persistent=True \| negative: ValueError: ttl is a number of seconds.* \| all=both=c,persistent=d,transient=a,ttl=b$/,
+        );
+      });
+
+      it("a transient put through REST-style arguments is read back", async () => {
+        const r = await executeQuery(key, "py_storage", {
+          context: "pyapi-transient",
+          set: "token:short-lived",
+          transient: "true",
+          ttl: "3600",
+          get: "token",
+        });
+        expect(messageOf(r)).toBe("wrote=True get=short-lived all=token=short-lived");
       });
     });
 

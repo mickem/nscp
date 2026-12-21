@@ -168,7 +168,8 @@ void scripts::nscp::core_provider_impl::log(NSCAPI::log_level::level level, cons
   core_->log(level, file, line, message);
 }
 
-bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush) {
+bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush, bool transient,
+                                                    long long ttl_seconds) {
   // The store is protobuf strings. One that is not UTF-8 serializes but does
   // not parse on the core's side, which put_storage would report as a plain
   // failure: refuse it here, where the script can be told why.
@@ -176,15 +177,16 @@ bool scripts::nscp::core_provider_impl::put_storage(const std::string &context, 
     throw std::invalid_argument("Storage holds UTF-8 text: encode binary data (e.g. as hex) before storing it");
   }
   nscapi::core_helper proxy(core_, plugin_id_);
-  return proxy.put_storage(context, key, value, false, false, flush);
+  return proxy.put_storage(context, key, value, false, false, flush,
+                           transient ? nscapi::core_helper::storage_lifetime::transient(ttl_seconds) : nscapi::core_helper::storage_lifetime::persistent());
 }
 
-std::map<std::string, std::string> scripts::nscp::core_provider_impl::get_storage(const std::string &context) {
+std::map<std::string, std::string> scripts::nscp::core_provider_impl::get_storage(const std::string &context, const std::string &key) {
   nscapi::core_helper proxy(core_, plugin_id_);
   std::map<std::string, std::string> entries;
   // own_only: a script names the context, so it must not be able to name one
   // an older agent left entries in and take them over.
-  if (!proxy.read_storage(context, entries, true)) {
+  if (!proxy.read_storage(context, entries, true, key)) {
     // Not an empty map: a script would take that for "never stored", and the
     // usual read-add-write would put its starting value over the real one.
     throw std::runtime_error("Storage could not be read (see the agent's log); nothing was returned");

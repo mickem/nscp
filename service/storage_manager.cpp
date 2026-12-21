@@ -62,9 +62,9 @@ bool nsclient::core::storage_manager::put(const storage_owner &owner, const ::PB
   STORAGE_GUARD("put", return false)
 }
 
-bool nsclient::core::storage_manager::try_get(const storage_owner &owner, const std::string &context, entry_list &entries) {
+bool nsclient::core::storage_manager::try_get(const storage_owner &owner, const std::string &context, entry_list &entries, const std::string &key) {
   try {
-    return backend_->try_get(owner, context, entries);
+    return backend_->try_get(owner, context, key, entries);
   }
   STORAGE_GUARD("get", return false)
 }

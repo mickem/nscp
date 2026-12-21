@@ -1079,6 +1079,8 @@ def init(plugin_id, plugin_alias, script_alias):
 ```python
 ok = Storage.set_string(context, key, value)
 ok = Storage.set_string(context, key, value, flush=True)
+ok = Storage.set_string(context, key, value, transient=True)
+ok = Storage.set_string(context, key, value, transient=True, ttl=3600)
 ```
 
 Store a value, replacing what the key held. Returns `True` when the agent confirmed it stored the
@@ -1095,6 +1097,17 @@ Values are text: convert a number with `str()`, and encode binary data (`bytes.h
 `base64`) first - `bytes` that are not UTF-8 raise a `ValueError`. There is no call to delete an
 entry; store an empty string and treat that as unset.
 
+An entry is kept until it is written over, unless `transient=True`: a transient entry is deleted
+once it has gone unused - neither written nor read - for `ttl` seconds, 30 days when no `ttl` (or
+`0`) is given. Use it for state that is worthless once it is that old (a cache, the tokens of an
+outside service), so it does not stay in the store for good when the script stops using it. A
+`ttl` above 0 makes the entry transient on its own; a negative one raises a `ValueError`. Every
+write sets the lifetime afresh, so writing a transient key again without `transient` makes it
+permanent. Once an entry has expired it reads as never stored. A read is a use of what it returns:
+`get_string` counts for the one key it asks for, while `get_all` reads - and so keeps alive -
+every transient entry in the context. (The XP build keeps every entry for
+good: there `transient` and `ttl` are accepted and do nothing.)
+
 ```python
 import time
 from NSCP import Storage
@@ -1103,6 +1116,7 @@ def init(plugin_id, plugin_alias, script_alias):
     store = Storage.get()
     store.set_string("state", "last_start", str(int(time.time())))
     store.set_string("state", "acknowledged", "disk C:", flush=True)  # written now
+    store.set_string("cache", "token", "abc123", ttl=3600)  # gone after an hour unused
 ```
 
 #### `Storage.get_string`
