@@ -565,6 +565,24 @@ describeWithModules("LUAScript")("LUAScript API", () => {
         expect(messageOf(r)).toBe("submitted: true target=nil sender=nil tags= metadata=");
       });
 
+      it("reads the host entry a script gave the target of its submission", async () => {
+        const r = await executeQuery(key, "lua_submit", {
+          channel: "LUAHOSTS",
+          target: "backup-nagios",
+          address: "nsca://10.0.0.5:5667",
+          encryption: "aes256",
+        });
+        expect(r.result).toBe(OK);
+        expect(messageOf(r)).toBe(
+          "submitted: true target=backup-nagios hosts=backup-nagios address=nsca://10.0.0.5:5667 metadata=encryption=aes256",
+        );
+      });
+
+      it("a submission that names no host has an empty hosts table", async () => {
+        const r = await executeQuery(key, "lua_submit", { channel: "LUAHOSTS" });
+        expect(messageOf(r)).toBe("submitted: true target=nil hosts=");
+      });
+
       it("a field that cannot be is an error the script can read, and nothing is submitted", async () => {
         const r = await executeQuery(key, "lua_submit", { channel: "LUAMETA", kind: "catastrophe" });
         expect(r.result).toBe(UNKNOWN);

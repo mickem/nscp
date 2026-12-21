@@ -309,10 +309,70 @@ std::string read_metadata(lua_State *L, std::vector<std::pair<std::string, std::
   return problem;
 }
 
+// How many host entries one submission takes.
+const std::size_t most_hosts = 16;
+
+// The table at the top of the stack as the host entry `host.id` names.
+std::string read_host(lua_State *L, scripts::submission_info::host_info &host) {
+  if (!lua_istable(L, -1)) return "is a table, e.g. {address = 'nsca://10.0.0.5:5667'}";
+  std::string problem;
+  lua_pushnil(L);
+  while (problem.empty() && lua_next(L, -2) != 0) {
+    if (lua_type(L, -2) != LUA_TSTRING) {
+      problem = "its fields are named, not numbered";
+    } else {
+      const std::string key = lua_tostring(L, -2);
+      std::string value;
+      if (key == "tags") {
+        problem = read_tags(L, host.tags);
+      } else if (key == "metadata") {
+        problem = read_metadata(L, host.metadata);
+      } else if (key == "host" || key == "address" || key == "protocol" || key == "comment") {
+        problem = text_at(L, -1, key, value);
+        if (problem.empty()) problem = notification::metadata::problem_with_text(key, value);
+        if (problem.empty()) (key == "host" ? host.host : key == "address" ? host.address : key == "protocol" ? host.protocol : host.comment) = value;
+      } else {
+        problem = key + " is not a field: the fields are host, address, protocol, comment, tags and metadata";
+      }
+    }
+    lua_pop(L, problem.empty() ? 1 : 2);
+  }
+  return problem;
+}
+
+// The table at the top of the stack as the header's hosts: each entry under
+// the id it has, which is what ties it to a target or to the sender.
+std::string read_hosts(lua_State *L, std::vector<scripts::submission_info::host_info> &hosts) {
+  static const char *const shape = "hosts is a table of entries by id, e.g. {['my-target'] = {address = 'nsca://10.0.0.5:5667'}}";
+  if (!lua_istable(L, -1)) return shape;
+  std::string problem;
+  lua_pushnil(L);
+  while (problem.empty() && lua_next(L, -2) != 0) {
+    scripts::submission_info::host_info host;
+    if (lua_type(L, -2) != LUA_TSTRING)
+      problem = shape;
+    else if (hosts.size() >= most_hosts)
+      problem = "hosts holds more than " + std::to_string(most_hosts) + " entries";
+    else
+      problem = text_at(L, -2, "a host id", host.id);
+    if (problem.empty()) problem = notification::metadata::problem_with_text("a host id", host.id);
+    if (problem.empty()) {
+      problem = read_host(L, host);
+      // By the id alone: a value in it may be a password.
+      if (!problem.empty()) problem = "host " + host.id + ": " + problem;
+    }
+    if (problem.empty()) hosts.push_back(host);
+    lua_pop(L, problem.empty() ? 1 : 2);
+  }
+  // In the order of the ids, as for metadata.
+  std::sort(hosts.begin(), hosts.end(), [](const scripts::submission_info::host_info &a, const scripts::submission_info::host_info &b) { return a.id < b.id; });
+  return problem;
+}
+
 // The `fields` table at the top of the stack, as what it says about a
 // submission; or why it cannot be that, with the stack as it was either way.
 std::string read_submission_info(lua_State *L, scripts::submission_info &info) {
-  static const char *const names = "alias, source, target, sender, tags, metadata, kind, previous, since and incident";
+  static const char *const names = "alias, source, target, sender, tags, metadata, hosts, kind, previous, since and incident";
   // kind, previous, since and incident: short for the nscp.notification.*
   // metadata they are, and checked as that. Set after the `metadata` table,
   // whichever the table's order hands over first, so the short name wins.
@@ -329,6 +389,8 @@ std::string read_submission_info(lua_State *L, scripts::submission_info &info) {
         problem = read_tags(L, info.tags);
       } else if (key == "metadata") {
         problem = read_metadata(L, info.metadata);
+      } else if (key == "hosts") {
+        problem = read_hosts(L, info.hosts);
       } else if (key == "alias" || key == "source" || key == "target" || key == "sender") {
         problem = text_at(L, -1, key, value);
         if (problem.empty()) problem = notification::metadata::problem_with_text(key, value);

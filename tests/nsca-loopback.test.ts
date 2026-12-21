@@ -112,6 +112,26 @@ local function reload_modules(command, args)
   return 'ok', 'reload requested: ' .. table.concat(args, ',')
 end
 Registry():simple_function('reload_modules', reload_modules, 'reload the named modules')
+
+-- Submit on NSCAClient's channel, saying where to with the fields table of
+-- Core:simple_submit: a target by name, and with address= a host entry for
+-- it, whose metadata are the options of the call.
+local function lua_submit_nsca(command, args)
+  local o = {}
+  for _, a in ipairs(args) do
+    local k, v = string.match(a, '^([^=]+)=(.*)$')
+    if k then o[k] = v end
+  end
+  local fields = { target = o.target }
+  if o.address then
+    fields.hosts = { [o.target] = { address = o.address, metadata = {
+      encryption = o.encryption, password = o.password, ['payload length'] = o.length, retries = '0',
+    } } }
+  end
+  local ok, why = Core():simple_submit('NSCA', o.service, 'warning', 'from a script', '', fields)
+  return 'ok', tostring(ok) .. ' ' .. tostring(why)
+end
+Registry():simple_function('lua_submit_nsca', lua_submit_nsca, 'submit over NSCA from a script')
 `;
 
 interface CachedResult {
@@ -440,6 +460,54 @@ describe("NSCA client -> server loopback", () => {
 
       // ...and putting the key back brings it up again.
       await reconfigure("aes256", 512);
+    });
+  });
+  // What a script says about its submission is what NSCAClient acts on: the
+  // target by name, and a host entry laid over it. Run against whatever the
+  // matrix left both ends configured with.
+  describe("a script submitting on the NSCA channel", () => {
+    const luaSubmit = async (args: Record<string, string>) =>
+      messageOf(await executeQuery(key, "lua_submit_nsca", args));
+
+    it("reaches the target section it names", async () => {
+      const service = randomUUID();
+      expect(await luaSubmit({ service, target: "valid" })).toMatch(/^true /);
+      const got = await waitFor(service);
+      expect(got).toMatchObject({ command: service, status: WARNING, message: "from a script" });
+    });
+
+    it("fails on a target whose address nothing answers on", async () => {
+      const service = randomUUID();
+      expect(await luaSubmit({ service, target: "dead" })).toMatch(/^false /);
+      expect(await waitFor(service, 1_000)).toBeUndefined();
+    });
+
+    it("reaches a target that is in no settings file, described by a host entry", async () => {
+      const service = randomUUID();
+      const sent = await luaSubmit({
+        service,
+        target: "from_lua",
+        address: `127.0.0.1:${NSCA_PORT}`,
+        encryption: current.cipher,
+        password: keyFor(current.cipher),
+        length: String(current.length),
+      });
+      expect(sent).toMatch(/^true /);
+      const got = await waitFor(service);
+      expect(got).toMatchObject({ command: service, status: WARNING, message: "from a script" });
+    });
+
+    it("a host entry with the wrong key does not get through", async () => {
+      const service = randomUUID();
+      await luaSubmit({
+        service,
+        target: "from_lua",
+        address: `127.0.0.1:${NSCA_PORT}`,
+        encryption: current.cipher,
+        password: "not-the-key",
+        length: String(current.length),
+      });
+      expect(await waitFor(service, 1_000)).toBeUndefined();
     });
   });
 });

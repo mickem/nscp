@@ -492,6 +492,11 @@ local fields = {
   header = {target = 'backup-nagios', sender = 'db01', tags = {'backup', 'nightly'},
             metadata = {['mycompany.ticket'] = 'OPS-123', ['mycompany.attempt'] = 3}},
   short = {kind = 'problem', metadata = {['nscp.notification.kind'] = 'recovery', ['nscp.notification.previous'] = 'OK'}},
+  hosts = {target = 'backup-nagios', sender = 'db01', hosts = {
+    ['backup-nagios'] = {address = 'nsca://10.0.0.5:5667', protocol = 'nsca', comment = 'the backup site', tags = {'dr'},
+                         metadata = {encryption = 'aes256', timeout = 30}},
+    db01 = {host = 'db01.example.com'},
+  }},
   none = {},
   unknown = {colour = 'red'},
   kind = {kind = 'catastrophe'},
@@ -512,6 +517,12 @@ local fields = {
   metavalue = {metadata = {['mycompany.ticket'] = true}},
   metabreak = {metadata = {['mycompany.ticket'] = 'OPS\n123'}},
   emptytarget = {target = ''},
+  hostlist = {hosts = {{address = 'nsca://10.0.0.5'}}},
+  hoststring = {hosts = 'backup-nagios'},
+  hostentry = {hosts = {['backup-nagios'] = 'nsca://10.0.0.5'}},
+  hostfield = {hosts = {['backup-nagios'] = {port = 5667}}},
+  hostbreak = {hosts = {['backup-nagios'] = {address = 'nsca://10.0.0.5\r\n'}}},
+  hostmeta = {hosts = {['backup-nagios'] = {metadata = {password = true}}}},
 }
 function submit_query(command, args)
   local core = Core()
@@ -550,6 +561,56 @@ TEST_F(LuaScriptModule, AScriptSaysWhatItKnowsAboutTheResultItSubmits) {
   EXPECT_EQ(metadata_of(m), "kind=problem;previous=OK;since=1797325200;incident=backup-db01;");
 }
 
+// A channel whose handler reports the hosts of its metadata.
+const char *const kHostsScript = R"(
+function hosts_submit(channel, command, result, msgs, meta)
+  local ids = {}
+  for id in pairs(meta.hosts) do table.insert(ids, id) end
+  table.sort(ids)
+  local out = {}
+  for _, id in ipairs(ids) do
+    local host = meta.hosts[id]
+    local keys = {}
+    for key, value in pairs(host.metadata) do table.insert(keys, key .. '=' .. value) end
+    table.sort(keys)
+    table.insert(out, id .. ':' .. tostring(host.host) .. ':' .. tostring(host.address) .. ':' .. tostring(host.protocol) .. ':' ..
+      tostring(host.comment) .. ':' .. table.concat(host.tags, ',') .. ':' .. table.concat(keys, ','))
+  end
+  return true, table.concat(out, '|')
+end
+Registry():simple_subscription('lua_hosts_channel', hosts_submit, 'A channel that reports the hosts')
+)";
+
+TEST_F(LuaScriptModule, TheMetadataCarriesTheHosts) {
+  write_script("hosts_mod.lua", kHostsScript);
+  scripts({{"hosts_mod", "hosts_mod"}});
+  ASSERT_TRUE(load());
+
+  PB::Commands::QueryResponseMessage::Response payload;
+  payload.set_command("check_cpu");
+  PB::Commands::SubmitRequestMessage request_message;
+  PB::Common::Host *target = request_message.mutable_header()->add_hosts();
+  target->set_id("backup-nagios");
+  target->set_address("nsca://10.0.0.5:5667");
+  target->set_protocol("nsca");
+  target->add_tags("dr");
+  PB::Common::KeyValue *kv = target->add_metadata();
+  kv->set_key("encryption");
+  kv->set_value("aes256");
+  PB::Common::Host *sender = request_message.mutable_header()->add_hosts();
+  sender->set_id("db01");
+  sender->set_host("db01.example.com");
+  sender->set_comment("the database");
+  PB::Commands::SubmitResponseMessage::Response response;
+  module_.handleNotification("lua_hosts_channel", payload, &response, request_message);
+  EXPECT_EQ(response.result().message(), "backup-nagios:nil:nsca://10.0.0.5:5667:nsca:nil:dr:encryption=aes256|db01:db01.example.com:nil:nil:the database::");
+
+  // A plain result has none, and the table is there all the same.
+  PB::Commands::SubmitResponseMessage::Response plain;
+  module_.handleNotification("lua_hosts_channel", payload, &plain, PB::Commands::SubmitRequestMessage());
+  EXPECT_EQ(plain.result().message(), "");
+}
+
 // Nothing in the table is about one kind of handler: the target a client
 // module sends to, the sender, tags, and metadata under any key.
 TEST_F(LuaScriptModule, AScriptSetsTheHeaderOfTheResultItSubmits) {
@@ -572,6 +633,37 @@ TEST_F(LuaScriptModule, AScriptSetsTheHeaderOfTheResultItSubmits) {
   EXPECT_EQ(core().submissions()[0].channel(), "NSCA");
   EXPECT_EQ(core().submissions()[0].payload(0).command(), "check_backup");
   EXPECT_EQ(core().submissions()[0].payload(0).alias(), "");
+}
+
+// A host entry is what a client module lays over the target, or the sender,
+// whose id it carries: with one a script changes a configured target for one
+// submission, or describes one that is in no settings file.
+TEST_F(LuaScriptModule, AScriptSetsTheHostsOfTheResultItSubmits) {
+  write_script("submit_mod.lua", kSubmitScript);
+  scripts({{"submit_mod", "submit_mod"}});
+  ASSERT_TRUE(load());
+
+  query("lua_submit_query", {"hosts"});
+  ASSERT_EQ(core().submissions().size(), 1u);
+  const PB::Common::Header &header = core().submissions()[0].header();
+  EXPECT_EQ(header.recipient_id(), "backup-nagios");
+  ASSERT_EQ(header.hosts_size(), 2) << "in the order of the ids, whatever the table's";
+  const PB::Common::Host &target = header.hosts(0);
+  EXPECT_EQ(target.id(), "backup-nagios");
+  EXPECT_EQ(target.address(), "nsca://10.0.0.5:5667");
+  EXPECT_EQ(target.protocol(), "nsca");
+  EXPECT_EQ(target.comment(), "the backup site");
+  EXPECT_EQ(target.host(), "");
+  ASSERT_EQ(target.tags_size(), 1);
+  EXPECT_EQ(target.tags(0), "dr");
+  std::string metadata;
+  for (const PB::Common::KeyValue &kv : target.metadata()) metadata += kv.key() + "=" + kv.value() + ";";
+  EXPECT_EQ(metadata, "encryption=aes256;timeout=30;");
+  const PB::Common::Host &sender = header.hosts(1);
+  EXPECT_EQ(sender.id(), "db01");
+  EXPECT_EQ(sender.host(), "db01.example.com");
+  EXPECT_EQ(sender.address(), "");
+  EXPECT_EQ(sender.metadata_size(), 0);
 }
 
 // kind is short for nscp.notification.kind: given both ways, the short name
@@ -606,7 +698,7 @@ TEST_F(LuaScriptModule, AFieldThatCannotBeIsAnErrorAndNothingIsSubmitted) {
   ASSERT_TRUE(load());
 
   const std::vector<std::pair<std::string, std::string> > cases{
-      {"unknown", "colour is not a field: the fields are alias, source, target, sender, tags, metadata, kind, previous, since and incident"},
+      {"unknown", "colour is not a field: the fields are alias, source, target, sender, tags, metadata, hosts, kind, previous, since and incident"},
       {"kind", "kind is one of problem, reminder, recovery, change and removed, not catastrophe"},
       {"previous", "previous is one of OK, WARNING, CRITICAL and UNKNOWN, not fine"},
       {"since", "since is a whole number of seconds since the epoch, not yesterday"},
@@ -625,6 +717,12 @@ TEST_F(LuaScriptModule, AFieldThatCannotBeIsAnErrorAndNothingIsSubmitted) {
       {"metavalue", "metadata mycompany.ticket is a string or a whole number"},
       {"metabreak", "metadata mycompany.ticket holds a control character"},
       {"emptytarget", "target is empty"},
+      {"hostlist", "hosts is a table of entries by id"},
+      {"hoststring", "hosts is a table of entries by id"},
+      {"hostentry", "host backup-nagios: is a table"},
+      {"hostfield", "host backup-nagios: port is not a field: the fields are host, address, protocol, comment, tags and metadata"},
+      {"hostbreak", "host backup-nagios: address holds a control character"},
+      {"hostmeta", "host backup-nagios: metadata password is a string or a whole number"},
       {"string", "fields is a table"},
   };
   for (const auto &c : cases) {

@@ -59,14 +59,27 @@ struct script_information {
 // each field goes in the message is in core_provider_impl. Nothing here is
 // about one kind of handler - `metadata` takes any key.
 struct submission_info {
+  // An entry of the header's hosts: what a client module lays over the target
+  // (or the sender) whose id it carries.
+  struct host_info {
+    std::string id;
+    std::string host;
+    std::string address;
+    std::string protocol;
+    std::string comment;
+    std::vector<std::string> tags;
+    std::vector<std::pair<std::string, std::string> > metadata;
+  };
+
   std::string alias;                                           // the result's alias
   std::string source;                                          // the host the result is about
   std::string target;                                          // the header's recipient_id: the target a client module sends to
   std::string sender;                                          // the header's sender_id
   std::vector<std::string> tags;                               // the header's tags
   std::vector<std::pair<std::string, std::string> > metadata;  // the header's metadata, in the order given
+  std::vector<host_info> hosts;                                // the header's hosts, in the order given
 
-  bool empty() const { return alias.empty() && source.empty() && target.empty() && sender.empty() && tags.empty() && metadata.empty(); }
+  bool empty() const { return alias.empty() && source.empty() && target.empty() && sender.empty() && tags.empty() && metadata.empty() && hosts.empty(); }
 };
 
 struct core_provider {
@@ -109,8 +122,7 @@ struct core_provider {
   // written nor read) for `ttl_seconds`, 0 being the core's default of 30
   // days (see nscapi::core_helper::storage_lifetime); otherwise it is kept
   // until it is written over.
-  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush, bool transient,
-                           long long ttl_seconds) = 0;
+  virtual bool put_storage(const std::string &context, const std::string &key, const std::string &value, bool flush, bool transient, long long ttl_seconds) = 0;
   // The entries of `context`, or only the one under `key` when one is given
   // (which is then the only one that counts as read, see
   // nscapi::core_helper::read_storage).

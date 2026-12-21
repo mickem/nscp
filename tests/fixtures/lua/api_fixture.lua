@@ -125,6 +125,13 @@ local function lua_submit(command, args)
 		any = true
 	end
 	if o.ticket then fields.metadata = { ['mycompany.ticket'] = o.ticket }; any = true end
+	-- address=x (and encryption=y) is a host entry for the target named.
+	if o.address then
+		local host = { address = o.address }
+		if o.encryption then host.metadata = { encryption = o.encryption } end
+		fields.hosts = { [o.target or 'default'] = host }
+		any = true
+	end
 	local ok, resp
 	if any then
 		ok, resp = Core():simple_submit(o.channel, o.command or 'lua_submitted', o.status or 'warning',
@@ -220,6 +227,19 @@ local function on_header(channel, command, code, lines, meta)
 	table.sort(keys)
 	return true, 'target=' .. tostring(meta.target) .. ' sender=' .. tostring(meta.sender) ..
 		' tags=' .. table.concat(meta.tags, ',') .. ' metadata=' .. table.concat(keys, ',')
+end
+
+-- Answers with the hosts of its metadata table.
+local function on_hosts(channel, command, code, lines, meta)
+	local out = {}
+	for id, host in pairs(meta.hosts) do
+		local keys = {}
+		for key, value in pairs(host.metadata) do table.insert(keys, key .. '=' .. value) end
+		table.sort(keys)
+		table.insert(out, id .. ' address=' .. tostring(host.address) .. ' metadata=' .. table.concat(keys, ','))
+	end
+	table.sort(out)
+	return true, 'target=' .. tostring(meta.target) .. ' hosts=' .. table.concat(out, ';')
 end
 
 local function on_reject(channel, command, code, lines)
@@ -402,6 +422,7 @@ reg:simple_subscription('LUACHAN', on_submission, 'Record what is submitted')
 reg:simple_subscription('LUAREJECT', on_reject, 'Reject every submission')
 reg:simple_subscription('LUAMETA', on_meta, 'Answer with the metadata of a submission')
 reg:simple_subscription('LUAHEADER', on_header, 'Answer with the header of a submission')
+reg:simple_subscription('LUAHOSTS', on_hosts, 'Answer with the hosts of a submission')
 reg:simple_subscription('LUARAISE', on_raise, 'Raise from a subscription handler')
 
 lifecycle('load')

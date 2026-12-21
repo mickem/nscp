@@ -358,6 +358,7 @@ channel uses what it knows and ignores the rest.
 | `sender`   | The id of the sender, as the message header carries it |
 | `tags`     | A list of strings: `{'backup', 'nightly'}` |
 | `metadata` | A table of names and values, under any name: `{['mycompany.ticket'] = 'OPS-123'}` |
+| `hosts`    | A table of host entries by id, each laid over the target or sender with that id (below) |
 | `kind`     | What the result reports: `problem`, `reminder`, `recovery`, `change` or `removed` |
 | `previous` | The status before this one: `OK`, `WARNING`, `CRITICAL` or `UNKNOWN` |
 | `since`    | When this status began, as a whole number of seconds since the epoch (`os.time()`) |
@@ -368,7 +369,7 @@ channel uses what it knows and ignores the rest.
 so on, and are checked as what they are. Given both ways, the short name is the one that stands.
 
 A value is a string or a whole number, at most 256 bytes, not empty and without control characters;
-`tags` and `metadata` take at most 64 entries each. A name that is not in the table, or a value that
+`tags` and `metadata` take at most 64 entries each, `hosts` at most 16. A name that is not in the table, or a value that
 cannot be its field, raises a Lua error (`simple_submit: kind is one of ...`), and nothing is
 submitted.
 
@@ -385,6 +386,38 @@ core:simple_submit("NSCA", "check_backup", "critical", "Backup failed", "", {
   incident = "backup-db01",
 })
 ```
+
+A **host entry** changes, for this one submission, the target or sender whose id it is filed under. A
+client module starts from the target section `target` names (from `default` when there is no such
+section), then lays the entry with the same id over it: `address` replaces the target's address, and
+each key of `metadata` is set as the option of that name, exactly as the key reads in the target's
+settings section (`encryption`, `password`, `payload length`, `timeout`, ...). So an entry can adjust
+a configured target, or describe one that is in no settings file:
+
+```lua
+core:simple_submit("NSCA", "check_backup", "critical", "Backup failed", "", {
+  target = "dr-site",
+  hosts = {
+    ["dr-site"] = {
+      address = "nsca://10.0.0.5:5667",
+      metadata = { encryption = "aes256", password = dr_password, ["payload length"] = 512 },
+    },
+  },
+})
+```
+
+| Field      | Description |
+|------------|-------------|
+| `address`  | Where to send: a url or `host:port`, as the `address` of a target section |
+| `host`     | A plain host name. Read for the entry filed under the `sender` id, where it is the host the result speaks for |
+| `protocol`, `comment` | Carried in the header; no module in the tree acts on them |
+| `tags`     | A list of strings |
+| `metadata` | A table of option names and values |
+
+A script is trusted the way the settings file is. An entry filed under the id of a configured target
+is applied as given, also when that target holds a password: with `address` the script decides where
+that password is sent. The `allow host override` key, which decides whether a *request* may do that,
+is not asked for a submission on a channel.
 
 #### `Core:reload`
 
@@ -502,6 +535,7 @@ lines, and a fifth argument, a Lua table of metadata about the submission:
 | `sender`  | The id of the sender, when the header names one. Absent (`nil`) otherwise.                                 |
 | `tags`    | The header's tags, as a list. Always a table, empty when there are none.                                   |
 | `metadata` | The header's metadata, as a table of names and values, exactly as it was set. Always a table, empty when there is none. |
+| `hosts`   | The header's host entries, as a table by id. Each has what was set of `host`, `address`, `protocol` and `comment`, and always `tags` and `metadata`. Always a table, empty when there are none. An entry's `metadata` may hold a password. |
 | `kind`, `previous`, `since`, `incident` | What changed, when whoever submitted the result said so: `kind` is `problem`, `reminder`, `recovery`, `change` or `removed`, `previous` the status before this one, `since` when this status began (a number, seconds since the epoch) and `incident` the id of the problem-to-recovery span. Short for the `nscp.notification.*` keys of `metadata`, and checked: a value that cannot be the field is absent (`nil`) here, though still in `metadata`. Absent when not set, which is the case for a plain scheduled result. |
 
 A script sets all of these but `command` with the `fields` of [`Core:simple_submit`](#coresimple_submit).

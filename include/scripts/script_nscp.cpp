@@ -96,6 +96,20 @@ bool scripts::nscp::core_provider_impl::submit_simple_message(const std::string 
       entry->set_key(kv.first);
       entry->set_value(kv.second);
     }
+    for (const submission_info::host_info &from : info.hosts) {
+      PB::Common::Host *host = header->add_hosts();
+      host->set_id(from.id);
+      if (!from.host.empty()) host->set_host(from.host);
+      if (!from.address.empty()) host->set_address(from.address);
+      if (!from.protocol.empty()) host->set_protocol(from.protocol);
+      if (!from.comment.empty()) host->set_comment(from.comment);
+      for (const std::string &tag : from.tags) host->add_tags(tag);
+      for (const auto &kv : from.metadata) {
+        PB::Common::KeyValue *entry = host->add_metadata();
+        entry->set_key(kv.first);
+        entry->set_value(kv.second);
+      }
+    }
     built.SerializeToString(&request);
   }
   // A channel nobody listens to leaves no response to parse, and parsing the

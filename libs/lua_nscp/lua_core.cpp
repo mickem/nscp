@@ -186,7 +186,7 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
     // check: the Scheduler puts the schedule's name in the payload's alias.
     // A table, so a field added later does not need yet another argument;
     // handlers written for the four arguments simply never look at it.
-    lua_createtable(lua.L, 0, 11);
+    lua_createtable(lua.L, 0, 12);
     lua.push_string(request.alias().empty() ? request.command() : request.alias());
     lua_setfield(lua.L, -2, "alias");
     lua.push_string(request.command());
@@ -196,8 +196,8 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
       lua_setfield(lua.L, -2, "source");
     }
     // The header, under the names Core:simple_submit takes it by. `target`
-    // and `sender` are there when the header names one; `tags` and `metadata`
-    // always, so a handler can walk them without asking first.
+    // and `sender` are there when the header names one; `tags`, `metadata` and
+    // `hosts` always, so a handler can walk them without asking first.
     if (!header.recipient_id().empty()) {
       lua.push_string(header.recipient_id());
       lua_setfield(lua.L, -2, "target");
@@ -221,6 +221,36 @@ void lua::lua_runtime::on_submit(std::string channel, script_information *inform
       lua_settable(lua.L, -3);
     }
     lua_setfield(lua.L, -2, "metadata");
+    // The header's hosts, each under its id and in the shape simple_submit
+    // takes it: what is set, with `tags` and `metadata` always there. Of two
+    // entries with one id the later stands.
+    lua_createtable(lua.L, 0, header.hosts_size());
+    for (const PB::Common::Host &host : header.hosts()) {
+      lua.push_raw_string(host.id());
+      lua_createtable(lua.L, 0, 6);
+      const std::pair<const char *, const std::string &> texts[] = {
+          {"host", host.host()}, {"address", host.address()}, {"protocol", host.protocol()}, {"comment", host.comment()}};
+      for (const auto &text : texts) {
+        if (text.second.empty()) continue;
+        lua.push_raw_string(text.second);
+        lua_setfield(lua.L, -2, text.first);
+      }
+      lua_createtable(lua.L, host.tags_size(), 0);
+      for (int i = 0; i < host.tags_size(); ++i) {
+        lua.push_raw_string(host.tags(i));
+        lua_rawseti(lua.L, -2, i + 1);
+      }
+      lua_setfield(lua.L, -2, "tags");
+      lua_createtable(lua.L, 0, host.metadata_size());
+      for (const PB::Common::KeyValue &kv : host.metadata()) {
+        lua.push_raw_string(kv.key());
+        lua.push_raw_string(kv.value());
+        lua_settable(lua.L, -3);
+      }
+      lua_setfield(lua.L, -2, "metadata");
+      lua_settable(lua.L, -3);
+    }
+    lua_setfield(lua.L, -2, "hosts");
     // kind, previous, since and incident: the nscp.notification.* metadata by
     // its short names, and only what can be that field
     // (notification/metadata.hpp); absent otherwise.
