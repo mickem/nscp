@@ -50,7 +50,12 @@ std::string architecture() {
       return "AMD64";
     case PROCESSOR_ARCHITECTURE_ARM:
       return "ARM";
+    // Not in the SDK the XP toolset builds against; 12 is the documented value.
+#ifdef PROCESSOR_ARCHITECTURE_ARM64
     case PROCESSOR_ARCHITECTURE_ARM64:
+#else
+    case 12:
+#endif
       return "ARM64";
     case PROCESSOR_ARCHITECTURE_INTEL:
       return "x86";

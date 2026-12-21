@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <boost/regex.hpp>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <numeric>
