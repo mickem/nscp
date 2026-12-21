@@ -41,6 +41,7 @@ nav:
       - Test Mode: concepts/test-mode.md
       - Host Facts: concepts/facts.md
       - File Layout: concepts/file-layout.md
+      - Stored State (nscp storage): concepts/storage.md
       - Permissions: concepts/permissions.md
   - Setup:
       - Installation: setup/installing.md
