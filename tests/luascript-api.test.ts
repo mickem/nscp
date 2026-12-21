@@ -518,6 +518,59 @@ describeWithModules("LUAScript")("LUAScript API", () => {
         expect(seen).toMatch(/^LUACHAN\|check_warning\|warning\|via channel=/m);
       });
 
+      it("reads what a script said about the result it submitted", async () => {
+        const r = await executeQuery(key, "lua_submit", {
+          channel: "LUAMETA",
+          command: "check_backup",
+          status: "critical",
+          alias: "nightly backup",
+          source: "db01",
+          kind: "problem",
+          previous: "OK",
+          since: "1797325200",
+          incident: "backup-db01",
+        });
+        expect(r.result).toBe(OK);
+        expect(messageOf(r)).toBe(
+          "submitted: true alias=nightly backup command=check_backup source=db01 kind=problem previous=OK " +
+            "since=1797325200 incident=backup-db01 since:number",
+        );
+      });
+
+      it("a submission that says nothing about its result has no change fields", async () => {
+        const r = await executeQuery(key, "lua_submit", { channel: "LUAMETA", command: "check_backup" });
+        expect(messageOf(r)).toBe(
+          "submitted: true alias=check_backup command=check_backup source=nil kind=nil previous=nil since=nil incident=nil since:nil",
+        );
+      });
+
+      it("reads the target, sender, tags and metadata a script set on its submission", async () => {
+        const r = await executeQuery(key, "lua_submit", {
+          channel: "LUAHEADER",
+          target: "backup-nagios",
+          sender: "db01",
+          tags: "backup,nightly",
+          ticket: "OPS-123",
+          kind: "problem",
+        });
+        expect(r.result).toBe(OK);
+        expect(messageOf(r)).toBe(
+          "submitted: true target=backup-nagios sender=db01 tags=backup,nightly " +
+            "metadata=mycompany.ticket=OPS-123,nscp.notification.kind=problem",
+        );
+      });
+
+      it("a submission that sets nothing has no target or sender, and empty tags and metadata", async () => {
+        const r = await executeQuery(key, "lua_submit", { channel: "LUAHEADER" });
+        expect(messageOf(r)).toBe("submitted: true target=nil sender=nil tags= metadata=");
+      });
+
+      it("a field that cannot be is an error the script can read, and nothing is submitted", async () => {
+        const r = await executeQuery(key, "lua_submit", { channel: "LUAMETA", kind: "catastrophe" });
+        expect(r.result).toBe(UNKNOWN);
+        expect(messageOf(r)).toMatch(/simple_submit: kind is one of problem, reminder, recovery, change and removed, not catastrophe$/);
+      });
+
       it("a handler that returns false fails the submission", async () => {
         const res = await checkAndForward(key, { command: "check_ok", channel: "LUAREJECT" });
         expect(res.result).not.toBe(OK);

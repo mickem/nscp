@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
+#include <algorithm>
 #include <boost/filesystem/operations.hpp>
 #include <boost/optional.hpp>
 #include <boost/thread.hpp>
+#include <cmath>
 #include <lua/lua_core.hpp>
 #include <lua/lua_cpp.hpp>
 #include <lua/lua_script.hpp>
 #include <map>
+#include <notification/metadata.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <nscapi/nscapi_plugin_wrapper.hpp>
@@ -15,6 +18,7 @@
 #include <nscapi/protobuf/functions_query.hpp>
 #include <scripts/script_nscp.hpp>
 #include <scripts/storage_scope.hpp>
+#include <vector>
 
 const std::string lua::lua_traits::user_data_tag = "nscp.userdata.info";
 
@@ -228,11 +232,145 @@ int lua::core_wrapper::exec(lua_State *L) {
   lua_instance.get_user_object_instance<CoreData>();
   return lua_instance.error("Unsupported API called: Core:exec");
 }
+namespace {
+
+// How many tags, and how many metadata entries, one submission takes.
+const std::size_t most_entries = 64;
+
+// The string or number at `index` as text, or why it is neither. A number is
+// written the way a script reads it back, so only a whole one: 1.5 would have
+// to become something it is not. Not lua_tolstring() on a number: it turns
+// the value into a string in place, which the caller's lua_next() cannot have
+// happen to a key.
+std::string text_at(lua_State *L, const int index, const std::string &name, std::string &out) {
+  const int type = lua_type(L, index);
+  if (type == LUA_TSTRING) {
+    // With its length: a string that holds a NUL is refused as a control
+    // character, not silently cut short at it.
+    std::size_t length = 0;
+    const char *text = lua_tolstring(L, index, &length);
+    out.assign(text, length);
+    return std::string();
+  }
+  if (type == LUA_TNUMBER) {
+    const lua_Number number = lua_tonumber(L, index);
+    // 2^53: up to there every whole number is one a double holds exactly.
+    if (!(number >= -9007199254740992.0 && number <= 9007199254740992.0) || std::floor(number) != number) return name + " is a string or a whole number";
+    out = std::to_string(static_cast<long long>(number));
+    return std::string();
+  }
+  return name + " is a string or a whole number";
+}
+
+// The table at the top of the stack as the list of tags it is.
+std::string read_tags(lua_State *L, std::vector<std::string> &tags) {
+  if (!lua_istable(L, -1)) return "tags is a list of strings, e.g. {'backup', 'nightly'}";
+  std::string problem;
+  lua_pushnil(L);
+  while (problem.empty() && lua_next(L, -2) != 0) {
+    std::string tag;
+    if (lua_type(L, -2) != LUA_TNUMBER)
+      problem = "tags is a list of strings, e.g. {'backup', 'nightly'}";
+    else if (tags.size() >= most_entries)
+      problem = "tags holds more than " + std::to_string(most_entries) + " entries";
+    else
+      problem = text_at(L, -1, "a tag", tag);
+    if (problem.empty()) problem = notification::metadata::problem_with_text("a tag", tag);
+    if (problem.empty()) tags.push_back(tag);
+    // The value; the key stays for lua_next. When stopping early, both.
+    lua_pop(L, problem.empty() ? 1 : 2);
+  }
+  return problem;
+}
+
+// The table at the top of the stack as header metadata: any key, since what a
+// key means is between whoever sets it and whoever reads it.
+std::string read_metadata(lua_State *L, std::vector<std::pair<std::string, std::string> > &metadata) {
+  if (!lua_istable(L, -1)) return "metadata is a table of names and values, e.g. {['my.key'] = 'value'}";
+  std::string problem;
+  lua_pushnil(L);
+  while (problem.empty() && lua_next(L, -2) != 0) {
+    std::string key, value;
+    if (lua_type(L, -2) != LUA_TSTRING)
+      problem = "metadata is a table of names and values, e.g. {['my.key'] = 'value'}";
+    else if (metadata.size() >= most_entries)
+      problem = "metadata holds more than " + std::to_string(most_entries) + " entries";
+    else
+      problem = text_at(L, -2, "a metadata key", key);
+    if (problem.empty()) problem = notification::metadata::problem_with_text("a metadata key", key);
+    if (problem.empty()) problem = text_at(L, -1, "metadata " + key, value);
+    if (problem.empty()) problem = notification::metadata::problem_with_text("metadata " + key, value);
+    if (problem.empty()) metadata.emplace_back(key, value);
+    lua_pop(L, problem.empty() ? 1 : 2);
+  }
+  // In the order of the keys, not of the table's hash: the same table is the
+  // same message every time.
+  std::sort(metadata.begin(), metadata.end());
+  return problem;
+}
+
+// The `fields` table at the top of the stack, as what it says about a
+// submission; or why it cannot be that, with the stack as it was either way.
+std::string read_submission_info(lua_State *L, scripts::submission_info &info) {
+  static const char *const names = "alias, source, target, sender, tags, metadata, kind, previous, since and incident";
+  // kind, previous, since and incident: short for the nscp.notification.*
+  // metadata they are, and checked as that. Set after the `metadata` table,
+  // whichever the table's order hands over first, so the short name wins.
+  std::vector<std::pair<std::string, std::string> > notification_fields;
+  std::string problem;
+  lua_pushnil(L);
+  while (problem.empty() && lua_next(L, -2) != 0) {
+    if (lua_type(L, -2) != LUA_TSTRING) {
+      problem = "the fields are named, not numbered";
+    } else {
+      const std::string key = lua_tostring(L, -2);
+      std::string value;
+      if (key == "tags") {
+        problem = read_tags(L, info.tags);
+      } else if (key == "metadata") {
+        problem = read_metadata(L, info.metadata);
+      } else if (key == "alias" || key == "source" || key == "target" || key == "sender") {
+        problem = text_at(L, -1, key, value);
+        if (problem.empty()) problem = notification::metadata::problem_with_text(key, value);
+        if (problem.empty()) (key == "alias" ? info.alias : key == "source" ? info.source : key == "target" ? info.target : info.sender) = value;
+      } else if (std::find(notification::metadata::fields().begin(), notification::metadata::fields().end(), key) != notification::metadata::fields().end()) {
+        problem = text_at(L, -1, key, value);
+        if (problem.empty()) problem = notification::metadata::problem_with(key, value);
+        if (problem.empty()) notification_fields.emplace_back(key, value);
+      } else {
+        problem = key + " is not a field: the fields are " + names;
+      }
+    }
+    lua_pop(L, problem.empty() ? 1 : 2);
+  }
+  if (!problem.empty()) return problem;
+  for (const auto &field : notification_fields) {
+    const std::string key = std::string(notification::metadata::prefix) + field.first;
+    info.metadata.erase(
+        std::remove_if(info.metadata.begin(), info.metadata.end(), [&key](const std::pair<std::string, std::string> &kv) { return kv.first == key; }),
+        info.metadata.end());
+    info.metadata.emplace_back(key, field.second);
+  }
+  return std::string();
+}
+
+}  // namespace
+
 int lua::core_wrapper::simple_submit(lua_State *L) {
   lua_wrapper lua_instance(L);
   try {
     lua_instance.get_user_object_instance<CoreData>();
-    if (method_args(lua_instance) < 5) return lua_instance.error("Incorrect syntax: simple_submit(channel, command, code, message, perf)");
+    const int args = method_args(lua_instance);
+    if (args < 5 || args > 6) return lua_instance.error("Incorrect syntax: simple_submit(channel, command, code, message, perf[, fields])");
+    // What the script says about the submission beside its status: checked
+    // here, where it enters.
+    scripts::submission_info info;
+    if (args == 6) {
+      if (!lua_istable(L, -1)) return lua_instance.error("simple_submit: fields is a table, e.g. {alias='backup', target='nagios'}");
+      const std::string problem = read_submission_info(L, info);
+      if (!problem.empty()) return lua_instance.error("simple_submit: " + problem);
+      lua_pop(L, 1);
+    }
     const std::string perf = lua_instance.pop_string();
     const std::string message = lua_instance.pop_string();
     const NSCAPI::nagiosReturn code = lua_instance.pop_code();
@@ -243,7 +381,7 @@ int lua::core_wrapper::simple_submit(lua_State *L) {
     const std::shared_ptr<lua::core_provider> core = get_core(lua_instance);
     {
       lua::lua_gil::release unlocked;
-      ret = core->submit_simple_message(channel, command, code, message, perf, result);
+      ret = core->submit_simple_message(channel, command, code, message, perf, info, result);
     }
     lua_instance.push_boolean(ret == NSCAPI::bool_return::istrue);
     lua_instance.push_string(result);
