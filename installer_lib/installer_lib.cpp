@@ -605,8 +605,12 @@ installer::named_config::verdict judge_named_config(const std::wstring &install_
         if (!v.empty()) listed.push_back(settings_manager::get_core()->expand_context(v));
       }
     }
-    r.host_already_uses_it =
-        installer::named_config::is_listed(settings_manager::get_core()->expand_context(utf8::cvt<std::string>(boost::algorithm::trim_copy(named))), listed);
+    const std::string wanted = settings_manager::get_core()->expand_context(utf8::cvt<std::string>(boost::algorithm::trim_copy(named)));
+    r.host_already_uses_it = installer::named_config::is_listed(wanted, listed);
+    // The core skips a named context that does not exist yet and boots the
+    // next boot.ini entry, so whose errors these are depends on what it ended
+    // up with.
+    r.named_is_active = installer::named_config::is_listed(wanted, {settings_manager::get_settings()->get_context()});
   }
   return installer::named_config::judge(r);
 }
@@ -622,15 +626,21 @@ installer::named_config::verdict judge_named_config(const std::wstring &install_
 // that never looked at that server, and the only trace was in a verbose log.
 //
 // Unattended (the execute sequence: nobody is watching) that is a failed
-// install, before a single file has been copied. With the dialogs running the
-// action is a DoAction behind a button, so it flags the error for the
-// invalid-configuration page instead, which shows it.
-UINT named_config_failed(msi_helper &h, const bool unattended, const std::wstring &context, const std::wstring &reason) {
-  const std::wstring msg = L"The configuration given on the command line (" + context + L") could not be loaded: " + boost::algorithm::trim_copy(reason);
+// install, before a single file has been copied. Only unattended: with the
+// dialogs running this action is a DoAction behind a button, where a failure
+// cannot stop the wizard, and flagging the error instead would leave a fresh
+// host with CONF_CAN_CHANGE=0 and so with no configuration written at all. The
+// interactive install is left exactly as it was.
+//
+// The context is named without its query or user info (log_safe): a settings
+// url may carry a token, and this text reaches the event log.
+UINT named_config_failed(msi_helper &h, const std::wstring &context, const std::wstring &reason) {
+  const std::wstring msg = L"The configuration given on the command line (" +
+                           utf8::cvt<std::wstring>(installer::named_config::log_safe(utf8::cvt<std::string>(context))) + L") could not be loaded: " +
+                           boost::algorithm::trim_copy(reason);
   h.setError(L"ImportConfig::named_config", msg);
   h.setConfHasErrors(L"The configuration given on the command line could not be loaded");
   dump_config(h, L"After ImportConfig");
-  if (!unattended) return ERROR_SUCCESS;
   h.errorMessage(msg);
   h.logMessage(L"Nothing was installed. If this is an https:// source whose certificate this machine does not trust, pass TLS_CA=<the issuing CA, as a PEM "
                L"file>.");
@@ -685,8 +695,9 @@ UINT import_config(MSIHANDLE hInstall, const bool unattended) {
     auto context = wanted_context.empty() ? default_context : wanted_context;
     // The operator named this configuration, as opposed to it being whatever
     // the host already has: failing to load it is then an error, not a guess
-    // that there is nothing there (see named_config_failed).
-    const bool named_config = !boost::algorithm::trim_copy(wanted_context).empty();
+    // that there is nothing there (see named_config_failed). Unattended only -
+    // the interactive install keeps its old handling throughout.
+    const bool named_config = unattended && !boost::algorithm::trim_copy(wanted_context).empty();
     h.logMessage(L"Reading existing config using: " + context + L" tls version=" + utf8::cvt<std::wstring>(tls_version) + L", tls_verify=" +
                  utf8::cvt<std::wstring>(tls_verify_mode) + L", tls_ca=" + utf8::cvt<std::wstring>(tls_ca));
 
@@ -706,7 +717,7 @@ UINT import_config(MSIHANDLE hInstall, const bool unattended) {
     if (user_ca) provider.use_user_ca();
     if (!settings_manager::init_installer_settings(&provider, utf8::cvt<std::string>(context), tls_version, tls_verify_mode, tls_ca)) {
       if (named_config) {
-        return named_config_failed(h, unattended, context, provider.has_errors() ? provider.get_error() : L"the settings context had fatal errors");
+        return named_config_failed(h, context, provider.has_errors() ? provider.get_error() : L"the settings context had fatal errors");
       }
       h.setError(L"ImportConfig::init_installer_settings", L"Settings context had fatal errors");
       h.setConfHasErrors(L"Failed to load existing configuration");
@@ -726,10 +737,10 @@ UINT import_config(MSIHANDLE hInstall, const bool unattended) {
       // what an upgrade has always done with a configuration that has errors:
       // flag it and leave it alone.
       if (named_config && judge_named_config(target, context, true, true) == installer::named_config::verdict::failed) {
-        return named_config_failed(h, unattended, context, provider.get_error());
+        return named_config_failed(h, context, provider.get_error());
       }
       if (named_config) {
-        h.logMessage(L"The configuration given on the command line is the one this host already uses, so its errors do not fail the install");
+        h.logMessage(L"These errors are not from a configuration this install is switching to, so they do not fail it");
       }
       if (!settings_manager::has_boot_conf()) {
         h.logMessage(L"boot.conf was NOT found (so no new configuration)");
@@ -754,6 +765,15 @@ UINT import_config(MSIHANDLE hInstall, const bool unattended) {
         dump_config(h, L"After ImportConfig");
         return ERROR_SUCCESS;
       }
+    }
+
+    // A source to import from that is not there. The core says nothing about
+    // it: a context that does not exist is skipped without an error and the
+    // next one is booted, so a typo in the file name imported nothing and the
+    // install succeeded. (Only for IMPORT_CONFIG. CONFIGURATION_TYPE names
+    // where the configuration is to live, and that file need not exist yet.)
+    if (named_config && should_import && !settings_manager::context_exists(utf8::cvt<std::string>(wanted_source_context))) {
+      return named_config_failed(h, wanted_source_context, L"it does not exist");
     }
 
     h.logMessage(L"Previous configuration loaded correctly...");
@@ -1419,7 +1439,7 @@ extern "C" UINT __stdcall ExecWriteConfig(MSIHANDLE hInstall) {
     // only the user has makes the fetch fail here and nowhere earlier.
     if (named_config && provider.has_errors() &&
         judge_named_config(target, utf8::cvt<std::wstring>(source_context), true, true) == installer::named_config::verdict::failed) {
-      h.errorMessage(L"The configuration given on the command line (" + utf8::cvt<std::wstring>(source_context) +
+      h.errorMessage(L"The configuration given on the command line (" + utf8::cvt<std::wstring>(installer::named_config::log_safe(source_context)) +
                      L") could not be loaded by the LocalSystem account, which is what the service runs as: " +
                      boost::algorithm::trim_copy(provider.get_error()));
       return ERROR_INSTALL_FAILURE;

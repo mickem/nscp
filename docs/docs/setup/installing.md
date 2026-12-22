@@ -1320,7 +1320,7 @@ Staring with version 0.10.5 it is possible to download a configuration file from
 the configuration for NSClient++.
 
 ```
-msiexec /i NSClient++.msi IMPORT_CONFIG=http://myserver.com/nsclient.ini
+msiexec /i NSClient++.msi IMPORT_CONFIG=https://myserver.com/nsclient.ini
 ```
 This will then copy the config file from the server and use that as the configuration file.
 This is useful if you do not have a good way to manage Windows Machines.
@@ -1333,8 +1333,13 @@ the configuration from there.
 Any changes you make to the configuration file on the server will automatically be picked up by the clients.
 
 ```
-msiexec /i NSClient++.msi CONFIGURATION_TYPE=http://myserver.com/nsclient.ini
+msiexec /i NSClient++.msi CONFIGURATION_TYPE=https://myserver.com/nsclient.ini
 ```
+
+Use `https://`. A plain `http://` source is refused, because the download is the agent's whole configuration and
+nothing authenticates the server: the agent logs `Refusing to fetch settings` and runs without it. The installer does
+not detect this, so such an install still succeeds - check the agent's log when a host does not pick up its
+configuration.
 
 ### Verifying the settings server
 
@@ -1370,8 +1375,11 @@ server into remote code execution on every agent that boots against it.
 
 A silent install that names a configuration with `CONFIGURATION_TYPE` or
 `IMPORT_CONFIG` and cannot load it fails, with exit code 1603 and before any
-file is copied. The reason is in the log (`/l*v install.log`), on a line
-starting with `The configuration given on the command line`, for instance:
+file is copied. That covers a source that reports an error while loading (a
+download that fails, a certificate that does not verify) and an
+`IMPORT_CONFIG` file that does not exist. The reason is in the log (`/l*v
+install.log`), on a line starting with `The configuration given on the command
+line`, for instance:
 
 ```
 The configuration given on the command line (https://myserver.com/nsclient.ini) could not be loaded: Failed to download ...: certificate verify failed
@@ -1379,8 +1387,12 @@ The configuration given on the command line (https://myserver.com/nsclient.ini) 
 
 `certificate verify failed` means the machine does not trust the CA that
 issued the settings server's certificate: add that CA to the Windows ROOT
-store or pass `TLS_CA`, as described above. The interactive installer shows the
-same error on a page of its own instead of failing.
+store or pass `TLS_CA`, as described above. The message names the source
+without its query string or user name, since those can hold a credential.
+
+This applies to silent installs only. The interactive installer does not fail:
+it carries on with a local configuration, so check `boot.ini` afterwards if you
+passed `CONFIGURATION_TYPE` to it.
 
 The configuration is loaded a second time while the files are being installed,
 by the `LocalSystem` account the service runs as. If it loaded for you but not
@@ -1392,6 +1404,9 @@ account`.
 An upgrade that names the configuration the host already uses does not fail
 on errors in it: they are logged and the configuration is left alone, so a
 deployment can repeat the same command line while the settings server is down.
+The same goes for errors from the host's *previous* configuration when you name
+a new local file that does not exist yet, which is how a host is moved off a
+settings server that is gone.
 
 Up to and including 0.29.0 such an install succeeded with a default local configuration and
 none of the other options applied, so check hosts that were installed that way:

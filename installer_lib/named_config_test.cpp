@@ -12,11 +12,14 @@ using installer::named_config::verdict;
 
 namespace {
 
-load_result result(const bool booted, const bool has_errors, const bool host_already_uses_it) {
+// The named context is the active one unless a test says otherwise: that is the
+// ordinary case, and the one the rest of the rule is about.
+load_result result(const bool booted, const bool has_errors, const bool host_already_uses_it, const bool named_is_active = true) {
   load_result r;
   r.booted = booted;
   r.has_errors = has_errors;
   r.host_already_uses_it = host_already_uses_it;
+  r.named_is_active = named_is_active;
   return r;
 }
 
@@ -43,6 +46,30 @@ TEST(named_config, errors_in_the_configuration_the_host_already_runs_do_not_fail
 TEST(named_config, a_context_that_will_not_boot_fails_whoever_uses_it) {
   EXPECT_EQ(verdict::failed, judge(result(false, true, true)));
   EXPECT_EQ(verdict::failed, judge(result(false, false, false)));
+}
+
+// boot.ini points at a dead settings server and the operator names a local ini
+// that does not exist yet. The core skips the ini, boots the dead server and
+// logs its error - which is not the named configuration's.
+TEST(named_config, errors_from_a_boot_ini_fallback_are_not_the_named_configurations) {
+  EXPECT_EQ(verdict::loaded_with_errors, judge(result(true, true, false, false)));
+}
+
+TEST(named_config, a_message_never_carries_the_urls_credentials) {
+  using installer::named_config::log_safe;
+  EXPECT_EQ("https://cfg/nsclient.php", log_safe("https://cfg/nsclient.php?token=SECRET"));
+  EXPECT_EQ("https://cfg/nsclient.ini", log_safe("https://user:SECRET@cfg/nsclient.ini"));
+  EXPECT_EQ("https://cfg/a", log_safe("https://user:SECRET@cfg/a?x=1#frag"));
+  EXPECT_EQ("https://cfg", log_safe("https://user@cfg"));
+}
+
+TEST(named_config, a_context_without_credentials_is_left_alone) {
+  using installer::named_config::log_safe;
+  EXPECT_EQ("ini://${shared-path}/nsclient.ini", log_safe("ini://${shared-path}/nsclient.ini"));
+  EXPECT_EQ("registry://HKEY_LOCAL_MACHINE/software/NSClient++", log_safe("registry://HKEY_LOCAL_MACHINE/software/NSClient++"));
+  // An @ in the path is part of the path, not user info.
+  EXPECT_EQ("https://cfg/hosts/a@b.ini", log_safe("https://cfg/hosts/a@b.ini"));
+  EXPECT_EQ("nsclient.ini", log_safe("nsclient.ini"));
 }
 
 TEST(named_config, a_listed_context_is_found) {

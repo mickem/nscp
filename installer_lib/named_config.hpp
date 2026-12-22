@@ -25,6 +25,12 @@
 // command line it was installed with. What tells the two apart is whether the
 // host already runs on the named configuration:
 //
+//    (And only when the named context is the one that ended up active. The
+//    core skips a named context that does not exist yet and boots the next
+//    boot.ini entry instead, so the error may be that entry's: moving a host
+//    off a dead settings server onto a local file that is still to be created
+//    logs the dead server's error, not the file's.)
+//
 //  - it does not (a fresh install, or a switch to another source): nothing
 //    that works is at stake, and carrying on means an agent on a default
 //    configuration that never used what was asked for. That is a failure.
@@ -48,6 +54,9 @@ struct load_result {
   bool booted = false;
   // The settings logger saw an error-level message.
   bool has_errors = false;
+  // The named context is the one the settings core ended up activating, as
+  // opposed to a boot.ini entry it fell back to.
+  bool named_is_active = false;
   // The named context is one this host's boot.ini already lists.
   bool host_already_uses_it = false;
 };
@@ -55,6 +64,7 @@ struct load_result {
 inline verdict judge(const load_result &r) {
   if (!r.booted) return verdict::failed;
   if (!r.has_errors) return verdict::loaded;
+  if (!r.named_is_active) return verdict::loaded_with_errors;
   return r.host_already_uses_it ? verdict::loaded_with_errors : verdict::failed;
 }
 
@@ -79,6 +89,22 @@ inline bool is_listed(const std::string &named, const std::vector<std::string> &
     if (detail::canonical(c) == wanted) return true;
   }
   return false;
+}
+
+// The context as it may appear in an error message. A settings url can carry a
+// credential - `?token=...`, or `user:password@host` - and the message goes to
+// the MSI log, an error dialog and, through Windows Installer, the Application
+// event log. So the query, the fragment and any user info are dropped, which is
+// what the settings core does for its own log lines (to_log_safe_context).
+inline std::string log_safe(const std::string &context) {
+  std::string out = context.substr(0, context.find_first_of("?#"));
+  const std::string::size_type scheme = out.find("://");
+  if (scheme == std::string::npos) return out;
+  const std::string::size_type authority = scheme + 3;
+  const std::string::size_type path = out.find('/', authority);
+  const std::string::size_type at = out.rfind('@', path == std::string::npos ? std::string::npos : path);
+  if (at != std::string::npos && at >= authority) out.erase(authority, at - authority + 1);
+  return out;
 }
 
 }  // namespace named_config
