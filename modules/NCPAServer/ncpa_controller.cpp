@@ -23,6 +23,8 @@ namespace {
 // which it was. The log says which.
 const char *const kBadCredentials = "Incorrect credentials given.";
 const char *const kBlocked = "Too many failed authentication attempts, try again later.";
+// What NCPA's /testconnect/ answers a token it does not accept with.
+const char *const kBadToken = "Bad token.";
 
 void answer_json(Mongoose::StreamResponse &response, const std::string &body) {
   response.setCodeOk();
@@ -35,7 +37,7 @@ std::string join_path(const std::vector<std::string> &path) { return "/api/" + b
 
 ncpa_controller::ncpa_controller(ncpa_config config, std::shared_ptr<ncpa_sources> sources, std::shared_ptr<ncpa_auth_state> auth,
                                  std::shared_ptr<ncpa_tree_state> tree)
-    : RegexpController("/api"), config_(std::move(config)), sources_(std::move(sources)), auth_(std::move(auth)), tree_(std::move(tree)) {
+    : RegexpController(""), config_(std::move(config)), sources_(std::move(sources)), auth_(std::move(auth)), tree_(std::move(tree)) {
   // system/node: NCPA's platform.node(). Read once; the controller is rebuilt
   // on every settings reload.
   try {
@@ -51,16 +53,20 @@ ncpa_controller::ncpa_controller(ncpa_config config, std::shared_ptr<ncpa_source
     auth_->limiter.set_block_seconds(config_.auth_block_seconds);
   }
 
-  // `/api`, `/api/` and `/api/<anything>`, but not `/apifoo`: the prefix match
-  // the base class does on its own would take that too. The capture is the
-  // raw, still percent-encoded path below /api, which is split before it is
-  // decoded (see ncpa::split_path). NCPA accepts both verbs, with the
-  // parameters in the query string or in a form body.
-  addRoute("GET", "^(?:/(.*))?$", this, &ncpa_controller::api);
-  addRoute("POST", "^(?:/(.*))?$", this, &ncpa_controller::api);
+  // `/api`, `/api/` and `/api/<anything>`, but not `/apifoo`. The capture is
+  // the raw, still percent-encoded path below /api, which is split before it
+  // is decoded (see ncpa::split_path). NCPA accepts both verbs, with the
+  // parameters in the query string or in a form body. Anything else is not
+  // found, as in NCPA, but for /testconnect/, the connection test the XI
+  // wizard starts with.
+  addRoute("GET", "^/api(?:/(.*))?$", this, &ncpa_controller::api);
+  addRoute("POST", "^/api(?:/(.*))?$", this, &ncpa_controller::api);
+  addRoute("GET", "^/testconnect/?$", this, &ncpa_controller::testconnect);
+  addRoute("POST", "^/testconnect/?$", this, &ncpa_controller::testconnect);
 }
 
-bool ncpa_controller::authenticate(const Mongoose::Request &request, const ncpa::form_vector &args, Mongoose::StreamResponse &response) {
+bool ncpa_controller::authenticate(const Mongoose::Request &request, const ncpa::form_vector &args, Mongoose::StreamResponse &response,
+                                   const char *const refusal) {
   // `allowed hosts` is not checked here: the server refuses those peers as
   // it accepts them (NCPAServer's accept filter), before the handshake.
   const std::string &remote = request.getRemoteIp();
@@ -123,7 +129,7 @@ bool ncpa_controller::authenticate(const Mongoose::Request &request, const ncpa:
     NSC_LOG_ERROR("NCPA: rejected request from " + remote + ": " + failure +
                   (suppressed == 0 ? std::string() : " " + str::xtos(suppressed) + " more refused since the last report, not logged."));
   }
-  answer_json(response, ncpa::error_body(blocked ? kBlocked : kBadCredentials));
+  answer_json(response, ncpa::error_body(blocked ? kBlocked : refusal));
   return false;
 }
 
@@ -143,7 +149,7 @@ void ncpa_controller::api(Mongoose::Request &request, boost::smatch &what, Mongo
   }
 }
 
-void ncpa_controller::handle(Mongoose::Request &request, const boost::smatch &what, Mongoose::StreamResponse &response) {
+ncpa::form_vector ncpa_controller::request_args(Mongoose::Request &request) {
   // Query string first, then a form body: NCPA reads both (Flask's
   // request.values), and the first value of a key wins.
   ncpa::form_vector args = request.getVariablesVector();
@@ -154,8 +160,25 @@ void ncpa_controller::handle(Mongoose::Request &request, const boost::smatch &wh
       args.insert(args.end(), body.begin(), body.end());
     }
   }
+  return args;
+}
 
-  if (!authenticate(request, args, response)) return;
+void ncpa_controller::testconnect(Mongoose::Request &request, boost::smatch & /*what*/, Mongoose::StreamResponse &response) {
+  // The same token check, rate limit and log as /api, answered in NCPA's
+  // words: {"value": "Success."} or {"error": "Bad token."}.
+  try {
+    const ncpa::form_vector args = request_args(request);
+    if (!authenticate(request, args, response, kBadToken)) return;
+    answer_json(response, R"({"value":"Success."})");
+  } catch (const std::exception &e) {
+    NSC_LOG_ERROR("NCPA: request from " + request.getRemoteIp() + " failed: " + utf8::utf8_from_native(e.what()));
+    answer_json(response, ncpa::error_body("Internal error, see the agent log."));
+  }
+}
+
+void ncpa_controller::handle(Mongoose::Request &request, const boost::smatch &what, Mongoose::StreamResponse &response) {
+  const ncpa::form_vector args = request_args(request);
+  if (!authenticate(request, args, response, kBadCredentials)) return;
 
   const std::vector<std::string> path = ncpa::split_path(what.size() > 1 ? what.str(1) : std::string());
   const bool check_mode = ncpa::is_truthy(ncpa::form_value(args, "check"));
@@ -198,7 +221,7 @@ void ncpa_controller::tree(const std::vector<std::string> &path, const ncpa::for
       return;
     }
   }
-  const ncpa::tree_sources src = tree_sources();
+  const ncpa::tree_sources src = tree_sources(args);
   ncpa::node_ptr root;
   int status = 0;
   if (path.empty()) {
@@ -244,8 +267,10 @@ void ncpa_controller::tree(const std::vector<std::string> &path, const ncpa::for
   answer_json(response, boost::json::serialize(body));
 }
 
-ncpa::tree_sources ncpa_controller::tree_sources() const {
+ncpa::tree_sources ncpa_controller::tree_sources(const ncpa::form_vector &args) const {
   ncpa::tree_sources src;
+  // services and processes are filtered by the request's own parameters.
+  src.params.assign(args.begin(), args.end());
   const std::shared_ptr<ncpa_sources> sources = sources_;
   src.run = [sources](const ncpa::query &q, std::string &message) {
     std::string perf;

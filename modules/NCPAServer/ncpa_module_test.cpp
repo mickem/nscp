@@ -317,6 +317,7 @@ TEST_F(NcpaModule, InstallEnablesTheModulesAndTheFactsTheTreeReads) {
   EXPECT_TRUE(wrote(core(), "/modules", "NCPAServer", "enabled"));
   EXPECT_TRUE(wrote(core(), "/modules", kSystem, "enabled"));
   EXPECT_TRUE(wrote(core(), "/modules", "CheckSecurity", "enabled"));
+  EXPECT_TRUE(wrote(core(), "/modules", "CheckDisk", "enabled"));
   EXPECT_TRUE(wrote(core(), kFacts, "os", "true"));
   // Nothing it was not asked for.
   EXPECT_FALSE(core().was_updated("token"));

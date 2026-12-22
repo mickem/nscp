@@ -24,6 +24,89 @@ namespace {
 // Separates the rows of the lists the queries are asked for. Neither a core
 // name, a number nor a user name contains it.
 const char *const kRowSeparator = ",";
+// The lists whose fields are free text - a service description, a command
+// line, a mount point - are separated by the ASCII unit and record
+// separators, which none of them contains.
+const char kField = '\x1f';
+const char *const kRecordSeparator = "\x1e";
+
+std::string record(const std::vector<std::string> &keywords) {
+  std::string out;
+  for (const std::string &k : keywords) {
+    if (!out.empty()) out += kField;
+    out += "%(" + k + ")";
+  }
+  return out;
+}
+
+// "<count>:<records>": the rows of a record list, each split into its fields.
+// False when the message is not that, or when a row has another number of
+// fields than `fields`.
+bool split_records(const std::string &message, const std::size_t fields, std::vector<std::vector<std::string> > &out) {
+  out.clear();
+  const std::string::size_type colon = message.find(':');
+  if (colon == std::string::npos) return false;
+  unsigned long long count = 0;
+  if (!str::no_locale::parse_unsigned(boost::algorithm::trim_copy(message.substr(0, colon)), count)) return false;
+  const std::string list = message.substr(colon + 1);
+  if (!list.empty()) {
+    std::vector<std::string> rows;
+    boost::algorithm::split(rows, list, boost::algorithm::is_any_of(kRecordSeparator));
+    for (const std::string &row : rows) {
+      std::vector<std::string> f;
+      boost::algorithm::split(f, row, [](const char c) { return c == kField; });
+      if (f.size() != fields) return false;
+      out.push_back(f);
+    }
+  }
+  return out.size() == count;
+}
+
+// A value for a filter expression, quoted. Refused when it holds the quote.
+bool quoted(const std::string &v, std::string &out) {
+  if (v.find('\'') != std::string::npos) return false;
+  out = "'" + v + "'";
+  return true;
+}
+
+// The `values` of request parameter `key`, in order.
+std::vector<std::string> param_values(const request_params &params, const std::string &key) {
+  std::vector<std::string> out;
+  for (const auto &p : params) {
+    if (p.first == key) out.push_back(p.second);
+  }
+  return out;
+}
+
+std::string param_value(const request_params &params, const std::string &key) {
+  const std::vector<std::string> v = param_values(params, key);
+  return v.empty() ? std::string() : v.front();
+}
+
+// `keyword` matched against each of `values` the way NCPA's `match` asks:
+// exactly (the default), as a substring (search) or as a regular expression.
+bool match_expression(const std::string &keyword, const std::vector<std::string> &values, const std::string &match, std::string &out, std::string &error) {
+  std::string op = "=";
+  if (match == "search") {
+    op = "like";
+  } else if (match == "regex") {
+    op = "regexp";
+  } else if (!match.empty()) {
+    error = "UNKNOWN: match=" + match + " is not supported: use search or regex, or leave it out for an exact match.";
+    return false;
+  }
+  std::vector<std::string> terms;
+  for (const std::string &v : values) {
+    std::string q;
+    if (!quoted(v, q)) {
+      error = "UNKNOWN: A name with a single quote in it is not supported: " + v;
+      return false;
+    }
+    terms.push_back(keyword + " " + op + " " + q);
+  }
+  out = terms.size() == 1 ? terms.front() : "(" + boost::algorithm::join(terms, " or ") + ")";
+  return true;
+}
 
 // A number as a check rendered it. Every value the queries ask for is a whole,
 // non-negative number (percentages, bytes under decimals=0, seconds), so
@@ -90,6 +173,11 @@ struct target {
   sh::spec spec;
   // A byte value, whose thresholds are in the `units` the request scales to.
   bool bytes;
+  // A value the collector already measures per second, which `delta` leaves
+  // alone, so a threshold still means what it says.
+  bool rate = false;
+  // The disk or interface the check is about.
+  std::string subject;
 };
 
 bool find_target(const std::vector<std::string> &path, target &out) {
@@ -99,6 +187,40 @@ bool find_target(const std::vector<std::string> &path, target &out) {
     out.bytes = bytes;
     return true;
   };
+  if ((path.size() == 3 || path.size() == 4) && path[0] == "disk" && path[1] == "logical") {
+    // check_drivesize's keywords. The mount point's own check is on its
+    // primary child, the used share.
+    out.subject = path[2];
+    const std::string child = path.size() == 3 ? "used_percent" : path[3];
+    if (child == "used_percent") return set("disk", sh::spec("used", sh::above, sh::unit_percent), false);
+    if (child == "used") return set("disk", sh::spec("used", sh::above), true);
+    if (child == "free") return set("disk", sh::spec("user_free", sh::above), true);
+    if (child == "total") return set("disk", sh::spec("size", sh::above), true);
+    if (child == "inodes") return set("disk", sh::spec("inodes_total", sh::above), false);
+    if (child == "inodes_used") return set("disk", sh::spec("inodes_used", sh::above), false);
+    if (child == "inodes_free") return set("disk", sh::spec("inodes_free", sh::above), false);
+    if (child == "inodes_used_percent") return set("disk", sh::spec("inodes_used_pct", sh::above, sh::unit_percent_number), false);
+    return false;
+  }
+  if ((path.size() == 2 || path.size() == 3) && path[0] == "interface") {
+    // check_network's keywords. The interface's own check is on its primary
+    // child, bytes_sent.
+    out.subject = path[1];
+    const std::string child = path.size() == 2 ? "bytes_sent" : path[2];
+    static const char *const rates[][2] = {
+        {"bytes_sent", "sent"}, {"bytes_recv", "received"}, {"packets_sent", "sent_packets"}, {"packets_recv", "received_packets"}};
+    for (const auto &k : rates) {
+      if (child == k[0]) {
+        out.rate = true;
+        return set("interface", sh::spec(k[1], sh::above), child.compare(0, 6, "bytes_") == 0);
+      }
+    }
+    if (child == "errin") return set("interface", sh::spec("rx_errors", sh::above), false);
+    if (child == "errout") return set("interface", sh::spec("tx_errors", sh::above), false);
+    return false;
+  }
+  // The count of the processes the request selects.
+  if (path.size() == 1 && path[0] == "processes") return set("process", sh::spec("count", sh::above), false);
   if (path.size() == 2 && path[0] == "cpu") {
     // check_cpu's own keywords: load is user + system, as NCPA's percent.
     static const char *const keywords[][2] = {{"percent", "load"}, {"user", "user"}, {"system", "system"}, {"idle", "idle"}};
@@ -178,8 +300,28 @@ bool range_expression(const std::string &range, const sh::spec &s, const double 
 
 bool bind_check(const std::vector<std::string> &path, const request_options &opts, bound_check &out, std::string &error) {
   out = bound_check();
-  if (opts.warning.empty() && opts.critical.empty()) return true;
-  target t{std::string(), sh::spec(std::string(), sh::above), false};
+  // services and processes are checks with or without thresholds: their
+  // status comes from the check that lists what the request selects. NCPA's
+  // service check takes no thresholds and ignores them.
+  if (path.size() == 1 && path[0] == "services") {
+    out.source = "service";
+    return true;
+  }
+  if (path.size() == 1 && path[0] == "processes" && opts.warning.empty() && opts.critical.empty()) {
+    out.source = "process";
+    return true;
+  }
+  if (opts.warning.empty() && opts.critical.empty()) {
+    // A disk or interface check without thresholds still lists only its own
+    // row, so another one that cannot be read does not decide its status.
+    target t{std::string(), sh::spec(std::string(), sh::above), false, false, std::string()};
+    if (find_target(path, t) && !t.subject.empty()) {
+      out.source = t.source;
+      out.subject = t.subject;
+    }
+    return true;
+  }
+  target t{std::string(), sh::spec(std::string(), sh::above), false, false, std::string()};
   if (!find_target(path, t)) {
     // system/time is the one number no check measures. Everything else
     // without a target is a text node (the renderer answers NCPA's "could not
@@ -189,6 +331,10 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
       error = "UNKNOWN: Thresholds on system/time are not supported: no check measures it.";
       return false;
     }
+    if (path.size() == 3 && path[0] == "interface" && path[2] == "status") {
+      error = "UNKNOWN: Thresholds on " + boost::algorithm::join(path, "/") + " are not supported: no check measures it as a number.";
+      return false;
+    }
     return true;
   }
   const std::string aggregate = boost::algorithm::to_lower_copy(opts.aggregate);
@@ -196,7 +342,7 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
   // measured. Only avg has a row of its own (check_cpu's `total`); a byte or
   // count node holds one value, which every aggregate leaves alone.
   const bool aggregated = (aggregate == "max" || aggregate == "min" || aggregate == "sum") && path[0] == "cpu" && path[1] != "count";
-  if (opts.delta || aggregated) {
+  if ((opts.delta && !t.rate) || aggregated) {
     error = "UNKNOWN: Thresholds on " + (opts.delta ? std::string("delta") : "aggregate=" + aggregate) + " values are not supported (" +
             boost::algorithm::join(path, "/") + "). Leave out -w/-c, or the " + (opts.delta ? "delta" : "aggregate") + " option.";
     return false;
@@ -211,22 +357,32 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
     return false;
   }
   out.source = t.source;
+  out.subject = t.subject;
   if (out.source == "cpu" && aggregate == "avg" && path[1] != "count") out.source = "cpu_total";
   return true;
 }
 
-query source_query(const std::string &source, const bound_check *check) {
+query source_query(const std::string &source, const bound_check *check, const std::string &select) {
   const bool bound = check != nullptr && check->source == source;
   query q;
   const auto thresholds = [&]() {
     q.arguments.push_back("warning=" + (bound ? check->warning : std::string("none")));
     q.arguments.push_back("critical=" + (bound ? check->critical : std::string("none")));
   };
-  const auto list_syntax = [&](const std::string &top, const std::string &detail) {
+  const auto list_syntax = [&](const std::string &top, const std::string &detail, const char *separator = kRowSeparator) {
     q.arguments.push_back("top-syntax=" + top);
     q.arguments.push_back("detail-syntax=" + detail);
-    q.arguments.push_back(std::string("list-separator=") + kRowSeparator);
+    q.arguments.push_back(std::string("list-separator=") + separator);
   };
+  // A list of records, "<count>:<record><RS><record>...", which reads the
+  // same when nothing matched ("0:") and keeps a threshold on the count
+  // working then.
+  const auto records = [&](const std::vector<std::string> &keywords) {
+    list_syntax("%(count):%(list)", record(keywords), kRecordSeparator);
+    q.arguments.push_back("empty-syntax=0:");
+    q.arguments.push_back("empty-state=ignored");
+  };
+  const std::string filter = "filter=" + (select.empty() ? std::string("none") : select);
   if (source == "cpu" || source == "cpu_total") {
     q.command = "check_cpu";
     // NCPA samples the CPU over a short interval; 5s is the shortest window
@@ -252,6 +408,44 @@ query source_query(const std::string &source, const bound_check *check) {
     list_syntax("%(list)", "%(uptime)");
     // Seconds, not "1w 2d 16:13".
     q.arguments.push_back("max-unit=s");
+  } else if (source == "disk") {
+    q.command = "check_drivesize";
+    q.arguments.push_back("drive=*");
+    q.arguments.push_back(filter);
+    thresholds();
+    // free is the space left to users, as psutil's disk_usage() reports it.
+#ifdef WIN32
+    records({"drive", "name", "filesystem", "size", "used", "user_free"});
+#else
+    records({"drive", "name", "filesystem", "size", "used", "user_free", "inodes_total", "inodes_used", "inodes_free"});
+#endif
+    q.arguments.push_back("byte-unit=B");
+    q.arguments.push_back("decimals=0");
+  } else if (source == "interface") {
+    q.command = "check_network";
+    // The `total` row is the sum of the others, which NCPA does not have.
+    q.arguments.push_back("filter=is_total = 0" + (select.empty() ? std::string() : " and " + select));
+    thresholds();
+    records({"name", "sent", "received", "sent_packets", "received_packets", "rx_errors", "tx_errors", "link_status"});
+  } else if (source == "service") {
+    q.command = "check_service";
+    q.arguments.push_back(filter);
+    thresholds();
+#ifdef WIN32
+    records({"name", "state"});
+#else
+    // NCPA's "running" is systemd's active state with any sub state but dead.
+    records({"name", "active", "sub_state"});
+#endif
+  } else if (source == "process") {
+    q.command = "check_process";
+    q.arguments.push_back(filter);
+    thresholds();
+#ifdef WIN32
+    records({"exe", "pid", "filename"});
+#else
+    records({"exe", "pid", "filename", "username", "command_line"});
+#endif
   } else if (source == "user") {
     q.command = "check_users";
     thresholds();
@@ -337,6 +531,367 @@ bool parse_users(const std::string &message, std::vector<std::string> &users) {
   if (!list.empty()) users = split(list, kRowSeparator);
   return users.size() == static_cast<std::size_t>(count);
 }
+
+std::string disk_name(const std::string &drive) {
+  std::string out;
+  for (const char c : drive) {
+    if (c == '/' || c == '\\') {
+      if (out.empty() || out.back() != '|') out += '|';
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+bool excluded_filesystem(const std::string &filesystem) {
+  // NCPA's exclude_fs_types default. A type such as "fuse.lxcfs" is matched
+  // by what comes before the dot, as NCPA matches it.
+  static const char *const excluded[] = {"aufs",      "autofs",   "binfmt_misc", "cifs",     "cgroup",  "configfs",   "debugfs",
+                                         "devpts",    "devtmpfs", "encryptfs",   "efivarfs", "fuse",    "fusectl",    "hugetlbfs",
+                                         "mqueue",    "nfs",      "overlayfs",   "proc",     "pstore",  "rpc_pipefs", "securityfs",
+                                         "selinuxfs", "smb",      "sysfs",       "tmpfs",    "tracefs", "nfsd",       "xenfs"};
+  const std::string type = filesystem.substr(0, filesystem.find('.'));
+  for (const char *e : excluded) {
+    if (type == e) return true;
+  }
+  return false;
+}
+
+bool parse_disks(const std::string &message, std::vector<disk_row> &rows) {
+#ifdef WIN32
+  const std::size_t fields = 6;
+#else
+  const std::size_t fields = 9;
+#endif
+  std::vector<std::vector<std::string> > records;
+  if (!split_records(message, fields, records)) return false;
+  rows.clear();
+  for (const auto &f : records) {
+    disk_row r;
+    r.drive = f[0];
+    r.device = f[1];
+    r.filesystem = f[2];
+    if (!parse_number(f[3], r.size, 'B') || !parse_number(f[4], r.used, 'B') || !parse_number(f[5], r.free, 'B')) return false;
+    // Not every file system counts inodes sensibly (a 9p share reports a
+    // negative number used): such a disk is listed without its inode values.
+    if (fields == 9 && (!parse_number(f[6], r.inodes) || !parse_number(f[7], r.inodes_used) || !parse_number(f[8], r.inodes_free))) {
+      r.inodes = r.inodes_used = r.inodes_free = -1;
+    }
+    rows.push_back(r);
+  }
+  return true;
+}
+
+node_ptr build_disk(const std::vector<disk_row> &rows) {
+  const auto logical = std::make_shared<parent_node>("logical");
+  for (const disk_row &r : rows) {
+    if (excluded_filesystem(r.filesystem)) continue;
+    const auto d = std::make_shared<runnable_parent_node>(disk_name(r.drive), "used_percent", "%");
+    d->set_custom_output("Used disk space was");
+    d->set_include({"total", "used", "free", "used_percent"});
+    // The share check_drivesize judges `used > N%` by, rounded as psutil
+    // rounds it.
+    const double percent = r.size > 0 ? std::round((1000.0 * r.used) / r.size) / 10.0 : 0;
+    const auto device = leaf("device_name", values_type{value::from_string(r.device)}, "", false);
+    // NCPA's order, which is the order of the check line's secondary values.
+    // The values it reads from elsewhere - max_file_length, max_path_length,
+    // opts - have no source here and are left out.
+    d->add(leaf("used_percent", values_type{value::from_double(percent)}, "%"));
+    d->add(leaf("used", values_type{as_int(r.used)}, "B"));
+    const bool inodes = r.inodes >= 0;
+    if (inodes) d->add(leaf("inodes_used", values_type{as_int(r.inodes_used)}, "inodes"));
+    d->add(leaf("free", values_type{as_int(r.free)}, "B"));
+    d->add(device);
+    if (inodes) {
+      d->add(leaf("inodes_free", values_type{as_int(r.inodes_free)}, "inodes"));
+      d->add(leaf("inodes", values_type{as_int(r.inodes)}, "inodes"));
+    }
+    if (!r.filesystem.empty()) d->add(leaf("fstype", values_type{value::from_string(r.filesystem)}, ""));
+    d->add(leaf("total", values_type{as_int(r.size)}, "B"));
+    if (inodes) {
+      // NCPA rounds this one up, to a whole percent.
+      const double ip = r.inodes > 0 ? std::ceil((100.0 * r.inodes_used) / r.inodes) : 0;
+      d->add(leaf("inodes_used_percent", values_type{as_int(ip)}, "%"));
+    }
+    logical->add(d);
+  }
+  const auto disk = std::make_shared<parent_node>("disk");
+  // `mount` (file systems that are not directories) and `physical` (I/O
+  // counters per device) have no source here; they are there, empty, so a
+  // walk has NCPA's shape.
+  disk->add(std::make_shared<parent_node>("mount"));
+  disk->add(logical);
+  disk->add(std::make_shared<parent_node>("physical"));
+  return disk;
+}
+
+bool parse_interfaces(const std::string &message, std::vector<interface_row> &rows) {
+  std::vector<std::vector<std::string> > records;
+  if (!split_records(message, 8, records)) return false;
+  rows.clear();
+  for (const auto &f : records) {
+    interface_row r;
+    r.name = f[0];
+    if (!parse_number(f[1], r.sent) || !parse_number(f[2], r.received) || !parse_number(f[3], r.sent_packets) || !parse_number(f[4], r.received_packets) ||
+        !parse_number(f[5], r.rx_errors) || !parse_number(f[6], r.tx_errors))
+      return false;
+    r.link_status = f[7];
+    rows.push_back(r);
+  }
+  return true;
+}
+
+node_ptr build_interface(const std::vector<interface_row> &rows) {
+  const auto interfaces = std::make_shared<parent_node>("interface");
+  for (const interface_row &r : rows) {
+    const auto i = std::make_shared<runnable_parent_node>(r.name, "bytes_sent", "");
+    const auto rate = [&i](const std::string &name, const double v, const std::string &unit) {
+      auto l = leaf(name, values_type{as_int(v)}, unit);
+      l->set_rate(true);
+      i->add(l);
+    };
+    // NCPA's order. Its drop counters have no source here and are left out.
+    rate("packets_sent", r.sent_packets, "packets");
+    rate("bytes_recv", r.received, "B");
+    rate("packets_recv", r.received_packets, "packets");
+    i->add(leaf("errin", values_type{as_int(r.rx_errors)}, "errors"));
+    rate("bytes_sent", r.sent, "B");
+    i->add(leaf("errout", values_type{as_int(r.tx_errors)}, "errors"));
+    // 0 up, 2 down, 3 when the state is not known, as NCPA reports it.
+    const long long status = r.link_status == "up" ? 0 : r.link_status == "down" ? 2 : 3;
+    i->add(leaf("status", values_type{value::from_int(status)}, ""));
+    interfaces->add(i);
+  }
+  return interfaces;
+}
+
+bool parse_services(const std::string &message, service_states &out) {
+#ifdef WIN32
+  const std::size_t fields = 2;
+#else
+  const std::size_t fields = 3;
+#endif
+  std::vector<std::vector<std::string> > records;
+  if (!split_records(message, fields, records)) return false;
+  out.clear();
+  for (const auto &f : records) {
+#ifdef WIN32
+    const bool running = f[1] == "running";
+#else
+    const bool running = f[1] == "active" && f[2] != "dead";
+#endif
+    out.emplace_back(f[0], running ? "running" : "stopped");
+  }
+  return true;
+}
+
+bool service_selection(const request_params &params, std::string &select, std::string &critical, std::string &error) {
+  select.clear();
+  const std::vector<std::string> names = param_values(params, "service");
+  if (!names.empty() && !match_expression("name", names, param_value(params, "match"), select, error)) return false;
+  std::vector<std::string> wanted = param_values(params, "status");
+  if (wanted.empty()) wanted.push_back("running");
+  bool running = false, stopped = false;
+  for (const std::string &w : wanted) {
+    if (w == "running") {
+      running = true;
+    } else if (w == "stopped") {
+      stopped = true;
+    } else {
+      error = "UNKNOWN: status=" + w + " is not supported: use running or stopped.";
+      return false;
+    }
+  }
+#ifdef WIN32
+  const std::string is_running = "state = 'running'";
+  const std::string not_running = "state != 'running'";
+#else
+  const std::string is_running = "(active = 'active' and sub_state != 'dead')";
+  const std::string not_running = "(active != 'active' or sub_state = 'dead')";
+#endif
+  critical = running && stopped ? "none" : running ? not_running : is_running;
+  return true;
+}
+
+namespace {
+
+// services: a walk is the services and their states; a check is NCPA's
+// service check over the ones the request names.
+class services_node : public node {
+ public:
+  services_node(service_states services, const request_params &params, const int status)
+      : node("services"),
+        services_(std::move(services)),
+        names_(param_values(params, "service")),
+        statuses_(param_values(params, "status")),
+        match_(param_value(params, "match")),
+        status_(status) {
+    // A walk narrowed by status= alone keeps the services in those states.
+    if (names_.empty() && !statuses_.empty()) {
+      service_states kept;
+      for (const auto &s : services_) {
+        if (std::find(statuses_.begin(), statuses_.end(), s.second) != statuses_.end()) kept.push_back(s);
+      }
+      services_ = std::move(kept);
+    }
+  }
+
+  boost::json::value walk_body(const walk_context &) const override {
+    boost::json::object out;
+    for (const auto &s : services_) out[s.first] = s.second;
+    return out;
+  }
+
+  check_result run_check(const walk_context &, const render_options &) const override {
+    check_result result;
+    // NCPA's check looks at the services named, and only those: without a
+    // name none are found.
+    if (names_.empty() || services_.empty()) {
+      result.returncode = 3;
+      result.stdout_text = "UNKNOWN: No services found for service names: " + boost::algorithm::join(names_, ", ");
+      return result;
+    }
+    const std::vector<std::string> wanted = statuses_.empty() ? std::vector<std::string>{"running"} : statuses_;
+    std::vector<std::string> problems, rest;
+    std::vector<std::string> missing = (match_ == "search" || match_ == "regex") ? std::vector<std::string>() : names_;
+    for (const auto &s : services_) {
+      std::string line = s.first + " is " + s.second;
+      if (std::find(wanted.begin(), wanted.end(), s.second) == wanted.end()) {
+        problems.push_back(line + " (should be " + boost::algorithm::join(wanted, "") + ")");
+      } else {
+        rest.push_back(line);
+      }
+      missing.erase(std::remove(missing.begin(), missing.end(), s.first), missing.end());
+    }
+    for (const std::string &m : missing) rest.push_back(m + " could not be found");
+    // The check judged the states; a name that matched nothing is UNKNOWN,
+    // as in NCPA, whatever the others are.
+    result.returncode = !missing.empty() ? 3 : status_ == 0 ? 0 : 2;
+    problems.insert(problems.end(), rest.begin(), rest.end());
+    result.stdout_text = std::string(result.returncode == 0   ? "OK"
+                                     : result.returncode == 2 ? "CRITICAL"
+                                                              : "UNKNOWN") +
+                         ": " + boost::algorithm::join(problems, ", ");
+    return result;
+  }
+
+ private:
+  service_states services_;
+  std::vector<std::string> names_, statuses_;
+  std::string match_;
+  int status_;
+};
+
+// processes: a walk is the processes the request selects; a check counts
+// them, judged by check_process.
+class processes_node : public node {
+ public:
+  processes_node(std::vector<process_row> rows, const request_params &params) : node("processes"), rows_(std::move(rows)) {
+    title_ = "Process count";
+    const std::vector<std::string> exes = param_values(params, "exe"), names = param_values(params, "name");
+    const std::string combiner = param_value(params, "combiner") == "or" ? "or" : "and";
+    if (!exes.empty() || !names.empty()) {
+      title_ += " for";
+      if (!exes.empty()) title_ += " exes named " + boost::algorithm::join(exes, ",") + (names.empty() ? "" : " " + combiner);
+      if (!names.empty()) title_ += " processes named " + boost::algorithm::join(names, ",");
+    }
+  }
+
+  boost::json::value walk_body(const walk_context &) const override {
+    boost::json::array out;
+    for (const process_row &r : rows_) {
+      boost::json::object p;
+      // NCPA's keys, in its order; the ones without a source here (CPU and
+      // memory per process) are left out.
+#ifndef WIN32
+      p["username"] = r.username;
+#endif
+      p["exe"] = exe_or_name(r);
+      p["name"] = r.name;
+#ifndef WIN32
+      p["cmd"] = r.cmd;
+#endif
+      p["pid"] = r.pid;
+      out.push_back(std::move(p));
+    }
+    return out;
+  }
+
+  check_result run_check(const walk_context &ctx, const render_options &ropts) const override {
+    request_options opts = ctx.opts;
+    if (opts.title.empty()) opts.title = title_;
+    if (opts.perfdata_label.empty()) opts.perfdata_label = "process_count";
+    render_options r = ropts;
+    r.node_name = name();
+    return render_check(values_type{value::from_int(static_cast<long long>(rows_.size()))}, "", opts, r);
+  }
+
+ private:
+  static std::string exe_or_name(const process_row &r) { return r.exe.empty() ? r.name : r.exe; }
+  std::vector<process_row> rows_;
+  std::string title_;
+};
+
+}  // namespace
+
+node_ptr build_services(const service_states &services, const request_params &params, const int status) {
+  return std::make_shared<services_node>(services, params, status);
+}
+
+bool parse_processes(const std::string &message, std::vector<process_row> &rows) {
+#ifdef WIN32
+  const std::size_t fields = 3;
+#else
+  const std::size_t fields = 5;
+#endif
+  std::vector<std::vector<std::string> > records;
+  if (!split_records(message, fields, records)) return false;
+  rows.clear();
+  for (const auto &f : records) {
+    process_row r;
+    r.name = f[0];
+    double pid = 0;
+    if (!parse_number(f[1], pid)) return false;
+    r.pid = static_cast<long long>(pid);
+    r.exe = f[2];
+    if (fields == 5) {
+      r.username = f[3];
+      r.cmd = f[4];
+    }
+    rows.push_back(r);
+  }
+  return true;
+}
+
+bool process_selection(const request_params &params, std::string &select, std::string &error) {
+  select.clear();
+  static const char *const unsupported[] = {"username", "cmd", "cpu_percent", "mem_percent", "mem_rss", "mem_vms"};
+  for (const char *k : unsupported) {
+    if (!param_values(params, k).empty()) {
+      error = std::string("UNKNOWN: The processes filter ") + k + "= is not supported; name= and exe= are.";
+      return false;
+    }
+  }
+  const std::string match = param_value(params, "match");
+  std::vector<std::string> terms;
+  std::string term;
+  // name is the short name (psutil's name(), check_process's exe), exe the
+  // full path (psutil's exe(), check_process's filename).
+  const std::vector<std::string> exes = param_values(params, "exe"), names = param_values(params, "name");
+  if (!exes.empty()) {
+    if (!match_expression("filename", exes, match, term, error)) return false;
+    terms.push_back(term);
+  }
+  if (!names.empty()) {
+    if (!match_expression("exe", names, match, term, error)) return false;
+    terms.push_back(term);
+  }
+  select = boost::algorithm::join(terms, param_value(params, "combiner") == "or" ? " or " : " and ");
+  return true;
+}
+
+node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params) { return std::make_shared<processes_node>(rows, params); }
 
 node_ptr build_system(const os_facts &os, const std::string &host_name, const tree_options &options, const double now, const double *uptime) {
   const auto system = std::make_shared<parent_node>("system");
@@ -424,6 +979,83 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     if (!have_uptime) failed("uptime", message);
     return build_system(src.os ? src.os() : os_facts(), src.host_name, src.options, src.now, have_uptime ? &uptime : nullptr);
   }
+  if (name == "disk") {
+    // A check on one disk lists them all first, to find the drive behind the
+    // NCPA name, then has check_drivesize judge that one.
+    std::string message;
+    std::vector<disk_row> rows;
+    const bool bound = check != nullptr && check->source == "disk" && !check->subject.empty();
+    src.run(source_query("disk", nullptr), message);
+    if (!parse_disks(message, rows)) {
+      failed("disk", message);
+      if (bound) status = 3;
+      return std::make_shared<parent_node>("disk");
+    }
+    if (!bound) return build_disk(rows);
+    std::vector<disk_row> one;
+    for (const disk_row &r : rows) {
+      if (disk_name(r.drive) == check->subject && !excluded_filesystem(r.filesystem)) one.push_back(r);
+    }
+    std::string drive;
+    if (one.empty() || !quoted(one.front().drive, drive)) return build_disk({});
+    message.clear();
+    status = src.run(source_query("disk", check, "drive = " + drive), message);
+    if (!parse_disks(message, rows) || rows.empty()) {
+      failed("disk", message);
+      status = 3;
+      return build_disk(one);
+    }
+    return build_disk(rows);
+  }
+  if (name == "interface") {
+    std::string message;
+    std::string select;
+    if (check != nullptr && check->source == "interface" && !check->subject.empty() && !quoted(check->subject, select)) return build_interface({});
+    if (!select.empty()) select = "name = " + select;
+    std::vector<interface_row> rows;
+    const int code = src.run(source_query("interface", check, select), message);
+    if (check != nullptr && check->source == "interface") status = code;
+    if (parse_interfaces(message, rows)) return build_interface(rows);
+    failed("interface", message);
+    return std::make_shared<parent_node>("interface");
+  }
+  if (name == "services") {
+    std::string select, critical;
+    if (!service_selection(src.params, select, critical, error)) {
+      // Said as the check's answer.
+      if (error.compare(0, 9, "UNKNOWN: ") == 0) error.erase(0, 9);
+      status = 3;
+      return std::make_shared<parent_node>("services");
+    }
+    bound_check judged;
+    const bool bound = check != nullptr && check->source == "service";
+    if (bound) {
+      judged = *check;
+      judged.critical = critical;
+    }
+    std::string message;
+    const int code = src.run(source_query("service", bound ? &judged : nullptr, select), message);
+    if (bound) status = code;
+    service_states services;
+    if (parse_services(message, services)) return build_services(services, src.params, bound ? code : 0);
+    failed("service", message);
+    return std::make_shared<parent_node>("services");
+  }
+  if (name == "processes") {
+    std::string select;
+    if (!process_selection(src.params, select, error)) {
+      if (error.compare(0, 9, "UNKNOWN: ") == 0) error.erase(0, 9);
+      status = 3;
+      return std::make_shared<parent_node>("processes");
+    }
+    std::string message;
+    const int code = src.run(source_query("process", check, select), message);
+    if (check != nullptr && check->source == "process") status = code;
+    std::vector<process_row> rows;
+    if (parse_processes(message, rows)) return build_processes(rows, src.params);
+    failed("process", message);
+    return std::make_shared<parent_node>("processes");
+  }
   if (name == "user") {
     std::string message;
     run("user", message);
@@ -437,7 +1069,8 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
 
 node_ptr build_root(const tree_sources &src) {
   const auto root = std::make_shared<parent_node>("root");
-  for (const char *name : {"cpu", "memory", "user", "system"}) {
+  // NCPA's order, plugins aside (the controller adds that one).
+  for (const char *name : {"cpu", "memory", "disk", "interface", "user", "system", "services", "processes"}) {
     int status = 0;
     std::string error;
     root->add(build_section(name, src, nullptr, status, error));

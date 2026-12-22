@@ -1,5 +1,5 @@
 // Says whether what the built-in tree is answered from is there - the system
-// module, CheckSecurity and the `os` facts - and switches the facts on when
+// module, CheckDisk, CheckSecurity and the `os` facts - and switches the facts on when
 // they are off. The facts key belongs to the system module, so this writes its
 // settings rather than staging them with the page's own.
 import { Alert, AlertTitle, Button, Stack } from "@mui/material";
@@ -15,10 +15,11 @@ export default function TreeSourcesNotice() {
   const state = treeSources(descriptions);
   const facts = state.osFactsOff;
 
-  if (!state.systemMissing && !state.usersMissing && facts === null) {
+  if (!state.systemMissing && !state.usersMissing && !state.diskMissing && facts === null) {
     return (
       <Alert severity="success" variant="outlined">
-        cpu, memory and system are answered by CheckSystem's checks and os facts, user by CheckSecurity.
+        cpu, memory, interface, services, processes and system are answered by CheckSystem's checks and os facts, disk
+        by CheckDisk, user by CheckSecurity.
       </Alert>
     );
   }
@@ -36,8 +37,14 @@ export default function TreeSourcesNotice() {
       {state.systemMissing && (
         <Alert severity="warning" role="alert">
           <AlertTitle>No system module is loaded</AlertTitle>
-          cpu, memory and system are answered by CheckSystem's checks and facts. Load it, or run nscp ncpa install,
-          which enables it.
+          cpu, memory, interface, services, processes and system are answered by CheckSystem's checks and facts. Load
+          it, or run nscp ncpa install, which enables it.
+        </Alert>
+      )}
+      {state.diskMissing && (
+        <Alert severity="warning" role="alert">
+          <AlertTitle>CheckDisk is not loaded</AlertTitle>
+          disk is answered by its check_drivesize. Load it, or run nscp ncpa install, which enables it.
         </Alert>
       )}
       {state.usersMissing && (

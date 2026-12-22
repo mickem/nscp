@@ -44,6 +44,8 @@ const char *const kDefaultUnits = "Gi";
 // system module's fact sets are switched on: system/* reads the `os` set.
 const char *const kSystemModule = "CheckSystem";
 const char *const kUsersModule = "CheckSecurity";
+// check_drivesize, which answers disk.
+const char *const kDiskModule = "CheckDisk";
 #ifdef WIN32
 const char *const kSystemFactsPath = "/settings/system/windows/facts";
 #else
@@ -398,13 +400,15 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
   s.set("/modules", "NCPAServer", "enabled");
   result << "Enabled NCPAServer." << std::endl;
   // The built-in tree is answered by the system module's checks (cpu, memory,
-  // system/uptime), the users check (user) and the system module's `os`
-  // facts (the rest of system).
+  // interface, services, processes, system/uptime), the drive check (disk),
+  // the users check (user) and the system module's `os` facts (the rest of
+  // system).
   s.set("/modules", kSystemModule, "enabled");
   s.set("/modules", kUsersModule, "enabled");
+  s.set("/modules", kDiskModule, "enabled");
   s.set(kSystemFactsPath, "os", "true");
-  result << "Enabled " << kSystemModule << " and " << kUsersModule << ", and the 'os' facts under " << kSystemFactsPath
-         << ": the NCPA cpu, memory, system and user nodes are answered from them." << std::endl;
+  result << "Enabled " << kSystemModule << ", " << kDiskModule << " and " << kUsersModule << ", and the 'os' facts under " << kSystemFactsPath
+         << ": the NCPA cpu, memory, disk, interface, services, processes, system and user nodes are answered from them." << std::endl;
   if (vm.count("token")) {
     std::string how, error;
     if (!stage_token(s, "token", token, how, error)) {

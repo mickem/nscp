@@ -129,8 +129,8 @@ NSCP_CREATE_TEST(
 
 # The node tree and the check rendering (units, aggregate, delta, the stdout
 # and perfdata text) are dispatch-free too, and so are the builders that turn
-# the checks' answers and the `os` facts into the cpu, memory, system and user
-# nodes: they read PB::Facts messages, hence the protobuf library.
+# the checks' answers and the `os` facts into the built-in nodes: they read
+# PB::Facts messages, hence the protobuf library.
 NSCP_CREATE_TEST(
     ncpa_tree_test
     SOURCES

@@ -23,17 +23,23 @@ function key(k: string, value: string, defaultValue = "", path = PATH, plugin = 
   };
 }
 
-// What CheckSystem and CheckSecurity register when both are loaded, with the
-// `os` facts key at `os`.
+// What CheckSystem, CheckDisk and CheckSecurity register when they are
+// loaded, with the `os` facts key at `os`.
 const loaded = (os: string) => [
   key("os", os, "false"),
   key("hardware", "", "false"),
   key("files", "", "", "/settings/security", "CheckSecurity"),
+  key("os", "", "false", "/settings/disk/facts", "CheckDisk"),
 ];
 
 describe("treeSources", () => {
-  it("is content when both modules are loaded and the os facts are on", () => {
-    expect(treeSources(loaded("true"))).toEqual({ systemMissing: false, usersMissing: false, osFactsOff: null });
+  it("is content when the modules are loaded and the os facts are on", () => {
+    expect(treeSources(loaded("true"))).toEqual({
+      systemMissing: false,
+      usersMissing: false,
+      diskMissing: false,
+      osFactsOff: null,
+    });
   });
 
   it("names where the os facts are switched on when they are off", () => {
@@ -48,11 +54,21 @@ describe("treeSources", () => {
 
   it("reports a missing system module, and is not fooled by another module's facts", () => {
     const disk = [key("os", "true", "", "/settings/disk/facts", "CheckDisk")];
-    expect(treeSources(disk)).toEqual({ systemMissing: true, usersMissing: true, osFactsOff: null });
-    expect(treeSources([])).toEqual({ systemMissing: true, usersMissing: true, osFactsOff: null });
+    expect(treeSources(disk)).toEqual({
+      systemMissing: true,
+      usersMissing: true,
+      diskMissing: false,
+      osFactsOff: null,
+    });
+    expect(treeSources([])).toEqual({ systemMissing: true, usersMissing: true, diskMissing: true, osFactsOff: null });
   });
 
   it("reports a missing CheckSecurity", () => {
     expect(treeSources([key("os", "true")]).usersMissing).toBe(true);
+  });
+
+  it("reports a missing CheckDisk", () => {
+    expect(treeSources([key("os", "true")]).diskMissing).toBe(true);
+    expect(treeSources(loaded("true")).diskMissing).toBe(false);
   });
 });

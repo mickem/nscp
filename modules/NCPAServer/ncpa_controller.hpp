@@ -81,11 +81,16 @@ class ncpa_controller : public Mongoose::RegexpController {
   ncpa_controller(ncpa_config config, std::shared_ptr<ncpa_sources> sources, std::shared_ptr<ncpa_auth_state> auth, std::shared_ptr<ncpa_tree_state> tree);
 
   void api(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
+  // /testconnect/: the XI wizard's connection test.
+  void testconnect(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
 
  private:
   void handle(Mongoose::Request &request, const boost::smatch &what, Mongoose::StreamResponse &response);
   // Whether the request may go on. On false the response has been written.
-  bool authenticate(const Mongoose::Request &request, const ncpa::form_vector &args, Mongoose::StreamResponse &response);
+  // `refusal` is the error a refused token is answered with.
+  bool authenticate(const Mongoose::Request &request, const ncpa::form_vector &args, Mongoose::StreamResponse &response, const char *refusal);
+  // The parameters of a request: the query string, then a form body.
+  static ncpa::form_vector request_args(Mongoose::Request &request);
 
   // /api/plugins and /api/plugins/<name>/<args...>
   void plugins(const std::vector<std::string> &path, const ncpa::form_vector &args, bool check_mode, const std::string &full_path, const std::string &remote,
@@ -95,7 +100,7 @@ class ncpa_controller : public Mongoose::RegexpController {
   void tree(const std::vector<std::string> &path, const ncpa::form_vector &args, bool check_mode, const std::string &full_path, const std::string &remote,
             Mongoose::StreamResponse &response);
   // What the built-in tree is answered from, for one request.
-  ncpa::tree_sources tree_sources() const;
+  ncpa::tree_sources tree_sources(const ncpa::form_vector &args) const;
   // The names `plugins/` lists, sorted.
   std::vector<std::string> exposed_plugins() const;
 
