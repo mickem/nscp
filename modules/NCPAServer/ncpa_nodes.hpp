@@ -3,66 +3,49 @@
 
 #pragma once
 
-#include <map>
-#include <mutex>
-#include <nscapi/protobuf/metrics.hpp>
+#include <functional>
+#include <list>
+#include <parsers/filter/threshold_shorthand.hpp>
 #include <string>
 #include <vector>
 
 #include "ncpa_tree.hpp"
 
-// Where the built-in NCPA tree gets its numbers. The module measures nothing
-// itself: `cpu`, `memory` and `system/uptime` come from the metrics snapshot
-// the agent's collectors publish, and the machine's identity and its logon
-// sessions come from a small per-platform shim.
+// The built-in NCPA nodes (cpu, memory, system, user), answered by the agent's
+// own checks and facts, the way NSClientServer answers check_nt
+// (check_nt_commands.cpp). The module reads nothing off the machine and judges
+// no threshold itself:
 //
-// The snapshot is what the producing modules hand the core, so their metrics
-// publishing level decides what is in it: with the `cpu` section at `summary`
-// there are no per-core rows, and at `off` there is no CPU data at all.
-// `nscp ncpa install` sets the sections this tree reads to `full`;
-// missing_sections() is what the module logs when they are not there.
+// - every number comes from a check - check_cpu, check_memory, check_pagefile,
+//   check_uptime and check_users - run with a detail syntax that lists the raw
+//   values, and a check request hands its warning/critical to that check as
+//   filter expressions (translated with the -w/-c shorthand every filter check
+//   takes, threshold_shorthand.hpp), so the check decides the status;
+// - what is only shown - the system/* text values - comes from the `os` fact
+//   set CheckSystem collects.
+//
+// Only the NCPA rendering is done here, by the node renderer in ncpa_tree, so
+// the output matches a real agent byte for byte. Everything is text in, text
+// out: the queries are run through a callback, so the whole file is unit
+// tested without a core (ncpa_nodes_test.cpp).
 namespace ncpa {
 
-// The latest metrics snapshot, flattened to the dotted keys every other
-// metrics consumer reads ("system.mem.physical.total"). Written by the core's
-// metrics thread and read by any number of HTTP workers, so it locks for
-// itself.
-class metrics_snapshot {
- public:
-  void set(const PB::Metrics::MetricsMessage &message);
-
-  bool get_number(const std::string &key, double &out) const;
-  // The distinct names one level below `prefix`: instances("system.cpu.")
-  // answers core_0, core_1, ... and total.
-  std::vector<std::string> instances(const std::string &prefix) const;
-  bool empty() const;
-
- private:
-  std::map<std::string, double> numbers_;
-  mutable std::mutex mutex_;
+struct query {
+  std::string command;
+  std::list<std::string> arguments;
 };
 
-// Facts about the machine that no metric carries. Filled by the platform shim
-// (ncpa_sysinfo_unix.cpp / ncpa_sysinfo_win.cpp).
-struct system_info {
-  std::string system;     // "Linux", "Windows"
-  std::string node;       // host name
-  std::string release;    // kernel / OS release
-  std::string version;    // build version string
-  std::string machine;    // "x86_64"
-  std::string processor;  // what Python's platform.processor() answers
-  // The standard and the daylight-saving name of the local zone: NCPA reports
-  // time.tzname, a pair.
-  std::string timezone;
-  std::string timezone_dst;
+// The `os` fact set, as far as the tree reads it. Empty strings when the set
+// is not collected (it is opt-in: /settings/system/<windows|unix>/facts, os).
+struct os_facts {
+  std::string family;   // "linux", "windows", "darwin"
+  std::string version;  // the kernel version: "6.8.0-45-generic", "10.0.20348"
+  std::string arch;     // "x86_64"
 };
 
-namespace sysinfo {
-// Everything `system/*` reports beyond the agent version and the uptime.
-system_info gather();
-// The interactive logon sessions `user/*` reports.
-std::vector<std::string> logged_on_users();
-}  // namespace sysinfo
+// The `os` set out of a serialised PB::Facts::FactsResponseMessage, as
+// core_wrapper::get_facts("os") returns it.
+os_facts parse_os_facts(const std::string &envelope);
 
 struct tree_options {
   // What `system/agent_version` reports while `expose version` is on.
@@ -70,28 +53,75 @@ struct tree_options {
   bool expose_version = true;
 };
 
-// Whether `name` is a per-core row of the CPU section, and which core. Linux
-// spells them `core_0`, Windows `core 0`, and the Windows PDH reader has
-// named them by bare number (`0`); the aggregate row is `total`.
-bool core_index(const std::string &name, long &index);
+// What a request is answered from.
+struct tree_sources {
+  // Run a query with each argument as one token; the Nagios return code, and
+  // the message in `message`.
+  std::function<int(const query &, std::string &message)> run;
+  std::function<os_facts()> os;
+  std::string host_name;
+  tree_options options;
+  // Seconds since the epoch, for system/time.
+  double now = 0;
+};
 
-// The parts of the tree that only need the snapshot, split out so they can be
-// tested without a machine behind them.
-node_ptr build_cpu(const metrics_snapshot &snapshot);
-node_ptr build_memory(const metrics_snapshot &snapshot);
-node_ptr build_system(const metrics_snapshot &snapshot, const system_info &info, const tree_options &options, double now);
+// The answer NCPA gives for a range it does not accept.
+extern const char *const kImproperRange;
+
+// The thresholds of a check request, bound to the query that answers the
+// node and the keyword it judges.
+struct bound_check {
+  // The query source: "cpu", "cpu_total", "virtual", "swap", "uptime", "user".
+  std::string source;
+  // Filter expressions, "none" when not given.
+  std::string warning = "none";
+  std::string critical = "none";
+};
+
+// Bind the thresholds of a check request on `path`. False, with `error` set to
+// the line to answer with UNKNOWN, when NCPA would not accept the range
+// (kImproperRange) or when no check can judge it the way NCPA means it: a
+// threshold on a node no check measures (system/time), or on a value NCPA
+// changes first (an `aggregate` other than avg, `delta`). A request without
+// thresholds always binds; one on a node the tree does not serve binds too,
+// and resolves to a missing node later.
+bool bind_check(const std::vector<std::string> &path, const request_options &opts, bound_check &out, std::string &error);
+
+// An NCPA range as a filter expression on the keyword `s` names, "none" for
+// an empty range. NCPA's ":10" alerts where "10" does (outside 0..10), so it
+// is passed on as "10". `factor` multiplies every bound first: a byte value
+// is compared after `units` scaled it, and the check compares bytes.
+bool range_expression(const std::string &range, const modern_filter::shorthand::spec &s, double factor, std::string &out);
+
+// The query answering `source`, with the thresholds of `check` when it is
+// bound to that source.
+query source_query(const std::string &source, const bound_check *check);
+
+// The top-level node `name` (cpu, memory, system or user), built from the
+// checks and facts it is answered from. Null when `name` is none of them.
+// `status` is the return code of the query `check` is bound to (0 when there
+// is none). A query that does not answer with the list it asked for leaves
+// its part of the node out; a check bound to it is UNKNOWN with the check's
+// own message, in `error`.
+node_ptr build_section(const std::string &name, const tree_sources &src, const bound_check *check, int &status, std::string &error);
+
+// The root: the four built-in nodes. The `plugins` node is not part of it;
+// the controller answers that one.
+node_ptr build_root(const tree_sources &src);
+
+// The node builders, from the messages the queries answer with, split out so
+// they can be tested on their own. False when the message is not the list the
+// query asked for.
+bool parse_cpu(const std::string &message, node_ptr &out);
+bool parse_memory(const std::string &name, const std::string &message, node_ptr &out);
+bool parse_uptime(const std::string &message, double &seconds);
+bool parse_users(const std::string &message, std::vector<std::string> &users);
+node_ptr build_system(const os_facts &os, const std::string &host_name, const tree_options &options, double now, const double *uptime);
 node_ptr build_user(const std::vector<std::string> &users);
 
-// Assemble the built-in tree for one request: cpu, memory, user and system
-// under a `root` node. Cheap: it copies the values it needs out of the
-// snapshot and builds a few dozen nodes. The `plugins` node is not part of
-// it; the controller answers that one.
-node_ptr build_root(const metrics_snapshot &snapshot, const tree_options &options);
-
-// The data this tree needs that the snapshot does not hold, in the words of
-// an operator: "per-core CPU load (system.cpu)". Empty when everything is
-// there. A snapshot that is still empty (the first seconds after start) is
-// reported as such by the caller, not here.
-std::vector<std::string> missing_sections(const metrics_snapshot &snapshot);
+// Whether `name` is a per-core row of check_cpu, and which core. Linux spells
+// them `core_0`, Windows `core 0`, and the Windows PDH reader has named them by
+// bare number (`0`); the aggregate row is `total`.
+bool core_index(const std::string &name, long &index);
 
 }  // namespace ncpa

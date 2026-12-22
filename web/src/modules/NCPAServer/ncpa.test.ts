@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { SettingsDescription } from "../../api/api.ts";
-import { treeMetrics } from "./ncpa.ts";
+import { treeSources } from "./ncpa.ts";
 
-const PATH = "/settings/system/unix/metrics";
+const PATH = "/settings/system/unix/facts";
 
-function key(k: string, value: string, defaultValue = "", path = PATH): SettingsDescription {
+function key(k: string, value: string, defaultValue = "", path = PATH, plugin = "CheckSystem"): SettingsDescription {
   return {
     default_value: defaultValue,
     description: "",
@@ -16,47 +16,43 @@ function key(k: string, value: string, defaultValue = "", path = PATH): Settings
     key: k,
     path,
     type: "string",
-    plugins: ["CheckSystem"],
+    plugins: [plugin],
     sample_usage: "",
     title: "",
     value,
   };
 }
 
-const levels = (def: string, cpu: string, mem: string, uptime: string) => [
-  key("default", def, "full"),
-  key("cpu", cpu),
-  key("mem", mem),
-  key("uptime", uptime),
-  key("network", "off"),
+// What CheckSystem and CheckSecurity register when both are loaded, with the
+// `os` facts key at `os`.
+const loaded = (os: string) => [
+  key("os", os, "false"),
+  key("hardware", "", "false"),
+  key("files", "", "", "/settings/security", "CheckSecurity"),
 ];
 
-describe("treeMetrics", () => {
-  it("is content when the sections the tree reads inherit full", () => {
-    expect(treeMetrics(levels("", "", "", ""))).toEqual({ missing: false, fixes: [] });
+describe("treeSources", () => {
+  it("is content when both modules are loaded and the os facts are on", () => {
+    expect(treeSources(loaded("true"))).toEqual({ systemMissing: false, usersMissing: false, osFactsOff: null });
   });
 
-  it("ignores a section the tree does not read", () => {
-    expect(treeMetrics(levels("full", "full", "", "")).fixes).toEqual([]);
+  it("names where the os facts are switched on when they are off", () => {
+    expect(treeSources(loaded("")).osFactsOff).toEqual({ path: PATH });
+    expect(treeSources(loaded("false")).osFactsOff).toEqual({ path: PATH });
   });
 
-  it("names each section that is not published in full, with the level it is at", () => {
-    expect(treeMetrics(levels("", "summary", "off", "")).fixes).toEqual([
-      { path: PATH, key: "cpu", level: "summary" },
-      { path: PATH, key: "mem", level: "off" },
-    ]);
+  it("follows the default when the key holds no value", () => {
+    const on = [key("os", "", "true"), key("files", "", "", "/settings/security", "CheckSecurity")];
+    expect(treeSources(on).osFactsOff).toBeNull();
   });
 
-  it("follows the module default for a section without a level of its own", () => {
-    expect(treeMetrics(levels("summary", "full", "", "")).fixes).toEqual([
-      { path: PATH, key: "mem", level: "summary" },
-      { path: PATH, key: "uptime", level: "summary" },
-    ]);
+  it("reports a missing system module, and is not fooled by another module's facts", () => {
+    const disk = [key("os", "true", "", "/settings/disk/facts", "CheckDisk")];
+    expect(treeSources(disk)).toEqual({ systemMissing: true, usersMissing: true, osFactsOff: null });
+    expect(treeSources([])).toEqual({ systemMissing: true, usersMissing: true, osFactsOff: null });
   });
 
-  it("reports a missing system module, and is not fooled by another module's levels", () => {
-    const disk = [key("default", "", "full", "/settings/disk/metrics"), key("cpu", "off", "", "/settings/disk/metrics")];
-    expect(treeMetrics(disk)).toEqual({ missing: true, fixes: [] });
-    expect(treeMetrics([])).toEqual({ missing: true, fixes: [] });
+  it("reports a missing CheckSecurity", () => {
+    expect(treeSources([key("os", "true")]).usersMissing).toBe(true);
   });
 });

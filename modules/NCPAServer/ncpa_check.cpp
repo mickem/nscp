@@ -5,12 +5,12 @@
 
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
-#include <boost/regex.hpp>
 #include <cctype>
 #include <cmath>
-#include <cstdio>
 #include <numeric>
 #include <stdexcept>
+#include <str/number_format.hpp>
+#include <string>
 
 namespace ncpa {
 
@@ -25,17 +25,12 @@ double round2(const double v) {
   return std::round(v * 100.0) / 100.0;
 }
 
-std::string format_double(const double v) {
-  char buf[64];
-  std::snprintf(buf, sizeof(buf), "%0.2f", v);
-  return {buf};
-}
+// Locale-neutral, unlike snprintf: the agent runs with the user's locale, and
+// "86,50" on a Swedish or German host would read as two values to
+// check_ncpa.py and every perfdata parser.
+std::string format_double(const double v) { return str::render_fixed(v, 2); }
 
-std::string format_int(const double v) {
-  char buf[64];
-  std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(v));
-  return {buf};
-}
+std::string format_int(const double v) { return std::to_string(static_cast<long long>(v)); }
 
 }  // namespace
 
@@ -63,47 +58,6 @@ std::string value::format() const {
   if (is_string) return text;
   if (is_integer) return format_int(number);
   return format_double(number);
-}
-
-bool is_within_range(const std::string &range, const double v) {
-  if (range.empty()) return false;
-
-  // The same six shapes agent/listener/nodes.py matches, in the same order -
-  // the order matters, because "10" and ":10" would both match a laxer
-  // pattern and they do not mean the same thing.
-  static const std::string first = "(-?[0-9]+(?:\\.[0-9]+)?)";
-  static const boost::regex re_plain("^" + first + "$");
-  static const boost::regex re_above("^" + first + ":$");
-  static const boost::regex re_upto("^:" + first + "$");
-  static const boost::regex re_neg_inf("^~:" + first + "$");
-  static const boost::regex re_between("^" + first + ":" + first + "$");
-  static const boost::regex re_inside("^@" + first + ":" + first + "$");
-
-  boost::smatch what;
-  if (boost::regex_match(range, what, re_plain)) {
-    const double f = std::stod(what.str(1));
-    // NCPA alerts on a negative value for a bare threshold, however small the
-    // threshold is. Reproduced rather than corrected: a check written against
-    // the real agent relies on it.
-    return v > f || v < 0;
-  }
-  if (boost::regex_match(range, what, re_above)) return v < std::stod(what.str(1));
-  if (boost::regex_match(range, what, re_upto)) {
-    const double f = std::stod(what.str(1));
-    return v > f || v < 0;
-  }
-  if (boost::regex_match(range, what, re_neg_inf)) return v > std::stod(what.str(1));
-  if (boost::regex_match(range, what, re_between)) {
-    const double lo = std::stod(what.str(1));
-    const double hi = std::stod(what.str(2));
-    return v < lo || v > hi;
-  }
-  if (boost::regex_match(range, what, re_inside)) {
-    const double lo = std::stod(what.str(1));
-    const double hi = std::stod(what.str(2));
-    return !(v < lo || v > hi);
-  }
-  throw std::runtime_error("Improper warning/critical format.");
 }
 
 void adjust_scale(values_type &vals, const std::string &units, std::string &unit) {
@@ -227,26 +181,17 @@ check_result render_check(const values_type &vals, const std::string &unit, cons
   boost::replace_all(proper_name, "|", "/");
   if (ropts.capitalize_title) proper_name = capitalize(proper_name);
 
-  bool is_warning = false;
-  bool is_critical = false;
-  try {
+  // The status is the check's: it judged the thresholds before the values
+  // got here. What is left is NCPA's answer to a threshold on a text value -
+  // float(value) raises, and its run_check turns that into UNKNOWN with the
+  // exception text.
+  if (!opts.warning.empty() || !opts.critical.empty()) {
     for (const value &v : vals) {
-      if (v.is_string) {
-        // float(value) on a string raises in NCPA, which its run_check turns
-        // into UNKNOWN with the exception text. Only reachable when the caller
-        // put a threshold on a string node.
-        if (!opts.warning.empty() || !opts.critical.empty()) {
-          throw std::runtime_error("could not convert string to float: '" + v.text + "'");
-        }
-        continue;
-      }
-      if (!opts.warning.empty() && is_within_range(opts.warning, v.number)) is_warning = true;
-      if (!opts.critical.empty() && is_within_range(opts.critical, v.number)) is_critical = true;
+      if (!v.is_string) continue;
+      result.returncode = 3;
+      result.stdout_text = "could not convert string to float: '" + v.text + "'";
+      return result;
     }
-  } catch (const std::exception &e) {
-    result.returncode = 3;
-    result.stdout_text = e.what();
-    return result;
   }
 
   std::string values_for_info_line;
@@ -259,15 +204,9 @@ check_result render_check(const values_type &vals, const std::string &unit, cons
     values_for_info_line += " " + unit;
   }
 
-  std::string info_prefix = "OK";
-  if (is_warning) {
-    result.returncode = 1;
-    info_prefix = "WARNING";
-  }
-  if (is_critical) {
-    result.returncode = 2;
-    info_prefix = "CRITICAL";
-  }
+  static const char *const prefixes[] = {"OK", "WARNING", "CRITICAL", "UNKNOWN"};
+  result.returncode = opts.status >= 0 && opts.status <= 3 ? opts.status : 3;
+  const std::string info_prefix = prefixes[result.returncode];
 
   std::string perfdata_label = opts.perfdata_label;
   if (perfdata_label.empty()) {

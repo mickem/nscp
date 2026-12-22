@@ -11,8 +11,9 @@ serves NCPA's built-in `cpu/`, `memory/`, `system/` and `user/` nodes, and
 they are **not** covered by the `plugins` setting. A caller that holds the
 token and connects from an allowed address can read:
 
-- the host name, operating system, kernel release and version, machine type
-  and time zone (`system/`),
+- the host name, operating system, kernel release (the build on Windows)
+  and machine type (`system/`; all but the host name only while the `os`
+  facts are collected),
 - the NSClient++ version (`system/agent_version`),
 - the **names of the users logged on** (`user/list`) and how many there are,
 - CPU load per core, memory and swap usage, and the uptime.

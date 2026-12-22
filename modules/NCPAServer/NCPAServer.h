@@ -5,13 +5,11 @@
 
 #include <Server.h>
 
-#include <atomic>
 #include <boost/thread/thread.hpp>
 #include <list>
 #include <memory>
 #include <nscapi/nscapi_plugin_impl.hpp>
 #include <nscapi/protobuf/command.hpp>
-#include <nscapi/protobuf/metrics.hpp>
 #include <nscapi/protobuf/settings_functions.hpp>
 #include <string>
 
@@ -31,10 +29,6 @@ class NCPAServer : public nscapi::impl::simple_plugin {
   void prepareShutdown();
   bool unloadModule();
 
-  // The metrics snapshot the built-in tree (cpu, memory, system/uptime) is
-  // answered from, handed over by the core about once a second.
-  void submitMetrics(const PB::Metrics::MetricsMessage &response) const;
-
   // `nscp ncpa install [--token <token>] [--allowed-hosts <hosts>] ...`: enable
   // the module and configure the agent so the NCPA tree is complete.
   bool cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response);
@@ -51,12 +45,9 @@ class NCPAServer : public nscapi::impl::simple_plugin {
   // The token rate limiter. Created once and handed to every controller, so a
   // settings reload does not reset it.
   std::shared_ptr<ncpa_auth_state> auth_;
-  // The metrics snapshot and the `delta` samples. Likewise created once: a
-  // reload must not leave the tree empty until the next metrics round.
+  // The `delta` samples of the built-in tree. Likewise created once, so a
+  // reload does not restart every delta.
   std::shared_ptr<ncpa_tree_state> tree_;
-  // Whether the "the tree is incomplete" line has been written for the
-  // current settings; submitMetrics is const and runs on the metrics thread.
-  mutable std::atomic<int> rounds_seen_{0};
   // Threads freeing a server released from one of its own threads: they run
   // the controller's destructor, so the destructor waits for them.
   std::list<std::shared_ptr<boost::thread>> retired_;

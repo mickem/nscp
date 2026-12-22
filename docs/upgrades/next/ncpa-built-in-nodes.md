@@ -1,6 +1,6 @@
 ---
 icon: "🆕 🔒"
-modules: [NCPAServer, CheckSystem, CheckSystemUnix]
+modules: [NCPAServer, CheckSystem, CheckSystemUnix, CheckSecurity]
 action: conditional
 ---
 **NCPAServer: the built-in `cpu`, `memory`, `system` and `user` nodes, and `nscp ncpa install`.** Only installs
@@ -13,11 +13,13 @@ or an existing NCPA service definition sends - `check_ncpa.py -M cpu/percent -w 
 `-M memory/virtual`, `-M system/uptime`, `-M user/count` - work unmodified. `disk/`, `interface/`, `services/` and
 `processes/` follow.
 
-The cpu and memory nodes and `system/uptime` are answered from the metrics the system module publishes, so
-`CheckSystem` has to be loaded with its `cpu`, `mem` and `uptime` metrics sections at `full` (the default). The new
-`nscp ncpa install --token <token> [--allowed-hosts <list>]` sets all of that in one step - both modules, the three
-metrics sections, the token stored hashed - and the NCPA server page of the web UI shows whether the sections are
-published and sets them. An agent where they are missing says so in the log once after start.
+The nodes are answered by the agent's own checks - `check_cpu`, `check_memory`, `check_pagefile`, `check_uptime` and
+`CheckSecurity`'s `check_users` - with the request's `-w`/`-c` handed to the check, which decides the status; the
+`system` values that are only shown come from the system module's `os` facts. So `CheckSystem` and `CheckSecurity`
+have to be loaded and the `os` facts switched on (`os = true` under `[/settings/system/<windows|unix>/facts]`). The new
+`nscp ncpa install --token <token> [--allowed-hosts <list>]` sets all of that in one step - the modules, the facts,
+the token stored hashed - and the NCPA server page of the web UI says when something is missing and switches the facts
+on. Thresholds on `aggregate=max/min/sum` or `delta` values answer UNKNOWN: the check judges the value it measured.
 
 Two new keys under `[/settings/NCPA/server]`: `default units` (`Gi`, as a stock NCPA agent ships; the prefix a
 byte value is scaled to when the request names none) and `expose version` (`true`; `false` answers

@@ -9,13 +9,14 @@
 #include <string>
 #include <vector>
 
-// The check half of the NCPA bridge: Nagios range syntax, `units` scaling,
-// `aggregate`, `delta` and the exact stdout / perfdata text the NCPA agent
-// produces. It is deliberately free of any NSClient++ dispatch so it can be
+// The check half of the NCPA bridge: `units` scaling, `aggregate`, `delta`
+// and the exact stdout / perfdata text the NCPA agent produces. Thresholds are
+// not judged here: the agent's own check judged them (see ncpa_nodes), and the
+// renderer reports its status. It is deliberately free of any NSClient++ dispatch so it can be
 // unit tested without a core, the way check_nt_commands.cpp is.
 //
 // Every rule here is a transcription of NCPA's agent/listener/nodes.py
-// (RunnableNode.get_nagios_return / is_within_range / adjust_scale /
+// (RunnableNode.get_nagios_return / adjust_scale /
 // get_aggregated_values / deltaize_values). check_ncpa.py hands the agent's
 // `stdout` to Nagios verbatim and Nagios XI parses the perfdata out of it, so
 // a difference in spacing or in a threshold field is a difference a user sees.
@@ -60,6 +61,10 @@ struct request_options {
   std::string title;
   std::string perfdata_label;
   bool delta = false;
+  // The Nagios status of the check that measured the values (see
+  // ncpa_nodes): the renderer reports it as given. `warning` and `critical`
+  // are only printed, in the perfdata; the check judged them.
+  int status = 0;
 };
 
 struct check_result {
@@ -92,11 +97,6 @@ struct render_options {
   // hard-codes (`uptime` and an interface's `status`).
   std::string node_name;
 };
-
-// True when `v` falls in the alerting part of the Nagios range `range`.
-// Throws std::runtime_error when the range is not one of the six shapes NCPA
-// accepts, which is what turns a bad `-w` into UNKNOWN rather than a silent OK.
-bool is_within_range(const std::string &range, double v);
 
 // Apply the `units` prefix. NCPA only rescales a node whose unit is "b" or "B";
 // anything else keeps its value, so `-u G` on a percentage is a no-op. `unit`

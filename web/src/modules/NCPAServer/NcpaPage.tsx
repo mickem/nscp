@@ -10,16 +10,8 @@ import PanelShell, { AdvancedSection, KeyField, PanelSection } from "../kit/Pane
 import RiskBanner from "../kit/RiskBanner.tsx";
 import type { FieldSpec } from "../kit/socketServer.ts";
 import { usePanel } from "../kit/usePanel.ts";
-import TreeMetricsNotice from "./TreeMetricsNotice.tsx";
-import {
-  argumentsRisk,
-  NCPA_LOG,
-  NCPA_MODULE,
-  NCPA_PATH,
-  NCPA_TABLE,
-  ncpaIni,
-  tokenRisk,
-} from "./ncpa.ts";
+import TreeSourcesNotice from "./TreeSourcesNotice.tsx";
+import { argumentsRisk, NCPA_LOG, NCPA_MODULE, NCPA_PATH, NCPA_TABLE, ncpaIni, tokenRisk } from "./ncpa.ts";
 
 const ADVANCED: Array<FieldSpec & { path: string }> = [
   {
@@ -67,9 +59,7 @@ export default function NcpaPage() {
   const tRisk = tokenRisk(value("token"));
   const aRisk = argumentsRisk(value("allow arguments"), value("plugins"));
   const rRisk = rateLimitRisk(value("auth rate limit max failures"));
-  const advancedSet = ADVANCED.filter(
-    (a) => readStored(panel.stored, a.path, a.key) !== undefined,
-  ).length;
+  const advancedSet = ADVANCED.filter((a) => readStored(panel.stored, a.path, a.key) !== undefined).length;
 
   return (
     <PanelShell
@@ -147,13 +137,13 @@ export default function NcpaPage() {
           help: "Let a poll pass arguments to the query it runs (check_ncpa -a).",
         })}
         <Explainer to="/modules/CheckHelpers" linkText="Open Check helpers">
-          To vary a check without accepting arguments, give each variant a name: an alias in Check
-          helpers with the arguments fixed, which the poller then runs without arguments.
+          To vary a check without accepting arguments, give each variant a name: an alias in Check helpers with the
+          arguments fixed, which the poller then runs without arguments.
         </Explainer>
       </PanelSection>
 
       <PanelSection title="Built-in nodes">
-        <TreeMetricsNotice />
+        <TreeSourcesNotice />
         <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
           {f({
             key: "default units",
@@ -165,7 +155,7 @@ export default function NcpaPage() {
             key: "expose version",
             label: "Expose version",
             kind: "bool",
-            help: "Answer system/agent_version with the agent's version; off answers \"hidden\".",
+            help: 'Answer system/agent_version with the agent\'s version; off answers "hidden".',
           })}
         </Stack>
       </PanelSection>

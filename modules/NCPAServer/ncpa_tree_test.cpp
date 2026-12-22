@@ -187,10 +187,11 @@ TEST(ncpa_check_node, a_runnable_parent_folds_its_children_into_one_line) {
             "'available'=4294967296B;;; 'total'=8589934592B;;; 'percent'=50.00%;80;90; 'free'=4294967296B;;; 'used'=4294967296B;;;");
 }
 
-TEST(ncpa_check_node, the_primary_value_decides_the_return_code) {
+TEST(ncpa_check_node, the_checks_status_decides_the_return_code) {
   walk_context ctx;
   ctx.opts.warning = "40";
   ctx.opts.critical = "90";
+  ctx.opts.status = 1;
   const check_result result = memory_virtual()->run_check(ctx, render_options());
   EXPECT_EQ(result.returncode, 1);
   EXPECT_EQ(result.stdout_text.compare(0, 8, "WARNING:"), 0) << result.stdout_text;

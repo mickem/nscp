@@ -21,20 +21,6 @@ set(SRCS
     ${NSCP_DEF_PLUGIN_CPP}
 )
 
-# Only the machine's identity and its logon sessions are platform specific:
-# the node tree, the check rendering and the HTTP layer are shared.
-if(WIN32)
-    set(NCPA_SYSINFO_SRC ncpa_sysinfo_win.cpp)
-    set(NCPA_SYSINFO_LIBS Wtsapi32)
-else()
-    set(NCPA_SYSINFO_SRC ncpa_sysinfo_unix.cpp)
-    set(NCPA_SYSINFO_LIBS)
-endif()
-set(SRCS
-    ${SRCS}
-    ${NCPA_SYSINFO_SRC}
-)
-
 add_definitions(${NSCP_GLOBAL_DEFINES})
 if(OPENSSL_FOUND)
     include_directories(${OPENSSL_INCLUDE_DIR})
@@ -82,7 +68,6 @@ target_link_libraries(
     ${Boost_REGEX_LIBRARY}
     ${NSCP_DEF_PLUGIN_LIB}
     ${EXTRA_LIBS}
-    ${NCPA_SYSINFO_LIBS}
     nscp_mongoose
 )
 include(${BUILD_CMAKE_FOLDER}/module.cmake)
@@ -124,7 +109,6 @@ NSCP_CREATE_TEST(
         ncpa_protocol.cpp
         ncpa_sources.cpp
         ncpa_tree.cpp
-        ${NCPA_SYSINFO_SRC}
         ${NSCP_INCLUDEDIR}/nscp/password_hash.cpp
         ${NSCP_DEF_PLUGIN_CPP}
     LIBRARIES
@@ -136,7 +120,6 @@ NSCP_CREATE_TEST(
         ${Boost_REGEX_LIBRARY}
         ${NSCP_DEF_PLUGIN_LIB}
         ${EXTRA_LIBS}
-        ${NCPA_SYSINFO_LIBS}
         nscp_mongoose
     INCLUDES
         ${NSCP_INCLUDEDIR}
@@ -144,10 +127,10 @@ NSCP_CREATE_TEST(
         ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/mongoose-cpp
 )
 
-# The node tree and the check rendering (Nagios ranges, units, aggregate,
-# delta, the stdout and perfdata text) are dispatch-free too, and so are the
-# builders that turn a metrics snapshot into the cpu, memory, system and user
-# nodes: they walk PB::Metrics messages, hence the protobuf library.
+# The node tree and the check rendering (units, aggregate, delta, the stdout
+# and perfdata text) are dispatch-free too, and so are the builders that turn
+# the checks' answers and the `os` facts into the cpu, memory, system and user
+# nodes: they read PB::Facts messages, hence the protobuf library.
 NSCP_CREATE_TEST(
     ncpa_tree_test
     SOURCES
@@ -157,16 +140,11 @@ NSCP_CREATE_TEST(
         ncpa_check.cpp
         ncpa_tree.cpp
         ncpa_nodes.cpp
-        ${NCPA_SYSINFO_SRC}
-        # The Windows system-info source converts wide strings; the module gets
-        # this from NSCP_DEF_PLUGIN_CPP.
-        ${NSCP_INCLUDEDIR}/str/utf8.cpp
     LIBRARIES
         GTest::gtest_main
         ${Boost_JSON_LIBRARY}
         ${Boost_REGEX_LIBRARY}
         ${NSCP_DEF_PLUGIN_LIB}
-        ${NCPA_SYSINFO_LIBS}
     INCLUDES
         ${NSCP_INCLUDEDIR}
         ${CMAKE_CURRENT_SOURCE_DIR}

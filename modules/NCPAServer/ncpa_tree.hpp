@@ -14,9 +14,9 @@
 // resolves to a node, and how a node renders itself as JSON or runs as a check.
 //
 // It is a transcription of the node model in NCPA's agent/listener/nodes.py.
-// Nothing here dispatches an NSClient++ query or reads a metrics snapshot: a
-// tree is built from plain values by ncpa_sources (the `plugins` node is not
-// part of it; the controller answers that one). That keeps the whole file
+// Nothing here dispatches an NSClient++ query or reads a fact: a tree is built
+// from plain values by ncpa_nodes (the `plugins` node is not part of it; the
+// controller answers that one). That keeps the whole file
 // unit-testable without a core.
 namespace ncpa {
 
