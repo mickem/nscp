@@ -3,23 +3,42 @@
     <Fragment>
         <UI>
             <Dialog Id="InvalidConfigDlg1" Width="370" Height="270" Title="[ProductName] [Setup]" NoMinimize="yes">
-                <Control Id="HelpTextOld" Type="Text" X="45" Y="53" Width="260" Height="40" Hidden="no" Transparent="yes" NoPrefix="yes">
-                    <Text>Reading the old configuration failed for some reason (see below). This is not as bad as it sounds since you already have a (hopefully) working configuration. So we will go ahead and use that one instead of allowing you to pick one here.</Text>
+                <!-- Two cases share this page. A configuration the host already
+                     has that could not be read: the install can go on and
+                     leave it alone. And a configuration named on the command
+                     line (CONFIGURATION_TYPE, IMPORT_CONFIG) that could not
+                     be loaded, which ImportConfig marks with
+                     CONF_NAMED_FAILED: there is no way on from that, since
+                     going on would install an agent that never uses what was
+                     asked for, so Next is disabled. A silent install fails at
+                     the same point. -->
+                <Control Id="HelpTextOld" Type="Text" X="45" Y="53" Width="260" Height="50" Hidden="no" Transparent="yes" NoPrefix="yes">
+                    <Condition Action="hide">CONF_NAMED_FAILED = "1"</Condition>
+                    <Condition Action="show"><![CDATA[CONF_NAMED_FAILED <> "1"]]></Condition>
+                    <Text>The configuration could not be read (see below). If you continue, the installer will not write any settings: a configuration this machine already has is kept as it is, and none is created if there is none. Cancel to correct the problem first.</Text>
                 </Control>
-                <Control Id="ErrorTextNew" Type="Text" X="45" Y="140" Width="260" Height="41" Hidden="no" Transparent="yes" NoPrefix="yes">
+                <Control Id="HelpTextNamed" Type="Text" X="45" Y="53" Width="260" Height="50" Hidden="yes" Transparent="yes" NoPrefix="yes">
+                    <Condition Action="show">CONF_NAMED_FAILED = "1"</Condition>
+                    <Condition Action="hide"><![CDATA[CONF_NAMED_FAILED <> "1"]]></Condition>
+                    <Text>The configuration given on the command line could not be loaded (see below), so the installation cannot continue: it would install an agent that does not use that configuration. Cancel, correct the problem or the command line, and run the installer again.</Text>
+                </Control>
+                <Control Id="ErrorTextNew" Type="Text" X="45" Y="115" Width="260" Height="75" Hidden="no" Transparent="yes" NoPrefix="yes">
                     <Text>Problem was: [NSCP_ERROR]</Text>
                 </Control>
                 <Control Id="ContextTextNew" Type="Text" X="45" Y="200" Width="260" Height="19" Hidden="no" Transparent="yes" NoPrefix="yes">
                     <Text>Problem occurred in: [NSCP_ERROR_CONTEXT]</Text>
                 </Control>
                 <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back"></Control>
-                <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next"></Control>
+                <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+                    <Condition Action="disable">CONF_NAMED_FAILED = "1"</Condition>
+                    <Condition Action="enable"><![CDATA[CONF_NAMED_FAILED <> "1"]]></Condition>
+                </Control>
                 <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
                     <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
                 </Control>
                 <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
                 <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Hidden="yes" Transparent="yes" NoPrefix="yes">
-                    <Text>Could not read old configuration</Text>
+                    <Text>Could not read the configuration</Text>
                 </Control>
                 <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
                 <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes">

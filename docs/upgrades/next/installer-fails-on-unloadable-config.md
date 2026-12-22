@@ -3,7 +3,7 @@ icon: "📦 💥"
 modules: [packaging]
 action: conditional
 ---
-**A silent Windows install fails when the configuration it names cannot be loaded.** Only for installs that pass `CONFIGURATION_TYPE` or `IMPORT_CONFIG` to the MSI. If that configuration could not be loaded - most often an `https://` settings server whose certificate the machine does not trust - the install used to finish with exit code 0, a default local `nsclient.ini`, and none of the other options (`ALLOWED_HOSTS`, `CONF_NRPE`, ...) applied. It now fails with 1603 before any file is copied, and the log line starting with `The configuration given on the command line` says why. An `IMPORT_CONFIG` file that does not exist fails the same way. The interactive installer is unchanged.
+**A Windows install fails when the configuration named on its command line cannot be loaded.** Only for installs that pass `CONFIGURATION_TYPE` or `IMPORT_CONFIG` to the MSI. If that configuration could not be loaded - most often an `https://` settings server whose certificate the machine does not trust - the install used to finish with exit code 0, a default local `nsclient.ini`, and none of the other options (`ALLOWED_HOSTS`, `CONF_NRPE`, ...) applied. It now fails with 1603 before any file is copied, and the log line starting with `The configuration given on the command line` says why. An `IMPORT_CONFIG` file that does not exist fails the same way. The interactive installer, given either option on its command line, stops on its configuration page with the reason and **Next** disabled, where it used to carry on with a local configuration.
 
 What to check:
 

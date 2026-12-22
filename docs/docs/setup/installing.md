@@ -1341,8 +1341,8 @@ nothing authenticates the server: the agent logs `Refusing to fetch settings` an
 that names such a source in `CONFIGURATION_TYPE` or `IMPORT_CONFIG` fails like one whose source cannot be fetched, with
 `a plain http:// source is refused` in the log. Two cases do not fail: an upgrade of a host whose `boot.ini` already
 lists that url, which carries on with the configuration the host has cached, and a host whose `boot.ini` has
-`allow plaintext = true` under `[tls]`, where the file is fetched. The interactive installer does not detect a refused
-source - check the agent's log when a host installed that way does not pick up its configuration.
+`allow plaintext = true` under `[tls]`, where the file is fetched. The interactive installer stops on its
+configuration page for the same sources, see [When the configuration cannot be loaded](#when-the-configuration-cannot-be-loaded).
 
 ### Verifying the settings server
 
@@ -1379,8 +1379,9 @@ server into remote code execution on every agent that boots against it.
 A silent install that names a configuration with `CONFIGURATION_TYPE` or
 `IMPORT_CONFIG` and cannot load it fails, with exit code 1603 and before any
 file is copied. That covers a source that reports an error while loading (a
-download that fails, a certificate that does not verify) and an
-`IMPORT_CONFIG` file that does not exist. The reason is in the log (`/l*v
+download that fails, a certificate that does not verify), a plain `http://`
+source, which the agent refuses to fetch, and an `IMPORT_CONFIG` file that does
+not exist. The reason is in the log (`/l*v
 install.log`), on a line starting with `The configuration given on the command
 line`, for instance:
 
@@ -1393,9 +1394,12 @@ issued the settings server's certificate: add that CA to the Windows ROOT
 store or pass `TLS_CA`, as described above. The message names the source
 without its query string or user name, since those can hold a credential.
 
-This applies to silent installs only. The interactive installer does not fail:
-it carries on with a local configuration, so check `boot.ini` afterwards if you
-passed `CONFIGURATION_TYPE` to it.
+The interactive installer applies the same rule when `CONFIGURATION_TYPE` or
+`IMPORT_CONFIG` is on its command line. It shows the reason on a page titled
+*NSClient++ Configuration* with **Next** disabled: cancel, correct the problem
+or the command line, and start it again. It does not offer another
+configuration to pick instead, because one given on the command line takes
+precedence over the choice made in the wizard.
 
 The configuration is loaded a second time while the files are being installed,
 by the `LocalSystem` account the service runs as. If it loaded for you but not
