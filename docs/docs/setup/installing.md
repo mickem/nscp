@@ -634,6 +634,23 @@ $ msiexec /i NSCP-VERSION-x64.msi ADDLOCAL=ALL REMOVE=PythonScript INSTALLLOCATI
 
 A list of all the MSI options can be found below.
 
+Pass each option by the name in the table, as `NAME=value`. The installer log
+also shows properties called `KEY_<NAME>` and `DEFAULT_<NAME>`: those are its
+own working copies (the value it is about to write, and the value it found in
+the existing configuration) and are not options. A `KEY_` value given on the
+command line is overwritten before it is used. `CONF_CAN_CHANGE` is internal
+in the same way: the installer works it out, and `ALLOW_CONFIGURATION=0` is the
+option that stops it from changing the configuration.
+
+The `CONF_*` options switch a module on with `1` (or `enabled`, `true`, `yes`,
+`on`) and off with `0` (or `disabled`, `false`, `no`, `off`). Leaving the value
+empty (`CONF_WEB=`) is the same as not giving the option, so it does not switch
+anything off.
+
+An option is only written when it differs from what the configuration already
+holds, so on an upgrade the log reports the others as `IGNORING property not
+changed`.
+
 | Keyword             | Description                                                                                                             |
 |---------------------|-------------------------------------------------------------------------------------------------------------------------|
 | INSTALLLOCATION     | Folder where NSClient++ is installed.                                                                                   |
@@ -1023,12 +1040,17 @@ This is done by adding `/l* log.txt` to the command line (you can of course chan
 
 ## Specifying your monitoring tool
 
-There is an option which can be used to define a base-line for your monitoring tool.
-If you do not have a supported monitoring tool you can set it to "none" which will use the generic configuration which 
-works with all monitoring tools.
+`MONITORING_TOOL` selects the base-line the installer starts from. The options you pass are applied on top of it, so
+the base-line only decides what you get for the options you leave out.
+
+| Value     | Base-line                                                                                                                                             |
+|-----------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `GENERIC` | The default, logged as "Setting base config as Generic": the common checks, the NRPE server (mode `SECURE`) and the web server enabled, `allowed hosts = 127.0.0.1` and a generated password. |
+| `OP5`     | The op5 profile, see below.                                                                                                                             |
+| `none`    | No base-line: nothing is enabled and nothing is written unless an option asks for it. Any value other than the two above does the same.               |
 
 ```
-msiexec /i NSCP-<version>.msi MONITORING_TOOL=none
+msiexec /i NSCP-<version>.msi MONITORING_TOOL=none CONF_NRPE=1 ALLOWED_HOSTS=10.0.0.1
 ```
 
 ### Silent op5 install
@@ -1343,3 +1365,24 @@ As a last resort verification can be turned off with `TLS_VERIFY_MODE=none`,
 which makes the download trust whatever answers. Do this only on a network you
 control; it is the one setting that turns a compromised or spoofed settings
 server into remote code execution on every agent that boots against it.
+
+### When the configuration cannot be loaded
+
+A silent install that names a configuration with `CONFIGURATION_TYPE` or
+`IMPORT_CONFIG` and cannot load it fails, with exit code 1603 and before any
+file is copied. The reason is in the log (`/l*v install.log`), on a line
+starting with `The configuration given on the command line`, for instance:
+
+```
+The configuration given on the command line (https://myserver.com/nsclient.ini) could not be loaded: Failed to download ...: certificate verify failed
+```
+
+`certificate verify failed` means the machine does not trust the CA that
+issued the settings server's certificate: add that CA to the Windows ROOT
+store or pass `TLS_CA`, as described above. The interactive installer shows the
+same error on a page of its own instead of failing.
+
+Up to and including 0.29.0 such an install succeeded with a default local configuration and
+none of the other options applied, so check hosts that were installed that way:
+their `boot.ini` points at `ini://${shared-path}/nsclient.ini` and not at the
+settings server.
