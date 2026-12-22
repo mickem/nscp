@@ -5,7 +5,9 @@
 
 #include <cctype>
 #include <list>
+#include <str/no_locale.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace str {
@@ -36,12 +38,7 @@ inline void replace(std::string& string, const std::string& replace, const std::
  * boost::to_lower) gives a different answer on a host with another locale,
  * and applied byte by byte it can mangle the UTF-8 of anything outside ASCII.
  */
-inline std::string ascii_lower(std::string text) {
-  for (char& c : text) {
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-  }
-  return text;
-}
+inline std::string ascii_lower(std::string text) { return no_locale::lower(std::move(text)); }
 
 //
 // Unescape

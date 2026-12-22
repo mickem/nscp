@@ -5,11 +5,10 @@
 
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
-#include <cctype>
 #include <cmath>
 #include <numeric>
 #include <stdexcept>
-#include <str/number_format.hpp>
+#include <str/no_locale.hpp>
 #include <string>
 
 namespace ncpa {
@@ -28,7 +27,7 @@ double round2(const double v) {
 // Locale-neutral, unlike snprintf: the agent runs with the user's locale, and
 // "86,50" on a Swedish or German host would read as two values to
 // check_ncpa.py and every perfdata parser.
-std::string format_double(const double v) { return str::render_fixed(v, 2); }
+std::string format_double(const double v) { return str::no_locale::fixed(v, 2); }
 
 std::string format_int(const double v) { return std::to_string(static_cast<long long>(v)); }
 
@@ -60,6 +59,29 @@ std::string value::format() const {
   return format_double(number);
 }
 
+bool byte_scale(const std::string &units, double &factor, std::string &prefix) {
+  static const struct {
+    const char *name;
+    double factor;
+    const char *prefix;
+  } scales[] = {{"K", 1e3, "k"},
+                {"M", 1e6, "M"},
+                {"G", 1e9, "G"},
+                {"T", 1e12, "T"},
+                {"KI", 1024.0, "Ki"},
+                {"MI", 1048576.0, "Mi"},
+                {"GI", 1073741824.0, "Gi"},
+                {"TI", 1099511627776.0, "Ti"}};
+  const std::string u = str::no_locale::upper(units);
+  for (const auto &s : scales) {
+    if (u != s.name) continue;
+    factor = s.factor;
+    prefix = s.prefix;
+    return true;
+  }
+  return false;
+}
+
 void adjust_scale(values_type &vals, const std::string &units, std::string &unit) {
   if (units.empty()) return;
   // Only a byte-valued node scales. A percentage or a count keeps the number it
@@ -67,43 +89,17 @@ void adjust_scale(values_type &vals, const std::string &units, std::string &unit
   // agent does, and what makes `units` safe to send on every request.
   if (unit != "b" && unit != "B") return;
 
-  std::string u = boost::to_upper_copy(units);
   double factor = 1.0;
-  std::string suffix;
-  if (u == "T") {
-    factor = 1e12;
-    suffix = "T";
-  } else if (u == "G") {
-    factor = 1e9;
-    suffix = "G";
-  } else if (u == "M") {
-    factor = 1e6;
-    suffix = "M";
-  } else if (u == "K") {
-    factor = 1e3;
-    suffix = "k";
-  } else if (u == "TI") {
-    factor = 1099511627776.0;
-    suffix = "Ti";
-  } else if (u == "GI") {
-    factor = 1073741824.0;
-    suffix = "Gi";
-  } else if (u == "MI") {
-    factor = 1048576.0;
-    suffix = "Mi";
-  } else if (u == "KI") {
-    factor = 1024.0;
-    suffix = "Ki";
-  } else if (u == "B") {
+  std::string prefix;
+  if (!byte_scale(units, factor, prefix)) {
     // An explicit `-u B` does not scale, but it does force the values to whole
     // bytes (NCPA: `if units == "B": val = int(val)`).
+    if (str::no_locale::upper(units) != "B") return;
     for (value &v : vals) {
       if (v.is_string) continue;
       v.number = std::trunc(round2(v.number));
       v.is_integer = true;
     }
-    return;
-  } else {
     return;
   }
 
@@ -112,7 +108,7 @@ void adjust_scale(values_type &vals, const std::string &units, std::string &unit
     v.number = round2(v.number / factor);
     v.is_integer = false;
   }
-  unit = suffix + unit;
+  unit = prefix + unit;
 }
 
 void aggregate_values(values_type &vals, const std::string &mode) {
@@ -146,13 +142,6 @@ void aggregate_values(values_type &vals, const std::string &mode) {
   }
 }
 
-std::string capitalize(const std::string &s) {
-  if (s.empty()) return s;
-  std::string out = boost::to_lower_copy(s);
-  out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
-  return out;
-}
-
 std::string elapsed_time(const double seconds) {
   struct interval {
     const char *name;
@@ -179,7 +168,7 @@ check_result render_check(const values_type &vals, const std::string &unit, cons
 
   std::string proper_name = opts.title.empty() ? ropts.node_name : opts.title;
   boost::replace_all(proper_name, "|", "/");
-  if (ropts.capitalize_title) proper_name = capitalize(proper_name);
+  if (ropts.capitalize_title) proper_name = str::no_locale::capitalize(proper_name);
 
   // The status is the check's: it judged the thresholds before the values
   // got here. What is left is NCPA's answer to a threshold on a text value -

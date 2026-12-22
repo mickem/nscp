@@ -98,6 +98,12 @@ struct render_options {
   std::string node_name;
 };
 
+// NCPA's `units` for a byte value: the divisor and the prefix it puts on the
+// unit ("Gi" -> 1073741824, "Gi"; "k" for K, as NCPA spells it). Matched
+// without regard to case. False for anything else, `B` included: that one
+// does not scale, it only truncates.
+bool byte_scale(const std::string &units, double &factor, std::string &prefix);
+
 // Apply the `units` prefix. NCPA only rescales a node whose unit is "b" or "B";
 // anything else keeps its value, so `-u G` on a percentage is a no-op. `unit`
 // is rewritten in place when a factor was applied ("B" -> "GiB").
@@ -106,11 +112,6 @@ void adjust_scale(values_type &vals, const std::string &units, std::string &unit
 // max / min / sum / avg collapse the list to one value; anything else (NCPA's
 // default is the string "None") leaves it untouched.
 void aggregate_values(values_type &vals, const std::string &mode);
-
-// Python's str.capitalize(): first character upper, every other character
-// lower. NCPA titles go through it, so "used_percent" is reported as
-// "Used_percent" and a camel-cased name is flattened.
-std::string capitalize(const std::string &s);
 
 // "1 day 3 hours 4 minutes 12 seconds", the text NCPA substitutes for the raw
 // number when the node is named `uptime`.

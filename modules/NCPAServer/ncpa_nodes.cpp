@@ -5,12 +5,12 @@
 
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
-#include <cctype>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nscapi/protobuf/facts.hpp>
-#include <str/xtos.hpp>
+#include <str/no_locale.hpp>
 #include <utility>
 
 namespace ncpa {
@@ -26,15 +26,15 @@ namespace {
 const char *const kRowSeparator = ",";
 
 // A number as a check rendered it. Every value the queries ask for is a whole,
-// non-negative number (percentages, bytes under decimals=0, seconds), so the
-// digits are read without the locale - a Swedish std::stod stops at a '.'.
+// non-negative number (percentages, bytes under decimals=0, seconds), so
+// anything else means the check answered in a shape this does not read.
 // `unit` is a suffix the check appends (check_memory's "B" under byte-unit=B,
 // check_uptime's "s" under max-unit=s).
 bool parse_number(std::string text, double &out, const char unit = '\0') {
   boost::algorithm::trim(text);
   if (unit != '\0' && !text.empty() && text.back() == unit) text.pop_back();
   unsigned long long whole = 0;
-  if (!str::parse_unsigned(text, whole)) return false;
+  if (!str::no_locale::parse_unsigned(text, whole)) return false;
   out = static_cast<double>(whole);
   return true;
 }
@@ -140,28 +140,6 @@ bool scale_range(const std::string &text, const double factor, std::string &out)
   return true;
 }
 
-// NCPA's `units` factor for a byte value; 1 for none (and for B, which only
-// truncates).
-double byte_factor(const std::string &units) {
-  static const struct {
-    const char *name;
-    double factor;
-  } factors[] = {{"K", 1e3}, {"M", 1e6}, {"G", 1e9}, {"T", 1e12}, {"KI", 1024.0}, {"MI", 1048576.0}, {"GI", 1073741824.0}, {"TI", 1099511627776.0}};
-  const std::string u = boost::algorithm::to_upper_copy(units);
-  for (const auto &f : factors) {
-    if (u == f.name) return f.factor;
-  }
-  return 1.0;
-}
-
-std::string capitalized_family(const std::string &family) {
-  // NCPA reports platform.system(): Linux, Windows, Darwin.
-  if (family.empty()) return family;
-  std::string out = boost::algorithm::to_lower_copy(family);
-  out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
-  return out;
-}
-
 void read_string(const PB::Facts::Object &object, const std::string &key, std::string &out) {
   for (const PB::Facts::Field &field : object.fields()) {
     if (field.key() == key && field.value().kind_case() == PB::Facts::Value::kStringValue) out = field.value().string_value();
@@ -220,7 +198,11 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
             boost::algorithm::join(path, "/") + "). Leave out -w/-c, or the " + (opts.delta ? "delta" : "aggregate") + " option.";
     return false;
   }
-  const double factor = t.bytes && opts.unit.empty() ? byte_factor(opts.units) : 1.0;
+  // NCPA's `units` factor for a byte value; 1 for none (and for B, which only
+  // truncates).
+  double factor = 1.0;
+  std::string prefix;
+  if (t.bytes && opts.unit.empty()) byte_scale(opts.units, factor, prefix);
   if (!range_expression(opts.warning, t.spec, factor, out.warning) || !range_expression(opts.critical, t.spec, factor, out.critical)) {
     error = kImproperRange;
     return false;
@@ -281,13 +263,11 @@ query source_query(const std::string &source, const bound_check *check) {
 }
 
 bool core_index(const std::string &name, long &index) {
-  std::string label = nscapi::metrics::core_label(name);
-  if (label.empty() || !std::all_of(label.begin(), label.end(), [](const unsigned char c) { return std::isdigit(c) != 0; })) return false;
-  try {
-    index = std::stol(label);
-  } catch (const std::exception &) {
+  unsigned long long parsed = 0;
+  if (!str::no_locale::parse_unsigned(nscapi::metrics::core_label(name), parsed) ||
+      parsed > static_cast<unsigned long long>((std::numeric_limits<long>::max)()))
     return false;
-  }
+  index = static_cast<long>(parsed);
   return true;
 }
 
@@ -375,7 +355,8 @@ node_ptr build_system(const os_facts &os, const std::string &host_name, const tr
   // The node exists either way: the XI wizard reads it, so removing it would
   // break discovery rather than hide anything.
   text("agent_version", options.expose_version ? options.agent_version : std::string("hidden"));
-  text("system", capitalized_family(os.family));
+  // NCPA reports platform.system(): Linux, Windows, Darwin.
+  text("system", str::no_locale::capitalize(os.family));
   // What Python's platform.processor() answers on Linux: the architecture.
   text("processor", os.arch);
   return system;
