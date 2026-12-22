@@ -43,6 +43,7 @@
 #include <win/acl.hpp>
 
 #include "../service/windows_ca_store.hpp"
+#include "conf_flag.hpp"
 #include "installer_helper.hpp"
 #include "keys.hpp"
 #include "nrpe_mode.hpp"
@@ -568,8 +569,46 @@ extern "C" UINT __stdcall ApplyTool(MSIHANDLE hInstall) {
   return ERROR_SUCCESS;
 }
 
-extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
-  msi_helper h(hInstall, L"ImportConfig");
+namespace {
+
+// Copies an on/off property from the command line into KEY_<prop>, as
+// applyPropertyValue does, but normalised first (see conf_flag.hpp): the
+// readers of KEY_CONF_* do not all accept the same spellings of "on".
+void apply_flag_value(msi_helper &h, const std::wstring &key) {
+  const std::wstring wanted = utf8::cvt<std::wstring>(installer::conf_flag::normalise(utf8::cvt<std::string>(h.getProperyValue(key))));
+  if (wanted.empty()) return;
+  h.logMessage(L" -- Setting " + std::wstring(PREFIX_KEY) + key + L"='" + wanted + L"' (applied) from '" + h.getProperyKey(key) + L"'");
+  h.setMsiProperty(PREFIX_KEY + key, wanted);
+}
+
+// A configuration the operator named - CONFIGURATION_TYPE or IMPORT_CONFIG on
+// the command line - could not be loaded.
+//
+// This used to be swallowed. On a host with no configuration yet ImportConfig
+// took it for "there is no configuration", returned success before any of the
+// command-line properties had been applied, and the install went on to finish
+// with exit code 0, a default local nsclient.ini and none of what was asked
+// for: a settings server whose certificate did not verify produced an agent
+// that never looked at that server, and the only trace was in a verbose log.
+//
+// Unattended (the execute sequence: nobody is watching) that is a failed
+// install, before a single file has been copied. With the dialogs running the
+// action is a DoAction behind a button, so it flags the error for the
+// invalid-configuration page instead, which shows it.
+UINT named_config_failed(msi_helper &h, const bool unattended, const std::wstring &context, const std::wstring &reason) {
+  const std::wstring msg = L"The configuration given on the command line (" + context + L") could not be loaded: " + boost::algorithm::trim_copy(reason);
+  h.setError(L"ImportConfig::named_config", msg);
+  h.setConfHasErrors(L"The configuration given on the command line could not be loaded");
+  dump_config(h, L"After ImportConfig");
+  if (!unattended) return ERROR_SUCCESS;
+  h.errorMessage(msg);
+  h.logMessage(L"Nothing was installed. If this is an https:// source whose certificate this machine does not trust, pass TLS_CA=<the issuing CA, as a PEM "
+               L"file>.");
+  return ERROR_INSTALL_FAILURE;
+}
+
+UINT import_config(MSIHANDLE hInstall, const bool unattended) {
+  msi_helper h(hInstall, unattended ? L"ImportConfigUnattended" : L"ImportConfig");
   try {
     dump_config(h, L"Before ImportConfig");
 
@@ -614,6 +653,10 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
     }
     auto default_context = h.getProperyKey(CONFIGURATION_TYPE);
     auto context = wanted_context.empty() ? default_context : wanted_context;
+    // The operator named this configuration, as opposed to it being whatever
+    // the host already has: failing to load it is then an error, not a guess
+    // that there is nothing there (see named_config_failed).
+    const bool named_config = !boost::algorithm::trim_copy(wanted_context).empty();
     h.logMessage(L"Reading existing config using: " + context + L" tls version=" + utf8::cvt<std::wstring>(tls_version) + L", tls_verify=" +
                  utf8::cvt<std::wstring>(tls_verify_mode) + L", tls_ca=" + utf8::cvt<std::wstring>(tls_ca));
 
@@ -632,6 +675,9 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
     provider.set_shared_path(import_shared.folder);
     if (user_ca) provider.use_user_ca();
     if (!settings_manager::init_installer_settings(&provider, utf8::cvt<std::string>(context), tls_version, tls_verify_mode, tls_ca)) {
+      if (named_config) {
+        return named_config_failed(h, unattended, context, provider.has_errors() ? provider.get_error() : L"the settings context had fatal errors");
+      }
       h.setError(L"ImportConfig::init_installer_settings", L"Settings context had fatal errors");
       h.setConfHasErrors(L"Failed to load existing configuration");
       dump_config(h, L"After ImportConfig");
@@ -643,6 +689,9 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
         h.logMessage(l);
       }
       h.logMessage(L"Settings context reported errors (debug log end)");
+      if (named_config) {
+        return named_config_failed(h, unattended, context, provider.get_error());
+      }
       if (!settings_manager::has_boot_conf()) {
         h.logMessage(L"boot.conf was NOT found (so no new configuration)");
         if (settings_manager::context_exists(DEFAULT_CONF_OLD_LOCATION)) {
@@ -653,7 +702,9 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
           return ERROR_SUCCESS;
         } else {
           h.logMessage(L"Failed to read configuration but no configuration was found (so we are assuming there is no configuration).");
-          h.setConfCanChange(true, L"Why do we ignore errors here?");
+          // Only reached for the configuration the host is assumed to have,
+          // never for one the operator named (named_config_failed above).
+          h.setConfCanChange(true, L"No existing configuration found");
           dump_config(h, L"After ImportConfig");
           return ERROR_SUCCESS;
         }
@@ -780,12 +831,12 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
     h.logMessage(L"Determaining which keys have changed");
     h.applyPropertyValue(ALLOWED_HOSTS);
     h.applyPropertyValue(NSCLIENT_PWD, true);
-    h.applyPropertyValue(CONF_SCHEDULER);
-    h.applyPropertyValue(CONF_CHECKS);
-    h.applyPropertyValue(CONF_NRPE);
-    h.applyPropertyValue(CONF_NSCA);
-    h.applyPropertyValue(CONF_WEB);
-    h.applyPropertyValue(CONF_NSCLIENT);
+    apply_flag_value(h, CONF_SCHEDULER);
+    apply_flag_value(h, CONF_CHECKS);
+    apply_flag_value(h, CONF_NRPE);
+    apply_flag_value(h, CONF_NSCA);
+    apply_flag_value(h, CONF_WEB);
+    apply_flag_value(h, CONF_NSCLIENT);
     h.applyPropertyValue(NRPEMODE);
 
     h.applyPropertyValue(CONFIGURATION_TYPE);
@@ -812,6 +863,15 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
   }
   return ERROR_SUCCESS;
 }
+
+}  // namespace
+
+// Behind the configuration pages' buttons (a DoAction).
+extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) { return import_config(hInstall, false); }
+// In the execute sequence: a silent install, or fleet mode, which skips the
+// configuration pages. The only difference is what happens when a
+// configuration named on the command line cannot be loaded.
+extern "C" UINT __stdcall ImportConfigUnattended(MSIHANDLE hInstall) { return import_config(hInstall, true); }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 bool write_config(msi_helper &h, std::wstring path, std::wstring file);
@@ -1290,6 +1350,15 @@ extern "C" UINT __stdcall ExecWriteConfig(MSIHANDLE hInstall) {
     h.logMessage(L"Loading config: " + utf8::cvt<std::wstring>(source_context));
     if (!settings_manager::init_installer_settings(&provider, source_context, use_tls_version, use_tls_verify_mode, use_tls_ca)) {
       h.errorMessage(L"Failed to boot settings when writing: " + provider.get_error());
+      // Returning success here left an install that reported nothing wrong and
+      // had written none of what it was asked to: no boot.ini, no settings. So
+      // it fails where there was something to write. Where configuration
+      // changes are not allowed there is only the boot.ini pointer left to
+      // set, and a host whose existing configuration will not boot still has
+      // to be upgradable - that one carries on, as before.
+      if (update_nsclient_ini || do_import) {
+        return ERROR_INSTALL_FAILURE;
+      }
       return ERROR_SUCCESS;
     }
 

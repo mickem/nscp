@@ -435,6 +435,11 @@
     </Feature>
 
     <CustomAction Id='ImportConfig'			    BinaryKey='InstallerHelper' DllEntry='ImportConfig'			    Impersonate='yes' Execute="immediate" Return="check" />
+    <!-- The same action for the execute sequence, where nobody is watching: a
+         configuration named on the command line (CONFIGURATION_TYPE,
+         IMPORT_CONFIG) that cannot be loaded fails the install here, where the
+         dialog variant above flags it for the invalid-configuration page. -->
+    <CustomAction Id='ImportConfigUnattended'	BinaryKey='InstallerHelper' DllEntry='ImportConfigUnattended'	Impersonate='yes' Execute="immediate" Return="check" />
 
     <CustomAction Id='BackupConfig'	BinaryKey='InstallerHelper' DllEntry='BackupConfig'	Impersonate='yes' Execute="immediate" Return="check" />
     <CustomAction Id='ScheduleWriteConfig'	BinaryKey='InstallerHelper' DllEntry='ScheduleWriteConfig'	Impersonate='yes' Execute="immediate" Return="check" />
@@ -579,7 +584,7 @@
       <Custom Action="DetectTool" After="CostFinalize">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
       <Custom Action="NeedUninstall" After="FindRelatedProducts">1</Custom>
       <Custom Action="ApplyTool" After="DetectTool">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
-      <Custom Action="ImportConfig" After="ApplyTool">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
+      <Custom Action="ImportConfigUnattended" After="ApplyTool">NOT (REMOVE ="ALL") AND (NOT UILevel=5 OR FLEET_SERVER)</Custom>
 
       <Custom Action="PreventDowngrading" After="FindRelatedProducts">NEWERVERSIONDETECTED</Custom>
       <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>

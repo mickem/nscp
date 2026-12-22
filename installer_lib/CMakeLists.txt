@@ -270,6 +270,8 @@ set(SRCS
     nrpe_mode.hpp
     # Likewise, for vcredist_test.cpp.
     vcredist.hpp
+    # Likewise, for conf_flag_test.cpp.
+    conf_flag.hpp
     ${NSCP_INCLUDEDIR}/win/service_control.hpp
     ${NSCP_ERROR_CPP}
     ${NSCP_ERROR_HPP}

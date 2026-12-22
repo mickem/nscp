@@ -1201,3 +1201,15 @@ NSCP_CREATE_TEST(
     INCLUDES
         ${CMAKE_SOURCE_DIR}/installer_lib
 )
+
+# What counts as "on" for a CONF_* installer property (CONF_NRPE=enabled,
+# CONF_CHECKS=1, ...). Same arrangement again: a header free of MSI.
+NSCP_CREATE_TEST(
+    installer_conf_flag_test
+    SOURCES
+        ${CMAKE_SOURCE_DIR}/installer_lib/conf_flag_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${CMAKE_SOURCE_DIR}/installer_lib
+)
