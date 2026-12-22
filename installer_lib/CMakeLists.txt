@@ -272,6 +272,8 @@ set(SRCS
     vcredist.hpp
     # Likewise, for conf_flag_test.cpp.
     conf_flag.hpp
+    # Likewise, for named_config_test.cpp.
+    named_config.hpp
     ${NSCP_INCLUDEDIR}/win/service_control.hpp
     ${NSCP_ERROR_CPP}
     ${NSCP_ERROR_HPP}

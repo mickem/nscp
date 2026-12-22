@@ -1213,3 +1213,15 @@ NSCP_CREATE_TEST(
     INCLUDES
         ${CMAKE_SOURCE_DIR}/installer_lib
 )
+
+# Whether a configuration named on the installer's command line counts as
+# loaded, loaded with errors the host already lived with, or failed.
+NSCP_CREATE_TEST(
+    installer_named_config_test
+    SOURCES
+        ${CMAKE_SOURCE_DIR}/installer_lib/named_config_test.cpp
+    LIBRARIES
+        GTest::gtest_main
+    INCLUDES
+        ${CMAKE_SOURCE_DIR}/installer_lib
+)

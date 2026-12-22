@@ -1382,6 +1382,17 @@ issued the settings server's certificate: add that CA to the Windows ROOT
 store or pass `TLS_CA`, as described above. The interactive installer shows the
 same error on a page of its own instead of failing.
 
+The configuration is loaded a second time while the files are being installed,
+by the `LocalSystem` account the service runs as. If it loaded for you but not
+for that account - the CA is in your own certificate store and not the
+machine's, or the proxy is configured per user - the install fails there, is
+rolled back, and the log line says `could not be loaded by the LocalSystem
+account`.
+
+An upgrade that names the configuration the host already uses does not fail
+on errors in it: they are logged and the configuration is left alone, so a
+deployment can repeat the same command line while the settings server is down.
+
 Up to and including 0.29.0 such an install succeeded with a default local configuration and
 none of the other options applied, so check hosts that were installed that way:
 their `boot.ini` points at `ini://${shared-path}/nsclient.ini` and not at the

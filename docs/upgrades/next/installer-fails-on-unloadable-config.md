@@ -8,7 +8,8 @@ action: conditional
 What to check:
 
 - Hosts installed this way by an earlier version may never have used the settings server. Their `boot.ini` then reads `1 = ini://${shared-path}/nsclient.ini` instead of the url.
-- A deployment that repeats `CONFIGURATION_TYPE=https://...` on every upgrade now fails while the settings server is unreachable, where it used to upgrade and leave the configuration alone. Leave the option out of the upgrade command, or retry.
+- The configuration is loaded twice, the second time as `LocalSystem`, which is what the service runs as. A settings server that only the installing user can reach or verify (a CA in the user's own certificate store, a per-user proxy) now fails the install at that point and rolls it back, where it used to leave an agent that could not fetch its configuration.
+- An upgrade is not affected when it names the configuration the host already uses, as a deployment that repeats `CONFIGURATION_TYPE=...` on every run does. Errors in that configuration - an unreachable settings server, an include that cannot be read - are logged and the upgrade leaves the configuration alone, as before. Naming a *different* configuration on an upgrade is a switch, and fails like a fresh install does when the new one cannot be loaded.
 - For a certificate from a private CA, add the CA to the Windows ROOT store or pass `TLS_CA=<pem file>`. See [Verifying the settings server](installing.md#verifying-the-settings-server).
 
 Two smaller fixes to the `CONF_*` options ride along, with nothing to do unless you relied on the old outcome: `CONF_CHECKS=enabled` now enables the check modules (it disabled them; only `1` worked), and `CONF_NRPE=enabled` now also applies the `NRPEMODE` transport-security preset, as `CONF_NRPE=1` always did. All `CONF_*` options take `1`/`enabled`/`true`/`yes`/`on` and `0`/`disabled`/`false`/`no`/`off`.
