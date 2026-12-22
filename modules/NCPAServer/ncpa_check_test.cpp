@@ -11,6 +11,9 @@
 
 #include <gtest/gtest.h>
 
+#include <clocale>
+#include <string>
+
 namespace {
 
 using ncpa::check_result;
@@ -18,66 +21,6 @@ using ncpa::render_options;
 using ncpa::request_options;
 using ncpa::value;
 using ncpa::values_type;
-
-// --------------------------------------------------------------------------
-// Nagios range syntax
-// --------------------------------------------------------------------------
-
-TEST(ncpa_range, plain_threshold_alerts_above_and_below_zero) {
-  EXPECT_FALSE(ncpa::is_within_range("10", 5));
-  EXPECT_FALSE(ncpa::is_within_range("10", 10));
-  EXPECT_TRUE(ncpa::is_within_range("10", 10.5));
-  // NCPA alerts on any negative value for a bare threshold. Odd, deliberate,
-  // and relied upon by checks written against the real agent.
-  EXPECT_TRUE(ncpa::is_within_range("10", -1));
-}
-
-TEST(ncpa_range, minimum_alerts_below) {
-  EXPECT_TRUE(ncpa::is_within_range("10:", 9));
-  EXPECT_FALSE(ncpa::is_within_range("10:", 10));
-  EXPECT_FALSE(ncpa::is_within_range("10:", 1000));
-  // Unlike the bare threshold, a minimum does not alert on a negative value
-  // for its own sake - it alerts because a negative value is below it.
-  EXPECT_TRUE(ncpa::is_within_range("-20:", -30));
-  EXPECT_FALSE(ncpa::is_within_range("-20:", -10));
-}
-
-TEST(ncpa_range, maximum_alerts_above) {
-  EXPECT_FALSE(ncpa::is_within_range(":10", 5));
-  EXPECT_TRUE(ncpa::is_within_range(":10", 11));
-  EXPECT_TRUE(ncpa::is_within_range(":10", -1));
-}
-
-TEST(ncpa_range, negative_infinity_maximum_ignores_negatives) {
-  EXPECT_TRUE(ncpa::is_within_range("~:10", 11));
-  EXPECT_FALSE(ncpa::is_within_range("~:10", -100));
-}
-
-TEST(ncpa_range, outside_and_inside_a_band) {
-  EXPECT_FALSE(ncpa::is_within_range("10:20", 15));
-  EXPECT_TRUE(ncpa::is_within_range("10:20", 9));
-  EXPECT_TRUE(ncpa::is_within_range("10:20", 21));
-
-  EXPECT_TRUE(ncpa::is_within_range("@10:20", 15));
-  EXPECT_FALSE(ncpa::is_within_range("@10:20", 9));
-  EXPECT_FALSE(ncpa::is_within_range("@10:20", 21));
-}
-
-TEST(ncpa_range, empty_range_never_alerts) { EXPECT_FALSE(ncpa::is_within_range("", 12345)); }
-
-TEST(ncpa_range, a_malformed_range_throws) {
-  // What turns a typo in -w into UNKNOWN rather than a check that silently
-  // never fires.
-  EXPECT_THROW(ncpa::is_within_range("not-a-range", 1), std::runtime_error);
-  EXPECT_THROW(ncpa::is_within_range("10:20:30", 1), std::runtime_error);
-}
-
-TEST(ncpa_range, decimals_and_negative_bounds_parse) {
-  EXPECT_TRUE(ncpa::is_within_range("10.5", 10.6));
-  EXPECT_FALSE(ncpa::is_within_range("10.5", 10.5));
-  EXPECT_FALSE(ncpa::is_within_range("-10:-5", -7));
-  EXPECT_TRUE(ncpa::is_within_range("-10:-5", -11));
-}
 
 // --------------------------------------------------------------------------
 // units scaling
@@ -212,26 +155,58 @@ TEST(ncpa_render, ok_line_matches_the_agent) {
   EXPECT_EQ(result.stdout_text, "OK: Percent was 3.20 % | 'percent'=3.20%;80;90;");
 }
 
-TEST(ncpa_render, thresholds_pick_the_prefix_and_the_return_code) {
+// The agent runs with the user's locale. A decimal comma would split every
+// value in two for check_ncpa.py and any perfdata parser.
+TEST(ncpa_render, a_decimal_comma_locale_still_renders_a_decimal_point) {
+  const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+  bool comma = false;
+  for (const char *name : {"sv_SE.UTF-8", "sv_SE.utf8", "de_DE.UTF-8", "de_DE.utf8", "sv-SE", "de-DE", "Swedish"}) {
+    if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+      comma = true;
+      break;
+    }
+  }
+  if (!comma) GTEST_SKIP() << "no decimal-comma locale installed";
+
+  request_options opts;
+  opts.warning = "80";
+  render_options ropts;
+  ropts.node_name = "percent";
+  const check_result result = ncpa::render_check(values_type{value::from_double(86.5)}, "%", opts, ropts);
+  std::setlocale(LC_NUMERIC, before.c_str());
+  EXPECT_EQ(result.stdout_text, "OK: Percent was 86.50 % | 'percent'=86.50%;80;;");
+}
+
+TEST(ncpa_render, the_checks_status_picks_the_prefix_and_the_return_code) {
+  // The thresholds were judged by the check that measured the value; the
+  // renderer prints them and reports its status.
   request_options opts;
   opts.warning = "80";
   opts.critical = "90";
   render_options ropts;
   ropts.node_name = "percent";
 
+  opts.status = 1;
   check_result result = ncpa::render_check(values_type{value::from_double(85)}, "%", opts, ropts);
   EXPECT_EQ(result.returncode, 1);
   EXPECT_EQ(result.stdout_text, "WARNING: Percent was 85.00 % | 'percent'=85.00%;80;90;");
 
+  opts.status = 2;
   result = ncpa::render_check(values_type{value::from_double(95)}, "%", opts, ropts);
   EXPECT_EQ(result.returncode, 2);
   EXPECT_EQ(result.stdout_text, "CRITICAL: Percent was 95.00 % | 'percent'=95.00%;80;90;");
+
+  opts.status = 3;
+  result = ncpa::render_check(values_type{value::from_double(95)}, "%", opts, ropts);
+  EXPECT_EQ(result.returncode, 3);
+  EXPECT_EQ(result.stdout_text.compare(0, 8, "UNKNOWN:"), 0) << result.stdout_text;
 }
 
 TEST(ncpa_render, a_list_gets_one_indexed_perfdata_label_per_value) {
   request_options opts;
   opts.warning = "80";
   opts.critical = "90";
+  opts.status = 2;
   render_options ropts;
   ropts.node_name = "percent";
 
@@ -334,16 +309,6 @@ TEST(ncpa_render, a_threshold_on_a_string_node_is_unknown_rather_than_ok) {
   const check_result result = ncpa::render_check(values_type{value::from_string("0.19.0")}, "", opts, ropts);
   EXPECT_EQ(result.returncode, 3);
   EXPECT_NE(result.stdout_text.find("could not convert string to float"), std::string::npos);
-}
-
-TEST(ncpa_render, a_malformed_threshold_is_unknown) {
-  request_options opts;
-  opts.warning = "eighty";
-  render_options ropts;
-  ropts.node_name = "percent";
-  const check_result result = ncpa::render_check(values_type{value::from_double(1)}, "%", opts, ropts);
-  EXPECT_EQ(result.returncode, 3);
-  EXPECT_EQ(result.stdout_text, "Improper warning/critical format.");
 }
 
 TEST(ncpa_render, a_pipe_in_the_title_becomes_a_slash) {

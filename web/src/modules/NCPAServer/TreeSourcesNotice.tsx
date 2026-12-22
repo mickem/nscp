@@ -1,0 +1,66 @@
+// Says whether what the built-in tree is answered from is there - the system
+// module, CheckSecurity and the `os` facts - and switches the facts on when
+// they are off. The facts key belongs to the system module, so this writes its
+// settings rather than staging them with the page's own.
+import { Alert, AlertTitle, Button, Stack } from "@mui/material";
+import { useState } from "react";
+import { useGetSettingsDescriptionsQuery, useUpdateSettingsMutation } from "../../api/api.ts";
+import { treeSources } from "./ncpa.ts";
+
+export default function TreeSourcesNotice() {
+  const { data: descriptions } = useGetSettingsDescriptionsQuery();
+  const [updateSettings] = useUpdateSettingsMutation();
+  const [busy, setBusy] = useState(false);
+  if (descriptions === undefined) return null;
+  const state = treeSources(descriptions);
+  const facts = state.osFactsOff;
+
+  if (!state.systemMissing && !state.usersMissing && facts === null) {
+    return (
+      <Alert severity="success" variant="outlined">
+        cpu, memory and system are answered by CheckSystem's checks and os facts, user by CheckSecurity.
+      </Alert>
+    );
+  }
+
+  const collect = async (path: string) => {
+    setBusy(true);
+    try {
+      await updateSettings({ path, key: "os", value: "true" }).unwrap();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Stack spacing={1}>
+      {state.systemMissing && (
+        <Alert severity="warning" role="alert">
+          <AlertTitle>No system module is loaded</AlertTitle>
+          cpu, memory and system are answered by CheckSystem's checks and facts. Load it, or run nscp ncpa install,
+          which enables it.
+        </Alert>
+      )}
+      {state.usersMissing && (
+        <Alert severity="warning" role="alert">
+          <AlertTitle>CheckSecurity is not loaded</AlertTitle>
+          user is answered by its check_users. Load it, or run nscp ncpa install, which enables it.
+        </Alert>
+      )}
+      {facts !== null && (
+        <Alert
+          severity="warning"
+          role="alert"
+          action={
+            <Button color="inherit" size="small" disabled={busy} onClick={() => void collect(facts.path)}>
+              Collect OS facts
+            </Button>
+          }
+        >
+          <AlertTitle>system shows only part of what it can</AlertTitle>
+          Its operating system values (system, release or version, machine, processor) come from CheckSystem's os facts,
+          which are not collected. The change takes effect when the configuration is saved and reloaded.
+        </Alert>
+      )}
+    </Stack>
+  );
+}

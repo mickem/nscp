@@ -11,7 +11,7 @@ A server that serves the Nagios NCPA HTTP API, so Nagios Core and XI can poll NS
 `NCPAServer` serves the [Nagios Cross-Platform Agent](https://github.com/NagiosEnterprises/ncpa) (NCPA) HTTP API on
 port `5693`, so Nagios Core and Nagios XI can poll NSClient++ with the stock `check_ncpa.py` plugin and the XI NCPA
 wizard, unmodified. The module measures nothing itself: it authenticates the request with the NCPA token and answers
-it from what the agent already has - its checks, and the metrics its system module collects.
+it from what the agent already has - its checks, and the facts its system module collects.
 
 Two parts of the NCPA API are served:
 
@@ -24,8 +24,9 @@ Two parts of the NCPA API are served:
 `disk/`, `interface/`, `services/` and `processes/` are not served yet; asking for one of those nodes is answered the
 way NCPA answers any node that does not exist.
 
-The quickest way to set it up is the install command, which enables the module and the system module, publishes the
-metrics the built-in nodes are answered from, and stores the token hashed:
+The quickest way to set it up is the install command, which enables the module and the two modules the built-in
+nodes are answered by (`CheckSystem` and `CheckSecurity`), switches on the `os` facts they read, and stores the token
+hashed:
 
 ```
 nscp ncpa install --token <a long random string> --allowed-hosts 127.0.0.1,192.168.0.10
@@ -37,6 +38,10 @@ To do the same by hand, enable the modules and give the server a token:
 [/modules]
 NCPAServer = enabled
 CheckSystem = enabled
+CheckSecurity = enabled
+
+[/settings/system/unix/facts]   ; /settings/system/windows/facts on Windows
+os = true
 
 [/settings/default]
 allowed hosts = 127.0.0.1,192.168.0.10
@@ -105,35 +110,50 @@ OK: Uptime was 49 minutes 1 second | 'uptime'=2941.00s;;;
 | `cpu/count`               | The number of cores                                                                  |
 | `memory/virtual`          | Physical memory: `total`, `available`, `free`, `used`, `percent`                     |
 | `memory/swap`             | Swap (the page file on Windows): `total`, `free`, `used`, `percent`                  |
-| `system`                  | `uptime`, `node`, `system`, `release`, `version`, `machine`, `processor`, `time`, `timezone`, `agent_version` |
+| `system`                  | `uptime`, `node`, `system`, `release` (`version` on Windows), `machine`, `processor`, `time`, `agent_version` |
 | `user`                    | `count` and `list`: the users logged on                                              |
 
-`-w` and `-c` take Nagios ranges (`80`, `10:`, `@10:20`), `-u` scales a byte value (`k`, `M`, `G`, `T`, `Ki`, `Mi`,
+`-w` and `-c` take Nagios ranges (`80`, `10:`, `@10:20`) and are judged by the check that measures the node (see
+below), `-u` scales a byte value (`k`, `M`, `G`, `T`, `Ki`, `Mi`,
 `Gi`, `Ti`, or `B` for whole bytes) and a request that names no unit gets `default units`, which is `Gi` as in the
 configuration a stock NCPA agent ships with.
 
-The cpu and memory nodes and `system/uptime` are answered from the metrics the system module (`CheckSystem`)
-publishes, so that module has to be loaded and its `cpu`, `mem` and `uptime` metrics sections published at `full`:
+The module measures nothing and judges no threshold itself. Each node is answered by one of the agent's own checks,
+run with the request's `-w` and `-c` translated into the check's filter expressions, so the status is the check's:
 
-```
-[/settings/system/unix/metrics]   ; /settings/system/windows/metrics on Windows
-cpu = full
-mem = full
-uptime = full
-```
+| Node                                  | Answered by                                          | `-w 80` becomes          |
+|---------------------------------------|------------------------------------------------------|--------------------------|
+| `cpu/percent`, `user`, `system`, `idle` | `check_cpu time=5s`, per core (`aggregate=avg`: the `total` row) | `load > 80`, `user > 80`, ... |
+| `cpu/count`                           | `check_cpu`, the number of cores it lists             | `count > 80`             |
+| `memory/virtual`                      | `check_memory type=physical`                          | `used > 80%`             |
+| `memory/swap`                         | `check_pagefile`, its `total` row                     | `used > 80%`             |
+| `memory/*/used`, `total`, `free`      | as their parent, in bytes after `-u`                  | `used > 85899345920` (`-u Gi`) |
+| `system/uptime`                       | `check_uptime`                                        | `uptime > 80`            |
+| `user/count`, `user/list`             | `check_users` (`CheckSecurity`)                       | `count > 80`             |
 
-`full` is the default, `nscp ncpa install` writes it out, and the NCPA server page of the web UI shows whether it
-holds and sets it. When a section is missing after the agent has started, the log says which one:
-`NCPA: the metrics the built-in tree is answered from are incomplete: ...`. Until the first metrics round after a
-start (`metrics interval` under `[/settings/core]`, 10 seconds by default) these nodes answer as nodes that do not
-exist.
+The rest of `system` - `system`, `release` (`version` on Windows), `machine` and `processor` - is only shown, never
+judged, and comes from the system module's `os` facts. They are off until switched on (`os = true` above, which
+`nscp ncpa install` writes); without them `system` reports only `node`, `uptime`, `time` and `agent_version`. The NCPA
+server page of the web UI says when the facts are off or a module is missing, and switches the facts on.
+
+A check that does not answer - its module is not loaded, or its collector is still warming up in the first seconds
+after a start - leaves its part of the tree out of a walk, and a check request it would judge answers with the
+check's own message as UNKNOWN.
 
 ##### Differences from a real NCPA agent
 
 *   `cpu/user`, `cpu/system` and `cpu/idle` are percentages of the last sample; NCPA reports milliseconds of CPU time
     since boot. `cpu/percent`, the node the wizard and nearly every service definition use, means the same in both.
-*   The CPU load is the average over the five seconds before the last metrics round, and a round runs every
-    `metrics interval` (10 seconds by default); NCPA measures for half a second while the request waits.
+*   The CPU values are `check_cpu`'s, averaged over the last five seconds; NCPA measures for half a second while the
+    request waits.
+*   The thresholds are judged by the check, on the value it measured: a memory percentage is compared unrounded
+    (NCPA rounds to one decimal first), and the range syntax the check accepts is a little wider than NCPA's.
+*   Thresholds on a value NCPA changes before judging it - `aggregate=max`, `min` or `sum` on a `cpu` node, or
+    `delta` - and on `system/time`, which no check measures, answer UNKNOWN with a message saying so. Without
+    thresholds those options work as in NCPA. `aggregate=avg`, what the Nagios XI wizard sends, is judged on
+    `check_cpu`'s `total` row.
+*   `system` has no `timezone`, and no `version` off Windows (no `release` on Windows): no check or fact holds the
+    time zone or the kernel build string.
 *   `memory/swap` has no `swapped_in` and `swapped_out`, and `user` has no `countlist`.
 *   A literal `delta=False` (or `0`, `no`, `off`) is read as "no delta"; a real agent reads any value at all, that
     one included, as "delta". `check_ncpa.py` sends `delta=1` or nothing, which mean the same in both.

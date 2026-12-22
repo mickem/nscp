@@ -16,8 +16,6 @@
 // an empty or broken certificate is refused before start(). An empty
 // certificate is also what keeps a default one from being generated.
 
-#include "NCPAServer.h"
-
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -27,6 +25,8 @@
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <vector>
+
+#include "NCPAServer.h"
 
 // Test binaries have no generated module glue, so the plugin singleton
 // (normally provided by NSC_WRAP_DLL()) must be defined here.
@@ -293,9 +293,9 @@ TEST_F(NcpaModule, TokenHelpIsAGoodResponse) {
 
 const char *const kSystem = "CheckSystem";
 #ifdef WIN32
-const char *const kMetrics = "/settings/system/windows/metrics";
+const char *const kFacts = "/settings/system/windows/facts";
 #else
-const char *const kMetrics = "/settings/system/unix/metrics";
+const char *const kFacts = "/settings/system/unix/facts";
 #endif
 
 bool wrote(nscapi::test_helpers::stub_core &core, const std::string &path, const std::string &key, const std::string &value) {
@@ -305,9 +305,10 @@ bool wrote(nscapi::test_helpers::stub_core &core, const std::string &path, const
   return false;
 }
 
-// The built-in tree is answered from the system module's metrics, so install
-// enables that module and pins the sections the tree reads to `full`.
-TEST_F(NcpaModule, InstallEnablesTheModulesAndTheMetricsTheTreeReads) {
+// The built-in tree is answered by the system module's and the users
+// module's checks and by the `os` facts, so install enables both modules and
+// switches the facts on.
+TEST_F(NcpaModule, InstallEnablesTheModulesAndTheFactsTheTreeReads) {
   ASSERT_TRUE(load());
 
   const PB::Commands::ExecuteResponseMessage::Response r = cli({"install"});
@@ -315,9 +316,8 @@ TEST_F(NcpaModule, InstallEnablesTheModulesAndTheMetricsTheTreeReads) {
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
   EXPECT_TRUE(wrote(core(), "/modules", "NCPAServer", "enabled"));
   EXPECT_TRUE(wrote(core(), "/modules", kSystem, "enabled"));
-  EXPECT_TRUE(wrote(core(), kMetrics, "cpu", "full"));
-  EXPECT_TRUE(wrote(core(), kMetrics, "mem", "full"));
-  EXPECT_TRUE(wrote(core(), kMetrics, "uptime", "full"));
+  EXPECT_TRUE(wrote(core(), "/modules", "CheckSecurity", "enabled"));
+  EXPECT_TRUE(wrote(core(), kFacts, "os", "true"));
   // Nothing it was not asked for.
   EXPECT_FALSE(core().was_updated("token"));
   EXPECT_FALSE(core().was_updated("allowed hosts"));
@@ -351,7 +351,7 @@ TEST_F(NcpaModule, InstallHelpWritesNothing) {
 }
 
 // ============================================================================
-// The built-in tree's settings and its metrics
+// The built-in tree's settings
 // ============================================================================
 
 TEST_F(NcpaModule, TheTreeKeysDefaultToWhatAStockNcpaAgentDoes) {
@@ -359,16 +359,4 @@ TEST_F(NcpaModule, TheTreeKeysDefaultToWhatAStockNcpaAgentDoes) {
 
   EXPECT_EQ(core().default_for(kRoot, "default units"), "Gi");
   EXPECT_EQ(core().default_for(kRoot, "expose version"), "true");
-}
-
-TEST_F(NcpaModule, AnIncompleteSnapshotIsReportedOnceWithTheFix) {
-  ASSERT_TRUE(load());
-
-  // Nothing publishes metrics: every round is empty.
-  const PB::Metrics::MetricsMessage empty;
-  for (int i = 0; i < 40; ++i) module_.submitMetrics(empty);
-
-  EXPECT_TRUE(logged("the metrics the built-in tree is answered from are incomplete"));
-  EXPECT_TRUE(logged("nscp ncpa install"));
-  EXPECT_TRUE(logged(kMetrics));
 }

@@ -21,11 +21,10 @@
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <nscp/password_hash.hpp>
+#include <sstream>
 #include <str/utf8.hpp>
 #include <str/utils.hpp>
 #include <str/xtos.hpp>
-
-#include <sstream>
 #include <vector>
 
 #include "ncpa_controller.hpp"
@@ -40,21 +39,16 @@ const char *const kSettingsPath = "/settings/NCPA/server";
 // What a stock NCPA agent ships in ncpa.cfg (`default_units = Gi`), so a
 // check written against one reads the same here.
 const char *const kDefaultUnits = "Gi";
-// The module whose collectors fill the snapshot the tree is answered from
-// (modules/CheckSystemUnix registers under the same name off Windows), and
-// where its metrics publishing levels live.
+// The modules whose checks the built-in tree is answered by (modules/
+// CheckSystemUnix registers under the same name off Windows), and where the
+// system module's fact sets are switched on: system/* reads the `os` set.
 const char *const kSystemModule = "CheckSystem";
+const char *const kUsersModule = "CheckSecurity";
 #ifdef WIN32
-const char *const kSystemMetricsPath = "/settings/system/windows/metrics";
+const char *const kSystemFactsPath = "/settings/system/windows/facts";
 #else
-const char *const kSystemMetricsPath = "/settings/system/unix/metrics";
+const char *const kSystemFactsPath = "/settings/system/unix/facts";
 #endif
-// The metrics sections the tree reads; each has to be published at `full`.
-const char *const kTreeSections[] = {"cpu", "mem", "uptime"};
-// How many metrics rounds (`metrics interval`, 10 s by default) to wait before
-// saying the tree is incomplete: the collectors need a moment after start
-// before every section is there.
-const int kRoundsBeforeReport = 3;
 }  // namespace
 
 NCPAServer::NCPAServer() : auth_(std::make_shared<ncpa_auth_state>()), tree_(std::make_shared<ncpa_tree_state>()) {}
@@ -208,7 +202,6 @@ bool NCPAServer::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode mo
   // version, which is what the Nagios XI wizard compares.
   const std::string version = get_core()->getApplicationVersionString();
   config.tree.agent_version = version.substr(0, version.find(' '));
-  rounds_seen_ = 0;
   if (config.token.empty()) {
     // Started anyway, so the port answers and the log line below is what a
     // failing poller leads the operator to.
@@ -349,20 +342,6 @@ bool NCPAServer::unloadModule() {
   return true;
 }
 
-void NCPAServer::submitMetrics(const PB::Metrics::MetricsMessage &response) const {
-  tree_->snapshot.set(response);
-  // Said once per load, and only after the collectors have had time to fill
-  // every section: what the built-in tree cannot answer, and how to fix it.
-  if (rounds_seen_.fetch_add(1) + 1 != kRoundsBeforeReport) return;
-  const std::vector<std::string> missing = ncpa::missing_sections(tree_->snapshot);
-  if (missing.empty()) return;
-  std::string list;
-  for (const std::string &m : missing) list += (list.empty() ? "" : ", ") + m;
-  NSC_LOG_ERROR("NCPA: the metrics the built-in tree is answered from are incomplete: no " + list + ". The cpu, memory and system nodes need " +
-                kSystemModule + " loaded and its 'cpu', 'mem' and 'uptime' sections published at 'full' under " + kSystemMetricsPath +
-                ". `nscp ncpa install` sets both.");
-}
-
 bool NCPAServer::stage_token(nscapi::protobuf::functions::settings_query &query, const std::string &key, const std::string &token, std::string &how,
                              std::string &error) {
   std::string stored = token;
@@ -418,13 +397,14 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
   pf::settings_query s(get_id());
   s.set("/modules", "NCPAServer", "enabled");
   result << "Enabled NCPAServer." << std::endl;
-  // The built-in tree (cpu, memory, system) is answered from the metrics the
-  // system module publishes: it has to be loaded, and the sections the tree
-  // reads have to be published in full whatever `default` says.
+  // The built-in tree is answered by the system module's checks (cpu, memory,
+  // system/uptime), the users check (user) and the system module's `os`
+  // facts (the rest of system).
   s.set("/modules", kSystemModule, "enabled");
-  for (const char *section : kTreeSections) s.set(kSystemMetricsPath, section, "full");
-  result << "Enabled " << kSystemModule << " and set its 'cpu', 'mem' and 'uptime' metrics to 'full' under " << kSystemMetricsPath
-         << ": the NCPA cpu, memory and system nodes are answered from them." << std::endl;
+  s.set("/modules", kUsersModule, "enabled");
+  s.set(kSystemFactsPath, "os", "true");
+  result << "Enabled " << kSystemModule << " and " << kUsersModule << ", and the 'os' facts under " << kSystemFactsPath
+         << ": the NCPA cpu, memory, system and user nodes are answered from them." << std::endl;
   if (vm.count("token")) {
     std::string how, error;
     if (!stage_token(s, "token", token, how, error)) {

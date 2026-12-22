@@ -63,17 +63,16 @@ struct ncpa_auth_state {
   net::connection_log_throttle refusals;
 };
 
-// What the built-in tree is answered from. Owned by the module and handed to
+// The `delta` samples of the built-in tree. Owned by the module and handed to
 // each controller, so a settings reload - which builds a new controller -
-// keeps the last metrics snapshot and the previous `delta` samples.
+// keeps the previous samples.
 struct ncpa_tree_state {
-  ncpa::metrics_snapshot snapshot;
   ncpa::delta_store deltas;
 };
 
 // The one controller on /api. It authenticates the request, resolves the node
 // path and answers in the NCPA JSON shapes: the built-in tree (cpu, memory,
-// system, user) from the metrics snapshot, and the `plugins/` node by handing
+// system, user) from the agent's checks and facts, and the `plugins/` node by handing
 // the request to the core as an ordinary query. Called from several worker
 // threads at once (setWorkerThreads), so everything it holds is either
 // immutable or locks for itself.
@@ -95,6 +94,8 @@ class ncpa_controller : public Mongoose::RegexpController {
   // tree. An empty path is the root.
   void tree(const std::vector<std::string> &path, const ncpa::form_vector &args, bool check_mode, const std::string &full_path, const std::string &remote,
             Mongoose::StreamResponse &response);
+  // What the built-in tree is answered from, for one request.
+  ncpa::tree_sources tree_sources() const;
   // The names `plugins/` lists, sorted.
   std::vector<std::string> exposed_plugins() const;
 
@@ -103,6 +104,8 @@ class ncpa_controller : public Mongoose::RegexpController {
   // Shared with the module; see ncpa_auth_state.
   std::shared_ptr<ncpa_auth_state> auth_;
   std::shared_ptr<ncpa_tree_state> tree_;
+  // system/node, read when the controller is built.
+  std::string host_name_;
   // The tokens accepted so far, so a poller pays the derivation once rather
   // than on every request. Guarded by auth_->mutex. Per controller, as the
   // tokens are: a reload with new tokens starts with an empty cache.
