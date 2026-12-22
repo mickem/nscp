@@ -53,11 +53,21 @@ struct tree_options {
   bool expose_version = true;
 };
 
-// What a request is answered from.
+// Whose checks answer: CheckSystem and CheckDisk on Windows have other keywords
+// than their counterparts elsewhere. A value rather than an #ifdef, so the
+// unit tests cover both on every platform.
+enum class platform { windows, posix };
+#ifdef WIN32
+constexpr platform native_platform = platform::windows;
+#else
+constexpr platform native_platform = platform::posix;
+#endif
+
 // The request's own parameters, in order. services and processes are
 // filtered by them (service=, status=, name=, match=), as in NCPA.
 typedef std::vector<std::pair<std::string, std::string> > request_params;
 
+// What a request is answered from.
 struct tree_sources {
   // Run a query with each argument as one token; the Nagios return code, and
   // the message in `message`.
@@ -68,6 +78,7 @@ struct tree_sources {
   // Seconds since the epoch, for system/time.
   double now = 0;
   request_params params;
+  platform os_platform = native_platform;
 };
 
 // The answer NCPA gives for a range it does not accept.
@@ -93,7 +104,7 @@ struct bound_check {
 // changes first (an `aggregate` other than avg, `delta`). A request without
 // thresholds always binds; one on a node the tree does not serve binds too,
 // and resolves to a missing node later.
-bool bind_check(const std::vector<std::string> &path, const request_options &opts, bound_check &out, std::string &error);
+bool bind_check(const std::vector<std::string> &path, const request_options &opts, bound_check &out, std::string &error, platform os = native_platform);
 
 // An NCPA range as a filter expression on the keyword `s` names, "none" for
 // an empty range. NCPA's ":10" alerts where "10" does (outside 0..10), so it
@@ -105,7 +116,7 @@ bool range_expression(const std::string &range, const modern_filter::shorthand::
 // bound to that source. `select` narrows what the check lists: the filter
 // expression a disk or interface check, the processes or the services of the
 // request are selected by; empty lists everything.
-query source_query(const std::string &source, const bound_check *check, const std::string &select = std::string());
+query source_query(const std::string &source, const bound_check *check, const std::string &select = std::string(), platform os = native_platform);
 
 // The top-level node `name` (cpu, memory, disk, interface, services,
 // processes, system or user), built from the
@@ -136,7 +147,7 @@ struct disk_row {
   double size = 0, used = 0, free = 0;
   double inodes = -1, inodes_used = -1, inodes_free = -1;
 };
-bool parse_disks(const std::string &message, std::vector<disk_row> &rows);
+bool parse_disks(const std::string &message, std::vector<disk_row> &rows, platform os = native_platform);
 node_ptr build_disk(const std::vector<disk_row> &rows);
 // NCPA's name for a mount point: every run of / and \ becomes |, so "/" is
 // "|", "/var/lib" is "|var|lib" and "C:\" is "C:|".
@@ -146,23 +157,26 @@ std::string disk_name(const std::string &drive);
 bool excluded_filesystem(const std::string &filesystem);
 
 // interface: one row of check_network. The byte and packet values are rates,
-// per second, as the collector measures them; the error counts are totals.
+// per second, as the collector measures them; so are the error counts on
+// Windows, while elsewhere they are totals.
 struct interface_row {
   std::string name;
   double sent = 0, received = 0, sent_packets = 0, received_packets = 0, rx_errors = 0, tx_errors = 0;
   std::string link_status;
 };
 bool parse_interfaces(const std::string &message, std::vector<interface_row> &rows);
-node_ptr build_interface(const std::vector<interface_row> &rows);
+node_ptr build_interface(const std::vector<interface_row> &rows, platform os = native_platform);
+// NCPA's status of an interface: 0 up, 2 down, 3 when it is not known.
+long long interface_status(const std::string &link_status);
 
 // services: each service and whether NCPA would call it running or stopped.
 typedef std::vector<std::pair<std::string, std::string> > service_states;
-bool parse_services(const std::string &message, service_states &out);
+bool parse_services(const std::string &message, service_states &out, platform os = native_platform);
 // The check_service filter selecting the services a request names (service=,
 // with match= search or regex), and the critical expression for the states it
 // asks for (status=, running when not given). False with `error` set for what
 // cannot be expressed.
-bool service_selection(const request_params &params, std::string &select, std::string &critical, std::string &error);
+bool service_selection(const request_params &params, std::string &select, std::string &critical, std::string &error, platform os = native_platform);
 node_ptr build_services(const service_states &services, const request_params &params, int status);
 
 // processes: one row of check_process.
@@ -173,12 +187,12 @@ struct process_row {
   std::string username;
   std::string cmd;
 };
-bool parse_processes(const std::string &message, std::vector<process_row> &rows);
-// The check_process filter selecting the processes a request names (name=,
-// with match= search or regex). False with `error` set for a filter NCPA has
-// and this does not (exe=, user=, cmd=, cpu_percent=, mem_percent=, ...).
+bool parse_processes(const std::string &message, std::vector<process_row> &rows, platform os = native_platform);
+// The check_process filter selecting the processes a request names (name=
+// and exe=, with match= search or regex). False with `error` set for a filter
+// NCPA has and this does not (username=, cmd=, cpu_percent=, mem_percent=, ...).
 bool process_selection(const request_params &params, std::string &select, std::string &error);
-node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params);
+node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params, platform os = native_platform);
 
 node_ptr build_system(const os_facts &os, const std::string &host_name, const tree_options &options, double now, const double *uptime);
 node_ptr build_user(const std::vector<std::string> &users);

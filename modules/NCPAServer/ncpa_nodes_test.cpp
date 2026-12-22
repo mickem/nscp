@@ -27,6 +27,7 @@ namespace {
 
 using ncpa::check_result;
 using ncpa::node_ptr;
+using ncpa::platform;
 using ncpa::render_options;
 using ncpa::walk_context;
 
@@ -106,6 +107,8 @@ struct fake_agent {
   std::map<std::string, int> status;
   std::vector<ncpa::query> seen;
   ncpa::request_params params;
+  // The messages above are what the checks print off Windows.
+  platform os_platform = platform::posix;
   ncpa::os_facts os{"linux", "6.18.44", "x86_64"};
 
   ncpa::tree_sources sources() {
@@ -120,6 +123,7 @@ struct fake_agent {
     src.options.agent_version = "0.30.0";
     src.now = 1797751114.5;
     src.params = params;
+    src.os_platform = os_platform;
     return src;
   }
 };
@@ -151,7 +155,7 @@ ncpa::request_options thresholds(const std::string &warning, const std::string &
 check_result check(fake_agent &agent, const std::vector<std::string> &path, walk_context ctx) {
   ncpa::bound_check bound;
   std::string error;
-  if (!ncpa::bind_check(path, ctx.opts, bound, error)) {
+  if (!ncpa::bind_check(path, ctx.opts, bound, error, agent.os_platform)) {
     check_result r;
     r.returncode = 3;
     r.stdout_text = error;
@@ -828,7 +832,7 @@ TEST(ncpa_interface, delta_on_a_counter_with_thresholds_is_refused) {
   opts.delta = true;
   ncpa::bound_check bound;
   std::string error;
-  EXPECT_FALSE(ncpa::bind_check({"interface", "eth0", "errin"}, opts, bound, error));
+  EXPECT_FALSE(ncpa::bind_check({"interface", "eth0", "errin"}, opts, bound, error, platform::posix));
   EXPECT_FALSE(ncpa::bind_check({"interface", "eth0", "status"}, thresholds("1", ""), bound, error));
 }
 
@@ -900,15 +904,16 @@ TEST(ncpa_services, a_service_that_is_not_there_is_unknown) {
 
 TEST(ncpa_services, the_selection_follows_match_and_status) {
   std::string select, critical, error;
-  ASSERT_TRUE(ncpa::service_selection({{"service", "ss"}, {"match", "search"}, {"status", "stopped"}}, select, critical, error));
+  ASSERT_TRUE(ncpa::service_selection({{"service", "ss"}, {"match", "search"}, {"status", "stopped"}}, select, critical, error, platform::posix));
   EXPECT_EQ(select, "name like 'ss'");
   EXPECT_EQ(critical, "(active = 'active' and sub_state != 'dead')");
-  ASSERT_TRUE(ncpa::service_selection({{"service", "^s"}, {"match", "regex"}, {"status", "running"}, {"status", "stopped"}}, select, critical, error));
+  ASSERT_TRUE(
+      ncpa::service_selection({{"service", "^s"}, {"match", "regex"}, {"status", "running"}, {"status", "stopped"}}, select, critical, error, platform::posix));
   EXPECT_EQ(select, "name regexp '^s'");
   EXPECT_EQ(critical, "none");
-  EXPECT_FALSE(ncpa::service_selection({{"service", "a'b"}}, select, critical, error));
-  EXPECT_FALSE(ncpa::service_selection({{"service", "a"}, {"status", "paused"}}, select, critical, error));
-  EXPECT_FALSE(ncpa::service_selection({{"service", "a"}, {"match", "glob"}}, select, critical, error));
+  EXPECT_FALSE(ncpa::service_selection({{"service", "a'b"}}, select, critical, error, platform::posix));
+  EXPECT_FALSE(ncpa::service_selection({{"service", "a"}, {"status", "paused"}}, select, critical, error, platform::posix));
+  EXPECT_FALSE(ncpa::service_selection({{"service", "a"}, {"match", "glob"}}, select, critical, error, platform::posix));
 }
 
 TEST(ncpa_processes, walks_like_the_real_agent) {
@@ -960,4 +965,104 @@ TEST(ncpa_processes, the_selection_follows_ncpa) {
   EXPECT_EQ(select, "filename like '/usr/sbin/sshd' or exe like 'ssh'");
   EXPECT_FALSE(ncpa::process_selection({{"username", "root"}}, select, error));
   EXPECT_EQ(error, "UNKNOWN: The processes filter username= is not supported; name= and exe= are.");
+}
+
+// The same nodes answered by the Windows checks, which have other keywords.
+fake_agent windows_agent() {
+  fake_agent agent;
+  agent.os_platform = platform::windows;
+  agent.messages["check_drivesize"] =
+      "1:C:\\\x1f"
+      "System\x1fNTFS\x1f"
+      "1000B\x1f"
+      "600B\x1f"
+      "400B";
+  // name, sent, received, packets out, packets in, errors in, errors out,
+  // link status (Win32_NetworkAdapter's NetConnectionStatus)
+  agent.messages["check_network"] =
+      "2:Intel(R) Ethernet\x1f"
+      "61440\x1f"
+      "2048\x1f"
+      "40\x1f"
+      "12\x1f"
+      "3\x1f"
+      "0\x1f"
+      "2\x1e"
+      "vEthernet\x1f"
+      "0\x1f"
+      "0\x1f"
+      "0\x1f"
+      "0\x1f"
+      "0\x1f"
+      "0\x1f";
+  agent.messages["check_service"] =
+      "2:Dnscache\x1frunning\x1e"
+      "Spooler\x1fstopped";
+  agent.messages["check_process"] =
+      "1:nscp.exe\x1f"
+      "110\x1f"
+      "C:\\nscp\\nscp.exe";
+  return agent;
+}
+
+TEST(ncpa_windows, walks_what_the_windows_checks_list) {
+  fake_agent agent = windows_agent();
+  const auto section = [&agent](const std::string &name) {
+    int status = 0;
+    std::string error;
+    const node_ptr out = ncpa::build_section(name, agent.sources(), nullptr, status, error);
+    EXPECT_EQ(error, "");
+    return walk(out);
+  };
+  EXPECT_EQ(section("disk"), R"({"disk":{"mount":{},"logical":{"C:|":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["System"],)"
+                             R"("fstype":"NTFS","total":[1000,"B"]}},"physical":{}}})");
+  EXPECT_EQ(section("interface"), R"({"interface":{"Intel(R) Ethernet":{"packets_sent":[40,"packets"],"bytes_recv":[2048,"B"],"packets_recv":[12,"packets"],)"
+                                  R"("errin":[3,"errors"],"bytes_sent":[61440,"B"],"errout":[0,"errors"],"status":0},)"
+                                  R"("vEthernet":{"packets_sent":[0,"packets"],"bytes_recv":[0,"B"],"packets_recv":[0,"packets"],)"
+                                  R"("errin":[0,"errors"],"bytes_sent":[0,"B"],"errout":[0,"errors"],"status":3}}})");
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax="),
+            "%(name)\x1f%(sent)\x1f%(received)\x1f%(packets_out)\x1f%(packets_in)\x1f%(errors_in)\x1f%(errors_out)\x1f%(link_status)");
+  EXPECT_EQ(section("services"), R"({"services":{"Dnscache":"running","Spooler":"stopped"}})");
+  EXPECT_EQ(section("processes"), R"({"processes":[{"exe":"C:\\nscp\\nscp.exe","name":"nscp.exe","pid":110}]})");
+  // An option the Windows check_process does not have.
+  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "<none>");
+}
+
+TEST(ncpa_windows, thresholds_use_the_windows_keywords) {
+  const auto warning = [](const std::string &child, const bool delta) {
+    fake_agent agent = windows_agent();
+    walk_context ctx;
+    ctx.opts.warning = "10";
+    ctx.opts.delta = delta;
+    check(agent, {"interface", "vEthernet", child}, ctx);
+    return agent.seen.empty() ? std::string("refused") : arg(last_query(agent), "warning=");
+  };
+  EXPECT_EQ(warning("packets_sent", false), "packets_out > 10");
+  EXPECT_EQ(warning("packets_recv", false), "packets_in > 10");
+  EXPECT_EQ(warning("errin", false), "errors_in > 10");
+  EXPECT_EQ(warning("errout", false), "errors_out > 10");
+  // The error counts are rates there, so a threshold holds with delta too.
+  EXPECT_EQ(warning("errin", true), "errors_in > 10");
+
+  fake_agent agent = windows_agent();
+  agent.params = {{"service", "Dnscache"}};
+  check(agent, {"services"}, walk_context());
+  EXPECT_EQ(arg(last_query(agent), "critical="), "state != 'running'");
+}
+
+TEST(ncpa_interface, the_status_is_read_in_both_spellings) {
+  EXPECT_EQ(ncpa::interface_status("up"), 0);
+  EXPECT_EQ(ncpa::interface_status("2"), 0);
+  for (const char *down : {"down", "0", "3", "4", "5", "6", "7"}) EXPECT_EQ(ncpa::interface_status(down), 2) << down;
+  for (const char *unknown : {"", "unknown", "1", "8", "9", "10", "12"}) EXPECT_EQ(ncpa::interface_status(unknown), 3) << unknown;
+}
+
+TEST(ncpa_processes, the_owner_is_looked_up_for_a_walk_only) {
+  fake_agent agent;
+  int status = 0;
+  std::string error;
+  ncpa::build_section("processes", agent.sources(), nullptr, status, error);
+  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "true");
+  check(agent, {"processes"}, walk_context());
+  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "<none>");
 }

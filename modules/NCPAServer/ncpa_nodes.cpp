@@ -180,7 +180,23 @@ struct target {
   std::string subject;
 };
 
-bool find_target(const std::vector<std::string> &path, target &out) {
+// check_network's keywords, which the two system modules spell differently.
+// The error counts are per-second rates on Windows and totals elsewhere.
+struct network_keywords {
+  const char *packets_sent;
+  const char *packets_received;
+  const char *errors_in;
+  const char *errors_out;
+  bool errors_are_rates;
+};
+
+const network_keywords &network_keywords_of(const platform os) {
+  static const network_keywords windows = {"packets_out", "packets_in", "errors_in", "errors_out", true};
+  static const network_keywords posix = {"sent_packets", "received_packets", "rx_errors", "tx_errors", false};
+  return os == platform::windows ? windows : posix;
+}
+
+bool find_target(const std::vector<std::string> &path, const platform os, target &out) {
   const auto set = [&out](const std::string &source, const sh::spec &s, const bool bytes) {
     out.source = source;
     out.spec = s;
@@ -207,16 +223,19 @@ bool find_target(const std::vector<std::string> &path, target &out) {
     // child, bytes_sent.
     out.subject = path[1];
     const std::string child = path.size() == 2 ? "bytes_sent" : path[2];
-    static const char *const rates[][2] = {
-        {"bytes_sent", "sent"}, {"bytes_recv", "received"}, {"packets_sent", "sent_packets"}, {"packets_recv", "received_packets"}};
+    const network_keywords &net = network_keywords_of(os);
+    const char *const rates[][2] = {
+        {"bytes_sent", "sent"}, {"bytes_recv", "received"}, {"packets_sent", net.packets_sent}, {"packets_recv", net.packets_received}};
     for (const auto &k : rates) {
       if (child == k[0]) {
         out.rate = true;
         return set("interface", sh::spec(k[1], sh::above), child.compare(0, 6, "bytes_") == 0);
       }
     }
-    if (child == "errin") return set("interface", sh::spec("rx_errors", sh::above), false);
-    if (child == "errout") return set("interface", sh::spec("tx_errors", sh::above), false);
+    if (child == "errin" || child == "errout") {
+      out.rate = net.errors_are_rates;
+      return set("interface", sh::spec(child == "errin" ? net.errors_in : net.errors_out, sh::above), false);
+    }
     return false;
   }
   // The count of the processes the request selects.
@@ -298,7 +317,7 @@ bool range_expression(const std::string &range, const sh::spec &s, const double 
   return sh::detail::expand_range(s, text, out, error);
 }
 
-bool bind_check(const std::vector<std::string> &path, const request_options &opts, bound_check &out, std::string &error) {
+bool bind_check(const std::vector<std::string> &path, const request_options &opts, bound_check &out, std::string &error, const platform os) {
   out = bound_check();
   // services and processes are checks with or without thresholds: their
   // status comes from the check that lists what the request selects. NCPA's
@@ -315,14 +334,14 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
     // A disk or interface check without thresholds still lists only its own
     // row, so another one that cannot be read does not decide its status.
     target t{std::string(), sh::spec(std::string(), sh::above), false, false, std::string()};
-    if (find_target(path, t) && !t.subject.empty()) {
+    if (find_target(path, os, t) && !t.subject.empty()) {
       out.source = t.source;
       out.subject = t.subject;
     }
     return true;
   }
   target t{std::string(), sh::spec(std::string(), sh::above), false, false, std::string()};
-  if (!find_target(path, t)) {
+  if (!find_target(path, os, t)) {
     // system/time is the one number no check measures. Everything else
     // without a target is a text node (the renderer answers NCPA's "could not
     // convert string to float"), a node without a check of its own, or one
@@ -362,7 +381,7 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
   return true;
 }
 
-query source_query(const std::string &source, const bound_check *check, const std::string &select) {
+query source_query(const std::string &source, const bound_check *check, const std::string &select, const platform os) {
   const bool bound = check != nullptr && check->source == source;
   query q;
   const auto thresholds = [&]() {
@@ -414,11 +433,11 @@ query source_query(const std::string &source, const bound_check *check, const st
     q.arguments.push_back(filter);
     thresholds();
     // free is the space left to users, as psutil's disk_usage() reports it.
-#ifdef WIN32
-    records({"drive", "name", "filesystem", "size", "used", "user_free"});
-#else
-    records({"drive", "name", "filesystem", "size", "used", "user_free", "inodes_total", "inodes_used", "inodes_free"});
-#endif
+    if (os == platform::windows) {
+      records({"drive", "name", "filesystem", "size", "used", "user_free"});
+    } else {
+      records({"drive", "name", "filesystem", "size", "used", "user_free", "inodes_total", "inodes_used", "inodes_free"});
+    }
     q.arguments.push_back("byte-unit=B");
     q.arguments.push_back("decimals=0");
   } else if (source == "interface") {
@@ -426,26 +445,30 @@ query source_query(const std::string &source, const bound_check *check, const st
     // The `total` row is the sum of the others, which NCPA does not have.
     q.arguments.push_back("filter=is_total = 0" + (select.empty() ? std::string() : " and " + select));
     thresholds();
-    records({"name", "sent", "received", "sent_packets", "received_packets", "rx_errors", "tx_errors", "link_status"});
+    const network_keywords &net = network_keywords_of(os);
+    records({"name", "sent", "received", net.packets_sent, net.packets_received, net.errors_in, net.errors_out, "link_status"});
   } else if (source == "service") {
     q.command = "check_service";
     q.arguments.push_back(filter);
     thresholds();
-#ifdef WIN32
-    records({"name", "state"});
-#else
-    // NCPA's "running" is systemd's active state with any sub state but dead.
-    records({"name", "active", "sub_state"});
-#endif
+    if (os == platform::windows) {
+      records({"name", "state"});
+    } else {
+      // NCPA's "running" is systemd's active state with any sub state but dead.
+      records({"name", "active", "sub_state"});
+    }
   } else if (source == "process") {
     q.command = "check_process";
     q.arguments.push_back(filter);
     thresholds();
-#ifdef WIN32
-    records({"exe", "pid", "filename"});
-#else
-    records({"exe", "pid", "filename", "username", "command_line"});
-#endif
+    if (os == platform::windows) {
+      records({"exe", "pid", "filename"});
+    } else {
+      // The owner's name is looked up only when asked for, as the lookup can
+      // be slow. A check counts the processes and shows no owner.
+      if (!bound) q.arguments.push_back("resolve-owner=true");
+      records({"exe", "pid", "filename", "username", "command_line"});
+    }
   } else if (source == "user") {
     q.command = "check_users";
     thresholds();
@@ -558,12 +581,8 @@ bool excluded_filesystem(const std::string &filesystem) {
   return false;
 }
 
-bool parse_disks(const std::string &message, std::vector<disk_row> &rows) {
-#ifdef WIN32
-  const std::size_t fields = 6;
-#else
-  const std::size_t fields = 9;
-#endif
+bool parse_disks(const std::string &message, std::vector<disk_row> &rows, const platform os) {
+  const std::size_t fields = os == platform::windows ? 6 : 9;
   std::vector<std::vector<std::string> > records;
   if (!split_records(message, fields, records)) return false;
   rows.clear();
@@ -642,7 +661,19 @@ bool parse_interfaces(const std::string &message, std::vector<interface_row> &ro
   return true;
 }
 
-node_ptr build_interface(const std::vector<interface_row> &rows) {
+long long interface_status(const std::string &link_status) {
+  // Linux and macOS name the state; Windows gives the number of
+  // Win32_NetworkAdapter's NetConnectionStatus: 2 connected, 0 and 3 to 7 the
+  // ways not to be. What is left (connecting, authenticating, an adapter
+  // without the property) is neither up nor down.
+  if (link_status == "up" || link_status == "2") return 0;
+  if (link_status == "down" || link_status == "0") return 2;
+  if (link_status.size() == 1 && link_status[0] >= '3' && link_status[0] <= '7') return 2;
+  return 3;
+}
+
+node_ptr build_interface(const std::vector<interface_row> &rows, const platform os) {
+  const bool error_rates = network_keywords_of(os).errors_are_rates;
   const auto interfaces = std::make_shared<parent_node>("interface");
   for (const interface_row &r : rows) {
     const auto i = std::make_shared<runnable_parent_node>(r.name, "bytes_sent", "");
@@ -651,42 +682,37 @@ node_ptr build_interface(const std::vector<interface_row> &rows) {
       l->set_rate(true);
       i->add(l);
     };
+    const auto errors = [&](const std::string &name, const double v) {
+      auto l = leaf(name, values_type{as_int(v)}, "errors");
+      l->set_rate(error_rates);
+      i->add(l);
+    };
     // NCPA's order. Its drop counters have no source here and are left out.
     rate("packets_sent", r.sent_packets, "packets");
     rate("bytes_recv", r.received, "B");
     rate("packets_recv", r.received_packets, "packets");
-    i->add(leaf("errin", values_type{as_int(r.rx_errors)}, "errors"));
+    errors("errin", r.rx_errors);
     rate("bytes_sent", r.sent, "B");
-    i->add(leaf("errout", values_type{as_int(r.tx_errors)}, "errors"));
-    // 0 up, 2 down, 3 when the state is not known, as NCPA reports it.
-    const long long status = r.link_status == "up" ? 0 : r.link_status == "down" ? 2 : 3;
-    i->add(leaf("status", values_type{value::from_int(status)}, ""));
+    errors("errout", r.tx_errors);
+    i->add(leaf("status", values_type{value::from_int(interface_status(r.link_status))}, ""));
     interfaces->add(i);
   }
   return interfaces;
 }
 
-bool parse_services(const std::string &message, service_states &out) {
-#ifdef WIN32
-  const std::size_t fields = 2;
-#else
-  const std::size_t fields = 3;
-#endif
+bool parse_services(const std::string &message, service_states &out, const platform os) {
+  const std::size_t fields = os == platform::windows ? 2 : 3;
   std::vector<std::vector<std::string> > records;
   if (!split_records(message, fields, records)) return false;
   out.clear();
   for (const auto &f : records) {
-#ifdef WIN32
-    const bool running = f[1] == "running";
-#else
-    const bool running = f[1] == "active" && f[2] != "dead";
-#endif
+    const bool running = os == platform::windows ? f[1] == "running" : f[1] == "active" && f[2] != "dead";
     out.emplace_back(f[0], running ? "running" : "stopped");
   }
   return true;
 }
 
-bool service_selection(const request_params &params, std::string &select, std::string &critical, std::string &error) {
+bool service_selection(const request_params &params, std::string &select, std::string &critical, std::string &error, const platform os) {
   select.clear();
   const std::vector<std::string> names = param_values(params, "service");
   if (!names.empty() && !match_expression("name", names, param_value(params, "match"), select, error)) return false;
@@ -703,13 +729,9 @@ bool service_selection(const request_params &params, std::string &select, std::s
       return false;
     }
   }
-#ifdef WIN32
-  const std::string is_running = "state = 'running'";
-  const std::string not_running = "state != 'running'";
-#else
-  const std::string is_running = "(active = 'active' and sub_state != 'dead')";
-  const std::string not_running = "(active != 'active' or sub_state = 'dead')";
-#endif
+  const bool windows = os == platform::windows;
+  const std::string is_running = windows ? "state = 'running'" : "(active = 'active' and sub_state != 'dead')";
+  const std::string not_running = windows ? "state != 'running'" : "(active != 'active' or sub_state = 'dead')";
   critical = running && stopped ? "none" : running ? not_running : is_running;
   return true;
 }
@@ -787,7 +809,7 @@ class services_node : public node {
 // them, judged by check_process.
 class processes_node : public node {
  public:
-  processes_node(std::vector<process_row> rows, const request_params &params) : node("processes"), rows_(std::move(rows)) {
+  processes_node(std::vector<process_row> rows, const request_params &params, const platform os) : node("processes"), rows_(std::move(rows)), os_(os) {
     title_ = "Process count";
     const std::vector<std::string> exes = param_values(params, "exe"), names = param_values(params, "name");
     const std::string combiner = param_value(params, "combiner") == "or" ? "or" : "and";
@@ -804,14 +826,10 @@ class processes_node : public node {
       boost::json::object p;
       // NCPA's keys, in its order; the ones without a source here (CPU and
       // memory per process) are left out.
-#ifndef WIN32
-      p["username"] = r.username;
-#endif
+      if (os_ != platform::windows) p["username"] = r.username;
       p["exe"] = exe_or_name(r);
       p["name"] = r.name;
-#ifndef WIN32
-      p["cmd"] = r.cmd;
-#endif
+      if (os_ != platform::windows) p["cmd"] = r.cmd;
       p["pid"] = r.pid;
       out.push_back(std::move(p));
     }
@@ -830,6 +848,7 @@ class processes_node : public node {
  private:
   static std::string exe_or_name(const process_row &r) { return r.exe.empty() ? r.name : r.exe; }
   std::vector<process_row> rows_;
+  platform os_;
   std::string title_;
 };
 
@@ -839,12 +858,8 @@ node_ptr build_services(const service_states &services, const request_params &pa
   return std::make_shared<services_node>(services, params, status);
 }
 
-bool parse_processes(const std::string &message, std::vector<process_row> &rows) {
-#ifdef WIN32
-  const std::size_t fields = 3;
-#else
-  const std::size_t fields = 5;
-#endif
+bool parse_processes(const std::string &message, std::vector<process_row> &rows, const platform os) {
+  const std::size_t fields = os == platform::windows ? 3 : 5;
   std::vector<std::vector<std::string> > records;
   if (!split_records(message, fields, records)) return false;
   rows.clear();
@@ -891,7 +906,9 @@ bool process_selection(const request_params &params, std::string &select, std::s
   return true;
 }
 
-node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params) { return std::make_shared<processes_node>(rows, params); }
+node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params, const platform os) {
+  return std::make_shared<processes_node>(rows, params, os);
+}
 
 node_ptr build_system(const os_facts &os, const std::string &host_name, const tree_options &options, const double now, const double *uptime) {
   const auto system = std::make_shared<parent_node>("system");
@@ -937,7 +954,7 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
   // which case its part of the node is left out and, when the request's check
   // is bound to it, the check's own message is the answer.
   const auto run = [&](const std::string &source, std::string &message) {
-    const int code = src.run(source_query(source, check), message);
+    const int code = src.run(source_query(source, check, std::string(), src.os_platform), message);
     if (check != nullptr && check->source == source) status = code;
     return code;
   };
@@ -985,8 +1002,8 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     std::string message;
     std::vector<disk_row> rows;
     const bool bound = check != nullptr && check->source == "disk" && !check->subject.empty();
-    src.run(source_query("disk", nullptr), message);
-    if (!parse_disks(message, rows)) {
+    src.run(source_query("disk", nullptr, std::string(), src.os_platform), message);
+    if (!parse_disks(message, rows, src.os_platform)) {
       failed("disk", message);
       if (bound) status = 3;
       return std::make_shared<parent_node>("disk");
@@ -999,8 +1016,8 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     std::string drive;
     if (one.empty() || !quoted(one.front().drive, drive)) return build_disk({});
     message.clear();
-    status = src.run(source_query("disk", check, "drive = " + drive), message);
-    if (!parse_disks(message, rows) || rows.empty()) {
+    status = src.run(source_query("disk", check, "drive = " + drive, src.os_platform), message);
+    if (!parse_disks(message, rows, src.os_platform) || rows.empty()) {
       failed("disk", message);
       status = 3;
       return build_disk(one);
@@ -1010,18 +1027,19 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
   if (name == "interface") {
     std::string message;
     std::string select;
-    if (check != nullptr && check->source == "interface" && !check->subject.empty() && !quoted(check->subject, select)) return build_interface({});
+    if (check != nullptr && check->source == "interface" && !check->subject.empty() && !quoted(check->subject, select))
+      return build_interface({}, src.os_platform);
     if (!select.empty()) select = "name = " + select;
     std::vector<interface_row> rows;
-    const int code = src.run(source_query("interface", check, select), message);
+    const int code = src.run(source_query("interface", check, select, src.os_platform), message);
     if (check != nullptr && check->source == "interface") status = code;
-    if (parse_interfaces(message, rows)) return build_interface(rows);
+    if (parse_interfaces(message, rows)) return build_interface(rows, src.os_platform);
     failed("interface", message);
     return std::make_shared<parent_node>("interface");
   }
   if (name == "services") {
     std::string select, critical;
-    if (!service_selection(src.params, select, critical, error)) {
+    if (!service_selection(src.params, select, critical, error, src.os_platform)) {
       // Said as the check's answer.
       if (error.compare(0, 9, "UNKNOWN: ") == 0) error.erase(0, 9);
       status = 3;
@@ -1034,10 +1052,10 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
       judged.critical = critical;
     }
     std::string message;
-    const int code = src.run(source_query("service", bound ? &judged : nullptr, select), message);
+    const int code = src.run(source_query("service", bound ? &judged : nullptr, select, src.os_platform), message);
     if (bound) status = code;
     service_states services;
-    if (parse_services(message, services)) return build_services(services, src.params, bound ? code : 0);
+    if (parse_services(message, services, src.os_platform)) return build_services(services, src.params, bound ? code : 0);
     failed("service", message);
     return std::make_shared<parent_node>("services");
   }
@@ -1049,10 +1067,10 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
       return std::make_shared<parent_node>("processes");
     }
     std::string message;
-    const int code = src.run(source_query("process", check, select), message);
+    const int code = src.run(source_query("process", check, select, src.os_platform), message);
     if (check != nullptr && check->source == "process") status = code;
     std::vector<process_row> rows;
-    if (parse_processes(message, rows)) return build_processes(rows, src.params);
+    if (parse_processes(message, rows, src.os_platform)) return build_processes(rows, src.params, src.os_platform);
     failed("process", message);
     return std::make_shared<parent_node>("processes");
   }

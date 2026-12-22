@@ -26,6 +26,7 @@ import {
   executeQuery,
   iniValue,
   isStoredHash,
+  onDarwin,
   onWindows,
   pbkdf2StoredForm,
   setupQueryNscp,
@@ -276,7 +277,7 @@ describe("NCPA server", () => {
   });
 
   // The built-in tree is answered by the agent's checks (check_cpu,
-  // check_memory, check_pagefile, check_uptime, check_users) and the `os`
+  // check_drivesize, check_network, ...) and the `os`
   // facts. The expected shapes and lines are those of a real NCPA 3.1.2 agent,
   // captured under fixtures/ncpa-golden.
   describe("the built-in tree", () => {
@@ -292,10 +293,12 @@ describe("NCPA server", () => {
         const mem = await get(`/api/memory/virtual/total?token=${TOKEN}`);
         const cpu = await get(`/api/cpu/count?token=${TOKEN}`);
         const sys = await get(`/api/system?token=${TOKEN}`);
+        const net = await get(`/api/interface?token=${TOKEN}`);
         if (
           mem.body.total !== undefined &&
           cpu.body.count !== undefined &&
-          sys.body.system?.system !== undefined
+          sys.body.system?.system !== undefined &&
+          Object.keys(net.body.interface ?? {}).length > 0
         )
           return;
         await new Promise((r) => setTimeout(r, 500));
@@ -488,8 +491,10 @@ describe("NCPA server", () => {
       const disk = unwrap((await get(`/api/disk?token=${TOKEN}`).expect(200)).body) as {
         logical: Record<string, { device_name: string[]; total: [number, string] }>;
       };
-      expect(Object.keys(disk.logical).length).toBeGreaterThan(0);
-      for (const [name, d] of Object.entries(disk.logical)) {
+      // CheckDisk is not built on macOS: disk is then empty, not an error.
+      if (onDarwin) expect(disk).toEqual({});
+      else expect(Object.keys(disk.logical).length).toBeGreaterThan(0);
+      for (const [name, d] of Object.entries(disk.logical ?? {})) {
         expect(name).not.toMatch(/[\\/]/);
         expect(d.device_name).toHaveLength(1);
         // Scaled by the agent's default units (Gi, as a stock NCPA has it).
@@ -506,11 +511,17 @@ describe("NCPA server", () => {
       const processes = unwrap((await get(`/api/processes?token=${TOKEN}`).expect(200)).body) as {
         name: string;
         pid: number;
+        username?: string;
       }[];
       expect(processes.length).toBeGreaterThan(0);
       expect(processes[0]).toEqual(
         expect.objectContaining({ name: expect.any(String), pid: expect.any(Number) }),
       );
+      // Off Windows the owner is listed too, by name.
+      if (!onWindows) {
+        const own = processes.find((p) => p.name === "nscp");
+        expect(own?.username).toBe(os.userInfo().username);
+      }
       // A machine without systemd (a container) has no services to list: the
       // node is then empty rather than an error.
       const services = unwrap((await get(`/api/services?token=${TOKEN}`).expect(200)).body);
@@ -523,6 +534,14 @@ describe("NCPA server", () => {
     });
 
     it("runs the disk check the XI wizard generates", async () => {
+      if (onDarwin) {
+        // Without CheckDisk there is nothing to judge: UNKNOWN, never OK.
+        const res = await get(
+          `/api/disk/logical/%7C?token=${TOKEN}&check=1&warning=70&critical=90`,
+        ).expect(200);
+        expect(res.body.returncode).toBe(3);
+        return;
+      }
       const disk = (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body.logical;
       const name = encodeURIComponent(Object.keys(disk)[0]);
       // -M 'disk/logical/<name>' -w 70 -c 90, with bounds no disk crosses.
@@ -564,12 +583,13 @@ describe("NCPA server", () => {
 
     it("runs the process and service checks the XI wizard generates", async () => {
       // -M processes -q 'name=<n>' -c 1: this agent's own process is there.
-      const own = await get(`/api/processes?token=${TOKEN}&check=1&name=nscp&critical=1:`).expect(
+      const exe = onWindows ? "nscp.exe" : "nscp";
+      const own = await get(`/api/processes?token=${TOKEN}&check=1&name=${exe}&critical=1:`).expect(
         200,
       );
       expect(own.body.returncode).toBe(0);
       expect(own.body.stdout).toMatch(
-        /^OK: Process count for processes named nscp was [1-9]\d* \| 'process_count'=\d+;;1:;$/,
+        /^OK: Process count for processes named nscp(\.exe)? was [1-9]\d* \| 'process_count'=\d+;;1:;$/,
       );
       const none = await get(
         `/api/processes?token=${TOKEN}&check=1&name=no-such-process&critical=1:`,

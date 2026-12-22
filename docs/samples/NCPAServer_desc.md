@@ -111,7 +111,7 @@ OK: Process count for processes named sshd was 1 | 'process_count'=1;;1:;
 | `memory/virtual`          | Physical memory: `total`, `available`, `free`, `used`, `percent`                     |
 | `memory/swap`             | Swap (the page file on Windows): `total`, `free`, `used`, `percent`                  |
 | `disk/logical/<mount>`    | A file system: `used_percent`, `used`, `free`, `total`, `device_name`, `fstype`, and off Windows the inode counts `inodes`, `inodes_used`, `inodes_free`, `inodes_used_percent` |
-| `interface/<name>`        | A network interface: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv` (per second), `errin`, `errout`, `status` (0 up, 2 down, 3 unknown) |
+| `interface/<name>`        | A network interface: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv` (per second), `errin`, `errout` (per second on Windows, totals elsewhere), `status` (0 up, 2 down, 3 unknown) |
 | `services`                | Each service and whether it is `running` or `stopped`; checked with `service=` (and `status=`, `match=`) |
 | `processes`               | The processes (`name`, `exe`, `pid`, and off Windows `username`, `cmd`); checked as a count with `name=` or `exe=` (and `match=`, `combiner=`) |
 | `system`                  | `uptime`, `node`, `system`, `release` (`version` on Windows), `machine`, `processor`, `time`, `agent_version` |
@@ -142,7 +142,7 @@ run with the request's `-w` and `-c` translated into the check's filter expressi
 | `disk/logical/<mount>`                | `check_drivesize` (`CheckDisk`), that drive alone     | `used > 80%`             |
 | `disk/logical/<mount>/used`, `free`, `total` | as their parent, in bytes after `-u` (`free` is `user_free`) | `used > 85899345920` (`-u Gi`) |
 | `interface/<name>`, `bytes_sent`, `bytes_recv` | `check_network`, that interface alone (`sent`, `received`) | `sent > 80` (`sent > 80000000` with `-u M`) |
-| `interface/<name>/packets_sent`, `packets_recv`, `errin`, `errout` | `check_network` (`sent_packets`, `received_packets`, `rx_errors`, `tx_errors`) | `sent_packets > 80` |
+| `interface/<name>/packets_sent`, `packets_recv`, `errin`, `errout` | `check_network` (`sent_packets`, `received_packets`, `rx_errors`, `tx_errors`; on Windows `packets_out`, `packets_in`, `errors_in`, `errors_out`) | `sent_packets > 80` |
 | `services`                            | `check_service`, the services named; `status=running` makes it `critical=` not running | - |
 | `processes`                           | `check_process`, the processes named (`exe`, or `filename` for `exe=`) | `count > 80`             |
 
@@ -180,6 +180,7 @@ check's own message as UNKNOWN.
     first `-d` check after a start reports 0. A disk's `used_percent` is used over total, the share
     `check_drivesize` judges; NCPA's is used over used plus the space left to users, so on a file system with
     reserved blocks it is a little higher.
+*   `disk` is empty on macOS, where the `CheckDisk` module is not built; a check on it answers UNKNOWN.
 *   `disk/mount`, `disk/physical`, a disk's `opts`, `max_file_length` and `max_path_length`, an interface's `dropin`
     and `dropout`, and a process's CPU and memory values have no source and are left out. A process check therefore
     has no "Processes Matched" list below its line and no `cpu` or `memory` perfdata, and the processes filters
