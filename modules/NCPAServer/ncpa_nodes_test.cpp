@@ -142,6 +142,8 @@ TEST(ncpa_thresholds, a_byte_range_is_scaled_to_bytes) {
   // -u Gi -w 8 on memory/virtual/used: 8 GiB, compared in bytes.
   EXPECT_EQ(expression("8", sh::spec("used", sh::above), 1073741824.0), "used > 8589934592");
   EXPECT_EQ(expression("@1:2", sh::spec("free", sh::above), 1000.0), "free >= 1000 and free <= 2000");
+  // -u G -w 1.5: a fractional bound scales too; NCPA takes float(warning).
+  EXPECT_EQ(expression("1.5", sh::spec("used", sh::above), 1e9), "used > 1500000000");
 }
 
 TEST(ncpa_thresholds, a_range_ncpa_refuses_is_refused) {

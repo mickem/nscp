@@ -128,8 +128,11 @@ bool scale_range(const std::string &text, const double factor, std::string &out)
   sh::detail::range r;
   if (!sh::detail::parse_range(text, r)) return false;
   const auto scale = [factor](const std::string &bound, std::string &scaled) {
+    // A bound as typed, so a fraction ("-u G -w 1.5") is as good as NCPA's
+    // float(warning). Not std::stod: the agent runs setlocale(LC_ALL, ""), and
+    // a Swedish stod stops at the '.'.
     double v = 0;
-    if (!parse_number(bound, v)) return false;
+    if (!str::no_locale::parse_double(bound, v)) return false;
     scaled = sh::detail::render_number(v * factor);
     return true;
   };
