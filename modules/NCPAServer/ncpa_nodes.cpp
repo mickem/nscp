@@ -7,11 +7,10 @@
 #include <boost/algorithm/string.hpp>
 #include <cctype>
 #include <cmath>
-#include <locale>
 #include <memory>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nscapi/protobuf/facts.hpp>
-#include <sstream>
+#include <str/xtos.hpp>
 #include <utility>
 
 namespace ncpa {
@@ -26,18 +25,18 @@ namespace {
 // name, a number nor a user name contains it.
 const char *const kRowSeparator = ",";
 
-// A number as a check rendered it, with the classic locale: the agent runs
-// with the host's, and a Swedish std::stod stops at the '.'. `unit` is a
-// suffix the check appends (check_memory's "B" under byte-unit=B,
+// A number as a check rendered it. Every value the queries ask for is a whole,
+// non-negative number (percentages, bytes under decimals=0, seconds), so the
+// digits are read without the locale - a Swedish std::stod stops at a '.'.
+// `unit` is a suffix the check appends (check_memory's "B" under byte-unit=B,
 // check_uptime's "s" under max-unit=s).
 bool parse_number(std::string text, double &out, const char unit = '\0') {
   boost::algorithm::trim(text);
   if (unit != '\0' && !text.empty() && text.back() == unit) text.pop_back();
-  if (text.empty()) return false;
-  std::istringstream in(text);
-  in.imbue(std::locale::classic());
-  in >> out;
-  return !in.fail() && in.peek() == std::char_traits<char>::eof();
+  unsigned long long whole = 0;
+  if (!str::parse_unsigned(text, whole)) return false;
+  out = static_cast<double>(whole);
+  return true;
 }
 
 std::vector<std::string> split(const std::string &text, const char *separator) {

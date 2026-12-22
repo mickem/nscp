@@ -316,12 +316,13 @@ TEST(ncpa_cpu, the_checks_status_is_the_answer) {
 
 TEST(ncpa_cpu, avg_with_thresholds_is_judged_on_the_total_row) {
   fake_agent agent;
-  agent.messages["check_cpu"] = "total=17.67/12/5.67/82.33";
+  // check_cpu renders its percentages as whole numbers on every platform.
+  agent.messages["check_cpu"] = "total=18/12/6/82";
   walk_context ctx;
   ctx.opts = thresholds("80", "90");
   ctx.opts.aggregate = "avg";
-  // golden cpu-percent-check-avg.json: what the Nagios XI wizard sends.
-  EXPECT_EQ(check(agent, {"cpu", "percent"}, ctx).stdout_text, "OK: Percent was 17.67 % | 'percent'=17.67%;80;90;");
+  // The line of golden cpu-percent-check-avg.json, what the Nagios XI wizard sends.
+  EXPECT_EQ(check(agent, {"cpu", "percent"}, ctx).stdout_text, "OK: Percent was 18.00 % | 'percent'=18.00%;80;90;");
   const std::list<std::string> &args = last_query(agent).arguments;
   EXPECT_NE(std::find(args.begin(), args.end(), "filter=core = 'total'"), args.end());
 }
@@ -419,6 +420,23 @@ TEST(ncpa_memory, a_single_value_checks_like_the_real_agent) {
   fake_agent agent;
   // golden memory-virtual-total-check.json: "OK: Total was 15.71 GiB | 'total'=15.71GiB;;;"
   EXPECT_EQ(check(agent, {"memory", "virtual", "total"}, gi()).stdout_text, "OK: Total was 16.00 GiB | 'total'=16.00GiB;;;");
+}
+
+// The queries ask for whole numbers (bytes under decimals=0, seconds under
+// max-unit=s), so anything else - a fraction, a locale's decimal comma, a
+// scaled value - is an answer the tree does not understand, and it says so
+// rather than reading "16,5" as 16.
+TEST(ncpa_memory, an_answer_that_is_not_whole_numbers_is_refused) {
+  ncpa::node_ptr out;
+  EXPECT_TRUE(ncpa::parse_memory("virtual", "100B|40B|60B", out));
+  EXPECT_FALSE(ncpa::parse_memory("virtual", "16,5B|4B|12B", out));
+  EXPECT_FALSE(ncpa::parse_memory("virtual", "16.5B|4B|12B", out));
+  EXPECT_FALSE(ncpa::parse_memory("virtual", "16GB|4GB|12GB", out));
+  EXPECT_FALSE(ncpa::parse_memory("virtual", "-1B|4B|12B", out));
+  double seconds = 0;
+  EXPECT_TRUE(ncpa::parse_uptime("1325s", seconds));
+  EXPECT_DOUBLE_EQ(seconds, 1325);
+  EXPECT_FALSE(ncpa::parse_uptime("1325,5s", seconds));
 }
 
 // --------------------------------------------------------------------------

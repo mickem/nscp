@@ -7,11 +7,10 @@
 #include <boost/algorithm/string.hpp>
 #include <cctype>
 #include <cmath>
-#include <iomanip>
-#include <locale>
 #include <numeric>
-#include <sstream>
 #include <stdexcept>
+#include <str/number_format.hpp>
+#include <string>
 
 namespace ncpa {
 
@@ -26,22 +25,12 @@ double round2(const double v) {
   return std::round(v * 100.0) / 100.0;
 }
 
-// Always with a decimal point: the agent runs with the user's locale, and
-// snprintf would render 86.5 as "86,50" on a Swedish or German host, which
-// check_ncpa.py and every perfdata parser read as two values.
-std::string format_double(const double v) {
-  std::ostringstream out;
-  out.imbue(std::locale::classic());
-  out << std::fixed << std::setprecision(2) << v;
-  return out.str();
-}
+// Locale-neutral, unlike snprintf: the agent runs with the user's locale, and
+// "86,50" on a Swedish or German host would read as two values to
+// check_ncpa.py and every perfdata parser.
+std::string format_double(const double v) { return str::render_fixed(v, 2); }
 
-std::string format_int(const double v) {
-  std::ostringstream out;
-  out.imbue(std::locale::classic());
-  out << static_cast<long long>(v);
-  return out.str();
-}
+std::string format_int(const double v) { return std::to_string(static_cast<long long>(v)); }
 
 }  // namespace
 
