@@ -1337,9 +1337,12 @@ msiexec /i NSClient++.msi CONFIGURATION_TYPE=https://myserver.com/nsclient.ini
 ```
 
 Use `https://`. A plain `http://` source is refused, because the download is the agent's whole configuration and
-nothing authenticates the server: the agent logs `Refusing to fetch settings` and runs without it. The installer does
-not detect this, so such an install still succeeds - check the agent's log when a host does not pick up its
-configuration.
+nothing authenticates the server: the agent logs `Refusing to fetch settings` and runs without it. A silent install
+that names such a source in `CONFIGURATION_TYPE` or `IMPORT_CONFIG` fails like one whose source cannot be fetched, with
+`a plain http:// source is refused` in the log. Two cases do not fail: an upgrade of a host whose `boot.ini` already
+lists that url, which carries on with the configuration the host has cached, and a host whose `boot.ini` has
+`allow plaintext = true` under `[tls]`, where the file is fetched. The interactive installer does not detect a refused
+source - check the agent's log when a host installed that way does not pick up its configuration.
 
 ### Verifying the settings server
 

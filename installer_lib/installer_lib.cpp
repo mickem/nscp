@@ -596,7 +596,12 @@ installer::named_config::verdict judge_named_config(const std::wstring &install_
   installer::named_config::load_result r;
   r.booted = booted;
   r.has_errors = has_errors;
-  if (booted && has_errors) {
+  const std::string wanted_raw = utf8::cvt<std::string>(boost::algorithm::trim_copy(named));
+  // A plain http source the core refused: it says so with a warning only, so
+  // has_errors does not cover it. Asked of the core after the boot, which is
+  // when it has read `[tls] allow plaintext` from the host's boot.ini.
+  r.refused_plaintext = booted && installer::named_config::is_refused_plaintext(wanted_raw, settings_manager::get_core()->get_allow_plaintext());
+  if (booted && (has_errors || r.refused_plaintext)) {
     std::vector<std::string> listed;
     CSimpleIni boot_conf;
     if (boot_conf.LoadFile((boost::filesystem::path(install_folder) / "boot.ini").string().c_str()) >= 0) {
@@ -605,7 +610,7 @@ installer::named_config::verdict judge_named_config(const std::wstring &install_
         if (!v.empty()) listed.push_back(settings_manager::get_core()->expand_context(v));
       }
     }
-    const std::string wanted = settings_manager::get_core()->expand_context(utf8::cvt<std::string>(boost::algorithm::trim_copy(named)));
+    const std::string wanted = settings_manager::get_core()->expand_context(wanted_raw);
     r.host_already_uses_it = installer::named_config::is_listed(wanted, listed);
     // The core skips a named context that does not exist yet and boots the
     // next boot.ini entry, so whose errors these are depends on what it ended
@@ -723,6 +728,17 @@ UINT import_config(MSIHANDLE hInstall, const bool unattended) {
       h.setConfHasErrors(L"Failed to load existing configuration");
       dump_config(h, L"After ImportConfig");
       return ERROR_SUCCESS;
+    }
+    // A plain http:// source the agent refused to fetch. It boots, it is the
+    // active context and it logs no error (the refusal is a warning, see
+    // settings_http.hpp), so nothing below would notice: the store is empty
+    // and cannot be updated, and the install went on to succeed with neither
+    // the configuration nor ALLOWED_HOSTS, CONF_NRPE and the rest applied.
+    // A host whose boot.ini already lists the url is not failed for it.
+    if (named_config && !provider.has_errors() && judge_named_config(target, context, true, false) == installer::named_config::verdict::failed) {
+      return named_config_failed(h, context,
+                                 L"a plain http:// source is refused, because nothing authenticates the server and the download is the agent's entire "
+                                 L"configuration. Use https://");
     }
     if (provider.has_errors()) {
       h.logMessage(L"Settings context reported errors (debug log end)");
@@ -1437,6 +1453,11 @@ extern "C" UINT __stdcall ExecWriteConfig(MSIHANDLE hInstall) {
     // question before anything was installed, but as the installing user. This
     // action runs as LocalSystem, as the service will, so a CA or a proxy that
     // only the user has makes the fetch fail here and nowhere earlier.
+    // Only on an error, though. A refused plain http source leaves none, and
+    // is not asked about again here: the refusal is boot.ini policy, the same
+    // for every account, so ImportConfig has already failed the unattended
+    // install for it - and this action cannot tell an unattended install from
+    // the wizard, which does not fail for it.
     if (named_config && provider.has_errors() &&
         judge_named_config(target, utf8::cvt<std::wstring>(source_context), true, true) == installer::named_config::verdict::failed) {
       h.errorMessage(L"The configuration given on the command line (" + utf8::cvt<std::wstring>(installer::named_config::log_safe(source_context)) +

@@ -37,6 +37,15 @@
 //  - it does: the install is an upgrade of a host that was already living with
 //    those errors. It keeps the old handling - flag it, leave the
 //    configuration alone, carry on.
+//
+// One failed load leaves no error at all: a plain http:// source. The agent
+// refuses to fetch it unless boot.ini opts in with `[tls] allow plaintext`,
+// and says so at warning level on purpose - a host that was configured with
+// such a url before the refusal existed must stay upgradable, and an error
+// line would flag its configuration as unreadable on every upgrade. So the
+// refusal is worked out here instead (is_refused_plaintext) and counts exactly
+// as an error does: a failure for a host that is not on that url yet, the old
+// handling for one that is.
 namespace installer {
 namespace named_config {
 
@@ -54,6 +63,9 @@ struct load_result {
   bool booted = false;
   // The settings logger saw an error-level message.
   bool has_errors = false;
+  // The named context is a plain http:// source the agent refuses to fetch
+  // (see is_refused_plaintext). Nothing was downloaded and no error says so.
+  bool refused_plaintext = false;
   // The named context is the one the settings core ended up activating, as
   // opposed to a boot.ini entry it fell back to.
   bool named_is_active = false;
@@ -63,7 +75,7 @@ struct load_result {
 
 inline verdict judge(const load_result &r) {
   if (!r.booted) return verdict::failed;
-  if (!r.has_errors) return verdict::loaded;
+  if (!r.has_errors && !r.refused_plaintext) return verdict::loaded;
   if (!r.named_is_active) return verdict::loaded_with_errors;
   return r.host_already_uses_it ? verdict::loaded_with_errors : verdict::failed;
 }
@@ -77,6 +89,16 @@ inline std::string canonical(const std::string &context) {
   return out;
 }
 }  // namespace detail
+
+// Whether the named context is a remote source the agent will not fetch: plain
+// http, without the `[tls] allow plaintext = true` opt-in in boot.ini (pass
+// what the settings core read from it). Only the named context itself is
+// looked at - the settings core picks its http store on this same scheme - not
+// an include inside a file that was fetched over https.
+inline bool is_refused_plaintext(const std::string &context, const bool allow_plaintext) {
+  if (allow_plaintext) return false;
+  return detail::canonical(context).compare(0, 7, "http://") == 0;
+}
 
 // Whether `named` is among the contexts boot.ini lists. Both sides are expected
 // expanded the same way (aliases and host name placeholders resolved) by the

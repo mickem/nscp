@@ -55,6 +55,49 @@ TEST(named_config, errors_from_a_boot_ini_fallback_are_not_the_named_configurati
   EXPECT_EQ(verdict::loaded_with_errors, judge(result(true, true, false, false)));
 }
 
+// A plain http source is refused by the agent with a warning, not an error, so
+// the load looks clean. On a host that is not on that url yet it is as much a
+// failure as a fetch that went wrong.
+TEST(named_config, a_refused_plain_http_source_fails_on_a_host_that_does_not_use_it_yet) {
+  load_result r = result(true, false, false);
+  r.refused_plaintext = true;
+  EXPECT_EQ(verdict::failed, judge(r));
+  r.has_errors = true;
+  EXPECT_EQ(verdict::failed, judge(r));
+}
+
+// A host configured with an http url before the agent started refusing them:
+// it runs on its cached copy and must stay upgradable.
+TEST(named_config, a_refused_plain_http_source_the_host_already_runs_does_not_fail) {
+  load_result r = result(true, false, true);
+  r.refused_plaintext = true;
+  EXPECT_EQ(verdict::loaded_with_errors, judge(r));
+}
+
+TEST(named_config, a_refusal_of_a_context_that_is_not_the_active_one_does_not_fail) {
+  load_result r = result(true, false, false, false);
+  r.refused_plaintext = true;
+  EXPECT_EQ(verdict::loaded_with_errors, judge(r));
+}
+
+TEST(named_config, plain_http_is_refused_unless_boot_ini_allows_it) {
+  using installer::named_config::is_refused_plaintext;
+  EXPECT_TRUE(is_refused_plaintext("http://cfg.example.com/nsclient.ini", false));
+  EXPECT_TRUE(is_refused_plaintext(" HTTP://cfg.example.com/nsclient.ini", false));
+  EXPECT_FALSE(is_refused_plaintext("http://cfg.example.com/nsclient.ini", true));
+}
+
+TEST(named_config, nothing_but_plain_http_is_refused) {
+  using installer::named_config::is_refused_plaintext;
+  EXPECT_FALSE(is_refused_plaintext("https://cfg.example.com/nsclient.ini", false));
+  EXPECT_FALSE(is_refused_plaintext("ini://${shared-path}/nsclient.ini", false));
+  EXPECT_FALSE(is_refused_plaintext("registry://HKEY_LOCAL_MACHINE/software/NSClient++", false));
+  EXPECT_FALSE(is_refused_plaintext("ini", false));
+  EXPECT_FALSE(is_refused_plaintext("", false));
+  // A path that merely mentions it.
+  EXPECT_FALSE(is_refused_plaintext("ini://c:/http://nsclient.ini", false));
+}
+
 TEST(named_config, a_message_never_carries_the_urls_credentials) {
   using installer::named_config::log_safe;
   EXPECT_EQ("https://cfg/nsclient.php", log_safe("https://cfg/nsclient.php?token=SECRET"));
