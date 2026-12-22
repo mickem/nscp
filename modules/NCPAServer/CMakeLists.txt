@@ -9,9 +9,12 @@ CREATE_MODULE(SRCS ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set(SRCS
     ${SRCS}
     "${TARGET}.cpp"
+    ncpa_check.cpp
     ncpa_controller.cpp
+    ncpa_nodes.cpp
     ncpa_protocol.cpp
     ncpa_sources.cpp
+    ncpa_tree.cpp
     # The token is stored hashed (pbkdf2-sha256$...) and verified through the
     # same helper as the WEB and check_nt passwords.
     ${NSCP_INCLUDEDIR}/nscp/password_hash.cpp
@@ -39,9 +42,12 @@ if(WIN32)
     set(SRCS
         ${SRCS}
         "${TARGET}.h"
+        ncpa_check.hpp
         ncpa_controller.hpp
+        ncpa_nodes.hpp
         ncpa_protocol.hpp
         ncpa_sources.hpp
+        ncpa_tree.hpp
         ${NSCP_INCLUDEDIR}/net/auth_rate_limiter.hpp
         ${NSCP_INCLUDEDIR}/net/socket/socket_helpers.hpp
         ${NSCP_INCLUDEDIR}/nscp/password_hash.hpp
@@ -97,9 +103,12 @@ NSCP_CREATE_TEST(
     SOURCES
         ncpa_module_test.cpp
         "${TARGET}.cpp"
+        ncpa_check.cpp
         ncpa_controller.cpp
+        ncpa_nodes.cpp
         ncpa_protocol.cpp
         ncpa_sources.cpp
+        ncpa_tree.cpp
         ${NSCP_INCLUDEDIR}/nscp/password_hash.cpp
         ${NSCP_DEF_PLUGIN_CPP}
     LIBRARIES
@@ -116,4 +125,27 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/mongoose-cpp
+)
+
+# The node tree and the check rendering (units, aggregate, delta, the stdout
+# and perfdata text) are dispatch-free too, and so are the builders that turn
+# the checks' answers and the `os` facts into the cpu, memory, system and user
+# nodes: they read PB::Facts messages, hence the protobuf library.
+NSCP_CREATE_TEST(
+    ncpa_tree_test
+    SOURCES
+        ncpa_check_test.cpp
+        ncpa_tree_test.cpp
+        ncpa_nodes_test.cpp
+        ncpa_check.cpp
+        ncpa_tree.cpp
+        ncpa_nodes.cpp
+    LIBRARIES
+        GTest::gtest_main
+        ${Boost_JSON_LIBRARY}
+        ${Boost_REGEX_LIBRARY}
+        ${NSCP_DEF_PLUGIN_LIB}
+    INCLUDES
+        ${NSCP_INCLUDEDIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
 )

@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <boost/asio/ip/address.hpp>
+#include <boost/asio/ip/host_name.hpp>
+#include <boost/json.hpp>
+#include <chrono>
 #include <list>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -30,8 +33,16 @@ void answer_json(Mongoose::StreamResponse &response, const std::string &body) {
 std::string join_path(const std::vector<std::string> &path) { return "/api/" + boost::algorithm::join(path, "/"); }
 }  // namespace
 
-ncpa_controller::ncpa_controller(ncpa_config config, std::shared_ptr<ncpa_sources> sources, std::shared_ptr<ncpa_auth_state> auth)
-    : RegexpController("/api"), config_(std::move(config)), sources_(std::move(sources)), auth_(std::move(auth)) {
+ncpa_controller::ncpa_controller(ncpa_config config, std::shared_ptr<ncpa_sources> sources, std::shared_ptr<ncpa_auth_state> auth,
+                                 std::shared_ptr<ncpa_tree_state> tree)
+    : RegexpController("/api"), config_(std::move(config)), sources_(std::move(sources)), auth_(std::move(auth)), tree_(std::move(tree)) {
+  // system/node: NCPA's platform.node(). Read once; the controller is rebuilt
+  // on every settings reload.
+  try {
+    host_name_ = boost::asio::ip::host_name();
+  } catch (const std::exception &) {
+    host_name_.clear();
+  }
   {
     // The limiter outlives this controller (and its settings): only its
     // limits follow the new configuration, the record of who failed stays.
@@ -150,24 +161,101 @@ void ncpa_controller::handle(Mongoose::Request &request, const boost::smatch &wh
   const bool check_mode = ncpa::is_truthy(ncpa::form_value(args, "check"));
   const std::string full_path = join_path(path);
 
-  if (path.empty()) {
-    // The root walk. Only the plugins node exists so far; the built-in tree
-    // (cpu, memory, disk, ...) is filled in by the following phases.
-    if (check_mode) {
-      answer_json(response, ncpa::check_body(3, "UNKNOWN: Unable to run check on node without check method. Requested 'root' node."));
-      return;
-    }
-    answer_json(response, "{\"root\":" + ncpa::list_body("plugins", exposed_plugins()) + "}");
-    return;
-  }
-
-  const std::string node = boost::algorithm::to_lower_copy(path.front());
-  if (node == "plugins") {
+  // Node names are matched as NCPA matches them, case and all; only
+  // `plugins` was ever matched loosely here, and stays so.
+  if (!path.empty() && boost::algorithm::to_lower_copy(path.front()) == "plugins") {
     plugins(path, args, check_mode, full_path, request.getRemoteIp(), response);
     return;
   }
+  tree(path, args, check_mode, full_path, request.getRemoteIp(), response);
+}
 
-  answer_json(response, check_mode ? ncpa::missing_node_check_body("node", path.front()) : ncpa::missing_node_body(full_path, "node", path.front()));
+void ncpa_controller::tree(const std::vector<std::string> &path, const ncpa::form_vector &args, const bool check_mode, const std::string &full_path,
+                           const std::string &remote, Mongoose::StreamResponse &response) {
+  ncpa::walk_context ctx;
+  ctx.opts.warning = ncpa::form_value(args, "warning");
+  ctx.opts.critical = ncpa::form_value(args, "critical");
+  ctx.opts.unit = ncpa::form_value(args, "unit");
+  // The request's own `units` wins over the configured default, as in NCPA.
+  ctx.opts.units = ncpa::form_has(args, "units") ? ncpa::form_value(args, "units") : config_.default_units;
+  ctx.opts.aggregate = ncpa::form_value(args, "aggregate");
+  ctx.opts.title = ncpa::form_value(args, "title");
+  ctx.opts.perfdata_label = ncpa::form_value(args, "perfdata_label");
+  ctx.opts.delta = ncpa::is_truthy(ncpa::form_value(args, "delta"));
+  ctx.deltas = &tree_->deltas;
+  // What keys the previous `delta` sample: the path and the caller, so two
+  // pollers watching one counter do not consume each other's samples.
+  ctx.accessor = boost::algorithm::join(path, "/");
+  ctx.remote_addr = remote;
+
+  // The tree is answered by the agent's own checks and facts (ncpa_nodes): a
+  // check request hands its thresholds to the check that measures the node.
+  ncpa::bound_check check;
+  if (check_mode) {
+    std::string error;
+    if (!ncpa::bind_check(path, ctx.opts, check, error)) {
+      answer_json(response, ncpa::check_body(3, error));
+      return;
+    }
+  }
+  const ncpa::tree_sources src = tree_sources();
+  ncpa::node_ptr root;
+  int status = 0;
+  if (path.empty()) {
+    root = ncpa::build_root(src);
+  } else {
+    std::string error;
+    const ncpa::node_ptr section = ncpa::build_section(path.front(), src, check_mode ? &check : nullptr, status, error);
+    if (!error.empty()) {
+      // A check that did not answer with its list: its module is not loaded,
+      // or its collector is still warming up. A walk leaves that part out; a
+      // check judged by it answers with the check's own message.
+      NSC_DEBUG_MSG("NCPA: " + full_path + ": " + error);
+      if (check_mode && !check.source.empty() && status == 3) {
+        answer_json(response, ncpa::check_body(3, "UNKNOWN: " + error));
+        return;
+      }
+    }
+    root = std::make_shared<ncpa::parent_node>("root");
+    if (section) std::static_pointer_cast<ncpa::parent_node>(root)->add(section);
+  }
+
+  std::string failed;
+  const ncpa::node_ptr node = ncpa::resolve(root, path, failed);
+  if (!node) {
+    answer_json(response, check_mode ? ncpa::missing_node_check_body("node", failed) : ncpa::missing_node_body(full_path, "node", failed));
+    return;
+  }
+
+  if (check_mode) {
+    ctx.opts.status = status;
+    const ncpa::check_result result = node->run_check(ctx, ncpa::render_options());
+    answer_json(response, ncpa::check_body(result.returncode, result.stdout_text));
+    return;
+  }
+
+  boost::json::object body = node->walk(ctx);
+  if (path.empty()) {
+    // The root lists the plugins node with the rest of the tree.
+    boost::json::array names;
+    for (const std::string &name : exposed_plugins()) names.emplace_back(name);
+    body["root"].as_object()["plugins"] = std::move(names);
+  }
+  answer_json(response, boost::json::serialize(body));
+}
+
+ncpa::tree_sources ncpa_controller::tree_sources() const {
+  ncpa::tree_sources src;
+  const std::shared_ptr<ncpa_sources> sources = sources_;
+  src.run = [sources](const ncpa::query &q, std::string &message) {
+    std::string perf;
+    return sources->run_query(q.command, q.arguments, message, perf);
+  };
+  src.os = [sources]() { return ncpa::parse_os_facts(sources->get_facts("os")); };
+  src.host_name = host_name_;
+  src.options = config_.tree;
+  src.now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+  return src;
 }
 
 std::vector<std::string> ncpa_controller::exposed_plugins() const {
