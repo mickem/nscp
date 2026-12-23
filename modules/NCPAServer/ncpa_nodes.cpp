@@ -47,12 +47,14 @@ std::string record(const std::vector<std::string> &keywords) {
 // last field (a command line) takes the rest of the row, separators and all.
 // A separator inside a value can also split one row in two, so the list may
 // have more rows than `count`, but never fewer.
-bool split_records(const std::string &message, const std::size_t fields, std::vector<std::vector<std::string> > &out, const bool rest_in_last = false) {
+bool split_records(const std::string &message, const std::size_t fields, std::vector<std::vector<std::string> > &out, const bool rest_in_last = false,
+                   std::size_t *total = nullptr) {
   out.clear();
   const std::string::size_type colon = message.find(':');
   if (colon == std::string::npos) return false;
   unsigned long long count = 0;
   if (!str::no_locale::parse_unsigned(boost::algorithm::trim_copy(message.substr(0, colon)), count)) return false;
+  if (total != nullptr) *total = static_cast<std::size_t>(count);
   const std::string list = message.substr(colon + 1);
   std::vector<std::string> rows;
   if (!list.empty()) boost::algorithm::split(rows, list, boost::algorithm::is_any_of(kRecordSeparator));
@@ -436,7 +438,9 @@ query source_query(const std::string &source, const bound_check *check, const st
   } else if (source == "disk") {
     q.command = "check_drivesize";
     q.arguments.push_back("drive=*");
-    q.arguments.push_back(filter);
+    // check_drivesize's own default, which a filter replaces: an empty DVD
+    // drive or card reader is not a disk.
+    q.arguments.push_back("filter=mounted = 1" + (select.empty() ? std::string() : " and " + select));
     thresholds();
     // free is the space left to users, as psutil's disk_usage() reports it.
     if (os == platform::windows) {
@@ -824,7 +828,8 @@ class services_node : public node {
 // them, judged by check_process.
 class processes_node : public node {
  public:
-  processes_node(std::vector<process_row> rows, const request_params &params, const platform os) : node("processes"), rows_(std::move(rows)), os_(os) {
+  processes_node(std::vector<process_row> rows, const request_params &params, const platform os, const long long count)
+      : node("processes"), rows_(std::move(rows)), os_(os), count_(count) {
     title_ = "Process count";
     const std::vector<std::string> exes = param_values(params, "exe"), names = param_values(params, "name");
     const std::string combiner = param_value(params, "combiner") == "or" ? "or" : "and";
@@ -857,13 +862,16 @@ class processes_node : public node {
     if (opts.perfdata_label.empty()) opts.perfdata_label = "process_count";
     render_options r = ropts;
     r.node_name = name();
-    return render_check(values_type{value::from_int(static_cast<long long>(rows_.size()))}, "", opts, r);
+    // check_process's own count, which its status is judged on: a command
+    // line holding the record separator can make rows that are not processes.
+    return render_check(values_type{value::from_int(count_)}, "", opts, r);
   }
 
  private:
   static std::string exe_or_name(const process_row &r) { return r.exe.empty() ? r.name : r.exe; }
   std::vector<process_row> rows_;
   platform os_;
+  long long count_;
   std::string title_;
 };
 
@@ -873,11 +881,11 @@ node_ptr build_services(const service_states &services, const request_params &pa
   return std::make_shared<services_node>(services, params, status);
 }
 
-bool parse_processes(const std::string &message, std::vector<process_row> &rows, const platform os) {
+bool parse_processes(const std::string &message, std::vector<process_row> &rows, const platform os, std::size_t *count) {
   const std::size_t fields = os == platform::windows ? 3 : 5;
   std::vector<std::vector<std::string> > records;
   // The command line is the last field, and the one that can hold anything.
-  if (!split_records(message, fields, records, true)) return false;
+  if (!split_records(message, fields, records, true, count)) return false;
   rows.clear();
   for (const auto &f : records) {
     process_row r;
@@ -922,8 +930,8 @@ bool process_selection(const request_params &params, std::string &select, std::s
   return true;
 }
 
-node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params, const platform os) {
-  return std::make_shared<processes_node>(rows, params, os);
+node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params, const platform os, const long long count) {
+  return std::make_shared<processes_node>(rows, params, os, count < 0 ? static_cast<long long>(rows.size()) : count);
 }
 
 node_ptr build_system(const os_facts &os, const std::string &host_name, const tree_options &options, const double now, const double *uptime) {
@@ -1102,7 +1110,8 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     const int code = src.run(source_query("process", check, select, src.os_platform), message);
     if (check != nullptr && check->source == "process") status = code;
     std::vector<process_row> rows;
-    if (parse_processes(message, rows, src.os_platform)) return build_processes(rows, src.params, src.os_platform);
+    std::size_t count = 0;
+    if (parse_processes(message, rows, src.os_platform, &count)) return build_processes(rows, src.params, src.os_platform, static_cast<long long>(count));
     failed("process", message);
     return std::make_shared<parent_node>("processes");
   }

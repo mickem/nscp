@@ -188,12 +188,14 @@ struct process_row {
   std::string username;
   std::string cmd;
 };
-bool parse_processes(const std::string &message, std::vector<process_row> &rows, platform os = native_platform);
+// count, when given, is check_process's own count of the processes.
+bool parse_processes(const std::string &message, std::vector<process_row> &rows, platform os = native_platform, std::size_t *count = nullptr);
 // The check_process filter selecting the processes a request names (name=
 // and exe=, with match= search or regex). False with `error` set for a filter
 // NCPA has and this does not (username=, cmd=, cpu_percent=, mem_percent=, ...).
 bool process_selection(const request_params &params, std::string &select, std::string &error);
-node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params, platform os = native_platform);
+// A check reports `count` (rows.size() when negative), not the rows.
+node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params, platform os = native_platform, long long count = -1);
 
 node_ptr build_system(const os_facts &os, const std::string &host_name, const tree_options &options, double now, const double *uptime);
 node_ptr build_user(const std::vector<std::string> &users);

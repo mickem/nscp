@@ -26,6 +26,14 @@ token and connects from an allowed address can read:
   runs as and its **full command line** (`processes/`). A command line can
   hold what was passed on it - a password given as an argument, for one.
 
+  Off Windows, a local user can also put entries of their choosing in that
+  list: the list is read as records split on the ASCII record and unit
+  separators, and a command line may contain both, so a process started with
+  them in its arguments can add rows for processes that do not exist (any
+  user name, path and id). A `processes` check is not affected: its status and
+  the count it prints are `check_process`'s own. Treat the walked list as
+  information, not proof that a process runs as a given user.
+
 This is what a real NCPA agent reports to the same caller, and it is read-only:
 the nodes run no command and take no arguments (`services/` and `processes/`
 take a name to filter by, nothing else). The access controls are the

@@ -59,17 +59,21 @@ export interface TreeSources {
   systemMissing: boolean;
   // CheckSecurity is not loaded: user has nothing to answer from.
   usersMissing: boolean;
-  // CheckDisk is not loaded: disk has nothing to answer from.
+  // CheckDisk is not loaded: disk has nothing to answer from. False where the
+  // build has no CheckDisk at all (macOS), as loading it cannot help there.
   diskMissing: boolean;
   // Where the `os` facts are switched on, when they are off; null when they
   // are on (or there is no system module to switch them on in).
   osFactsOff: { path: string } | null;
 }
 
-export function treeSources(descriptions: SettingsDescription[]): TreeSources {
+// `installed`: the ids of the modules this agent has, when known.
+export function treeSources(descriptions: SettingsDescription[], installed?: string[]): TreeSources {
   const os = descriptions.find((d) => SYSTEM_FACTS.test(d.path) && d.key === "os");
   const usersMissing = !descriptions.some((d) => d.plugins.includes(USERS_MODULE));
-  const diskMissing = !descriptions.some((d) => d.plugins.includes(DISK_MODULE));
+  const diskMissing =
+    (installed === undefined || installed.includes(DISK_MODULE)) &&
+    !descriptions.some((d) => d.plugins.includes(DISK_MODULE));
   if (os === undefined) return { systemMissing: true, usersMissing, diskMissing, osFactsOff: null };
   const on = isTrue(os.value || os.default_value || "false");
   return { systemMissing: false, usersMissing, diskMissing, osFactsOff: on ? null : { path: os.path } };

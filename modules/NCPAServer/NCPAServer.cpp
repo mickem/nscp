@@ -45,7 +45,9 @@ const char *const kDefaultUnits = "Gi";
 const char *const kSystemModule = "CheckSystem";
 const char *const kUsersModule = "CheckSecurity";
 // check_drivesize, which answers disk.
+#ifndef __APPLE__
 const char *const kDiskModule = "CheckDisk";
+#endif
 #ifdef WIN32
 const char *const kSystemFactsPath = "/settings/system/windows/facts";
 #else
@@ -405,9 +407,16 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
   // system).
   s.set("/modules", kSystemModule, "enabled");
   s.set("/modules", kUsersModule, "enabled");
+#ifdef __APPLE__
+  // CheckDisk is not built on macOS (modules/CheckDisk/module.cmake): there
+  // is nothing to enable, and the disk node stays empty.
+  const std::string modules = std::string(kSystemModule) + " and " + kUsersModule;
+#else
   s.set("/modules", kDiskModule, "enabled");
+  const std::string modules = std::string(kSystemModule) + ", " + kDiskModule + " and " + kUsersModule;
+#endif
   s.set(kSystemFactsPath, "os", "true");
-  result << "Enabled " << kSystemModule << ", " << kDiskModule << " and " << kUsersModule << ", and the 'os' facts under " << kSystemFactsPath
+  result << "Enabled " << modules << ", and the 'os' facts under " << kSystemFactsPath
          << ": the NCPA cpu, memory, disk, interface, services, processes, system and user nodes are answered from them." << std::endl;
   if (vm.count("token")) {
     std::string how, error;

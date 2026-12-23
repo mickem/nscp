@@ -4,15 +4,20 @@
 // settings rather than staging them with the page's own.
 import { Alert, AlertTitle, Button, Stack } from "@mui/material";
 import { useState } from "react";
-import { useGetSettingsDescriptionsQuery, useUpdateSettingsMutation } from "../../api/api.ts";
+import { useGetModulesQuery, useGetSettingsDescriptionsQuery, useUpdateSettingsMutation } from "../../api/api.ts";
 import { treeSources } from "./ncpa.ts";
 
 export default function TreeSourcesNotice() {
   const { data: descriptions } = useGetSettingsDescriptionsQuery();
+  // Which modules the build has: CheckDisk is not built on macOS.
+  const { data: modules } = useGetModulesQuery({ all: true });
   const [updateSettings] = useUpdateSettingsMutation();
   const [busy, setBusy] = useState(false);
   if (descriptions === undefined) return null;
-  const state = treeSources(descriptions);
+  const state = treeSources(
+    descriptions,
+    modules?.map((m) => m.id),
+  );
   const facts = state.osFactsOff;
 
   if (!state.systemMissing && !state.usersMissing && !state.diskMissing && facts === null) {

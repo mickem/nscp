@@ -702,7 +702,8 @@ TEST(ncpa_disk, walks_like_the_real_agent) {
   const ncpa::query &q = last_query(agent);
   EXPECT_EQ(q.command, "check_drivesize");
   EXPECT_EQ(arg(q, "drive="), "*");
-  EXPECT_EQ(arg(q, "filter="), "none");
+  // check_drivesize's own default, kept: an empty DVD drive is not a disk.
+  EXPECT_EQ(arg(q, "filter="), "mounted = 1");
   EXPECT_EQ(arg(q, "byte-unit="), "B");
 }
 
@@ -760,7 +761,7 @@ TEST(ncpa_disk, checks_like_the_real_agent) {
             "OK: Used disk space was 13.80 % (Used: 1.07 GiB, Free: 6.31 GiB, Total: 7.78 GiB) | 'used'=1.07GiB;;; 'free'=6.31GiB;;; 'total'=7.78GiB;;;");
   // Listed first, then judged by check_drivesize on that drive alone.
   ASSERT_EQ(agent.seen.size(), 2u);
-  EXPECT_EQ(arg(agent.seen[1], "filter="), "drive = '/'");
+  EXPECT_EQ(arg(agent.seen[1], "filter="), "mounted = 1 and drive = '/'");
   EXPECT_EQ(arg(agent.seen[1], "warning="), "used > 70%");
   EXPECT_EQ(arg(agent.seen[1], "critical="), "used > 90%");
 }
@@ -1159,4 +1160,24 @@ TEST(ncpa_services, a_row_that_does_not_split_is_left_out) {
   std::string error;
   EXPECT_EQ(walk(ncpa::build_section("services", agent.sources(), nullptr, status, error)), R"({"services":{"ssh":"running"}})");
   EXPECT_EQ(error, "");
+}
+
+TEST(ncpa_processes, a_check_reports_check_process_s_count_not_the_rows) {
+  // One sshd, whose command line holds a record separator and what looks like
+  // a second process after it. The walk cannot tell, but the check reports the
+  // count check_process judged.
+  fake_agent agent;
+  agent.params = {{"name", "sshd"}};
+  agent.messages["check_process"] =
+      "1:sshd\x1f"
+      "300\x1f/home/bob/sshd\x1f"
+      "bob\x1f"
+      "x\x1e"
+      "sshd\x1f"
+      "1\x1f/usr/sbin/sshd\x1f"
+      "root\x1f/usr/sbin/sshd -D";
+  walk_context ctx;
+  ctx.opts.critical = "1:";
+  const check_result r = check(agent, {"processes"}, ctx);
+  EXPECT_EQ(r.stdout_text, "OK: Process count for processes named sshd was 1 | 'process_count'=1;;1:;");
 }

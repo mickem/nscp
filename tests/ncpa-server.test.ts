@@ -697,7 +697,10 @@ describe("NCPA server", () => {
       expect(iniValue(nscp.settingsFile, "/modules", "NCPAServer")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSystem")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSecurity")).toBe("enabled");
-      expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe("enabled");
+      // CheckDisk is not built on macOS, so the install leaves it out there.
+      expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe(
+        onDarwin ? undefined : "enabled",
+      );
       expect(iniValue(nscp.settingsFile, FACTS, "os")).toBe("true");
       expect(
         storedHashMatches(iniValue(nscp.settingsFile, "/settings/NCPA/server", "token"), TOKEN),
