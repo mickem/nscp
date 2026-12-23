@@ -46,6 +46,8 @@ end
 Registry():simple_query('storage_probe', probe, 'Store and read for the storage CLI test')
 `;
 
+const EMPTY_EXPORT = JSON.stringify({ format: "nscp-storage-export", version: 1, entries: [] });
+
 interface Entry {
   plugin: string;
   alias: string;
@@ -80,6 +82,11 @@ describe("nscp storage", () => {
       ...(input === undefined ? {} : { input }),
     });
   }
+  /** The agent's own store, as a message names it: the separator before the file name varies on Windows. */
+  function storePath(): RegExp {
+    const dir = path.basename(nscp.workDir).replace(/[^\w]/g, "\\$&");
+    return new RegExp(`${dir}[\\\\/]nsclient\\.(sqlite3|db)`);
+  }
   async function entries(args: string[] = []): Promise<Entry[]> {
     const r = await storage(["list", "--entries", "--json", ...args]);
     expect(r.exitCode).toBe(0);
@@ -106,14 +113,50 @@ describe("nscp storage", () => {
     });
   });
 
-  it("says nothing is stored, and creates nothing, before anything is", async () => {
-    const r = await storage(["list"]);
-    expect(r.exitCode).toBe(0);
-    expect(r.stdout).toContain("Nothing is stored");
-    const json = await storage(["list", "--json"]);
-    expect(json.stdout.trim()).toBe("[]");
+  it("exits with an error that names the file, and creates nothing, before anything is stored", async () => {
+    const verbs = [
+      ["list"],
+      ["list", "--json"],
+      ["export"],
+      ["import"],
+      ["import", "--dry-run"],
+      ["delete", "--all"],
+      ["rename", "--plugin", "A", "--to-plugin", "B"],
+      ["prune"],
+    ];
+    for (const verb of verbs) {
+      const r = await storage(verb, EMPTY_EXPORT);
+      expect([verb.join(" "), r.exitCode]).toEqual([verb.join(" "), 5]);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toContain("the agent has not stored anything yet, or it is elsewhere");
+      expect(r.stderr).toMatch(storePath());
+    }
     expect(fs.existsSync(path.join(nscp.workDir, "nsclient.sqlite3"))).toBe(false);
     expect(fs.existsSync(path.join(nscp.workDir, "nsclient.db"))).toBe(false);
+  });
+
+  it("works on a database that is named, and starts one only when told to", async () => {
+    const copy = path.join(nscp.workDir, "elsewhere", "copy.sqlite3");
+    const missing = await storage(["list", "--database", copy]);
+    expect(missing.exitCode).toBe(5);
+    expect(missing.stderr).toContain(copy);
+    const doc = JSON.stringify({
+      ...(JSON.parse(EMPTY_EXPORT) as object),
+      entries: [{ plugin: "WEBServer", alias: "", context: "c", key: "k", value: "v" }],
+    });
+    const refused = await storage(["import", "--database", copy], doc);
+    expect(refused.exitCode).toBe(5);
+    expect(refused.stderr).toContain("--create");
+    expect(fs.existsSync(copy)).toBe(false);
+    const created = await storage(["import", "--database", copy, "--create"], doc);
+    expect(created.exitCode).toBe(0);
+    if (!onWindows) expect(fs.statSync(copy).mode & 0o777).toBe(0o600);
+    const listed = await storage(["list", "--database", copy]);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain(`# Store: ${copy}`);
+    expect(listed.stdout).toContain("WEBServer");
+    // The agent's own is still not there.
+    expect((await storage(["list"])).exitCode).toBe(5);
   });
 
   it("refuses arguments that make no sense, and a delete of everything without --all", async () => {
@@ -134,6 +177,16 @@ describe("nscp storage", () => {
     expect(await probe("context=a", "set=two:2", "get=two")).toContain("get=2");
     expect(await probe("context=b", "set=three:3", "get=three")).toContain("get=3");
     sqlite = fs.existsSync(path.join(nscp.workDir, "nsclient.sqlite3"));
+
+    // The human listing starts with the file it is about, which nobody but
+    // the account that runs the agent can read.
+    const human = await storage(["list"]);
+    expect(human.stdout.split("\n")[0]).toMatch(/^# Store: /);
+    expect(human.stdout.split("\n")[0]).toMatch(storePath());
+    if (!onWindows) {
+      const file = path.join(nscp.workDir, sqlite ? "nsclient.sqlite3" : "nsclient.db");
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    }
 
     const owners = await storage(["list", "--json"]);
     expect(owners.exitCode).toBe(0);

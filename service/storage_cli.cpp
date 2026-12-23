@@ -55,11 +55,14 @@ const std::map<std::string, std::set<std::string>> &verb_options() {
     };
     v["list"] = with({"json", "values", "show-private", "expired", "entries"});
     v["export"] = with({"file", "force"});
-    v["import"] = with({"file", "overwrite", "dry-run", "to-plugin", "to-alias", "json"});
+    v["import"] = with({"file", "create", "overwrite", "dry-run", "to-plugin", "to-alias", "json"});
     v["delete"] = with({"all", "dry-run", "json"});
     v["rename"] = with({"to-plugin", "to-alias", "to-context", "to-key", "merge", "overwrite", "dry-run", "json"});
     v["prune"] = std::set<std::string>{"dry-run", "json"};
     v["help"] = std::set<std::string>();
+    for (auto &verb : v) {
+      if (verb.first != "help") verb.second.insert("database");
+    }
     return v;
   }();
   return verbs;
@@ -164,7 +167,7 @@ json::object entry_json(const storage_admin &store, const storage_record &r, con
 }
 
 // What a failed operation exits with, after saying why.
-int failure(const storage_admin_result &result, std::ostream &err) {
+int failure(const storage_admin_result &result, const options &opts, std::ostream &err) {
   switch (result.code) {
     case admin_code::busy:
       err << "Storage is busy: " << result.message << std::endl;
@@ -173,8 +176,13 @@ int failure(const storage_admin_result &result, std::ostream &err) {
       err << "Refused: " << result.message << std::endl;
       return exit_refused;
     case admin_code::nothing_stored:
-      err << "Nothing is stored: " << result.message << std::endl;
-      return exit_ok;
+      err << "Not found: " << result.message << "." << std::endl;
+      if (opts.verb == "import") {
+        err << "Nothing was imported. --create starts a new store there." << std::endl;
+      } else if (!opts.database) {
+        err << "If it is elsewhere, name it with --database." << std::endl;
+      }
+      return exit_not_found;
     case admin_code::ok:
       return exit_ok;
     case admin_code::failed:
@@ -210,16 +218,15 @@ json::array conflicts_json(const std::vector<std::string> &conflicts) {
 int do_list(storage_admin &store, const options &opts, std::ostream &out, std::ostream &err) {
   record_list records;
   const storage_admin_result result = store.admin_list(opts.selection, opts.expired, records);
-  if (result.code == admin_code::nothing_stored) {
-    if (opts.json) {
-      out << "[]" << std::endl;
-    } else {
-      out << "Nothing is stored (" << result.message << ")." << std::endl;
-    }
-    return exit_ok;
-  }
-  if (!result.ok()) return failure(result, err);
+  if (!result.ok()) return failure(result, opts, err);
   warn(result, err);
+  // Which file this is about, always: there can be several (another layout,
+  // a copy), and what is not in the listing may be in one of those.
+  if (!opts.json) {
+    boost::system::error_code ec;
+    const bool missing = boost::filesystem::status(store.location(), ec).type() == boost::filesystem::file_not_found;
+    out << "# Store: " << store.location() << (missing ? " (not created yet)" : "") << std::endl;
+  }
 
   const bool by_name = store.owners_by_name();
   if (opts.entries || opts.selection.context || opts.selection.key) {
@@ -386,11 +393,7 @@ bool write_private_file(const std::string &file, const std::string &data, bool f
 int do_export(storage_admin &store, const options &opts, std::ostream &out, std::ostream &err) {
   record_list records;
   const storage_admin_result result = store.admin_list(opts.selection, false, records);
-  if (result.code == admin_code::nothing_stored) {
-    err << "Nothing is stored (" << result.message << "): the export has no entries." << std::endl;
-  } else if (!result.ok()) {
-    return failure(result, err);
-  }
+  if (!result.ok()) return failure(result, opts, err);
   warn(result, err);
   const std::string data = storage_export::write(records, store.kind(), static_cast<std::int64_t>(std::time(nullptr)));
   if (!opts.file || opts.file.value() == "-") {
@@ -468,15 +471,16 @@ int do_import(storage_admin &store, const options &opts, std::ostream &out, std:
   warn_agent_running(store, opts, err);
   storage_change_report report;
   const storage_admin_result result =
-      store.admin_import(records, opts.overwrite ? conflict_policy::replace_target : conflict_policy::keep_target, opts.dry_run, report);
+      store.admin_import(records, opts.overwrite ? conflict_policy::replace_target : conflict_policy::keep_target, opts.create, opts.dry_run, report);
   if (!result.ok()) {
     print_conflicts(report.conflicts, err);
-    return failure(result, err);
+    return failure(result, opts, err);
   }
   warn(result, err);
   if (opts.json) {
     json::object o;
     o["verb"] = "import";
+    o["database"] = store.location();
     o["dry_run"] = opts.dry_run;
     o["imported"] = static_cast<std::uint64_t>(report.changed);
     o["replaced"] = static_cast<std::uint64_t>(report.replaced);
@@ -512,12 +516,12 @@ int do_delete(storage_admin &store, const options &opts, std::ostream &out, std:
   warn_agent_running(store, opts, err);
   storage_change_report report;
   const storage_admin_result result = store.admin_delete(opts.selection, opts.dry_run, report);
-  if (!result.ok() && result.code != admin_code::nothing_stored) return failure(result, err);
-  if (result.code == admin_code::nothing_stored) err << "Nothing is stored (" << result.message << ")." << std::endl;
+  if (!result.ok()) return failure(result, opts, err);
   warn(result, err);
   if (opts.json) {
     json::object o;
     o["verb"] = "delete";
+    o["database"] = store.location();
     o["dry_run"] = opts.dry_run;
     o["deleted"] = static_cast<std::uint64_t>(report.changed);
     o["expired"] = static_cast<std::uint64_t>(report.expired);
@@ -546,18 +550,15 @@ int do_rename(storage_admin &store, const options &opts, std::ostream &out, std:
   warn_agent_running(store, opts, err);
   storage_change_report report;
   const storage_admin_result result = store.admin_move(request, opts.dry_run, report);
-  if (result.code == admin_code::nothing_stored) {
-    err << "Refused: nothing is stored (" << result.message << "), so there is nothing to rename." << std::endl;
-    return exit_refused;
-  }
   if (!result.ok()) {
     print_conflicts(report.conflicts, err);
-    return failure(result, err);
+    return failure(result, opts, err);
   }
   warn(result, err);
   if (opts.json) {
     json::object o;
     o["verb"] = "rename";
+    o["database"] = store.location();
     o["dry_run"] = opts.dry_run;
     o["moved"] = static_cast<std::uint64_t>(report.changed);
     o["replaced"] = static_cast<std::uint64_t>(report.replaced);
@@ -584,15 +585,12 @@ int do_rename(storage_admin &store, const options &opts, std::ostream &out, std:
 int do_prune(storage_admin &store, const options &opts, std::ostream &out, std::ostream &err) {
   storage_change_report report;
   const storage_admin_result result = store.admin_prune(opts.dry_run, report);
-  if (result.code == admin_code::nothing_stored) {
-    err << "Nothing is stored (" << result.message << ")." << std::endl;
-  } else if (!result.ok()) {
-    return failure(result, err);
-  }
+  if (!result.ok()) return failure(result, opts, err);
   if (result.ok() && !result.message.empty()) err << result.message << std::endl;
   if (opts.json) {
     json::object o;
     o["verb"] = "prune";
+    o["database"] = store.location();
     o["dry_run"] = opts.dry_run;
     o["pruned"] = static_cast<std::uint64_t>(report.changed);
     o["owners_removed"] = static_cast<std::uint64_t>(report.owners_removed);
@@ -614,6 +612,7 @@ po::options_description describe_options() {
   po::options_description desc("Storage options");
   // clang-format off
   desc.add_options()
+    ("database", po::value<std::string>(), "The database to work on, a copy or one from another installation, instead of the agent's own. It must exist, unless import --create.")
     ("plugin", po::value<std::string>(), "Select the entries of this module (its name, e.g. WEBServer). --plugin \"\" (or --unresolved) selects owners no module has adopted yet.")
     ("alias", po::value<std::string>(), "Select the entries of the instance loaded under this alias. --alias \"\" selects instances loaded without one.")
     ("context", po::value<std::string>(), "Select the entries of this context.")
@@ -627,6 +626,7 @@ po::options_description describe_options() {
     ("json", "Print the answer as JSON (list, and the report of the other verbs).")
     ("file", po::value<std::string>(), "export: the file to write (owner-only on Unix; refused if it exists unless --force). "
                                        "import: the file to read. Standard output or input when not given, or given as -.")
+    ("create", "import: start a new store when there is none. Without it that is an error.")
     ("force", "export: overwrite the file given with --file.")
     ("all", "delete: allow deleting everything when nothing is selected.")
     ("dry-run", "Say what would change, and change nothing.")
@@ -643,17 +643,20 @@ po::options_description describe_options() {
 
 std::string usage() {
   return "Usage: nscp storage <verb> [options]\n"
-         "  Works on what modules keep in the core's store (${data-path}/nsclient.sqlite3, or nsclient.db in a build without SQLite).\n"
+         "  Works on what modules keep in the core's store (${storage-path}/nsclient.sqlite3, or ${data-path}/nsclient.db in a build\n"
+         "  without SQLite), found the way the agent finds it; --database names another file.\n"
          "  Verbs:\n"
          "    list     Owners, their contexts, or entries, depending on how much is selected. Never counts as a read.\n"
          "    export   Write the selected entries to a JSON file (or standard output), private values included.\n"
          "    import   Read such a file back. Entries already stored are kept unless --overwrite.\n"
+         "             --create starts a store where there is none.\n"
          "    delete   Delete the selected entries (--all to delete everything).\n"
          "    rename   Move the selected owner's entries to another alias or module (--to-alias, --to-plugin),\n"
          "             or a context or key to another name (--to-context, --to-key).\n"
          "    prune    Delete the transient entries that have expired.\n"
          "  Select with --plugin, --alias, --context, --key, --unresolved and --legacy.\n"
-         "  Exit codes: 0 done, 1 error, 2 bad arguments, 3 refused (nothing changed), 4 store busy (nothing changed).\n";
+         "  Exit codes: 0 done, 1 error, 2 bad arguments, 3 refused (nothing changed), 4 store busy (nothing changed),\n"
+         "              5 no store found (nothing created).\n";
 }
 
 bool is_verb(const std::string &verb) { return verb_options().count(verb) == 1; }
@@ -702,12 +705,18 @@ bool read_options(const std::string &verb, const po::variables_map &vm, options 
   out.merge = vm.count("merge") != 0;
   out.overwrite = vm.count("overwrite") != 0;
   out.force = vm.count("force") != 0;
+  out.create = vm.count("create") != 0;
+  out.database = optional_string(vm, "database");
   out.file = optional_string(vm, "file");
   out.to_plugin = optional_string(vm, "to-plugin");
   out.to_alias = optional_string(vm, "to-alias");
   out.to_context = optional_string(vm, "to-context");
   out.to_key = optional_string(vm, "to-key");
 
+  if (out.database && out.database.value().empty()) {
+    error = "--database needs a file name";
+    return false;
+  }
   if (out.show_private && !out.values) {
     error = "--show-private goes with --values";
     return false;
@@ -786,12 +795,21 @@ int run(storage_admin &store, const options &opts, std::ostream &out, std::ostre
   }
 }
 
-std::unique_ptr<storage_admin> make_store(const path_instance &path, const logging::logger_instance &logger) {
+std::unique_ptr<storage_admin> make_store(const path_instance &path, const logging::logger_instance &logger, const boost::optional<std::string> &database) {
 #ifdef NSCP_HAVE_SQLITE
-  return std::unique_ptr<storage_admin>(new storage_sqlite_backend(path, logger));
+  typedef storage_sqlite_backend backend_type;
 #else
-  return std::unique_ptr<storage_admin>(new storage_file_backend(path, logger));
+  typedef storage_file_backend backend_type;
 #endif
+  std::unique_ptr<storage_admin> store(new backend_type(path, logger));
+  if (!database) return store;
+  const boost::filesystem::path file = boost::filesystem::absolute(database.value());
+  const boost::filesystem::path own(store->location());
+  // The agent's own store by another name is the agent's own: an old
+  // nsclient.db is imported into it, and it is the service account's.
+  boost::system::error_code ec;
+  if (file.lexically_normal() == own.lexically_normal() || boost::filesystem::equivalent(file, own, ec)) return store;
+  return backend_type::standalone(path, logger, file.string());
 }
 
 }  // namespace storage_cli

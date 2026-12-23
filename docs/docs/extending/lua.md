@@ -653,7 +653,7 @@ config:register_key("/settings/my_script", "interval", "int",
 
 ### Storage
 
-`Storage()` wraps the agent's persistent store, `${data-path}/nsclient.sqlite3`: a place for state a
+`Storage()` wraps the agent's persistent store, `${storage-path}/nsclient.sqlite3`: a place for state a
 script wants back after a restart (a counter, the time of the last run, the position it had read
 to) that is not configuration and so does not belong in the settings.
 

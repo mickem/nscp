@@ -88,7 +88,7 @@ class storage_dir {
     boost::filesystem::create_directories(dir_);
     logger_ = std::make_shared<recording_logger>();
     path_ = std::make_shared<nsclient::core::path_manager>(logger_);
-    path_->set_overrides({{"data-path", dir_.string()}});
+    path_->set_overrides({{"data-path", dir_.string()}, {"storage-path", dir_.string()}});
   }
   void remove_dir() {
     boost::system::error_code ec;
@@ -188,7 +188,7 @@ TEST_P(StorageAdminTest, nothing_stored_is_reported_and_creates_nothing) {
   const storage_admin_result pruned = cli.admin->admin_prune(false, report);
   EXPECT_TRUE(pruned.ok() || pruned.code == code::nothing_stored) << pruned.message;
   record_list one{storage_record{"WEBServer", "", make_entry("c", "k", "v")}};
-  EXPECT_TRUE(cli.admin->admin_import(one, conflict_policy::keep_target, true, report).ok());
+  EXPECT_TRUE(cli.admin->admin_import(one, conflict_policy::keep_target, true, true, report).ok());
   EXPECT_EQ(1u, report.changed);
   cli.backend->close();
   EXPECT_TRUE(files().empty());
@@ -262,7 +262,7 @@ TEST_P(StorageAdminTest, a_dry_run_changes_nothing) {
   {
     store_handle cli = open();
     record_list one{storage_record{"New", "", make_entry("c", "k", "v")}};
-    ASSERT_TRUE(cli.admin->admin_import(one, conflict_policy::keep_target, true, report).ok());
+    ASSERT_TRUE(cli.admin->admin_import(one, conflict_policy::keep_target, true, true, report).ok());
   }
   EXPECT_EQ(1u, report.changed);
   EXPECT_EQ(5u, list().size());
@@ -403,7 +403,7 @@ TEST_P(StorageAdminTest, an_import_keeps_what_is_stored_unless_told_to_replace_i
   storage_change_report report;
   {
     store_handle cli = open();
-    ASSERT_TRUE(cli.admin->admin_import(records, conflict_policy::keep_target, false, report).ok());
+    ASSERT_TRUE(cli.admin->admin_import(records, conflict_policy::keep_target, true, false, report).ok());
   }
   EXPECT_EQ(1u, report.changed);
   EXPECT_EQ(1u, report.kept);
@@ -412,14 +412,14 @@ TEST_P(StorageAdminTest, an_import_keeps_what_is_stored_unless_told_to_replace_i
   report = storage_change_report();
   {
     store_handle cli = open();
-    EXPECT_EQ(code::refused, cli.admin->admin_import(records, conflict_policy::refuse, false, report).code);
+    EXPECT_EQ(code::refused, cli.admin->admin_import(records, conflict_policy::refuse, true, false, report).code);
   }
   EXPECT_EQ(2u, report.conflicts.size());
 
   report = storage_change_report();
   {
     store_handle cli = open();
-    ASSERT_TRUE(cli.admin->admin_import(records, conflict_policy::replace_target, false, report).ok());
+    ASSERT_TRUE(cli.admin->admin_import(records, conflict_policy::replace_target, true, false, report).ok());
   }
   EXPECT_EQ(2u, report.changed);
   EXPECT_EQ(2u, report.replaced);
@@ -432,7 +432,7 @@ TEST_P(StorageAdminTest, an_import_into_an_empty_store_creates_it) {
   storage_change_report report;
   {
     store_handle cli = open();
-    ASSERT_TRUE(cli.admin->admin_import(records, conflict_policy::keep_target, false, report).ok());
+    ASSERT_TRUE(cli.admin->admin_import(records, conflict_policy::keep_target, true, false, report).ok());
   }
   EXPECT_EQ(2u, report.changed);
   EXPECT_EQ((std::map<std::string, std::string>{{"/var/log/a", "1"}}), read_as(storage_owner("CheckLogFile", "logs_a"), "logfile.bookmarks"));
@@ -447,7 +447,7 @@ TEST_P(StorageAdminTest, an_entry_that_had_expired_where_it_was_exported_is_not_
   storage_change_report report;
   {
     store_handle cli = open();
-    ASSERT_TRUE(cli.admin->admin_import(record_list{gone, fresh}, conflict_policy::keep_target, false, report).ok());
+    ASSERT_TRUE(cli.admin->admin_import(record_list{gone, fresh}, conflict_policy::keep_target, true, false, report).ok());
   }
   EXPECT_EQ(1u, report.changed);
   EXPECT_EQ(1u, report.expired);
@@ -537,7 +537,7 @@ TEST_F(FileStoreAdminTest, metadata_is_not_recorded_and_writes_do_not_reach_a_ru
   EXPECT_TRUE(store.owners_by_name());
   record_list records{storage_record{"CheckLogFile", "logs_a", transient("c", "k", "v", 3600)}};
   storage_change_report report;
-  ASSERT_TRUE(store.admin_import(records, conflict_policy::keep_target, false, report).ok());
+  ASSERT_TRUE(store.admin_import(records, conflict_policy::keep_target, true, false, report).ok());
   nsclient::core::storage_file_backend again(path_, logger_);
   record_list listed;
   ASSERT_TRUE(again.admin_list(storage_selection(), false, listed).ok());
@@ -707,7 +707,7 @@ TEST_F(SqliteAdminTest, an_import_keeps_the_times_and_the_lifetime_it_is_given) 
   storage_change_report report;
   {
     auto cli = open();
-    ASSERT_TRUE(cli->admin_import(record_list{r, p}, conflict_policy::keep_target, false, report).ok());
+    ASSERT_TRUE(cli->admin_import(record_list{r, p}, conflict_policy::keep_target, true, false, report).ok());
   }
   const record_list records = list();
   ASSERT_EQ(2u, records.size());
@@ -813,7 +813,7 @@ TEST_F(SqliteAdminTest, a_dry_run_imports_an_old_file_into_nothing_but_a_copy) {
   {
     auto cli = open();
     record_list records{storage_record{"", "WEBServer", make_entry("c", "k", "new")}};
-    ASSERT_TRUE(cli->admin_import(records, conflict_policy::keep_target, true, report).ok());
+    ASSERT_TRUE(cli->admin_import(records, conflict_policy::keep_target, true, true, report).ok());
   }
   EXPECT_EQ(1u, report.kept);
   EXPECT_EQ((std::vector<std::string>{"nsclient.db"}), files());
@@ -866,7 +866,7 @@ TEST_F(SqliteAdminTest, a_refused_rename_or_import_changes_nothing) {
   record_list records{storage_record{"C", "", make_entry("c", "new", "x")}, storage_record{"B", "", make_entry("c", "k2", "x")}};
   {
     auto cli = open();
-    EXPECT_EQ(code::refused, cli->admin_import(records, conflict_policy::refuse, false, report).code);
+    EXPECT_EQ(code::refused, cli->admin_import(records, conflict_policy::refuse, true, false, report).code);
   }
   EXPECT_EQ((std::vector<std::string>{"A:|c|k1=a1", "A:|c|k2=a2", "B:|c|k2=b2"}), flat(list()));
   raw_db db(db_file());
@@ -1007,6 +1007,8 @@ TEST(StorageCliTest, arguments_that_do_not_go_together_are_refused) {
   EXPECT_FALSE(cli::parse({"list", "--unresolved", "--plugin", "A"}, opts, error));
   EXPECT_FALSE(cli::parse({"list", "--legacy", "--alias", "A"}, opts, error));
   EXPECT_FALSE(cli::parse({"prune", "--plugin", "A"}, opts, error));
+  EXPECT_FALSE(cli::parse({"list", "--create"}, opts, error));
+  EXPECT_FALSE(cli::parse({"list", "--database", ""}, opts, error));
 }
 
 TEST(StorageCliTest, owners_known_by_name_only_have_options_of_their_own) {
@@ -1029,14 +1031,15 @@ class StorageCliRunTest : public ::testing::Test, protected storage_dir {
   void SetUp() override { make_dir(); }
   void TearDown() override { remove_dir(); }
 
-  std::unique_ptr<storage_admin> store() { return cli::make_store(path_, logger_); }
+  std::unique_ptr<storage_admin> store(const boost::optional<std::string> &database = boost::none) { return cli::make_store(path_, logger_, database); }
+  boost::filesystem::path store_file() { return store()->location(); }
   int run(const std::vector<std::string> &args, std::string &out, std::string &err, const std::string &input = std::string()) {
     cli::options opts;
     std::string error;
     EXPECT_TRUE(cli::parse(args, opts, error)) << error;
     std::ostringstream o, e;
     std::istringstream in(input);
-    auto s = store();
+    auto s = store(opts.database);
     const int rc = cli::run(*s, opts, o, e, in);
     out = o.str();
     err = e.str();
@@ -1048,7 +1051,7 @@ class StorageCliRunTest : public ::testing::Test, protected storage_dir {
     records[0].entry.set_private_data(true);
     storage_change_report report;
     auto s = store();
-    ASSERT_TRUE(s->admin_import(records, conflict_policy::keep_target, false, report).ok());
+    ASSERT_TRUE(s->admin_import(records, conflict_policy::keep_target, true, false, report).ok());
   }
 };
 
@@ -1090,15 +1093,135 @@ TEST_F(StorageCliRunTest, a_listing_goes_as_far_as_the_selection) {
   EXPECT_NE(std::string::npos, out.find("/var/log/a")) << out;
 }
 
-TEST_F(StorageCliRunTest, nothing_stored_is_said_and_succeeds) {
-  std::string out, err;
-  EXPECT_EQ(cli::exit_ok, run({"list"}, out, err));
-  EXPECT_NE(std::string::npos, out.find("Nothing is stored")) << out;
-  EXPECT_EQ(cli::exit_ok, run({"list", "--json"}, out, err));
-  EXPECT_EQ("[]\n", out);
-  EXPECT_EQ(cli::exit_refused, run({"rename", "--plugin", "A", "--to-plugin", "B"}, out, err));
-  EXPECT_TRUE(files().empty());
+TEST_F(StorageCliRunTest, every_verb_fails_when_there_is_no_store_and_names_the_file) {
+  const std::vector<std::vector<std::string>> commands = {
+      {"list"},
+      {"list", "--json"},
+      {"export"},
+      {"import"},
+      {"import", "--dry-run"},
+      {"delete", "--all"},
+      {"delete", "--all", "--dry-run"},
+      {"rename", "--plugin", "A", "--to-plugin", "B"},
+      {"prune"},
+      {"prune", "--json"},
+  };
+  const std::string nothing = nsclient::core::storage_export::write(record_list(), "test", 0);
+  for (const std::vector<std::string> &command : commands) {
+    std::string out, err;
+    EXPECT_EQ(cli::exit_not_found, run(command, out, err, nothing)) << command.front();
+    EXPECT_EQ("", out) << command.front();
+    EXPECT_NE(std::string::npos, err.find(store()->location())) << err;
+    EXPECT_NE(std::string::npos, err.find("the agent has not stored anything yet, or it is elsewhere")) << err;
+    EXPECT_TRUE(files().empty()) << command.front();
+  }
 }
+
+TEST_F(StorageCliRunTest, an_import_starts_a_store_only_when_told_to) {
+  const std::string data =
+      nsclient::core::storage_export::write(record_list{storage_record{"WEBServer", "", make_entry("c", "k", "v")}}, "test", 0);
+  std::string out, err;
+  EXPECT_EQ(cli::exit_not_found, run({"import"}, out, err, data));
+  EXPECT_NE(std::string::npos, err.find("--create")) << err;
+  EXPECT_EQ(cli::exit_ok, run({"import", "--create", "--dry-run"}, out, err, data)) << err;
+  EXPECT_NE(std::string::npos, out.find("Would import 1 entry")) << out;
+  EXPECT_TRUE(files().empty());
+  EXPECT_EQ(cli::exit_ok, run({"import", "--create"}, out, err, data)) << err;
+  EXPECT_TRUE(boost::filesystem::exists(store_file()));
+#ifndef WIN32
+  struct stat st = {};
+  ASSERT_EQ(0, ::stat(store()->location().c_str(), &st));
+  EXPECT_EQ(0600u, static_cast<unsigned>(st.st_mode & 0777));
+#endif
+  // Once it is there, neither needs nor minds it.
+  EXPECT_EQ(cli::exit_ok, run({"import"}, out, err, data)) << err;
+  EXPECT_EQ(cli::exit_ok, run({"import", "--create"}, out, err, data)) << err;
+}
+
+TEST_F(StorageCliRunTest, the_answer_says_which_file_it_is_about) {
+  seed();
+  std::string out, err;
+  const std::string header = "# Store: " + store()->location() + "\n";
+  EXPECT_EQ(cli::exit_ok, run({"list"}, out, err)) << err;
+  EXPECT_EQ(0u, out.find(header)) << out;
+  EXPECT_EQ(cli::exit_ok, run({"list", "--entries"}, out, err)) << err;
+  EXPECT_EQ(0u, out.find(header)) << out;
+  EXPECT_EQ(cli::exit_ok, run({"list", "--plugin", "NoSuch"}, out, err)) << err;
+  EXPECT_EQ(header + "Nothing is stored under that selection.\n", out);
+  EXPECT_EQ(cli::exit_ok, run({"prune", "--json"}, out, err)) << err;
+  EXPECT_NE(std::string::npos, out.find("\"database\":")) << out;
+}
+
+TEST_F(StorageCliRunTest, another_database_can_be_named) {
+  seed();
+  const boost::filesystem::path copy = dir_ / "copy" / "other.sqlite3";
+  std::string out, err;
+  EXPECT_EQ(cli::exit_not_found, run({"list", "--database", copy.string()}, out, err));
+  EXPECT_NE(std::string::npos, err.find(copy.string())) << err;
+  EXPECT_FALSE(boost::filesystem::exists(copy.parent_path()));
+
+  std::string data;
+  ASSERT_EQ(cli::exit_ok, run({"export", "--alias", "logs_a"}, data, err)) << err;
+  EXPECT_EQ(cli::exit_not_found, run({"import", "--database", copy.string()}, out, err, data));
+  EXPECT_EQ(cli::exit_ok, run({"import", "--database", copy.string(), "--create"}, out, err, data)) << err;
+  EXPECT_EQ(cli::exit_ok, run({"delete", "--all", "--dry-run", "--database", copy.string()}, out, err)) << err;
+  EXPECT_NE(std::string::npos, out.find("Would delete 1 entry")) << out;
+  // The agent's own has what it had, by its name too.
+  EXPECT_EQ(cli::exit_ok, run({"delete", "--all", "--dry-run", "--database", store()->location()}, out, err)) << err;
+  EXPECT_NE(std::string::npos, out.find("Would delete 2 entries")) << out;
+}
+
+#ifdef NSCP_HAVE_SQLITE
+TEST_F(StorageCliRunTest, an_old_file_is_not_imported_into_a_database_that_was_named) {
+  storage_test::write_store_file(dir_ / "nsclient.db", 2, {{"WEBServer", "c", "k", "old"}});
+  const boost::filesystem::path other = dir_ / "other.sqlite3";
+  std::string out, err;
+  EXPECT_EQ(cli::exit_not_found, run({"list", "--database", other.string()}, out, err));
+  const std::string nothing = nsclient::core::storage_export::write(record_list(), "test", 0);
+  EXPECT_EQ(cli::exit_ok, run({"import", "--create", "--database", other.string()}, out, err, nothing)) << err;
+  EXPECT_EQ(cli::exit_ok, run({"list", "--database", other.string()}, out, err)) << err;
+  EXPECT_NE(std::string::npos, out.find("Nothing is stored under that selection")) << out;
+  EXPECT_TRUE(boost::filesystem::exists(dir_ / "nsclient.db"));
+  // The agent's own list does show it, and says the database is still to come.
+  EXPECT_EQ(cli::exit_ok, run({"list"}, out, err)) << err;
+  EXPECT_NE(std::string::npos, out.find("(not created yet)")) << out;
+  EXPECT_NE(std::string::npos, err.find("nsclient.db")) << err;
+}
+
+TEST_F(StorageCliRunTest, an_empty_file_is_no_store_and_is_left_alone) {
+  { std::ofstream create((dir_ / "nsclient.sqlite3").string().c_str()); }
+  std::string out, err;
+  EXPECT_EQ(cli::exit_not_found, run({"list"}, out, err)) << err;
+  EXPECT_EQ(cli::exit_not_found, run({"delete", "--all"}, out, err)) << err;
+  EXPECT_EQ(0u, boost::filesystem::file_size(dir_ / "nsclient.sqlite3"));
+  EXPECT_EQ((std::vector<std::string>{"nsclient.sqlite3"}), files());
+}
+
+// A copy somebody made (`sqlite3 ... .backup`) uses another journal mode, and
+// may be somewhere only for looking at.
+TEST_F(StorageCliRunTest, listing_a_copy_does_not_change_it) {
+  seed();
+  const boost::filesystem::path copy = dir_ / "copy.sqlite3";
+  {
+    raw_db db(dir_ / "nsclient.sqlite3");
+    ASSERT_TRUE(db.exec("PRAGMA journal_mode=DELETE"));
+  }
+  boost::filesystem::copy_file(dir_ / "nsclient.sqlite3", copy);
+#ifndef WIN32
+  ASSERT_EQ(0, ::chmod(copy.string().c_str(), 0640));
+#endif
+  std::string out, err;
+  EXPECT_EQ(cli::exit_ok, run({"list", "--database", copy.string()}, out, err)) << err;
+  EXPECT_NE(std::string::npos, out.find("WEBServer")) << out;
+  raw_db db(copy);
+  EXPECT_EQ("delete", db.one("PRAGMA journal_mode"));
+#ifndef WIN32
+  struct stat st = {};
+  ASSERT_EQ(0, ::stat(copy.string().c_str(), &st));
+  EXPECT_EQ(0640u, static_cast<unsigned>(st.st_mode & 0777));
+#endif
+}
+#endif
 
 TEST_F(StorageCliRunTest, an_export_file_is_the_owners_alone_and_not_overwritten_by_accident) {
   seed();

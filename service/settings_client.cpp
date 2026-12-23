@@ -141,7 +141,7 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     if (dry_run) {
       const nscp::paths::migration_report plan = nscp::paths::plan_migration(from, to, policy);
       for (const std::string &line : plan.describe()) std::cout << "  " << line << std::endl;
-      std::cout << std::endl << "Nothing was changed. Re-run without --dry-run to apply, then restart the service." << std::endl;
+      std::cout << std::endl << "Nothing was changed. Stop the service, re-run without --dry-run to apply, then start it again." << std::endl;
       return plan.ok() ? 1 : -1;
     }
 
@@ -208,7 +208,7 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     settings_manager::write_boot_ini_key("layout", "mode", nscp::paths::layout_name(target_layout));
     std::cout << std::endl
               << "Switched to the " << nscp::paths::layout_name(target_layout) << " layout." << std::endl
-              << "Restart the service for it to take effect." << std::endl;
+              << "Start the service for it to take effect." << std::endl;
     return 1;
   } catch (const settings::settings_exception &e) {
     error_msg(e.file(), e.line(), "Failed to record the layout in boot.ini: " + utf8::utf8_from_native(e.what()));

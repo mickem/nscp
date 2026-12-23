@@ -76,9 +76,9 @@ cli_parser::cli_parser(const std::shared_ptr<NSClient> &core)
         // an unregistered positional and run the *implicit* migration instead
         // - a destructive move in the opposite direction to the one asked for.
         ("migrate-layout", po::value<std::string>(),
-         "Move this installation's writable state (configuration, certificates, logs, cache) to the folder the given layout ('modern' or 'legacy') uses "
+         "Move this installation's writable state (configuration, certificates, stored state, logs, cache) to the folder the given layout ('modern' or 'legacy') uses "
          "and record the choice in boot.ini. 'modern' keeps it under %ProgramData% with access restricted to SYSTEM and "
-         "administrators; 'legacy' keeps it beside the executable. Needs an elevated prompt, and a service restart to take effect.")
+         "administrators; 'legacy' keeps it beside the executable. Needs an elevated prompt. Stop the service first (its database cannot be moved while it is open) and start it afterwards.")
         ("dry-run", "Show what --migrate-layout would do, without changing anything.")
         ("migrate-from", po::value<std::string>(), "Migrate (copy) settings from old given store to current store")
         ("generate", po::value<std::string>()->implicit_value("settings"), "Deprecated use update in stead.")
@@ -899,13 +899,13 @@ int cli_parser::parse_storage(int argc, char *argv[]) {
       std::cerr << "See: nscp storage help" << std::endl;
       return storage_cli::exit_usage;
     }
-    // Only what resolves ${data-path} (boot.ini, --path-override): no module
-    // is loaded and nothing is started.
+    // Only what resolves ${storage-path} and ${data-path} (boot.ini,
+    // --path-override): no module is loaded and nothing is started.
     if (!core_->load_configuration_1()) {
-      std::cerr << "Could not load the configuration, so the data path is not known" << std::endl;
+      std::cerr << "Could not load the configuration, so where the store is is not known" << std::endl;
       return storage_cli::exit_failed;
     }
-    std::unique_ptr<nsclient::core::storage_admin> store = storage_cli::make_store(core_->get_path(), core_->get_logger());
+    std::unique_ptr<nsclient::core::storage_admin> store = storage_cli::make_store(core_->get_path(), core_->get_logger(), options.database);
     return storage_cli::run(*store, options, std::cout, std::cerr, std::cin);
   } catch (const std::exception &e) {
     std::cerr << "Unable to parse command line (storage): " << utf8::utf8_from_native(e.what()) << std::endl;

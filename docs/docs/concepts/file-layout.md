@@ -35,7 +35,7 @@ configuration, and the writable state.
 │   ├── applied-state.json                  what is currently applied
 │   ├── cache/                              downloaded bundles
 │   └── scripts/                            scripts staged from bundles (`script root = fleet`)
-└── nsclient.sqlite3                        agent storage (log file bookmarks, ...), with -wal/-shm beside it
+└── nsclient.sqlite3          0600          ${storage-path} - agent storage (log file bookmarks, ...), with -wal/-shm beside it
 
 /var/log/nsclient/            nsclient      ${log-path}
 └── nsclient.log                            written by `--log-backend file`; the packaged systemd unit logs to the journal
@@ -180,8 +180,13 @@ choice:
 
 ```shell
 nscp settings --migrate-layout modern --dry-run    # show the plan, change nothing
-nscp settings --migrate-layout modern              # do it, then restart the service
+net stop nscp
+nscp settings --migrate-layout modern              # do it
+net start nscp
 ```
+
+Stop the service first: the agent's database cannot be moved while it is open.
+If it is, the command says so and moves nothing.
 
 Run it from an elevated prompt: it writes to the install directory and to a
 folder that ends up restricted to SYSTEM and administrators. It is safe to
@@ -192,7 +197,7 @@ What moves, and what does not:
 
 | | |
 |---|---|
-| `nsclient.ini`, `security\*`, `fleet\`, `cache\`, `log\`, `crash-dumps\` | moved — per-machine state |
+| `nsclient.ini`, `security\*`, `fleet\`, `storage\`, `cache\`, `log\`, `crash-dumps\` | moved — per-machine state |
 | `nrpe_dh_*.pem` | stays — shipped with the package; NRPE finds them through [`${nrpe-dh}`](#nrpe-dh) |
 | `windows-ca.pem` | dropped — re-exported from the Windows ROOT store at every start, and a stale trust bundle is worse than none |
 | `boot.ini`, `modules\`, `web\`, `scripts\`, the executables | stay — program content. `boot.ini` is what points at the shared folder, so it cannot live inside it; `web\` is [deliberately not writable by the service](#the-web-root-stays-with-the-program) |
@@ -246,6 +251,8 @@ C:\Program Files\NSClient++\        ${shared-path} = ${exe-path}
 ├── log\                            ${log-path} (the folder token; set `file name` to use it)
 ├── cache\                          ${cache-folder}
 ├── crash-dumps\                    ${crash-folder}
+├── storage\                        ${storage-path} - SYSTEM + Administrators only
+│   └── nsclient.sqlite3            agent storage, with -wal/-shm beside it
 ├── security\                       ${certificate-path}
 │   ├── agent-state.json            fleet identity: keys, certificates, server urls
 │   ├── certificate.pem             server TLS certificate
@@ -279,6 +286,8 @@ C:\ProgramData\NSClient++\          ${shared-path} - SYSTEM + Administrators onl
 │   ├── certificate.pem             server TLS certificate
 │   └── windows-ca.pem              ${ca-path}, re-exported at every start
 ├── fleet\                          ${fleet-folder}
+├── storage\                        ${storage-path}
+│   └── nsclient.sqlite3            agent storage, with -wal/-shm beside it
 ├── log\                            ${log-path}
 ├── cache\                          ${cache-folder}
 └── crash-dumps\                    ${crash-folder}
@@ -306,14 +315,18 @@ the service does.
 
 ### Stored state
 
-Neither tree above holds the agent's store, `nsclient.sqlite3`, where modules
-and scripts keep state between runs (log and event log bookmarks, disk trends,
-web sessions). It is in `${data-path}`, which on Windows is the roaming
-application data folder of the account the agent runs as - for the service,
-LocalSystem's
-`C:\Windows\System32\config\systemprofile\AppData\Roaming\` - on both layouts,
-and `nscp settings --migrate-layout` does not move it. See
-[Stored state](storage.md#where-it-lives).
+`storage\` holds the agent's store, `nsclient.sqlite3`, where modules and
+scripts keep state between runs (log and event log bookmarks, disk trends, web
+sessions). It follows the layout, and `nscp settings --migrate-layout` moves
+the folder as a whole, the database with its `-wal` and `-shm` files. The agent
+restricts it to SYSTEM and Administrators in **both** layouts, so in the legacy
+one it is closed although the install folder around it is readable by every
+user. See [Stored state](storage.md#permissions-and-ownership).
+
+Versions before the SQLite store kept this state in `nsclient.db`, in
+LocalSystem's profile folder on both layouts. The service brings it over the
+first time it starts; see
+[Upgrading from `nsclient.db`](storage.md#upgrading-from-nsclientdb).
 
 ### The web root stays with the program
 

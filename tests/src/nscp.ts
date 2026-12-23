@@ -258,6 +258,9 @@ export class NscpInstance {
     this.pathOverrides = {
       "certificate-path": defaultSecurityDir,
       "data-path": this.workDir,
+      // The core's store. Follows ${data-path} on unix only: on Windows it is
+      // ${shared-path}/storage, which would be the installation's own.
+      "storage-path": opts.pathOverrides?.["data-path"] ?? this.workDir,
       scripts: scriptsDir ?? path.join(path.dirname(nscpBin()), "scripts"),
       ...(modulesDir ? { "module-path": modulesDir } : {}),
       ...(opts.pathOverrides ?? {}),

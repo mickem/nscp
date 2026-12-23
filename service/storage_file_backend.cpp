@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "storage_files.hpp"
+
 const std::string nsclient::core::storage_backend::legacy_owner = "";
 
 namespace {
@@ -75,9 +77,18 @@ nsclient::core::storage_file_backend::storage_file_backend(path_instance path, l
       logger_(std::move(logger)),
       file_(std::move(file)),
       tmp_file_(std::move(tmp_file)),
+      standalone_(false),
       has_changed_(false),
       admin_loaded_(false),
       admin_read_(0) {}
+
+std::unique_ptr<nsclient::core::storage_file_backend> nsclient::core::storage_file_backend::standalone(path_instance path, logging::logger_instance logger,
+                                                                                                       std::string file) {
+  const std::string tmp = file + ".tmp";
+  std::unique_ptr<storage_file_backend> backend(new storage_file_backend(std::move(path), std::move(logger), std::move(file), tmp));
+  backend->standalone_ = true;
+  return backend;
+}
 
 void nsclient::core::storage_file_backend::load() { read(); }
 
@@ -250,6 +261,17 @@ bool nsclient::core::storage_file_backend::save() {
       if (!file_helpers::checks::is_file(path)) {
         boost::filesystem::create_directories(path);
       }
+      // Readable by its owner only from the start, and so is the file it
+      // replaces. A leftover of a save that was cut short is made so.
+      {
+        bool created = false;
+        std::string error;
+        if (!storage_files::create_private(file, created, error)) {
+          LOG_ERROR_CORE("Failed to save storage: " + error);
+          return false;
+        }
+        if (!created) storage_files::make_private(file, [this](const std::string &line) { LOG_WARN_CORE("Storage: " + line); });
+      }
       std::ofstream out(file.c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
       if (!out.is_open()) {
         LOG_ERROR_CORE("Failed to save storage: could not open " + file);
@@ -289,6 +311,8 @@ bool nsclient::core::storage_file_backend::save() {
         LOG_ERROR_CORE("Failed to save storage: could not write " + file);
         return false;
       }
+      const std::string handoff = hand_to_directory_owner(file);
+      if (!handoff.empty()) LOG_ERROR_CORE("Storage: " + handoff);
     }
     boost::filesystem::rename(get_tmp_name(), get_filename());
     return true;
@@ -300,8 +324,20 @@ bool nsclient::core::storage_file_backend::save() {
   return false;
 }
 
-std::string nsclient::core::storage_file_backend::get_filename() const { return path_->expand_path(file_); }
-std::string nsclient::core::storage_file_backend::get_tmp_name() const { return path_->expand_path(tmp_file_); }
+std::string nsclient::core::storage_file_backend::get_filename() const { return standalone_ ? file_ : path_->expand_path(file_); }
+std::string nsclient::core::storage_file_backend::get_tmp_name() const { return standalone_ ? tmp_file_ : path_->expand_path(tmp_file_); }
+
+std::string nsclient::core::storage_file_backend::hand_to_directory_owner(const std::string &file) const {
+  // Written by a root run (`sudo nscp storage ...`), the file would be root's
+  // and the service could no longer read it. No-op unless root, and on
+  // Windows.
+  if (standalone_) return std::string();
+  const std::string reference = boost::filesystem::path(file).parent_path().string();
+  std::string error;
+  if (socket_helpers::adopt_file_owner(file, reference, error) != socket_helpers::owner_handoff::failed) return std::string();
+  // The name it ends up under is the one to repair.
+  return error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(get_filename(), reference, false);
+}
 
 // ----- storage_admin (`nscp storage`) ----------------------------------------
 
@@ -341,7 +377,7 @@ std::size_t owners_gone(const storage_type &before, const storage_type &after) {
 }
 }  // namespace
 
-nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_load(const bool write) {
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_load(const bool write, const bool create) {
   if (!admin_loaded_) {
     admin_read_ = static_cast<int>(read());
     admin_loaded_ = true;
@@ -354,7 +390,10 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
     }
     return admin_result::make(admin_code::ok, get_filename() + " could not be read to the end: only what could be read is shown");
   }
-  if (status == read_status::missing && !write) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
+  if (status == read_status::missing && !create) {
+    return admin_result::make(admin_code::nothing_stored,
+                              "no store at " + get_filename() + (standalone_ ? "" : ": the agent has not stored anything yet, or it is elsewhere"));
+  }
   return admin_result::success();
 }
 
@@ -366,20 +405,6 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
     has_changed_ = true;
   }
   if (!save()) return admin_result::make(admin_code::failed, "could not write " + get_filename() + " (see the error above)");
-  // Written by a root run (`sudo nscp storage ...`), the file would be root's
-  // and the service could no longer read it: hand it to the owner of its
-  // directory, as the SQLite store does with a database it creates.
-  try {
-    const std::string file = get_filename();
-    const std::string reference = boost::filesystem::path(file).parent_path().string();
-    std::string error;
-    if (socket_helpers::adopt_file_owner(file, reference, error) == socket_helpers::owner_handoff::failed) {
-      return admin_result::make(
-          admin_code::ok, error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(file, reference, false));
-    }
-  } catch (const std::exception &e) {
-    return admin_result::make(admin_code::ok, "could not hand " + get_filename() + " to the service account: " + utf8::utf8_from_native(e.what()));
-  }
   return admin_result::success();
 }
 
@@ -399,7 +424,6 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
                                                                                         storage_change_report &report) {
   const admin_result loaded = admin_load(true);
   if (!loaded.ok()) return loaded;
-  if (static_cast<read_status>(admin_read_) == read_status::missing) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
   storage_type updated;
   {
     boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
@@ -421,7 +445,6 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
                                                                                       storage_change_report &report) {
   const admin_result loaded = admin_load(true);
   if (!loaded.ok()) return loaded;
-  if (static_cast<read_status>(admin_read_) == read_status::missing) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
   storage_type updated;
   {
     boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
@@ -482,8 +505,9 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
 }
 
 nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_import(const record_list &records, const conflict_policy on_conflict,
-                                                                                        const bool dry_run, storage_change_report &report) {
-  const admin_result loaded = admin_load(true);
+                                                                                        const bool create, const bool dry_run,
+                                                                                        storage_change_report &report) {
+  const admin_result loaded = admin_load(true, create);
   if (!loaded.ok()) return loaded;
   const std::int64_t now = unix_now();
   storage_type updated;
@@ -527,5 +551,7 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
 }
 
 nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_prune(bool, storage_change_report &) {
+  const admin_result loaded = admin_load(false);
+  if (!loaded.ok()) return loaded;
   return admin_result::make(admin_code::ok, "nothing to do: this build's store keeps every entry, nothing expires");
 }

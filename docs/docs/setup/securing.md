@@ -434,13 +434,15 @@ itself stays in Program Files. The practical effect:
 | `nsclient.ini` (passwords) | readable by any user | SYSTEM + Administrators |
 | TLS private key, fleet identity | readable by any user | SYSTEM + Administrators |
 | Log file | readable by any user | SYSTEM + Administrators |
+| Stored state (`storage\nsclient.sqlite3`) | SYSTEM + Administrators | SYSTEM + Administrators |
 | Who can *modify* configuration and scripts | administrators | administrators |
 
 The agent's stored state - the web server's session table, an SMTP target's
-state, what scripts keep - is in neither place: it is in
-`${data-path}\nsclient.sqlite3`, which for the service is LocalSystem's own
-profile folder (`C:\Windows\System32\config\systemprofile\AppData\Roaming`)
-on both layouts. See [Stored state](../concepts/storage.md#where-it-lives).
+state, what scripts keep - moves with the layout, and is the one part of the
+legacy folder the agent restricts itself: it creates `storage\` for SYSTEM and
+Administrators only. If the service runs under an account of its own, give that
+account *Modify* on `storage\`. See
+[Permissions and ownership](../concepts/storage.md#permissions-and-ownership).
 
 It also stops the agent needing write access to its own install directory: a
 non-administrator running `nscp client ...` no longer tries to open a log file
@@ -479,7 +481,9 @@ reinstalling:
 
 ```shell
 nscp settings --migrate-layout modern --dry-run    # show exactly what will move
-nscp settings --migrate-layout modern              # move it, then restart the service
+net stop nscp                                      # the database cannot be moved while it is open
+nscp settings --migrate-layout modern              # move it
+net start nscp
 ```
 
 See [File layout](../concepts/file-layout.md) for what lives where in each

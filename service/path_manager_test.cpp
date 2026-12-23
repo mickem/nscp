@@ -174,9 +174,21 @@ TEST_F(PathManagerTest, ExpandPathWithVariables) {
   EXPECT_TRUE(output.find("config") != std::string::npos);
 }
 
+TEST_F(PathManagerTest, AnOverrideIsToldFromADefault) {
+  EXPECT_FALSE(pm->is_overridden("storage-path"));
+  const std::string folder = boost::filesystem::temp_directory_path().string();
+  pm->set_overrides({{"storage-path", folder}});
+  EXPECT_TRUE(pm->is_overridden("storage-path"));
+  EXPECT_FALSE(pm->is_overridden("data-path"));
+  pm->set_overrides({});
+  pm->set_cli_overrides({{"storage-path", folder}});
+  EXPECT_TRUE(pm->is_overridden("storage-path"));
+  EXPECT_EQ(pm->getFolder("storage-path"), folder);
+}
+
 TEST_F(PathManagerTest, GetFolderKeys) {
   const char *keys[] = {"certificate-path", "module-path", "web-path",    "scripts",  "log-path",  "cache-folder", "crash-folder",
-                        "base-path",        "temp",        "shared-path", "exe-path", "data-path", "ca-path",      "fleet-folder",
+                        "base-path",        "temp",        "shared-path", "exe-path", "data-path", "ca-path",      "fleet-folder", "storage-path",
                         "nrpe-dh",          "modern-nrpe-dh",             "legacy-nrpe-dh"};
 
   for (const auto &key : keys) {
@@ -407,6 +419,57 @@ TEST_F(LayoutMigrationTest, DryRunChangesNothing) {
   EXPECT_FALSE(exists(to_ / "nsclient.ini"));
 }
 
+// The agent's database is one thing in three files.
+TEST_F(LayoutMigrationTest, MovesTheDatabaseWithItsJournalInEitherDirection) {
+  const boost::filesystem::path legacy = from_, modern = to_;
+  write(legacy / "nsclient.ini", "CONFIG");
+  write(legacy / "storage" / "nsclient.sqlite3", "DATABASE");
+  write(legacy / "storage" / "nsclient.sqlite3-wal", "WAL");
+  write(legacy / "storage" / "nsclient.sqlite3-shm", "SHM");
+
+  const nscp::paths::migration_report plan = nscp::paths::plan_migration(legacy.string(), modern.string());
+  EXPECT_EQ(action_for(plan, "storage/"), nscp::paths::migration_action::moved);
+  EXPECT_EQ(read(legacy / "storage" / "nsclient.sqlite3"), "DATABASE");
+
+  for (const auto &move : {std::make_pair(legacy, modern), std::make_pair(modern, legacy)}) {
+    const nscp::paths::migration_report report = nscp::paths::apply_migration(move.first.string(), move.second.string());
+    ASSERT_TRUE(report.ok());
+    EXPECT_EQ(action_for(report, "storage/"), nscp::paths::migration_action::moved);
+    EXPECT_FALSE(exists(move.first / "storage"));
+    EXPECT_EQ(read(move.second / "storage" / "nsclient.sqlite3"), "DATABASE");
+    EXPECT_EQ(read(move.second / "storage" / "nsclient.sqlite3-wal"), "WAL");
+    EXPECT_EQ(read(move.second / "storage" / "nsclient.sqlite3-shm"), "SHM");
+  }
+}
+
+TEST_F(LayoutMigrationTest, MovesNothingWhileTheDatabaseIsInUse) {
+  write(from_ / "nsclient.ini", "CONFIG");
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  std::string asked;
+  const nscp::paths::in_use_probe in_use = [&asked](const std::string &file) {
+    asked = file;
+    return true;
+  };
+  const auto policy = nscp::paths::destination_policy::adopt_existing;
+
+  // The preview still says what would move, and what is in the way of it.
+  const nscp::paths::migration_report plan = nscp::paths::plan_migration(from_.string(), to_.string(), policy, in_use);
+  EXPECT_TRUE(plan.ok());
+  EXPECT_EQ(action_for(plan, "storage/"), nscp::paths::migration_action::moved);
+  EXPECT_EQ(action_for(plan, "nsclient.ini"), nscp::paths::migration_action::moved);
+  std::string text;
+  for (const std::string &line : plan.describe()) text += line + "\n";
+  EXPECT_NE(text.find("stop the service"), std::string::npos) << text;
+  EXPECT_EQ(boost::filesystem::path(asked), from_ / "storage" / "nsclient.sqlite3");
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), policy, in_use);
+  EXPECT_FALSE(report.ok());
+  EXPECT_EQ(action_for(report, "storage/"), nscp::paths::migration_action::failed);
+  EXPECT_EQ(read(from_ / "nsclient.ini"), "CONFIG");
+  EXPECT_EQ(read(from_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_FALSE(exists(to_ / "nsclient.ini"));
+}
+
 TEST_F(LayoutMigrationTest, DryRunWorksBeforeTheDestinationExists) {
   // The preview has to work before the caller has created and secured the
   // destination, or it cannot be used to decide whether to go ahead.
@@ -497,8 +560,21 @@ TEST(PathDefaults, LayoutOnlyMovesSharedPathAndOnlyOnWindows) {
   EXPECT_FALSE(legacy.empty());
 #endif
   // Everything else is expressed relative to shared-path, so it must not vary.
-  for (const char *key : {"certificate-path", "module-path", "web-path", "scripts", "log-path", FLEET_FOLDER_KEY}) {
+  for (const char *key : {"certificate-path", "module-path", "web-path", "scripts", "log-path", "storage-path", FLEET_FOLDER_KEY}) {
     EXPECT_EQ(nscp::paths::default_for(key, nscp::paths::layout::legacy), nscp::paths::default_for(key, nscp::paths::layout::modern)) << key;
+  }
+}
+
+// The store has to be in one place for every account that runs nscp, which
+// ${data-path} is not on Windows (the profile of whoever is asking).
+TEST(PathDefaults, TheStoreFollowsTheLayoutAndIsKnownToEveryResolver) {
+  for (const auto layout : {nscp::paths::layout::legacy, nscp::paths::layout::modern}) {
+#ifdef WIN32
+    EXPECT_EQ(nscp::paths::default_for("storage-path", layout), "${shared-path}/storage");
+#else
+    EXPECT_EQ(nscp::paths::default_for("storage-path", layout), "${data-path}");
+#endif
+    EXPECT_TRUE(nscp::paths::is_known_key("storage-path", layout));
   }
 }
 
@@ -734,7 +810,7 @@ TEST_F(PathManagerTest, ModernLayoutMovesEverythingWritableOutOfTheInstallDirect
   EXPECT_NE(shared, install);
   EXPECT_EQ(shared.find("${"), std::string::npos) << shared;
   // The folders that carry secrets or are rewritten at runtime have to follow.
-  for (const char *token : {"${certificate-path}", "${" FLEET_FOLDER_KEY "}", "${log-path}", "${cache-folder}"}) {
+  for (const char *token : {"${certificate-path}", "${" FLEET_FOLDER_KEY "}", "${storage-path}", "${log-path}", "${cache-folder}"}) {
     const std::string resolved = pm->expand_path(token);
     EXPECT_EQ(resolved.find(shared), 0u) << token << " -> " << resolved;
   }
@@ -1387,6 +1463,8 @@ TEST_F(LayoutMigrationTest, MovesADirectoryAcrossAVolumeBoundary) {
   }
   write(from_ / "fleet" / "fleet.ini", "MANAGED");
   write(from_ / "fleet" / "scripts" / "check.lua", "SCRIPT");
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  write(from_ / "storage" / "nsclient.sqlite3-wal", "WAL");
 
   const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to.string());
   ASSERT_TRUE(report.ok()) << [&] {
@@ -1398,6 +1476,9 @@ TEST_F(LayoutMigrationTest, MovesADirectoryAcrossAVolumeBoundary) {
   EXPECT_EQ(read(to / "fleet" / "fleet.ini"), "MANAGED");
   EXPECT_EQ(read(to / "fleet" / "scripts" / "check.lua"), "SCRIPT");
   EXPECT_FALSE(exists(from_ / "fleet")) << "the source tree was copied but not removed";
+  EXPECT_EQ(read(to / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_EQ(read(to / "storage" / "nsclient.sqlite3-wal"), "WAL");
+  EXPECT_FALSE(exists(from_ / "storage"));
   EXPECT_EQ(action_for(report, "fleet/"), nscp::paths::migration_action::moved);
 }
 

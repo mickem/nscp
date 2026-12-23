@@ -4,7 +4,7 @@ Besides its configuration, the agent keeps state that modules and scripts
 write for themselves: CheckLogFile and CheckEventLog bookmarks, CheckDisk drive
 trends, the web server's login sessions, SMTPClient state, and whatever Lua and
 Python scripts keep through their `Storage` object. It lives in the core's
-store, an SQLite database, `${data-path}/nsclient.sqlite3`; the legacy Windows
+store, an SQLite database, `${storage-path}/nsclient.sqlite3`; the legacy Windows
 XP build, and any build configured with `-DNSCP_WITH_SQLITE=OFF`, keeps the
 older `${data-path}/nsclient.db` file instead (see [The file store](#the-file-store)).
 
@@ -18,15 +18,18 @@ kept and what happens when the store cannot be used, and then the
 |---------|-------|
 | Linux packages (DEB/RPM) | `/var/lib/nsclient/nsclient.sqlite3` |
 | macOS package | `/usr/local/var/lib/nsclient/nsclient.sqlite3` |
-| Windows service | `C:\Windows\System32\config\systemprofile\AppData\Roaming\nsclient.sqlite3` |
+| Windows, legacy layout | `C:\Program Files\NSClient++\storage\nsclient.sqlite3` |
+| Windows, modern layout | `C:\ProgramData\NSClient++\storage\nsclient.sqlite3` |
 
-`${data-path}` is `/var/lib/nsclient` (under `/usr/local` on macOS) on Unix. On
-Windows it is the roaming application data folder of the account the agent
-runs as, so for the service, which runs as LocalSystem, it is LocalSystem's
-profile folder above. It does not follow the
-[Windows layout](file-layout.md#windows): the store stays in that profile
-folder under both the legacy and the modern layout. Like every path variable it
-can be moved with `[paths] data-path = ...` in `boot.ini`.
+The folder is the path variable `${storage-path}`: `${data-path}` on Unix,
+which is `/var/lib/nsclient` (under `/usr/local` on macOS), and
+`${shared-path}\storage` on Windows, so there it follows the
+[layout](file-layout.md#windows) with the rest of the agent's writable state,
+and `nscp settings --migrate-layout` moves it along. It is the same folder
+whoever runs `nscp`, so the service and `nscp storage` find the same file. Like
+every path variable it can be moved, with `[paths] storage-path = ...` in
+`boot.ini`; a store that exists already is not moved by that, so stop the
+service and move the files yourself.
 
 The database is created by the first write, or by importing an older
 `nsclient.db` (see [Upgrading from `nsclient.db`](#upgrading-from-nsclientdb)):
@@ -55,18 +58,18 @@ a log left over from another copy of the database does not belong to the one
 restored.
 
 A backup holds private values (the web server's session table, an SMTP target's
-state, whatever scripts keep), so keep it as safe as the data directory itself.
+state, whatever scripts keep), so keep it as safe as the database itself.
 
 ### Removing it
 
 Uninstalling leaves the store behind on Linux, where neither removing nor
 purging the package deletes `/var/lib/nsclient`, and on Windows, where the MSI
-does not touch LocalSystem's profile folder. On macOS,
+does not remove the `storage` folder. On macOS,
 `uninstall-nsclient --purge` removes it with the rest of the state. To remove
 it by hand, stop the agent and delete `nsclient.sqlite3`, its `-wal` and `-shm`
-files, and any `nsclient.db.bak` or moved-aside `nsclient.sqlite3.corrupt-*` /
-`.newer-*` files beside it. `nscp storage delete --all` empties the store
-instead and keeps the file.
+files, any moved-aside `nsclient.sqlite3.corrupt-*` / `.newer-*` files beside
+it, and any `nsclient.db.bak` in `${data-path}`. `nscp storage delete --all`
+empties the store instead and keeps the file.
 
 ## Who stores what
 
@@ -114,6 +117,17 @@ script runs, or one run by hand that loads modules) imports that file into
 `nsclient.sqlite3`, once, in one transaction, logs how many entries it
 imported, and renames the old file `nsclient.db.bak`.
 
+On Windows the old file is not where the database is: `${data-path}` is the
+roaming application data folder of the account the agent runs as, for the
+service `C:\Windows\System32\config\systemprofile\AppData\Roaming`. The
+service reads it there and writes the database to `${storage-path}`. Only the
+service does (or any process running as LocalSystem): for another account
+`${data-path}` is a folder in its own profile, and an `nsclient.db` there,
+left by a command it once ran, is not the agent's and is not imported. So on
+Windows **the state is brought over when the service first starts**, not by
+`nscp storage`. When `data-path` is set in `boot.ini` the folder is the same
+for everybody, and any process may do it.
+
 - The import is recorded in the database. A `nsclient.db` that appears later
   (an older agent run in between) is not read again.
 - A file that cannot be read to the end (one that belongs to another account,
@@ -140,12 +154,12 @@ file imported again by a later upgrade, also remove `nsclient.sqlite3` and its
 | The file is not a database, is damaged, or is an SQLite database NSClient++ did not create. | Moves it aside as `nsclient.sqlite3.corrupt-<UTC time>` (with its `-wal` and `-shm`), logs it, and starts an empty store. Nothing is deleted. |
 | The database was written by a newer NSClient++. | Moves it aside, untouched, as `nsclient.sqlite3.newer-<UTC time>` and starts an empty store. That version can still read it. |
 | Another process holds it (`nscp storage`, a backup, a second agent). | Waits up to five seconds. If it is still held, that one operation fails and is logged; the next one tries again. |
-| It cannot be opened or created for any other reason (permissions, a missing or read-only data directory, an I/O error). | Leaves the file alone and keeps the store in memory for the rest of that run, logging that what modules store will not survive a restart. An `nsclient.db` waiting to be imported is read so that modules find their state, but is not renamed. |
+| It cannot be opened or created for any other reason (permissions, a missing or read-only folder, an I/O error). | Leaves the file alone and keeps the store in memory for the rest of that run, logging that what modules store will not survive a restart. An `nsclient.db` waiting to be imported is read so that modules find their state, but is not renamed. |
 
 A damaged database is reported like this when the agent starts:
 
 ```
-E       core Storage: <data-path>/nsclient.sqlite3 could not be used (file is not a database). It was moved to <data-path>/nsclient.sqlite3.corrupt-20261223T035414 and an empty store was started in its place.
+E       core Storage: <storage-path>/nsclient.sqlite3 could not be used (file is not a database). It was moved to <storage-path>/nsclient.sqlite3.corrupt-20261223T035414 and an empty store was started in its place.
 ```
 
 A module is told when a write was not stored, or when a write it asked to have
@@ -156,15 +170,39 @@ as they are rather than replace them with what this run gathers.
 
 ## Permissions and ownership
 
-The store relies on the permissions of the data directory, as the rest of the
-agent's writable state does. On a packaged Linux install `/var/lib/nsclient`
-belongs to the service account, `nsclient`, and the service creates the
-database there itself. When a command run as root (the package's install
-script, `sudo nscp ...`) is the first to create it, the database and its `-wal`
-and `-shm` files are handed to the owner of the directory they are in, so the
-service can still write them; if that fails, the error names the `chown` that
-repairs it. On Windows the store is in LocalSystem's profile folder, which
-Windows restricts to SYSTEM and Administrators.
+The store holds private values, so only the account the agent runs as and
+administrators may read it.
+
+**On Unix** the database and its `-wal` and `-shm` files are readable and
+writable by their owner only (`0600`), whatever the umask, and a file found
+with wider permissions is tightened when it is opened. On a packaged Linux
+install `/var/lib/nsclient` belongs to the service account, `nsclient`, and the
+service creates the database there itself. When a command run as root (the
+package's install script, `sudo nscp ...`) is the first to create it, the
+database is handed to the owner of the directory it is in, so the service can
+still write it; if that fails, the error names the `chown` that repairs it. An
+imported `nsclient.db.bak` is made `0600` too.
+
+**On Windows** the `storage` folder is restricted to SYSTEM and Administrators
+when the agent creates it, or when a layout migration moves it, in both
+layouts, and the files in it inherit that. In the modern layout the folder
+around it is restricted in the same way; in the legacy layout the install
+folder is readable by every user, and `storage` is the one part of it the agent
+closes. Three cases are yours to look after:
+
+- **A folder you chose**, with `[paths] storage-path = ...`, keeps the
+  permissions you gave it, and so does a `storage` folder that was there before
+  the agent.
+- **A service that runs under an account of its own** needs *Modify* on the
+  `storage` folder. If it creates the folder itself, without being an
+  administrator, it cannot restrict it: a warning is logged, and you should
+  restrict the folder to SYSTEM, Administrators and that account.
+- **`nsclient.db.bak`** stays in LocalSystem's profile folder, which only SYSTEM
+  and Administrators can open.
+
+An unprivileged account that runs `nscp client` or `nscp test` cannot open the
+store: a module that stores something then keeps it in memory for that run, and
+the log says so.
 
 Whoever can read the store can read every value in it, private ones included:
 private only means that `nscp storage list` withholds the value unless asked.
@@ -188,16 +226,37 @@ nscp storage <verb> [options]
 | `prune`  | Deletes the transient entries that have expired. |
 | `help`   | Lists the verbs; `nscp storage --help` lists every option. |
 
-The common options (`--settings`, `--path-override data-path=...`, `--log`,
-`--debug`) work as for every other `nscp` command; `${data-path}` is resolved
-the way the service resolves it, from `boot.ini`.
+The common options (`--settings`, `--path-override`, `--log`, `--debug`) work
+as for every other `nscp` command.
 
-On Windows, `${data-path}` is the profile folder of the account that runs the
-command, so from an administrator's prompt it is that administrator's own
-folder, not the service's (see [Where it lives](#where-it-lives)). To work on
-the service's store from there, add
-`--path-override data-path=C:\Windows\System32\config\systemprofile\AppData\Roaming`
-to every `nscp storage` command.
+### Which store it works on
+
+The command finds the agent's store by itself, the way the agent does (see
+[Where it lives](#where-it-lives)): there is no path to give. Run it as an
+account that may open it: as root or the service's account on Unix, from an
+elevated prompt on Windows. `list` starts by naming the file it read, and the
+`--json` reports of the verbs that change something carry it as `database`.
+
+When there is no database there, every verb stops with an error that names the
+path, exit code 5, and nothing is created:
+
+```
+$ nscp storage list
+Not found: no database at /var/lib/nsclient/nsclient.sqlite3: the agent has not stored anything yet, or it is elsewhere.
+If it is elsewhere, name it with --database.
+```
+
+That is normal before a module has stored anything. After an upgrade on Windows
+it means the service has not started yet, see
+[Upgrading from `nsclient.db`](#upgrading-from-nsclientdb).
+
+- **`--database <file>`** works on another file instead: a backup, or the store
+  of another installation. It has to exist as well. Such a file is not the
+  agent's own, so no `nsclient.db` is imported into it, and its owner and
+  permissions are left alone.
+- **`import --create`** is the one way to start a store that is not there,
+  the agent's or the one named with `--database`: to bring a backup to a host
+  whose agent has not stored anything yet. Stop the service first.
 
 ### What is stored, and who owns it
 
@@ -255,17 +314,18 @@ is named, and entries once a context or key is named (or with `--entries`):
 
 ```
 $ nscp storage list
+# Store: /var/lib/nsclient/nsclient.sqlite3
 OWNER                        CONTEXTS  ENTRIES  SIZE
 CheckLogFile (alias logs_a)  1         1        10
 WEBServer                    1         1        6
 $ nscp storage list --entries
+# Store: /var/lib/nsclient/nsclient.sqlite3
 OWNER                        CONTEXT            KEY               SIZE  FLAGS    LIFETIME                CREATED               LAST WRITTEN          LAST READ  EXPIRES
-CheckLogFile (alias logs_a)  logfile.bookmarks  /var/log/app.log  10    -        persistent              2026-12-23T03:53:48Z  2026-12-23T03:53:48Z  never      never
-WEBServer                    web.sessions       sessions          6     private  transient (ttl 32400s)  2026-12-23T03:53:48Z  2026-12-23T03:53:48Z  never      2026-12-23T12:53:48Z
+CheckLogFile (alias logs_a)  logfile.bookmarks  /var/log/app.log  10    -        persistent              2026-12-23T05:19:08Z  2026-12-23T05:19:08Z  never      never
+WEBServer                    web.sessions       sessions          6     private  transient (ttl 32400s)  2026-12-23T05:19:08Z  2026-12-23T05:19:08Z  never      2026-12-23T14:19:08Z
 ```
 
-An
-entry shows its size, whether it is binary or private, its lifetime (persistent,
+An entry shows its size, whether it is binary or private, its lifetime (persistent,
 or transient with its time to live), and when it was created, last written,
 last read and expires, as UTC times.
 
@@ -278,16 +338,17 @@ last read and expires, as UTC times.
 - **Expired entries** (transient entries past their time, not deleted yet) are
   left out, as the agent never hands them to a module. `--expired` includes
   them, marked as expired.
-- `--json` prints the same as a JSON array, for scripts. Times are unix
+- `--json` prints the same as a JSON array, for scripts, without the line that
+  names the store. Times are unix
   seconds, with `*_utc` strings beside them; a value comes with its
   `value_encoding` (`utf8` or `base64`), and a withheld one as
   `"value": null, "value_withheld": true`.
 
-When nothing has been stored yet, `list` says so and creates nothing. If an
-older agent's `nsclient.db` is still waiting to be imported (the service has
+If an older agent's `nsclient.db` is still waiting to be imported (the service has
 not started since the upgrade), `list` and `export` show its entries as they
 will be once imported, without importing it; the write verbs import it first,
-exactly as the service would.
+exactly as the service would. (On Windows both are for a process that runs as
+the service's account, see [Upgrading from `nsclient.db`](#upgrading-from-nsclientdb).)
 
 ### Renaming an alias
 
@@ -351,12 +412,14 @@ the web server's session table or a script's secrets are in it. On Unix the file
 readable by its owner only (`0600`); on Windows it gets the permissions of the
 folder it is written to. `export` refuses to write over an existing file unless
 `--force` is given. Without `--file` (or with `--file -`) it writes to standard
-output. Expired entries are not exported.
+output. Expired entries are not exported. On a host with no store `export`
+fails (exit code 5) rather than write an empty backup.
 
 `import` reads such a file (or standard input). It is all or nothing, in one
 transaction. Entries that are already stored are kept unless `--overwrite` is
 given; `--dry-run` reports what would happen. A transient entry that had
-expired by the time of the import is not brought back. The selection options
+expired by the time of the import is not brought back. On a host with no store
+it fails unless `--create` says to start one. The selection options
 pick entries out of the file, and `--to-plugin` / `--to-alias` import one
 owner's entries under another (the file, or the selection, must then hold only
 one owner). Contexts and keys cannot be renamed on import: import, then
@@ -422,11 +485,12 @@ room sooner. In a file store it has nothing to do: nothing there expires.
 
 | Code | Meaning |
 |------|---------|
-| `0`  | Done (including "nothing is stored"). |
+| `0`  | Done, including a selection that matches nothing. |
 | `1`  | The store or a file could not be read or written. |
 | `2`  | The arguments do not make sense. Nothing was opened. |
 | `3`  | Refused: a conflict, a delete of everything without `--all`, a rename whose selection names several owners or nothing, an export file that exists. Nothing was changed. |
 | `4`  | Another process holds the database. Nothing was changed; try again. |
+| `5`  | There is no store where it was looked for; the message names the path. Nothing was created. |
 
 Listings, `--json` reports and an export without `--file` go to standard
 output; messages, warnings and errors to standard error, so the output can be
@@ -446,9 +510,9 @@ service before renaming, importing over or deleting what those modules keep.
 A script's state is read and written as the script runs and can be changed
 while the service runs. `nscp storage` never moves a database aside: one it
 cannot use (not a database, or written by a newer version) is reported and left
-for the service to deal with. A database it creates (an import into an empty
-store, or the write verbs importing a waiting `nsclient.db`) is handed to the
-owner of the data directory when it runs as root, as the service's own is.
+for the service to deal with. A database it creates (`import --create`, or a
+write verb importing a waiting `nsclient.db`) is handed to the owner of the
+directory it is in when it runs as root, as the service's own is.
 
 **File store (the XP build, `-DNSCP_WITH_SQLITE=OFF`):** stop the service
 first. The running service holds the whole store in memory and writes it over
@@ -463,7 +527,7 @@ and knows an owner by one name only (see [Selecting entries](#selecting-entries)
 included, so it is a command for the host's administrator only. It is not
 reachable from outside: it is not a module command, so neither NRPE, the REST
 API nor `nscp client --exec` can run it, and it relies on the permissions of
-the data directory like the service does (see
+the store's files like the service does (see
 [Permissions and ownership](#permissions-and-ownership)). Whoever can read the
 store can read it with or without this command.
 
@@ -471,7 +535,9 @@ store can read it with or without this command.
 
 The legacy Windows XP build, and any build configured with
 `-DNSCP_WITH_SQLITE=OFF`, has no SQLite and keeps the store in
-`${data-path}/nsclient.db`, as versions before the SQLite store did:
+`${data-path}/nsclient.db`, as versions before the SQLite store did. On Windows
+that is the profile folder of the account that runs `nscp`, so there `nscp
+storage` needs `--database <file>` to reach the service's from another account.
 
 - The file is read when the agent starts and written whole when it stops. What
   modules stored since the last start is lost if the agent is killed or
@@ -482,6 +548,8 @@ The legacy Windows XP build, and any build configured with
 - An owner is known by one name only, the alias or, without one, the module
   name (see [Selecting entries](#selecting-entries)).
 - `nscp storage` works on it, but the service must be stopped first: see
-  [Beside a running agent](#beside-a-running-agent).
+  [Beside a running agent](#beside-a-running-agent). It is as strict about a
+  file that is not there.
+- On Unix the file is written readable by its owner only (`0600`).
 - Its export can be imported into an SQLite store, see
   [The export format](#the-export-format).

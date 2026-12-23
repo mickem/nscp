@@ -668,9 +668,11 @@ function(NSCP_ADD_LUA_TEST _NAME _SCRIPT)
             # certificate as it loads - even with insecure=true, because the
             # certificate setting still has its default value - so the whole
             # module refuses to load and any test that talks to it fails.
-            # ${data-path} is the same story for writable per-machine state.
+            # ${data-path} is the same story for writable per-machine state, and
+            # ${storage-path} (which only on unix follows it) for the store.
             --path-override certificate-path=${BUILD_TARGET_ROOT_PATH}/security
             --path-override data-path=${BUILD_TARGET_ROOT_PATH}
+            --path-override storage-path=${BUILD_TARGET_ROOT_PATH}
         # Run from the build root so ${base-path} (the external-scripts working
         # dir) makes relative script paths like "scripts/check_test.sh" resolve.
         WORKING_DIRECTORY ${BUILD_TARGET_ROOT_PATH}

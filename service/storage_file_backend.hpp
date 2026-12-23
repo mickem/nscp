@@ -7,6 +7,7 @@
 #include <boost/thread/shared_mutex.hpp>
 #include <functional>
 #include <map>
+#include <memory>
 #include <nsclient/logger/logger.hpp>
 #include <string>
 #include <tuple>
@@ -56,6 +57,8 @@ class storage_file_backend : public storage_backend, public storage_admin {
   logging::logger_instance logger_;
   std::string file_;
   std::string tmp_file_;
+  // See standalone().
+  bool standalone_;
   storage_type storage_;
   bool has_changed_;
   boost::shared_mutex m_mutexRW;
@@ -74,6 +77,10 @@ class storage_file_backend : public storage_backend, public storage_admin {
   // each time they are used so a changed data path is followed.
   storage_file_backend(path_instance path, logging::logger_instance logger, std::string file = "${data-path}/nsclient.db",
                        std::string tmp_file = "${data-path}/nsclient.tmp");
+  // A file somebody named (`nscp storage --database`): `file` is the file
+  // itself, not an expression, and not the agent's, so it is not handed to
+  // the service's account.
+  static std::unique_ptr<storage_file_backend> standalone(path_instance path, logging::logger_instance logger, std::string file);
 
   // How reading the file went. `incomplete` is a file that is there but could
   // not be opened, has no readable header, or ended (or failed) before the
@@ -109,15 +116,20 @@ class storage_file_backend : public storage_backend, public storage_admin {
   storage_admin_result admin_list(const storage_selection &selection, bool include_expired, record_list &records) override;
   storage_admin_result admin_delete(const storage_selection &selection, bool dry_run, storage_change_report &report) override;
   storage_admin_result admin_move(const storage_move &request, bool dry_run, storage_change_report &report) override;
-  storage_admin_result admin_import(const record_list &records, conflict_policy on_conflict, bool dry_run, storage_change_report &report) override;
+  storage_admin_result admin_import(const record_list &records, conflict_policy on_conflict, bool create, bool dry_run,
+                                    storage_change_report &report) override;
   storage_admin_result admin_prune(bool dry_run, storage_change_report &report) override;
 
  private:
   logging::logger_instance get_logger() const { return logger_; }
   std::string get_tmp_name() const;
   // Reads the file the first time. `write`: a file that could not be read
-  // to the end is refused, since writing it back would lose the rest.
-  storage_admin_result admin_load(bool write);
+  // to the end is refused, since writing it back would lose the rest. No file
+  // answers nothing_stored, unless `create`.
+  storage_admin_result admin_load(bool write, bool create = false);
+  // Hands what a root run wrote to the owner of the folder it is in (the
+  // service's account): it is readable by its owner only. "" or what went wrong.
+  std::string hand_to_directory_owner(const std::string &file) const;
   // Writes what is held back to the file, as the service account's.
   storage_admin_result admin_save(storage_type updated);
 };
