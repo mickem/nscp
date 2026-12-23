@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+using check_proc::check_proc_filter::extend_proc_comm;
 using check_proc::check_proc_filter::filter_obj;
 using check_proc::check_proc_filter::lookup_username;
 using check_proc::check_proc_filter::parse_proc_pid_stat;
@@ -12,6 +13,7 @@ using check_proc::check_proc_filter::parse_proc_stat_btime;
 using check_proc::check_proc_filter::parse_proc_stat_cpu_total;
 using check_proc::check_proc_filter::parse_proc_status_bytes;
 using check_proc::check_proc_filter::parse_proc_status_uid;
+using check_proc::check_proc_filter::proc_cmdline_argv0;
 using check_proc::check_proc_filter::proc_stat_data;
 
 // ============================================================================
@@ -521,4 +523,27 @@ TEST(PsSectionLine, LeavesTheUserEmptyWhenTheOwnerIsUnknown) {
   p.pid = 9;
   p.exe = "ghost";
   EXPECT_EQ("(,0,0,0,9) ghost", check_proc::check_proc_filter::ps_section_line(p));
+}
+
+TEST(ProcCmdlineArgv0, TakesTheFirstNulSeparatedArgument) {
+  EXPECT_EQ(proc_cmdline_argv0(std::string("/sbin/init\0splash\0", 18)), "/sbin/init");
+  EXPECT_EQ(proc_cmdline_argv0(std::string("/usr/bin/my app\0-x\0", 19)), "/usr/bin/my app");
+  EXPECT_EQ(proc_cmdline_argv0(std::string("cron\0", 5)), "cron");
+  EXPECT_EQ(proc_cmdline_argv0(""), "");
+}
+
+TEST(ProcCmdlineArgv0, SplitsARewrittenCommandLineAtSpaces) {
+  // sshd and postfix rewrite their arguments as one string.
+  EXPECT_EQ(proc_cmdline_argv0("sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"), "sshd:");
+  EXPECT_EQ(proc_cmdline_argv0("qmgr -l -t unix -u"), "qmgr");
+}
+
+TEST(ExtendProcComm, CompletesANameTheKernelCut) {
+  EXPECT_EQ(extend_proc_comm("systemd-journal", "/usr/lib/systemd/systemd-journald"), "systemd-journald");
+  EXPECT_EQ(extend_proc_comm("systemd-network", "/usr/lib/systemd/systemd-networkd"), "systemd-networkd");
+  // A shorter name was not cut.
+  EXPECT_EQ(extend_proc_comm("cron", "/usr/sbin/cron-other"), "cron");
+  // argv[0] that does not start with the name says nothing about it.
+  EXPECT_EQ(extend_proc_comm("systemd-journal", "/usr/bin/python3"), "systemd-journal");
+  EXPECT_EQ(extend_proc_comm("systemd-journal", ""), "systemd-journal");
 }
