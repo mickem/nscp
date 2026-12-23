@@ -676,6 +676,11 @@ survives the agent being killed. (The legacy Windows XP build, which has no SQLi
 `nsclient.db` file instead: there a write reaches the file when the agent shuts down, unless the
 write asks for it sooner - see `flush` below.)
 
+To see, back up or move what a script has stored from the command line, use
+`nscp storage` (script entries are under `LUAScript`, with the script's alias at the
+front of the context, `<alias>/<context>`); see
+[Stored state and `nscp storage`](../concepts/storage.md).
+
 #### `Storage:set_string`
 
 ```lua

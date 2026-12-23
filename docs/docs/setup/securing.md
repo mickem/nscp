@@ -436,6 +436,12 @@ itself stays in Program Files. The practical effect:
 | Log file | readable by any user | SYSTEM + Administrators |
 | Who can *modify* configuration and scripts | administrators | administrators |
 
+The agent's stored state - the web server's session table, an SMTP target's
+state, what scripts keep - is in neither place: it is in
+`${data-path}\nsclient.sqlite3`, which for the service is LocalSystem's own
+profile folder (`C:\Windows\System32\config\systemprofile\AppData\Roaming`)
+on both layouts. See [Stored state](../concepts/storage.md#where-it-lives).
+
 It also stops the agent needing write access to its own install directory: a
 non-administrator running `nscp client ...` no longer tries to open a log file
 under Program Files.

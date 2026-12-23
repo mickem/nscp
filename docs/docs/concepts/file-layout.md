@@ -35,7 +35,7 @@ configuration, and the writable state.
 │   ├── applied-state.json                  what is currently applied
 │   ├── cache/                              downloaded bundles
 │   └── scripts/                            scripts staged from bundles (`script root = fleet`)
-└── nsclient.sqlite3                        agent storage (event log bookmarks, ...), with -wal/-shm beside it
+└── nsclient.sqlite3                        agent storage (log file bookmarks, ...), with -wal/-shm beside it
 
 /var/log/nsclient/            nsclient      ${log-path}
 └── nsclient.log                            written by `--log-backend file`; the packaged systemd unit logs to the journal
@@ -45,6 +45,11 @@ The service runs as `nsclient` (see `User=` in the systemd unit), while
 `nscp enroll` is normally run with `sudo`. Enrollment therefore hands the files
 it writes to the account that owns `${data-path}`, so the service can read its
 own identity.
+
+`nsclient.sqlite3` is the store where modules and scripts keep state between
+runs. It is created by the first write, and the `-wal` and `-shm` files beside
+it belong to it: back up all three together, or the database alone with the
+agent stopped. See [Stored state](storage.md).
 
 ### Certificates
 
@@ -298,6 +303,17 @@ needs no access to the machine's files.
 `check_nrpe` and `check_nscp` read the same `[layout]` setting from the
 `boot.ini` next to them, so they resolve `${certificate-path}` to the same place
 the service does.
+
+### Stored state
+
+Neither tree above holds the agent's store, `nsclient.sqlite3`, where modules
+and scripts keep state between runs (log and event log bookmarks, disk trends,
+web sessions). It is in `${data-path}`, which on Windows is the roaming
+application data folder of the account the agent runs as - for the service,
+LocalSystem's
+`C:\Windows\System32\config\systemprofile\AppData\Roaming\` - on both layouts,
+and `nscp settings --migrate-layout` does not move it. See
+[Stored state](storage.md#where-it-lives).
 
 ### The web root stays with the program
 

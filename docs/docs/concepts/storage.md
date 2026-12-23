@@ -4,9 +4,172 @@ Besides its configuration, the agent keeps state that modules and scripts
 write for themselves: CheckLogFile and CheckEventLog bookmarks, CheckDisk drive
 trends, the web server's login sessions, SMTPClient state, and whatever Lua and
 Python scripts keep through their `Storage` object. It lives in the core's
-store, `${data-path}/nsclient.sqlite3` (see [File layout](file-layout.md)); the
-legacy Windows XP build, and any build configured with `-DNSCP_WITH_SQLITE=OFF`,
-keeps the older `${data-path}/nsclient.db` instead.
+store, an SQLite database, `${data-path}/nsclient.sqlite3`; the legacy Windows
+XP build, and any build configured with `-DNSCP_WITH_SQLITE=OFF`, keeps the
+older `${data-path}/nsclient.db` file instead (see [The file store](#the-file-store)).
+
+This page describes what is in the store, where it is, how long entries are
+kept and what happens when the store cannot be used, and then the
+`nscp storage` command that works on it.
+
+## Where it lives
+
+| Install | Store |
+|---------|-------|
+| Linux packages (DEB/RPM) | `/var/lib/nsclient/nsclient.sqlite3` |
+| macOS package | `/usr/local/var/lib/nsclient/nsclient.sqlite3` |
+| Windows service | `C:\Windows\System32\config\systemprofile\AppData\Roaming\nsclient.sqlite3` |
+
+`${data-path}` is `/var/lib/nsclient` (under `/usr/local` on macOS) on Unix. On
+Windows it is the roaming application data folder of the account the agent
+runs as, so for the service, which runs as LocalSystem, it is LocalSystem's
+profile folder above. It does not follow the
+[Windows layout](file-layout.md#windows): the store stays in that profile
+folder under both the legacy and the modern layout. Like every path variable it
+can be moved with `[paths] data-path = ...` in `boot.ini`.
+
+The database is created by the first write, or by importing an older
+`nsclient.db` (see [Upgrading from `nsclient.db`](#upgrading-from-nsclientdb)):
+an agent whose modules store nothing leaves no file behind. It is kept in
+write-ahead-log mode, so while the agent runs there are two more files beside
+it, `nsclient.sqlite3-wal`, which holds the most recent writes until they are
+folded into the database, and `nsclient.sqlite3-shm`, its index. A clean stop
+folds the log back and removes both.
+
+### Backing it up
+
+The three files belong together. To back the store up, do one of these:
+
+- copy `nsclient.sqlite3` with the agent stopped (it is then complete on its
+  own);
+- copy all three files together, in one go, while it runs;
+- use SQLite's own online backup, `sqlite3 nsclient.sqlite3 ".backup copy.sqlite3"`,
+  which gives one complete file while the agent runs;
+- or export it, `nscp storage export --file <file>` (see
+  [Export and import](#export-and-import)), which is independent of the
+  database format and can be imported into another host or version.
+
+To restore a copy, stop the agent, put the file back and remove any
+`nsclient.sqlite3-wal` and `nsclient.sqlite3-shm` left beside it from before:
+a log left over from another copy of the database does not belong to the one
+restored.
+
+A backup holds private values (the web server's session table, an SMTP target's
+state, whatever scripts keep), so keep it as safe as the data directory itself.
+
+### Removing it
+
+Uninstalling leaves the store behind on Linux, where neither removing nor
+purging the package deletes `/var/lib/nsclient`, and on Windows, where the MSI
+does not touch LocalSystem's profile folder. On macOS,
+`uninstall-nsclient --purge` removes it with the rest of the state. To remove
+it by hand, stop the agent and delete `nsclient.sqlite3`, its `-wal` and `-shm`
+files, and any `nsclient.db.bak` or moved-aside `nsclient.sqlite3.corrupt-*` /
+`.newer-*` files beside it. `nscp storage delete --all` empties the store
+instead and keeps the file.
+
+## Who stores what
+
+| Module | Context | What | Lifetime | Written |
+|--------|---------|------|----------|---------|
+| CheckLogFile | `logfile.bookmarks` | The position each bookmarked `check_logfile` has read its file to. | persistent | When the module stops (the service stops). |
+| CheckEventLog | `eventlog.bookmarks` | The position each bookmarked `check_eventlog` has read its log to. | persistent | When the module stops. |
+| CheckDisk | `disk.trends` | The samples behind the trend keywords of `check_drivesize`, one entry per drive. | persistent | About hourly, and when the module stops. |
+| WEBServer | `web.sessions` | The login keys `/api/v2/login` handed out, as SHA-256 hashes, one private entry. See [Login](../api/rest/login.md). | transient, 9 hours | When the module stops, and at once, synced to disk, when a session is logged out or revoked. |
+| SMTPClient | `smtp.notifications` | For each target with `notify = changes`, what it knows of each check (its status, the open problem, when it last mailed); private. | persistent | When the module stops. |
+| LUAScript, PythonScript | `<script alias>/<context>` | What a script stores through its `Storage` object ([Lua](../extending/lua.md#storage), [Python](../extending/python.md#storage)). | persistent, or transient when the script asks | When the script writes. |
+
+The modules that write when they stop keep their state in memory while they
+run and read the store when they start. That matters when the store is changed
+from outside, see [Beside a running agent](#beside-a-running-agent).
+
+## How long entries are kept
+
+Every entry is either **persistent**, kept until it is written over (the
+default, and all entries but the web server's), or **transient**: deleted once
+it has gone unused, neither written nor read, for its time to live. The time
+to live is set by the write; one that gives none gets 30 days. So a transient
+entry expires `ttl` after the later of its last write and its last read.
+
+- Every write sets the lifetime afresh: writing a transient entry again
+  without asking for transient makes it persistent.
+- A read is a use of what it returns. A module that reads one key keeps that
+  entry alive and leaves the rest of the context to expire; one that reads a
+  whole context keeps all of it.
+- An expired entry is never handed to a module, whether it has been deleted
+  yet or not.
+- Expired entries are deleted when the store is opened and, after that, at
+  most once an hour, when the store is next used. `nscp storage prune` deletes
+  them at once.
+- The store also records when each entry was created, last written and last
+  read. `nscp storage list` shows them; listing does not count as a read.
+
+## Upgrading from `nsclient.db`
+
+Versions before the SQLite store kept the same state in
+`${data-path}/nsclient.db`, a file read when the agent started and written
+whole when it stopped. On the first start after the upgrade, the first `nscp`
+process that opens the store (the service, a command the package's install
+script runs, or one run by hand that loads modules) imports that file into
+`nsclient.sqlite3`, once, in one transaction, logs how many entries it
+imported, and renames the old file `nsclient.db.bak`.
+
+- The import is recorded in the database. A `nsclient.db` that appears later
+  (an older agent run in between) is not read again.
+- A file that cannot be read to the end (one that belongs to another account,
+  a read error) is not imported at all. It is left where it is, an error is
+  logged, and the next start tries again.
+- What was imported is held under the name the old file gave each owner until
+  its module first uses the store; see
+  [What is stored, and who owns it](#what-is-stored-and-who-owns-it).
+- **Stop the old agent before upgrading.** The old agent wrote its state when
+  it stopped. When the import happens while it still runs, it writes its state
+  to a new `nsclient.db` when it stops, after the import, and that file is
+  never read, so what it stored since it last started is lost: a log file bookmark, for example,
+  falls back to where it stood when the old agent last started.
+
+To go back to an older version, stop the agent and rename `nsclient.db.bak`
+back to `nsclient.db`; what was stored since the upgrade is lost. To have that
+file imported again by a later upgrade, also remove `nsclient.sqlite3` and its
+`-wal` and `-shm` files.
+
+## When the store cannot be used
+
+| What happens | What the agent does |
+|--------------|---------------------|
+| The file is not a database, is damaged, or is an SQLite database NSClient++ did not create. | Moves it aside as `nsclient.sqlite3.corrupt-<UTC time>` (with its `-wal` and `-shm`), logs it, and starts an empty store. Nothing is deleted. |
+| The database was written by a newer NSClient++. | Moves it aside, untouched, as `nsclient.sqlite3.newer-<UTC time>` and starts an empty store. That version can still read it. |
+| Another process holds it (`nscp storage`, a backup, a second agent). | Waits up to five seconds. If it is still held, that one operation fails and is logged; the next one tries again. |
+| It cannot be opened or created for any other reason (permissions, a missing or read-only data directory, an I/O error). | Leaves the file alone and keeps the store in memory for the rest of that run, logging that what modules store will not survive a restart. An `nsclient.db` waiting to be imported is read so that modules find their state, but is not renamed. |
+
+A damaged database is reported like this when the agent starts:
+
+```
+E       core Storage: <data-path>/nsclient.sqlite3 could not be used (file is not a database). It was moved to <data-path>/nsclient.sqlite3.corrupt-20261223T035414 and an empty store was started in its place.
+```
+
+A module is told when a write was not stored, or when a write it asked to have
+synced to disk could not be, and logs it. CheckLogFile, CheckEventLog, CheckDisk
+and WEBServer also tell a store that could not be read from an empty one: they
+log it, and CheckDisk and WEBServer then leave the stored history and sessions
+as they are rather than replace them with what this run gathers.
+
+## Permissions and ownership
+
+The store relies on the permissions of the data directory, as the rest of the
+agent's writable state does. On a packaged Linux install `/var/lib/nsclient`
+belongs to the service account, `nsclient`, and the service creates the
+database there itself. When a command run as root (the package's install
+script, `sudo nscp ...`) is the first to create it, the database and its `-wal`
+and `-shm` files are handed to the owner of the directory they are in, so the
+service can still write them; if that fails, the error names the `chown` that
+repairs it. On Windows the store is in LocalSystem's profile folder, which
+Windows restricts to SYSTEM and Administrators.
+
+Whoever can read the store can read every value in it, private ones included:
+private only means that `nscp storage list` withholds the value unless asked.
+
+## `nscp storage`
 
 `nscp storage` lists, exports, imports, deletes, renames and prunes that state
 from the command line of the host itself:
@@ -29,7 +192,14 @@ The common options (`--settings`, `--path-override data-path=...`, `--log`,
 `--debug`) work as for every other `nscp` command; `${data-path}` is resolved
 the way the service resolves it, from `boot.ini`.
 
-## What is stored, and who owns it
+On Windows, `${data-path}` is the profile folder of the account that runs the
+command, so from an administrator's prompt it is that administrator's own
+folder, not the service's (see [Where it lives](#where-it-lives)). To work on
+the service's store from there, add
+`--path-override data-path=C:\Windows\System32\config\systemprofile\AppData\Roaming`
+to every `nscp storage` command.
+
+### What is stored, and who owns it
 
 Every entry belongs to an **owner**, has a **context** and a **key**, and holds
 a value (text or bytes). An owner is the module that stored the entry and the
@@ -52,7 +222,7 @@ Two kinds of owner are known by a name only:
   the first time it reads them. `list` shows them as
   `(pre-upgrade entries no module has claimed yet)`.
 
-## Selecting entries
+### Selecting entries
 
 Every verb but `prune` works on a selection. Each option given must match; an
 option not given matches anything.
@@ -71,7 +241,7 @@ is selected by that name: `--alias` when it is given and not empty, otherwise
 `--plugin`. `--plugin CheckLogFile` therefore selects nothing when the module
 was loaded as `logs_a`: select it as `--alias logs_a`.
 
-## Listing
+### Listing
 
 ```
 nscp storage list                                   # owners
@@ -81,7 +251,20 @@ nscp storage list --entries --values                # every entry, with its valu
 ```
 
 `list` shows owners when nothing is selected, the contexts of an owner when one
-is named, and entries once a context or key is named (or with `--entries`). An
+is named, and entries once a context or key is named (or with `--entries`):
+
+```
+$ nscp storage list
+OWNER                        CONTEXTS  ENTRIES  SIZE
+CheckLogFile (alias logs_a)  1         1        10
+WEBServer                    1         1        6
+$ nscp storage list --entries
+OWNER                        CONTEXT            KEY               SIZE  FLAGS    LIFETIME                CREATED               LAST WRITTEN          LAST READ  EXPIRES
+CheckLogFile (alias logs_a)  logfile.bookmarks  /var/log/app.log  10    -        persistent              2026-12-23T03:53:48Z  2026-12-23T03:53:48Z  never      never
+WEBServer                    web.sessions       sessions          6     private  transient (ttl 32400s)  2026-12-23T03:53:48Z  2026-12-23T03:53:48Z  never      2026-12-23T12:53:48Z
+```
+
+An
 entry shows its size, whether it is binary or private, its lifetime (persistent,
 or transient with its time to live), and when it was created, last written,
 last read and expires, as UTC times.
@@ -106,14 +289,17 @@ not started since the upgrade), `list` and `export` show its entries as they
 will be once imported, without importing it; the write verbs import it first,
 exactly as the service would.
 
-## Renaming an alias
+### Renaming an alias
 
 The case `nscp storage` was made for: a module instance is renamed in the
 configuration, and its state should follow it. For example a CheckLogFile
 instance loaded as `logs_a` is to be called `app_logs`, and must not lose the
 position it has read each log file to:
 
-1. Stop the service (or leave it running with SQLite, see below).
+1. Stop the service. CheckLogFile keeps its positions in memory and writes
+   them when it stops, under the alias it is running as, so a running
+   `logs_a` would write its current positions back under `logs_a` after the
+   rename.
 2. Look at what is there:
 
     ```
@@ -127,12 +313,13 @@ position it has read each log file to:
     nscp storage rename --plugin CheckLogFile --alias logs_a --to-alias app_logs
     ```
 
-4. Rename the alias in the configuration (`[/modules] app_logs = CheckLogFile`),
-   and start (or restart) the service.
+    ```
+    Would move 1 entry.
+    Moved 1 entry.
+    ```
 
-A module reads its state when it needs it, but some keep what they read in
-memory (the web server's sessions are read once at start), so restart the
-service after a rename for every module to see it.
+4. Rename the alias in the configuration (`[/modules] app_logs = CheckLogFile`),
+   and start the service.
 
 `rename` takes:
 
@@ -150,7 +337,7 @@ entry under a key being moved, the rename is **refused** and nothing changes;
 store, `--to-alias ""` must come with `--to-plugin`, since there the owner's one
 name would otherwise be empty.
 
-## Export and import
+### Export and import
 
 ```
 nscp storage export --file /root/nscp-state.json
@@ -160,7 +347,7 @@ nscp storage import --file /root/nscp-state.json --overwrite
 ```
 
 An export holds **every value, private ones included** - it is a backup, and
-web session tokens or a script's secrets are in it. On Unix the file is created
+the web server's session table or a script's secrets are in it. On Unix the file is created
 readable by its owner only (`0600`); on Windows it gets the permissions of the
 folder it is written to. `export` refuses to write over an existing file unless
 `--force` is given. Without `--file` (or with `--file -`) it writes to standard
@@ -175,7 +362,7 @@ owner's entries under another (the file, or the selection, must then hold only
 one owner). Contexts and keys cannot be renamed on import: import, then
 `rename`.
 
-### The export format
+#### The export format
 
 ```json
 {
@@ -208,10 +395,10 @@ An export from a file store names every owner by its one name
 owner is adopted by its module like an imported `nsclient.db` is, the next time
 the service starts.
 
-## Deleting and pruning
+### Deleting and pruning
 
 ```
-nscp storage delete --plugin WEBServer --context web.sessions     # log every web user out
+nscp storage delete --plugin WEBServer --context web.sessions     # with the service stopped: log every web user out
 nscp storage delete --unresolved --dry-run
 nscp storage delete --all
 nscp storage prune
@@ -222,12 +409,16 @@ it removed (expired ones counted apart) and removes every owner left with
 nothing. It refuses to run with nothing selected unless `--all` is given.
 `--dry-run` reports what it would delete.
 
+Deleting what a running module keeps in memory does not last: the web server,
+for one, holds its sessions from the moment it starts and writes them back when
+it stops. Stop the service first to delete them for good.
+
 `prune` deletes the transient entries that have expired now. The service does
 that by itself when it opens the store and at most hourly after that, and never
 hands an expired entry to a module either way, so `prune` only reclaims the
 room sooner. In a file store it has nothing to do: nothing there expires.
 
-## Exit codes and output
+### Exit codes and output
 
 | Code | Meaning |
 |------|---------|
@@ -241,12 +432,19 @@ Listings, `--json` reports and an export without `--file` go to standard
 output; messages, warnings and errors to standard error, so the output can be
 piped.
 
-## Beside a running agent
+### Beside a running agent
 
-**SQLite (every build but the XP one):** safe. The database is shared through
-SQLite's write-ahead log, every change is one transaction, and a database the
-service holds for longer than five seconds is reported as busy (exit code 4),
-never treated as damaged. `nscp storage` never moves a database aside: one it
+**SQLite (every build but the XP one):** the database is safe to use while
+the service runs. It is shared through SQLite's write-ahead log, every change
+is one transaction, and a database the service holds for longer than five
+seconds is reported as busy (exit code 4), never treated as damaged. Listing
+and exporting are fine at any time. A change, though, only lasts when no
+running module holds the same state in memory: CheckLogFile, CheckEventLog,
+SMTPClient and the web server read their state when they start and write it
+when they stop, and CheckDisk writes its trends about hourly, so stop the
+service before renaming, importing over or deleting what those modules keep.
+A script's state is read and written as the script runs and can be changed
+while the service runs. `nscp storage` never moves a database aside: one it
 cannot use (not a database, or written by a newer version) is reported and left
 for the service to deal with. A database it creates (an import into an empty
 store, or the write verbs importing a waiting `nsclient.db`) is handed to the
@@ -259,13 +457,31 @@ verb that changes something warns about it. The file store records no
 lifetimes or times (they show as `not recorded`), keeps every entry for good,
 and knows an owner by one name only (see [Selecting entries](#selecting-entries)).
 
-## Who can use it
+### Who can use it
 
 `nscp storage` reads and rewrites every module's state, private values
 included, so it is a command for the host's administrator only. It is not
 reachable from outside: it is not a module command, so neither NRPE, the REST
 API nor `nscp client --exec` can run it, and it relies on the permissions of
-the data directory (`/var/lib/nsclient`, owned by the service account on a
-packaged Linux install; `%ProgramData%\NSClient++`, SYSTEM and Administrators
-only, under the modern layout on Windows) like the service does. Whoever can
-read that directory can read the store with or without this command.
+the data directory like the service does (see
+[Permissions and ownership](#permissions-and-ownership)). Whoever can read the
+store can read it with or without this command.
+
+## The file store
+
+The legacy Windows XP build, and any build configured with
+`-DNSCP_WITH_SQLITE=OFF`, has no SQLite and keeps the store in
+`${data-path}/nsclient.db`, as versions before the SQLite store did:
+
+- The file is read when the agent starts and written whole when it stops. What
+  modules stored since the last start is lost if the agent is killed or
+  crashes; a write that asks for a flush writes the whole file at once.
+- Nothing expires. A transient write is stored like any other and kept for
+  good, and no times are recorded: the storage API answers persistent and 0,
+  and `nscp storage list` shows `not recorded`.
+- An owner is known by one name only, the alias or, without one, the module
+  name (see [Selecting entries](#selecting-entries)).
+- `nscp storage` works on it, but the service must be stopped first: see
+  [Beside a running agent](#beside-a-running-agent).
+- Its export can be imported into an SQLite store, see
+  [The export format](#the-export-format).
