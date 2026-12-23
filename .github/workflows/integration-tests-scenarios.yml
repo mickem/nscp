@@ -103,8 +103,8 @@ jobs:
           # in CI.
           JEST_JUNIT_OUTPUT_DIR: ${{ github.workspace }}/test-results
           JEST_JUNIT_OUTPUT_NAME: scenarios-${{ inputs.distro }}-${{ inputs.distro_version }}-${{ inputs.package-arch }}.xml
-        # `npm test` resolves to `jest --runInBand`. jest.config.js
-        # already pins `maxWorkers: 1` because nscp claims fixed
+        # `npm test` resolves to `jest`. jest.config.js pins
+        # `maxWorkers: 1` because nscp claims fixed
         # ports (5666, 5667, 5668, 8443, 6556) so suites cannot
         # parallelise on the host. The cmk-site suite stays gated
         # behind `RUN_CMK_SITE_TEST=1` because it pulls a ~500MB image.
