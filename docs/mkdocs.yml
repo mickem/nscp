@@ -33,6 +33,7 @@ nav:
   - Comparisons:
       - Overview: comparisons/index.md
       - Icinga 2 agent and Icinga for Windows: comparisons/icinga.md
+      - NCPA: comparisons/ncpa.md
   - Concepts:
       - How NSClient++ Works: concepts/index.md
       - Checks In Depth: concepts/checks.md
