@@ -114,6 +114,9 @@ NSCP_CREATE_TEST(
     SOURCES
         check_net_test.cpp
         check_radius_test.cpp
+        check_radius.cpp
+        check_udp_loopback_test.cpp
+        check_ntp_offset.cpp
         check_domain_test.cpp
         check_domain_parse.cpp
         check_domain.cpp

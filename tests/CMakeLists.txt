@@ -1101,35 +1101,37 @@ NSCP_CREATE_TEST(
 # Lua acceptance tests (protobuf-free) - drive the built `nscp` over the Lua
 # scripting API. Registered as ctest `*_test` targets so they run under the
 # sanitizer environment via tools/sanitizers/run.sh (ctest -R '_test$').
-# Each is guarded by the modules it exercises.
-if(BUILD_MODULE_LUAScript)
+# Each is guarded by the targets of the modules it exercises, not by their
+# BUILD_MODULE_ options: those stay ON for a module skipped because a dependency
+# is missing.
+if(TARGET LUAScript)
     NSCP_ADD_LUA_TEST(lua_selfcheck_test test_selfcheck)
-    if(BUILD_MODULE_CheckHelpers)
+    if(TARGET CheckHelpers)
         NSCP_ADD_LUA_TEST(lua_checks_test test_checks)
         NSCP_ADD_LUA_TEST(lua_check_helpers_test test_check_helpers)
     endif()
-    # check_uptime lives in CheckSystem(Unix), which builds under BUILD_MODULE_CheckSystem.
-    if(BUILD_MODULE_CheckSystem)
+    # check_uptime: CheckSystem and CheckSystemUnix both build a CheckSystem target.
+    if(TARGET CheckSystem)
         NSCP_ADD_LUA_TEST(lua_uptime_test test_uptime)
     endif()
-    if(BUILD_MODULE_NSCAServer AND BUILD_MODULE_NSCAClient)
+    if(TARGET NSCAServer AND TARGET NSCAClient)
         NSCP_ADD_LUA_TEST(lua_nsca_test test_nsca)
     endif()
-    if(BUILD_MODULE_CheckHelpers AND BUILD_MODULE_NRPEServer AND BUILD_MODULE_NRPEClient)
+    if(TARGET CheckHelpers AND TARGET NRPEServer AND TARGET NRPEClient)
         NSCP_ADD_LUA_TEST(lua_nrpe_relay_test test_nrpe_relay)
     endif()
     # test_nrpe registers its own check_echo handler, so it only needs the NRPE
     # transport modules (no CheckHelpers).
-    if(BUILD_MODULE_NRPEServer AND BUILD_MODULE_NRPEClient)
+    if(TARGET NRPEServer AND TARGET NRPEClient)
         NSCP_ADD_LUA_TEST(lua_nrpe_test test_nrpe)
     endif()
-    if(BUILD_MODULE_CheckExternalScripts)
+    if(TARGET CheckExternalScripts)
         NSCP_ADD_LUA_TEST(lua_ext_script_test test_ext_script)
     endif()
-    if(BUILD_MODULE_CheckLogFile)
+    if(TARGET CheckLogFile)
         NSCP_ADD_LUA_TEST(lua_log_file_test test_log_file)
     endif()
-    if(BUILD_MODULE_Scheduler)
+    if(TARGET Scheduler)
         NSCP_ADD_LUA_TEST(lua_scheduler_test test_scheduler)
     endif()
 endif()
