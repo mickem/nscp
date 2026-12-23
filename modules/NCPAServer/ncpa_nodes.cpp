@@ -186,6 +186,10 @@ struct target {
   bool rate = false;
   // The disk or interface the check is about.
   std::string subject;
+  // A size keyword that reads a bare number as a percentage of the total
+  // (check_drivesize's used, user_free and size, check_memory's and
+  // check_pagefile's used and free), so a bound in bytes says B.
+  bool bare_is_percent = false;
 };
 
 // check_network's keywords, which the two system modules spell differently.
@@ -205,10 +209,11 @@ const network_keywords &network_keywords_of(const platform os) {
 }
 
 bool find_target(const std::vector<std::string> &path, const platform os, target &out) {
-  const auto set = [&out](const std::string &source, const sh::spec &s, const bool bytes) {
+  const auto set = [&out](const std::string &source, const sh::spec &s, const bool bytes, const bool bare_is_percent = false) {
     out.source = source;
     out.spec = s;
     out.bytes = bytes;
+    out.bare_is_percent = bare_is_percent;
     return true;
   };
   if ((path.size() == 3 || path.size() == 4) && path[0] == "disk" && path[1] == "logical") {
@@ -217,9 +222,9 @@ bool find_target(const std::vector<std::string> &path, const platform os, target
     out.subject = path[2];
     const std::string child = path.size() == 3 ? "used_percent" : path[3];
     if (child == "used_percent") return set("disk", sh::spec("used", sh::above, sh::unit_percent), false);
-    if (child == "used") return set("disk", sh::spec("used", sh::above), true);
-    if (child == "free") return set("disk", sh::spec("user_free", sh::above), true);
-    if (child == "total") return set("disk", sh::spec("size", sh::above), true);
+    if (child == "used") return set("disk", sh::spec("used", sh::above), true, true);
+    if (child == "free") return set("disk", sh::spec("user_free", sh::above), true, true);
+    if (child == "total") return set("disk", sh::spec("size", sh::above), true, true);
     if (child == "inodes") return set("disk", sh::spec("inodes_total", sh::above), false);
     if (child == "inodes_used") return set("disk", sh::spec("inodes_used", sh::above), false);
     if (child == "inodes_free") return set("disk", sh::spec("inodes_free", sh::above), false);
@@ -262,9 +267,10 @@ bool find_target(const std::vector<std::string> &path, const platform os, target
     // check_memory and check_pagefile share the keywords. The parent's check is
     // on its primary child, the used share.
     if (path.size() == 2 || path[2] == "percent") return set(path[1], sh::spec("used", sh::above, sh::unit_percent), false);
-    if (path[2] == "used") return set(path[1], sh::spec("used", sh::above), true);
+    if (path[2] == "used") return set(path[1], sh::spec("used", sh::above), true, true);
+    // size is a plain number of bytes.
     if (path[2] == "total") return set(path[1], sh::spec("size", sh::above), true);
-    if (path[2] == "free" || (path[2] == "available" && path[1] == "virtual")) return set(path[1], sh::spec("free", sh::above), true);
+    if (path[2] == "free" || (path[2] == "available" && path[1] == "virtual")) return set(path[1], sh::spec("free", sh::above), true, true);
     return false;
   }
   if (path.size() == 2 && path[0] == "system" && path[1] == "uptime") return set("uptime", sh::spec("uptime", sh::above, sh::unit_seconds), false);
@@ -272,17 +278,18 @@ bool find_target(const std::vector<std::string> &path, const platform os, target
   return false;
 }
 
-// Multiply the bounds of a range, keeping its shape.
-bool scale_range(const std::string &text, const double factor, std::string &out) {
+// Multiply the bounds of a range, round them to whole numbers when `whole`,
+// and append `suffix` to each, keeping its shape.
+bool scale_range(const std::string &text, const double factor, const std::string &suffix, const bool whole, std::string &out) {
   sh::detail::range r;
   if (!sh::detail::parse_range(text, r)) return false;
-  const auto scale = [factor](const std::string &bound, std::string &scaled) {
+  const auto scale = [factor, &suffix, whole](const std::string &bound, std::string &scaled) {
     // A bound as typed, so a fraction ("-u G -w 1.5") is as good as NCPA's
     // float(warning). Not std::stod: the agent runs setlocale(LC_ALL, ""), and
     // a Swedish stod stops at the '.'.
     double v = 0;
     if (!str::no_locale::parse_double(bound, v)) return false;
-    scaled = sh::detail::render_number(v * factor);
+    scaled = sh::detail::render_number(whole ? std::round(v * factor) : v * factor) + suffix;
     return true;
   };
   std::string start = r.start, end = r.end;
@@ -313,14 +320,14 @@ os_facts parse_os_facts(const std::string &envelope) {
   return out;
 }
 
-bool range_expression(const std::string &range, const sh::spec &s, const double factor, std::string &out) {
+bool range_expression(const std::string &range, const sh::spec &s, const double factor, std::string &out, const std::string &suffix, const bool whole) {
   if (range.empty()) {
     out = "none";
     return true;
   }
   std::string text = boost::algorithm::trim_copy(range);
   if (text.size() > 1 && text[0] == ':') text.erase(0, 1);
-  if (factor != 1.0 && !scale_range(text, factor, text)) return false;
+  if ((factor != 1.0 || !suffix.empty() || whole) && !scale_range(text, factor, suffix, whole, text)) return false;
   std::string error;
   return sh::detail::expand_range(s, text, out, error);
 }
@@ -379,7 +386,12 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
   double factor = 1.0;
   std::string prefix;
   if (t.bytes && opts.unit.empty()) byte_scale(opts.units, factor, prefix);
-  if (!range_expression(opts.warning, t.spec, factor, out.warning) || !range_expression(opts.critical, t.spec, factor, out.critical)) {
+  // A bound in bytes is a whole number of them, which every keyword parses
+  // ("-u Gi -w 0.0001" is 107374 bytes), and says B where a bare number would
+  // be a percentage ("used > 8" is 8 %).
+  const std::string suffix = t.bare_is_percent ? "B" : "";
+  if (!range_expression(opts.warning, t.spec, factor, out.warning, suffix, t.bytes) ||
+      !range_expression(opts.critical, t.spec, factor, out.critical, suffix, t.bytes)) {
     error = kImproperRange;
     return false;
   }
@@ -684,8 +696,10 @@ long long interface_status(const std::string &link_status) {
   // Linux and macOS name the state; Windows gives the number of
   // Win32_NetworkAdapter's NetConnectionStatus: 2 connected, 0 and 3 to 7 the
   // ways not to be. What is left (connecting, authenticating, an adapter
-  // without the property) is neither up nor down.
-  if (link_status == "up" || link_status == "2") return 0;
+  // without the property) is neither up nor down. Linux's "unknown" is a
+  // driver that keeps no operational state (the loopback, tunnels): the
+  // kernel lists it as up, and psutil, whose flags NCPA reads, says up.
+  if (link_status == "up" || link_status == "unknown" || link_status == "2") return 0;
   if (link_status == "down" || link_status == "0") return 2;
   if (link_status.size() == 1 && link_status[0] >= '3' && link_status[0] <= '7') return 2;
   return 3;
@@ -847,7 +861,7 @@ class processes_node : public node {
       // NCPA's keys, in its order; the ones without a source here (CPU and
       // memory per process) are left out.
       if (os_ != platform::windows) p["username"] = r.username;
-      p["exe"] = exe_or_name(r);
+      p["exe"] = exe_of(r);
       p["name"] = r.name;
       if (os_ != platform::windows) p["cmd"] = r.cmd;
       p["pid"] = r.pid;
@@ -868,7 +882,12 @@ class processes_node : public node {
   }
 
  private:
-  static std::string exe_or_name(const process_row &r) { return r.exe.empty() ? r.name : r.exe; }
+  // psutil's exe() is the path; NCPA says "Unknown" when the agent may not
+  // read it (another user's process whose argv[0] is no path).
+  std::string exe_of(const process_row &r) const {
+    if (!r.exe.empty()) return r.exe;
+    return os_ == platform::windows ? r.name : "Unknown";
+  }
   std::vector<process_row> rows_;
   platform os_;
   long long count_;
@@ -1037,8 +1056,11 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     for (const disk_row &r : rows) {
       if (disk_name(r.drive) == check->subject && !excluded_filesystem(r.filesystem)) one.push_back(r);
     }
+    // A disk that is not there is a missing node, answered with the others
+    // still listed, for the hint NCPA takes from them.
+    if (one.empty()) return build_disk(rows);
     std::string drive;
-    if (one.empty() || !quoted(one.front().drive, drive)) return build_disk({});
+    if (!quoted(one.front().drive, drive)) return build_disk({});
     message.clear();
     status = src.run(source_query("disk", check, "drive = " + drive, src.os_platform), message);
     if (!parse_disks(message, rows, src.os_platform) || rows.empty()) {
@@ -1066,8 +1088,9 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     for (const interface_row &r : rows) {
       if (r.name == check->subject) one.push_back(r);
     }
+    if (one.empty()) return build_interface(rows, src.os_platform);
     std::string id;
-    if (one.empty() || !quoted(one.front().id, id)) return build_interface({}, src.os_platform);
+    if (!quoted(one.front().id, id)) return build_interface({}, src.os_platform);
     message.clear();
     status = src.run(source_query("interface", check, "name = " + id, src.os_platform), message);
     if (!parse_interfaces(message, rows, src.os_platform) || rows.empty()) {
@@ -1126,10 +1149,16 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
   return {};
 }
 
+const std::vector<std::string> &root_section_names() {
+  static const std::vector<std::string> names = {"cpu", "memory", "disk", "interface", "plugins", "user", "system", "services", "processes"};
+  return names;
+}
+
 node_ptr build_root(const tree_sources &src) {
   const auto root = std::make_shared<parent_node>("root");
-  // NCPA's order, plugins aside (the controller adds that one).
-  for (const char *name : {"cpu", "memory", "disk", "interface", "user", "system", "services", "processes"}) {
+  // The controller adds plugins.
+  for (const std::string &name : root_section_names()) {
+    if (name == "plugins") continue;
     int status = 0;
     std::string error;
     root->add(build_section(name, src, nullptr, status, error));

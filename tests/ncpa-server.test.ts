@@ -222,6 +222,18 @@ describe("NCPA server", () => {
       expect(res.body.stdout).toContain("The node (logs) requested does not exist.");
     });
 
+    it("hints at the node a missing name is close to, as NCPA 3.5 does", async () => {
+      const check = await get(`/api/cpus?token=${TOKEN}&check=1`).expect(200);
+      expect(check.body).toEqual({
+        returncode: 3,
+        stdout: "UNKNOWN: The node (cpus) requested does not exist. You may be trying to access the 'cpu' node.",
+      });
+      const list = await get(`/api/cpus?token=${TOKEN}`).expect(200);
+      expect(list.body.error.message).toBe(
+        "The node requested does not exist. You may be trying to access the 'cpu' node.",
+      );
+    });
+
     it("answers the XI wizard's connection test, in NCPA's words", async () => {
       expect((await get(`/testconnect/?token=${TOKEN}`).expect(200)).body).toEqual({
         value: "Success.",
@@ -346,6 +358,9 @@ describe("NCPA server", () => {
         "user",
       ]);
       expect(res.body.root.plugins).toContain("check_ok");
+      // Where NCPA lists it: after interface.
+      const keys = Object.keys(res.body.root);
+      expect(keys.indexOf("plugins")).toBe(keys.indexOf("interface") + 1);
     });
 
     it("refuses a check on the root and on a node without a check, as NCPA does", async () => {
@@ -563,11 +578,13 @@ describe("NCPA server", () => {
       const missing = await get(
         `/api/disk/logical/%7Cno%7Csuch?token=${TOKEN}&check=1&warning=70`,
       ).expect(200);
-      expect(missing.body).toEqual({
-        returncode: 3,
-        // A | in a check line would start the perfdata, so it is written as /.
-        stdout: "UNKNOWN: The node (/no/such) requested does not exist.",
-      });
+      expect(missing.body.returncode).toBe(3);
+      // A | in a check line would start the perfdata, so it is written as /,
+      // hint and all: NCPA 3.5 points at a listed mount the name holds (the
+      // root file system, when the agent lists it).
+      expect(missing.body.stdout).toMatch(
+        /^UNKNOWN: The node \(\/no\/such\) requested does not exist\.( You may be trying to access the '\/[^'|]*' node\.)?$/,
+      );
     });
 
     it("runs the bandwidth check the XI wizard generates", async () => {

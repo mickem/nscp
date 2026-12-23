@@ -138,7 +138,9 @@ class runnable_parent_node : public parent_node {
 
 // Walk `path` down from `root`. Returns the node, or a null pointer when a
 // segment names no child; `failed` is then that segment, for the missing-node
-// answer (ncpa::missing_node_body).
-node_ptr resolve(const node_ptr &root, const std::vector<std::string> &path, std::string &failed);
+// answer (ncpa::missing_node_body). `seen`, when given, collects the names
+// NCPA's valid_nodes holds for the hint in that answer: each segment found,
+// then every child of the node the failed one was looked for in.
+node_ptr resolve(const node_ptr &root, const std::vector<std::string> &path, std::string &failed, std::vector<std::string> *seen = nullptr);
 
 }  // namespace ncpa

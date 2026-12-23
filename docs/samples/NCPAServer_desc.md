@@ -136,11 +136,11 @@ run with the request's `-w` and `-c` translated into the check's filter expressi
 | `cpu/count`                           | `check_cpu`, the number of cores it lists             | `count > 80`             |
 | `memory/virtual`                      | `check_memory type=physical`                          | `used > 80%`             |
 | `memory/swap`                         | `check_pagefile`, its `total` row                     | `used > 80%`             |
-| `memory/*/used`, `total`, `free`      | as their parent, in bytes after `-u`                  | `used > 85899345920` (`-u Gi`) |
+| `memory/*/used`, `total`, `free`      | as their parent, in bytes after `-u`                  | `used > 85899345920B` (`-u Gi`) |
 | `system/uptime`                       | `check_uptime`                                        | `uptime > 80`            |
 | `user/count`, `user/list`             | `check_users` (`CheckSecurity`)                       | `count > 80`             |
 | `disk/logical/<mount>`                | `check_drivesize` (`CheckDisk`), that drive alone     | `used > 80%`             |
-| `disk/logical/<mount>/used`, `free`, `total` | as their parent, in bytes after `-u` (`free` is `user_free`) | `used > 85899345920` (`-u Gi`) |
+| `disk/logical/<mount>/used`, `free`, `total` | as their parent, in bytes after `-u` (`free` is `user_free`) | `used > 85899345920B` (`-u Gi`) |
 | `interface/<name>`, `bytes_sent`, `bytes_recv` | `check_network`, that interface alone (`sent`, `received`) | `sent > 80` (`sent > 80000000` with `-u M`) |
 | `interface/<name>/packets_sent`, `packets_recv`, `errin`, `errout` | `check_network` (`sent_packets`, `received_packets`, `rx_errors`, `tx_errors`; on Windows `packets_out`, `packets_in`, `errors_in`, `errors_out`) | `sent_packets > 80` |
 | `services`                            | `check_service`, the services named; `status=running` makes it `critical=` not running | - |
@@ -167,8 +167,12 @@ check's own message as UNKNOWN.
     `delta` - and on `system/time`, which no check measures, answer UNKNOWN with a message saying so. Without
     thresholds those options work as in NCPA. `aggregate=avg`, what the Nagios XI wizard sends, is judged on
     `check_cpu`'s `total` row.
-*   `system` has no `timezone`, and no `version` off Windows (no `release` on Windows): no check or fact holds the
-    time zone or the kernel build string.
+*   `system` has no `timezone`, no `os_release` (NCPA 3.5), and no `version` off Windows (no `release` on Windows):
+    no check or fact holds the time zone, the os-release fields or the kernel build string. `processor` is the
+    architecture; NCPA's is what `uname -p` prints, which is empty on Debian and Ubuntu.
+*   `memory/virtual` on Linux counts the page cache as used, as `check_memory type=physical` does (used is total
+    less `MemFree`, and `available` is `free`); NCPA's is total less `MemAvailable`. On a machine with a large cache
+    its percentage is higher than NCPA's.
 *   `memory/swap` has no `swapped_in` and `swapped_out`, and `user` has no `countlist`.
 *   A literal `delta=False` (or `0`, `no`, `off`) is read as "no delta"; a real agent reads any value at all, that
     one included, as "delta". `check_ncpa.py` sends `delta=1` or nothing, which mean the same in both.
@@ -186,8 +190,10 @@ check's own message as UNKNOWN.
     and `dropout`, and a process's CPU and memory values have no source and are left out. A process check therefore
     has no "Processes Matched" list below its line and no `cpu` or `memory` perfdata, and the processes filters
     `username=`, `cmd=`, `cpu_percent=`, `mem_percent=`, `mem_rss=` and `mem_vms=` answer UNKNOWN.
-*   A process `name` is the kernel's short name, at most 15 characters on Linux, as psutil reports it too; it is
-    matched exactly, with case (NCPA ignores case). `match=search` and `match=regex` are handed to the check as
+*   A process `name` is the short name, completed from the command line where the kernel cut it at 15 characters
+    (`systemd-journald`), as psutil does; it is matched exactly, with case (NCPA ignores case). A process `exe` the
+    agent may not read (another user's, when NSClient++ does not run as root) is the command line's first argument
+    when that is the path of an executable file, and `Unknown` otherwise, as in NCPA. `match=search` and `match=regex` are handed to the check as
     `like` and `regexp`.
 
 #### Securing the server

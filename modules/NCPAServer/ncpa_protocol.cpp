@@ -173,19 +173,27 @@ std::string list_body(const std::string &node, const std::vector<std::string> &n
   return json::serialize(o);
 }
 
-std::string missing_node_body(const std::string &full_path, const std::string &node_type, const std::string &name) {
+std::string missing_node_hint(const std::string &failed, const std::vector<std::string> &seen) {
+  const std::string *hint = nullptr;
+  for (const std::string &name : seen) {
+    if (failed.find(name) != std::string::npos || name.find(failed) != std::string::npos) hint = &name;
+  }
+  return hint == nullptr ? std::string() : "You may be trying to access the '" + *hint + "' node.";
+}
+
+std::string missing_node_body(const std::string &full_path, const std::string &node_type, const std::string &name, const std::string &hint) {
   json::object inner;
   inner["path"] = full_path;
   inner["code"] = 100;
-  inner["message"] = "The " + node_type + " requested does not exist.";
+  inner["message"] = "The " + node_type + " requested does not exist." + (hint.empty() ? "" : " " + hint);
   inner[node_type] = name;
   json::object o;
   o["error"] = inner;
   return json::serialize(o);
 }
 
-std::string missing_node_check_body(const std::string &node_type, const std::string &name) {
-  std::string text = "UNKNOWN: The " + node_type + " (" + name + ") requested does not exist.";
+std::string missing_node_check_body(const std::string &node_type, const std::string &name, const std::string &hint) {
+  std::string text = "UNKNOWN: The " + node_type + " (" + name + ") requested does not exist." + (hint.empty() ? "" : " " + hint);
   // A '|' would start the performance data on the Nagios side.
   boost::algorithm::replace_all(text, "|", "/");
   return check_body(3, text);

@@ -232,14 +232,20 @@ check_result runnable_parent_node::run_check(const walk_context &ctx, const rend
   return primary_info;
 }
 
-node_ptr resolve(const node_ptr &root, const std::vector<std::string> &path, std::string &failed) {
+node_ptr resolve(const node_ptr &root, const std::vector<std::string> &path, std::string &failed, std::vector<std::string> *seen) {
   node_ptr current = root;
   for (const std::string &segment : path) {
     const node_ptr next = current->find(segment);
     if (!next) {
       failed = segment;
+      if (seen != nullptr) {
+        if (const auto parent = std::dynamic_pointer_cast<parent_node>(current)) {
+          for (const node_ptr &c : parent->children()) seen->push_back(c->name());
+        }
+      }
       return {};
     }
+    if (seen != nullptr) seen->push_back(segment);
     current = next;
   }
   return current;
