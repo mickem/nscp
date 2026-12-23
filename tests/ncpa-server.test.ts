@@ -830,6 +830,8 @@ describe("NCPA server", () => {
           "/settings/myscripts/scripts": { [SCRIPT]: SCRIPT_COMMAND },
         },
       );
+      // The aliased module loads after NCPAServer has opened its port.
+      await waitForLog(nscp, "Started!");
     });
 
     afterAll(async () => {
