@@ -77,7 +77,9 @@ void check_memory(std::shared_ptr<pdh_thread> collector, const PB::Commands::Que
   filter_helper.add_syntax("${status}: ${list}", "${type} = ${used}", "${type}", "", "");
   filter_helper.add_warmup_option();
   filter_helper.get_desc().add_options()("type", po::value<std::vector<std::string> >(&types),
-                                         "The type of memory to check (physical = Physical memory (RAM), committed = total memory (RAM+PAGE)");
+                                         "The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers "
+                                         "and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted "
+                                         "as free: Linux MemAvailable) or swap. Default: physical, cached and swap.");
 
   if (!filter_helper.parse_options()) return;
 
@@ -102,6 +104,7 @@ void check_memory(std::shared_ptr<pdh_thread> collector, const PB::Commands::Que
   std::map<std::string, check_mem_filter::filter_obj> mem_map;
   mem_map.emplace("physical", check_mem_filter::filter_obj("physical", mem_data.physical.free, mem_data.physical.total));
   mem_map.emplace("cached", check_mem_filter::filter_obj("cached", mem_data.cached.free, mem_data.cached.total));
+  mem_map.emplace("available", check_mem_filter::filter_obj("available", mem_data.available.free, mem_data.available.total));
   mem_map.emplace("swap", check_mem_filter::filter_obj("swap", mem_data.swap.free, mem_data.swap.total));
 
   for (const std::string &type : types) {

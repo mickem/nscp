@@ -802,7 +802,7 @@ unix:
           type:
             advanced: false
             default_value: ''
-            description: 'The type of memory to check: physical, cached or swap'
+            description: 'The type of memory to check: physical, cached, available or swap'
             sample: true
             title: MEMORY TYPE
           types:
@@ -2059,13 +2059,11 @@ unix:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: The type of memory to check (physical = Physical memory (RAM), committed = total
-          memory (RAM+PAGE)
+        long_description: 'The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default: physical, cached and swap.'
         name: type
         repeatable: false
         required: false
-        short_description: The type of memory to check (physical = Physical memory (RAM), committed =
-          total memory (RAM+PAGE)
+        short_description: 'The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default: physical, cached and swap.'
       - content_type: 2
         default_value: '20'
         is_simple: false

@@ -4019,13 +4019,13 @@ page = 8.05G, physical = 7.85G
 | Platform | Source                                                                                | Provides                                    | Privilege        | Notes  |
 |----------|---------------------------------------------------------------------------------------|---------------------------------------------|------------------|--------|
 | Windows  | `GlobalMemoryStatusEx`                                                                | the physical, committed and virtual records | none             | note 1 |
-| Linux    | `/proc/meminfo` (`MemTotal`, `MemFree`, `Buffers`, `Cached`, `SwapTotal`, `SwapFree`) | the physical, cached and swap records       | none             | note 2 |
-| macOS    | `host_statistics64(HOST_VM_INFO64)` and `sysctl hw.memsize`                           | the physical and cached records             | *not determined* | note 3 |
+| Linux    | `/proc/meminfo` (`MemTotal`, `MemFree`, `MemAvailable`, `Buffers`, `Cached`, `SwapTotal`, `SwapFree`) | the physical, cached, available and swap records | none | note 2 |
+| macOS    | `host_statistics64(HOST_VM_INFO64)` and `sysctl hw.memsize`                           | the physical, cached and available records  | *not determined* | note 3 |
 | macOS    | `sysctl vm.swapusage`                                                                 | the swap record                             | *not determined* |        |
 
 1. Read when the check runs; falls back to `GlobalMemoryStatus` where the Ex call is not exported. No warm-up. *Without it:* UNKNOWN with the failing call, e.g. "GlobalMemoryStatusEx failed: ..."
-2. Sampled once a second by the background collector; the check reads its latest sample. *Without it:* A collector that cannot read `/proc/meminfo` makes the check UNKNOWN "No memory data available: the collector failed to sample it: ..."
-3. Sampled once a second by the background collector. Cached counts file-backed and purgeable pages as free. *Without it:* The collector fails to sample and the check is UNKNOWN "No memory data available: the collector failed to sample it: ..."
+2. Sampled once a second by the background collector; the check reads its latest sample. Available is `MemAvailable`, or the cached record on kernels older than 3.14, which do not report it. *Without it:* A collector that cannot read `/proc/meminfo` makes the check UNKNOWN "No memory data available: the collector failed to sample it: ..."
+3. Sampled once a second by the background collector. Cached counts file-backed and purgeable pages as free; available is the same as cached. *Without it:* The collector fails to sample and the check is UNKNOWN "No memory data available: the collector failed to sample it: ..."
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -4109,7 +4109,7 @@ page = 8.05G, physical = 7.85G
     | Option                                     | Default Value | Description                                                                                                                                                             |
     |--------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | [warmup-state](#check_memory_warmup-state) | unknown       | Return status to use while the background collector has not produced its first sample yet (shortly after the agent or module starts): ok, warning, critical or unknown. |
-    | type                                       |               | The type of memory to check (physical = Physical memory (RAM), committed = total memory (RAM+PAGE)                                                                      |
+    | type                                       |               | The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default: physical, cached and swap. |
     | [w](#check_memory_w)                       | 20            | Short form of warning: -w N is the same as warning="free < N%" and replaces the default warning.                                                                        |
     | [c](#check_memory_c)                       | 10            | Short form of critical: -c N is the same as critical="free < N%" and replaces the default critical.                                                                     |
 

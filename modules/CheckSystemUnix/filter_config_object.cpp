@@ -89,7 +89,7 @@ void filter_config_object::read(nscapi::settings_helper::settings_impl_interface
   root_path.add_path()("REAL TIME FILTER DEFINITION", "Definition for real time filter: " + get_alias());
   root_path.add_key()
       .add_string("type", sh::string_fun_key([this](auto value) { this->set_data(value); }), "MEMORY TYPE",
-                  "The type of memory to check: physical, cached or swap", false)
+                  "The type of memory to check: physical, cached, available or swap", false)
       .add_string("types", sh::string_fun_key([this](auto value) { this->set_datas(value); }), "MEMORY TYPES",
                   "A list of memory types to check (comma separated)", true);
 
