@@ -144,7 +144,7 @@ run with the request's `-w` and `-c` translated into the check's filter expressi
 |---------------------------------------|------------------------------------------------------|--------------------------|
 | `cpu/percent`, `user`, `system`, `idle` | `check_cpu time=5s`, per core (`aggregate=avg`: the `total` row) | `load > 80`, `user > 80`, ... |
 | `cpu/count`                           | `check_cpu`, the number of cores it lists             | `count > 80`             |
-| `memory/virtual`                      | `check_memory type=physical`                          | `used > 80%`             |
+| `memory/virtual`                      | `check_memory type=available type=physical` (`type=physical` on Windows), judged on the available row | `type = 'available' and (used > 80%)` |
 | `memory/swap`                         | `check_pagefile`, its `total` row                     | `used > 80%`             |
 | `memory/*/used`, `total`, `free`      | as their parent, in bytes after `-u`                  | `used > 85899345920B` (`-u Gi`) |
 | `system/uptime`                       | `check_uptime`                                        | `uptime > 80`            |
@@ -180,9 +180,10 @@ check's own message as UNKNOWN.
 *   `system` has no `timezone`, no `os_release` (NCPA 3.5), and no `version` off Windows (no `release` on Windows):
     no check or fact holds the time zone, the os-release fields or the kernel build string. `processor` is the
     architecture; NCPA's is what `uname -p` prints, which is empty on Debian and Ubuntu.
-*   `memory/virtual` on Linux counts the page cache as used, as `check_memory type=physical` does (used is total
-    less `MemFree`, and `available` is `free`); NCPA's is total less `MemAvailable`. On a machine with a large cache
-    its percentage is higher than NCPA's.
+*   `memory/virtual/used` off Windows is total less available, the share `percent` is computed from; psutil, and so
+    NCPA, also leaves the reclaimable cache out of its `used`, so on Linux the two can differ by a little. `percent`,
+    `available` and `free` are the same as NCPA's: `available` is `MemAvailable` (`check_memory type=available`) and
+    `free` is `MemFree` (`type=physical`).
 *   `memory/swap` has no `swapped_in` and `swapped_out`, and `user` has no `countlist`.
 *   A literal `delta=False` (or `0`, `no`, `off`) is read as "no delta"; a real agent reads any value at all, that
     one included, as "delta". `check_ncpa.py` sends `delta=1` or nothing, which mean the same in both.

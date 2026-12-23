@@ -93,7 +93,9 @@ struct bound_check {
   std::string warning = "none";
   std::string critical = "none";
   // What the check is about, for a source that lists several things: the NCPA
-  // name of a disk (disk/logical/<subject>) or an interface. Empty otherwise.
+  // name of a disk (disk/logical/<subject>) or an interface, or the
+  // check_memory row (`type`) that judges memory/virtual off Windows. Empty
+  // otherwise.
   std::string subject;
 };
 
