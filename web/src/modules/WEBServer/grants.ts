@@ -65,7 +65,7 @@ export const GRANT_AREAS: GrantArea[] = [
     grants: [
       { id: "logs.list", label: "Read the log" },
       { id: "logs.put", label: "Write to the log" },
-      { id: "logs.delete", label: "Clear their own view of the log" },
+      { id: "logs.delete", label: "Clear the log" },
       { id: "events.list", label: "Read events" },
       { id: "events.delete", label: "Drain events" },
       { id: "failures.list", label: "Read failed checks" },

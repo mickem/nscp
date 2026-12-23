@@ -124,8 +124,8 @@ Get the current log status.
 
 ## Reset Status
 
-Reset the log status and clear the log for the caller. This does the same as
-[Delete](#delete), but only needs the `logs.list` grant.
+Reset the log status. This also deletes all cached log entries, the same as
+[Delete](#delete), so it needs the same grant: `logs.delete`.
 
 | Key     | Value               |
 |---------|---------------------|
@@ -139,17 +139,8 @@ Reset the log status and clear the log for the caller. This does the same as
 
 ## Delete
 
-Clear the log for the caller. Everything logged so far disappears from the
-caller's own listings and from their [status](#status); nothing is removed from
-the agent, and every other session still sees it.
-
-A caller who logged in and sends the session token clears it for that session
-only, until the session ends. A caller who sends their password with every
-request has no session, so it is cleared for that user's other password requests
-too. The agent keeps this in memory, so it is forgotten on a restart, as is the
-log itself. The agent keeps the latest 1000 entries.
-
-This needs the `logs.delete` grant.
+Delete all cached log entries, for every user, and reset the
+[status](#status). Needs the `logs.delete` grant.
 
 | Key     | Value        |
 |---------|--------------|

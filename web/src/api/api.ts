@@ -801,7 +801,11 @@ export const nsclientApi = createApi({
       query: () => ({
         url: "/v2/logs/status",
         method: "DELETE",
+        // The answer has an empty body, which is not JSON.
+        responseHandler: "text",
       }),
+      // Reading the log does not imply logs.delete, which this needs.
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
       invalidatesTags: ["LogStatus", "Logs"],
     }),
     getModules: builder.query<ModuleListItem[], ModulesQuery>({

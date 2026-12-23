@@ -37,20 +37,19 @@ void error_handler::set_max_entries(std::size_t value) {
     log_entries.pop_front();
   }
 }
-bool error_handler::view_from_now(log_view &view) {
+void error_handler::reset() {
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
-  if (!lock.owns_lock()) return false;
-  view.first_index = next_index_;
-  view.errors_before = error_count_;
-  return true;
+  if (!lock.owns_lock()) return;
+  log_entries.clear();
+  last_error_ = "";
+  error_count_ = 0;
 }
-error_handler::status error_handler::get_status(const log_view &view) {
+error_handler::status error_handler::get_status() {
   status ret;
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!lock.owns_lock()) return ret;
-  ret.error_count = error_count_ - view.errors_before;
-  // The last error is the reader's to see only if it came after the mark.
-  if (ret.error_count > 0) ret.last_error = last_error_;
+  ret.error_count = error_count_;
+  ret.last_error = last_error_;
   return ret;
 }
 
@@ -69,14 +68,11 @@ error_handler::log_list error_handler::get_page(const std::size_t position, cons
   return ret;
 }
 
-error_handler::log_list error_handler::get_messages(const log_view &view, const std::list<std::string> &levels, const std::size_t position,
-                                                    const std::size_t ipp, std::size_t &count) {
-  return get_page(position, ipp, count, [&](const log_entry &e) {
-    return e.index >= view.first_index && (levels.empty() || std::find(levels.begin(), levels.end(), e.type) != levels.end());
-  });
+error_handler::log_list error_handler::get_messages(std::list<std::string> levels, std::size_t position, std::size_t ipp, std::size_t &count) {
+  return get_page(position, ipp, count,
+                  [&levels](const log_entry &e) { return levels.empty() || std::find(levels.begin(), levels.end(), e.type) != levels.end(); });
 }
 
-error_handler::log_list error_handler::get_messages_since(const log_view &view, const std::size_t since, const std::size_t position, const std::size_t ipp,
-                                                          std::size_t &count) {
-  return get_page(position, ipp, count, [&](const log_entry &e) { return e.index >= view.first_index && e.index > since; });
+error_handler::log_list error_handler::get_messages_since(std::size_t since, std::size_t position, std::size_t ipp, std::size_t &count) {
+  return get_page(position, ipp, count, [since](const log_entry &e) { return e.index > since; });
 }

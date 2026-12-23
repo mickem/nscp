@@ -10,13 +10,12 @@
 #include <cstddef>
 #include <functional>
 #include <list>
-#include <map>
 #include <memory>
-#include <net/auth_rate_limiter.hpp>
 #include <net/socket/allowed_hosts.hpp>
 #include <string>
 #include <vector>
 
+#include <net/auth_rate_limiter.hpp>
 #include "error_handler_interface.hpp"
 #include "metrics_handler.hpp"
 #include "token_store.hpp"
@@ -58,13 +57,6 @@ struct session_manager_interface {
   // lifecycle thread installs or clears.
   std::shared_ptr<const std::function<void()>> sessions_revoked_handler_;
   mutable boost::mutex sessions_revoked_mutex_;
-
-  // The log views of callers that have no session because they send their
-  // password on every request, by user name. A session's view lives with its
-  // token instead. Bounded by the number of configured users.
-  std::map<std::string, error_handler_interface::log_view> user_log_views_;
-  mutable boost::mutex user_log_views_mutex_;
-
   // Run the handler, if one is installed. Never called with a token_store
   // lock held - the handler reads the whole table back out.
   void notify_sessions_revoked() const;
@@ -142,11 +134,7 @@ struct session_manager_interface {
 
   void add_log_message(bool is_error, const error_handler_interface::log_entry &entry) const;
   error_handler_interface *get_log_data() const;
-  // What the authenticated caller of this request sees of the log.
-  error_handler_interface::log_view get_log_view(const Mongoose::StreamResponse &response) const;
-  // Clear the log for the authenticated caller of this request, and for nobody
-  // else: their session if they have one, otherwise their user.
-  void clear_log(const Mongoose::StreamResponse &response);
+  void reset_log() const;
 
   void set_allowed_hosts(const std::string &host);
   // Where `allowed hosts` is configured, for the rejection message.

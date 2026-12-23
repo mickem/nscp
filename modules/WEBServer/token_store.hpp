@@ -11,7 +11,6 @@
 #include <string>
 #include <utility>
 
-#include "error_handler_interface.hpp"
 #include "grant_store.hpp"
 
 #define TOKEN_EXPIRATION_HOURS 8
@@ -29,10 +28,6 @@ class token_store {
     // issued through the fingerprint-less generate_for() overload, which
     // snapshot() leaves out and so is never persisted.
     std::string fingerprint;
-    // What this session still sees of the log: see session_manager_interface::
-    // clear_log. Kept here so it goes away with the session, and left out of
-    // snapshot() because the log it points into starts over on a restart.
-    error_handler_interface::log_view log_view;
   };
   typedef boost::unordered_map<std::string, token_entry> token_map;
 
@@ -279,25 +274,6 @@ class token_store {
     entry.created = session.created;
     entry.fingerprint = session.fingerprint;
     tokens[session.hash] = entry;
-    return true;
-  }
-
-  // The session's view of the log. Both return false, changing nothing, when
-  // the token names no session.
-  bool get_log_view(const std::string &token, error_handler_interface::log_view &view) const {
-    const std::string key = key_for(token);
-    const std::lock_guard<std::mutex> lock(mutex_);
-    const auto cit = tokens.find(key);
-    if (cit == tokens.end()) return false;
-    view = cit->second.log_view;
-    return true;
-  }
-  bool set_log_view(const std::string &token, const error_handler_interface::log_view &view) {
-    const std::string key = key_for(token);
-    const std::lock_guard<std::mutex> lock(mutex_);
-    const auto it = tokens.find(key);
-    if (it == tokens.end()) return false;
-    it->second.log_view = view;
     return true;
   }
 

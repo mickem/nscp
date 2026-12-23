@@ -163,7 +163,7 @@ void legacy_controller::auth_logout(Mongoose::Request &request, Mongoose::Stream
 
 void legacy_controller::log_status(Mongoose::Request &request, Mongoose::StreamResponse &response) {
   if (!session->is_logged_in("legacy", request, response)) return;
-  const error_handler_interface::status current_status = session->get_log_data()->get_status(session->get_log_view(response));
+  const error_handler_interface::status current_status = session->get_log_data()->get_status();
   // Use the json serializer rather than string concatenation. The previous
   // version replaced backslashes but left double-quotes intact, so a log
   // message containing `"` would break the surrounding JSON and let an
@@ -185,7 +185,7 @@ void legacy_controller::log_messages(Mongoose::Request &request, Mongoose::Strea
   constexpr std::size_t ipp = 100000;
   std::size_t count = 0;
   const std::list<std::string> levels;
-  for (const error_handler_interface::log_entry &e : session->get_log_data()->get_messages(session->get_log_view(response), levels, pos, ipp, count)) {
+  for (const error_handler_interface::log_entry &e : session->get_log_data()->get_messages(levels, pos, ipp, count)) {
     json::object node;
     node.insert(json::object::value_type("file", e.file));
     node.insert(json::object::value_type("line", e.line));
@@ -201,7 +201,7 @@ void legacy_controller::log_messages(Mongoose::Request &request, Mongoose::Strea
 }
 void legacy_controller::log_reset(Mongoose::Request &request, Mongoose::StreamResponse &response) {
   if (!session->is_logged_in("legacy", request, response)) return;
-  session->clear_log(response);
+  session->reset_log();
   response.append("{\"status\" : \"ok\"}");
 }
 void legacy_controller::reload(Mongoose::Request &request, Mongoose::StreamResponse &response) {

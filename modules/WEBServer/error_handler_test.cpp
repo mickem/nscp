@@ -3,11 +3,10 @@
 
 // The in-memory log buffer behind /api/v2/logs and the "last error" badge.
 //
-// The basics are the error tally the status
-// endpoint reports, and the paging the log viewer scrolls with. The three
-// listings (unfiltered, level-filtered, and "everything since index N") page the
-// same way. A third concern is the view: clearing the log moves the mark one
-// reader starts from and removes nothing.
+// Two things live here and neither was covered: the error tally the status
+// endpoint reports, and the paging the log viewer scrolls with. The paging has
+// three listings (unfiltered, level-filtered, and "everything since index N"),
+// which must all page the same way.
 
 #include "error_handler.hpp"
 
@@ -18,9 +17,6 @@
 #include <vector>
 
 namespace {
-
-// A reader who never cleared the log.
-const error_handler_interface::log_view kAll;
 
 error_handler_interface::log_entry entry(const unsigned long index, const std::string &type, const std::string &message) {
   error_handler_interface::log_entry e;
@@ -54,7 +50,7 @@ std::vector<std::string> messages_of(const error_handler_interface::log_list &li
 
 TEST(ErrorHandlerStatus, StartsClean) {
   error_handler handler;
-  const error_handler::status status = handler.get_status(kAll);
+  const error_handler::status status = handler.get_status();
   EXPECT_EQ(status.error_count, 0u);
   EXPECT_EQ(status.last_error, "");
 }
@@ -67,12 +63,12 @@ TEST(ErrorHandlerStatus, OnlyErrorsAreCounted) {
   handler.add_message(true, entry(1, "error", "boom"));
   handler.add_message(false, entry(2, "debug", "chatter"));
 
-  const error_handler::status status = handler.get_status(kAll);
+  const error_handler::status status = handler.get_status();
   EXPECT_EQ(status.error_count, 1u);
   EXPECT_EQ(status.last_error, "boom");
 
   std::size_t count = 0;
-  EXPECT_EQ(handler.get_messages(kAll, {}, 0, 10, count).size(), 3u);
+  EXPECT_EQ(handler.get_messages({}, 0, 10, count).size(), 3u);
 }
 
 TEST(ErrorHandlerStatus, TheLastErrorIsTheMostRecentOne) {
@@ -80,71 +76,33 @@ TEST(ErrorHandlerStatus, TheLastErrorIsTheMostRecentOne) {
   handler.add_message(true, entry(0, "error", "first"));
   handler.add_message(true, entry(1, "error", "second"));
 
-  const error_handler::status status = handler.get_status(kAll);
+  const error_handler::status status = handler.get_status();
   EXPECT_EQ(status.error_count, 2u);
   EXPECT_EQ(status.last_error, "second");
 }
 
 TEST(ErrorHandlerStatus, ANonErrorDoesNotClearTheLastError) {
-  // The badge stays until the reader clears it; a later info line must not
+  // The badge stays until it is explicitly reset; a later info line must not
   // quietly hide that something went wrong.
   error_handler handler;
   handler.add_message(true, entry(0, "error", "boom"));
   handler.add_message(false, entry(1, "info", "carrying on"));
 
-  EXPECT_EQ(handler.get_status(kAll).last_error, "boom");
+  EXPECT_EQ(handler.get_status().last_error, "boom");
 }
 
-// --- clearing, one reader at a time -------------------------------------------
-
-TEST(ErrorHandlerView, ClearingHidesTheLogFromThatReaderOnly) {
+TEST(ErrorHandlerStatus, ResetClearsBothTheTallyAndTheBuffer) {
   error_handler handler;
   fill(handler, 4);
-  error_handler::log_view cleared;
-  ASSERT_TRUE(handler.view_from_now(cleared));
+  handler.reset();
 
-  EXPECT_EQ(handler.get_status(cleared).error_count, 0u);
-  EXPECT_EQ(handler.get_status(cleared).last_error, "");
+  const error_handler::status status = handler.get_status();
+  EXPECT_EQ(status.error_count, 0u);
+  EXPECT_EQ(status.last_error, "");
+
   std::size_t count = 1;
-  EXPECT_TRUE(handler.get_messages(cleared, {}, 0, 10, count).empty());
+  EXPECT_TRUE(handler.get_messages({}, 0, 10, count).empty());
   EXPECT_EQ(count, 0u);
-
-  EXPECT_EQ(handler.get_status(kAll).error_count, 2u);
-  EXPECT_EQ(handler.get_status(kAll).last_error, "message 3");
-  EXPECT_EQ(handler.get_messages(kAll, {}, 0, 10, count).size(), 4u);
-}
-
-TEST(ErrorHandlerView, AClearedReaderSeesWhatIsLoggedAfterwards) {
-  error_handler handler;
-  fill(handler, 4);
-  error_handler::log_view cleared;
-  ASSERT_TRUE(handler.view_from_now(cleared));
-  handler.add_message(false, entry(0, "info", "new info"));
-  handler.add_message(true, entry(0, "error", "new error"));
-
-  std::size_t count = 0;
-  EXPECT_EQ(messages_of(handler.get_messages(cleared, {}, 0, 10, count)), (std::vector<std::string>{"new info", "new error"}));
-  EXPECT_EQ(count, 2u);
-  EXPECT_EQ(messages_of(handler.get_messages(cleared, {}, 1, 10, count)), (std::vector<std::string>{"new error"}));
-  EXPECT_EQ(messages_of(handler.get_messages(cleared, {"error"}, 0, 10, count)), (std::vector<std::string>{"new error"}));
-  EXPECT_EQ(messages_of(handler.get_messages_since(cleared, 0, 0, 10, count)), (std::vector<std::string>{"new info", "new error"}));
-  EXPECT_EQ(handler.get_status(cleared).error_count, 1u);
-  EXPECT_EQ(handler.get_status(cleared).last_error, "new error");
-}
-
-TEST(ErrorHandlerView, TheMarkSurvivesEntriesFallingOffTheFront) {
-  error_handler handler;
-  handler.set_max_entries(2);
-  fill(handler, 4);
-  error_handler::log_view cleared;
-  ASSERT_TRUE(handler.view_from_now(cleared));
-  handler.add_message(false, entry(0, "info", "new"));
-
-  std::size_t count = 0;
-  EXPECT_EQ(messages_of(handler.get_messages(cleared, {}, 0, 10, count)), (std::vector<std::string>{"new"}));
-  // Overflow far enough that everything at the mark is gone too.
-  fill(handler, 3);
-  EXPECT_EQ(handler.get_messages(cleared, {}, 0, 10, count).size(), 2u);
 }
 
 // --- the size cap ------------------------------------------------------------
@@ -159,7 +117,7 @@ TEST(ErrorHandlerCap, KeepsTheNewestEntriesOnceFull) {
   fill(handler, 6);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {}, 0, 10, count);
+  const error_handler::log_list page = handler.get_messages({}, 0, 10, count);
 
   EXPECT_EQ(count, 4u);
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 2", "message 3", "message 4", "message 5"}));
@@ -170,7 +128,7 @@ TEST(ErrorHandlerCap, TheDefaultCapIsAThousandEntries) {
   fill(handler, error_handler::kDefaultMaxEntries + 10);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {}, 0, 1, count);
+  const error_handler::log_list page = handler.get_messages({}, 0, 1, count);
 
   EXPECT_EQ(count, error_handler::kDefaultMaxEntries);
   ASSERT_EQ(page.size(), 1u);
@@ -185,7 +143,7 @@ TEST(ErrorHandlerCap, DroppedEntriesDoNotRewindTheErrorTally) {
   handler.add_message(true, entry(0, "error", "boom"));
   fill(handler, 4);
 
-  const error_handler::status status = handler.get_status(kAll);
+  const error_handler::status status = handler.get_status();
   EXPECT_EQ(status.error_count, 3u);  // "boom" plus the two odd-indexed errors
   EXPECT_EQ(status.last_error, "message 3");
 }
@@ -196,7 +154,7 @@ TEST(ErrorHandlerCap, LoweringTheCapTrimsWhatIsAlreadyBuffered) {
   handler.set_max_entries(2);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {}, 0, 10, count);
+  const error_handler::log_list page = handler.get_messages({}, 0, 10, count);
   EXPECT_EQ(count, 2u);
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 4", "message 5"}));
 }
@@ -209,7 +167,7 @@ TEST(ErrorHandlerCap, ACapOfZeroStillKeepsTheMostRecentEntry) {
   fill(handler, 3);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {}, 0, 10, count);
+  const error_handler::log_list page = handler.get_messages({}, 0, 10, count);
   EXPECT_EQ(count, 1u);
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 2"}));
 }
@@ -221,7 +179,7 @@ TEST(ErrorHandlerPaging, UnfilteredPagingIsZeroBasedAndHalfOpen) {
   fill(handler, 10);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {}, 2, 3, count);
+  const error_handler::log_list page = handler.get_messages({}, 2, 3, count);
 
   EXPECT_EQ(count, 10u);  // the total, so the viewer can size its scrollbar
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 2", "message 3", "message 4"}));
@@ -232,7 +190,7 @@ TEST(ErrorHandlerPaging, UnfilteredTheLastPageIsShortRatherThanPadded) {
   fill(handler, 10);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {}, 8, 5, count);
+  const error_handler::log_list page = handler.get_messages({}, 8, 5, count);
 
   EXPECT_EQ(count, 10u);
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 8", "message 9"}));
@@ -245,9 +203,9 @@ TEST(ErrorHandlerPaging, UnfilteredAPositionPastTheEndIsEmptyRatherThanOutOfRang
   fill(handler, 3);
 
   std::size_t count = 0;
-  EXPECT_TRUE(handler.get_messages(kAll, {}, 3, 10, count).empty());
+  EXPECT_TRUE(handler.get_messages({}, 3, 10, count).empty());
   EXPECT_EQ(count, 3u);
-  EXPECT_TRUE(handler.get_messages(kAll, {}, 99, 10, count).empty());
+  EXPECT_TRUE(handler.get_messages({}, 99, 10, count).empty());
   EXPECT_EQ(count, 3u);
 }
 
@@ -256,7 +214,7 @@ TEST(ErrorHandlerPaging, UnfilteredAWholePageFitsExactly) {
   fill(handler, 4);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {}, 0, 4, count);
+  const error_handler::log_list page = handler.get_messages({}, 0, 4, count);
   EXPECT_EQ(count, 4u);
   EXPECT_EQ(page.size(), 4u);
 }
@@ -268,7 +226,7 @@ TEST(ErrorHandlerPaging, TheLevelFilterKeepsOnlyTheRequestedTypes) {
   fill(handler, 6);  // 0,2,4 = info; 1,3,5 = error
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {"error"}, 0, 10, count);
+  const error_handler::log_list page = handler.get_messages({"error"}, 0, 10, count);
 
   EXPECT_EQ(count, 3u);  // the number of *matching* entries, not the total
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 1", "message 3", "message 5"}));
@@ -281,7 +239,7 @@ TEST(ErrorHandlerPaging, SeveralLevelsCanBeRequestedAtOnce) {
   handler.add_message(true, entry(2, "error", "e"));
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages(kAll, {"info", "error"}, 0, 10, count);
+  const error_handler::log_list page = handler.get_messages({"info", "error"}, 0, 10, count);
 
   EXPECT_EQ(count, 2u);
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"i", "e"}));
@@ -292,7 +250,7 @@ TEST(ErrorHandlerPaging, ALevelNothingMatchesYieldsAnEmptyPage) {
   fill(handler, 4);
 
   std::size_t count = 1;
-  EXPECT_TRUE(handler.get_messages(kAll, {"critical"}, 0, 10, count).empty());
+  EXPECT_TRUE(handler.get_messages({"critical"}, 0, 10, count).empty());
   EXPECT_EQ(count, 0u);
 }
 
@@ -302,9 +260,9 @@ TEST(ErrorHandlerPaging, FilteredPagesNeitherOverlapNorSkip) {
   fill(handler, 10);  // five "error" entries: 1,3,5,7,9
 
   std::size_t count = 0;
-  EXPECT_EQ(messages_of(handler.get_messages(kAll, {"error"}, 0, 2, count)), (std::vector<std::string>{"message 1", "message 3"}));
-  EXPECT_EQ(messages_of(handler.get_messages(kAll, {"error"}, 2, 2, count)), (std::vector<std::string>{"message 5", "message 7"}));
-  EXPECT_EQ(messages_of(handler.get_messages(kAll, {"error"}, 4, 2, count)), (std::vector<std::string>{"message 9"}));
+  EXPECT_EQ(messages_of(handler.get_messages({"error"}, 0, 2, count)), (std::vector<std::string>{"message 1", "message 3"}));
+  EXPECT_EQ(messages_of(handler.get_messages({"error"}, 2, 2, count)), (std::vector<std::string>{"message 5", "message 7"}));
+  EXPECT_EQ(messages_of(handler.get_messages({"error"}, 4, 2, count)), (std::vector<std::string>{"message 9"}));
   EXPECT_EQ(count, 5u);
 }
 
@@ -317,7 +275,7 @@ TEST(ErrorHandlerSince, ReturnsOnlyEntriesStrictlyAfterTheGivenIndex) {
   fill(handler, 5);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages_since(kAll, 2, 0, 10, count);
+  const error_handler::log_list page = handler.get_messages_since(2, 0, 10, count);
 
   EXPECT_EQ(count, 2u);
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 3", "message 4"}));
@@ -330,7 +288,7 @@ TEST(ErrorHandlerSince, SinceZeroSkipsTheFirstEntry) {
   fill(handler, 3);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages_since(kAll, 0, 0, 10, count);
+  const error_handler::log_list page = handler.get_messages_since(0, 0, 10, count);
 
   EXPECT_EQ(count, 2u);
   EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 1", "message 2"}));
@@ -341,7 +299,7 @@ TEST(ErrorHandlerSince, NothingNewIsAnEmptyPage) {
   fill(handler, 3);
 
   std::size_t count = 1;
-  EXPECT_TRUE(handler.get_messages_since(kAll, 99, 0, 10, count).empty());
+  EXPECT_TRUE(handler.get_messages_since(99, 0, 10, count).empty());
   EXPECT_EQ(count, 0u);
 }
 
@@ -350,8 +308,8 @@ TEST(ErrorHandlerSince, PagesNeitherOverlapNorSkip) {
   fill(handler, 6);
 
   std::size_t count = 0;
-  EXPECT_EQ(messages_of(handler.get_messages_since(kAll, 0, 0, 2, count)), (std::vector<std::string>{"message 1", "message 2"}));
-  EXPECT_EQ(messages_of(handler.get_messages_since(kAll, 0, 2, 2, count)), (std::vector<std::string>{"message 3", "message 4"}));
-  EXPECT_EQ(messages_of(handler.get_messages_since(kAll, 0, 4, 2, count)), (std::vector<std::string>{"message 5"}));
+  EXPECT_EQ(messages_of(handler.get_messages_since(0, 0, 2, count)), (std::vector<std::string>{"message 1", "message 2"}));
+  EXPECT_EQ(messages_of(handler.get_messages_since(0, 2, 2, count)), (std::vector<std::string>{"message 3", "message 4"}));
+  EXPECT_EQ(messages_of(handler.get_messages_since(0, 4, 2, count)), (std::vector<std::string>{"message 5"}));
   EXPECT_EQ(count, 5u);  // entries 1..5 are newer than index 0
 }
