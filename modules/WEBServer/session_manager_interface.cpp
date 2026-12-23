@@ -432,7 +432,32 @@ void session_manager_interface::add_log_message(const bool is_error, const error
   log_data->add_message(is_error, entry);
 }
 error_handler_interface *session_manager_interface::get_log_data() const { return log_data.get(); }
-void session_manager_interface::reset_log() const { log_data->reset(); }
+
+error_handler_interface::log_view session_manager_interface::get_log_view(const Mongoose::StreamResponse &response) const {
+  std::string user, token;
+  get_user_from_response(response, user, token);
+  error_handler_interface::log_view view;
+  if (!token.empty()) {
+    tokens.get_log_view(token, view);
+    return view;
+  }
+  const boost::lock_guard<boost::mutex> lock(user_log_views_mutex_);
+  const auto cit = user_log_views_.find(user);
+  return cit == user_log_views_.end() ? view : cit->second;
+}
+
+void session_manager_interface::clear_log(const Mongoose::StreamResponse &response) {
+  error_handler_interface::log_view view;
+  if (!log_data->view_from_now(view)) return;
+  std::string user, token;
+  get_user_from_response(response, user, token);
+  if (!token.empty()) {
+    tokens.set_log_view(token, view);
+    return;
+  }
+  const boost::lock_guard<boost::mutex> lock(user_log_views_mutex_);
+  user_log_views_[user] = view;
+}
 
 void session_manager_interface::set_allowed_hosts(const std::string &host) { allowed_hosts.set_source(host); }
 void session_manager_interface::set_allowed_hosts_settings_path(const std::string &path) { allowed_hosts.set_settings_path(path); }

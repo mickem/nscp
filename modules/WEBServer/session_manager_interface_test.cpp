@@ -374,7 +374,6 @@ TEST_F(SessionManagerTest, Metrics) {
 TEST_F(SessionManagerTest, LogData) {
   smi.add_log_message(false, {0, 123, "type", "file", "message", "date"});
   EXPECT_NE(smi.get_log_data(), nullptr);
-  smi.reset_log();
 }
 
 TEST_F(SessionManagerTest, AllowedHosts) {

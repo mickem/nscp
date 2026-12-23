@@ -210,6 +210,23 @@ describe("REST log", () => {
       });
   });
 
+  it("other sessions keep the log", async () => {
+    const login = await request(REST_URL)
+      .get("/api/v2/login")
+      .auth("admin", "default-password")
+      .trustLocalhost(true)
+      .expect(200);
+    const response = await request(REST_URL)
+      .get("/api/v2/logs")
+      .set("Authorization", `Bearer ${login.body.key}`)
+      .query({ per_page: 500, page: 1 })
+      .trustLocalhost(true)
+      .expect(200);
+    expect(response.body.map((log: { message: string }) => log.message)).toContain(
+      "001: This is a test log message from automated tests",
+    );
+  });
+
   it("ensure_log_was_cleared", async () => {
     await request(REST_URL)
       .get("/api/v2/logs")

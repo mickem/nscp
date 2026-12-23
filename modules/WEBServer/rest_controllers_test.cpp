@@ -238,7 +238,8 @@ TEST_F(LogControllerTest, SinceAdvertisesTheNextPage) {
   fill(6);
   const auto response = send(controller, "GET", "/api/v2/logs/since", "since=0&per_page=2");
   EXPECT_EQ(response->get_headers()["X-Pagination-Count"], "5");
-  EXPECT_NE(response->get_headers()["Link"].find("?page=2&per_page=2&since=0>; rel=\"next\""), std::string::npos) << response->get_headers()["Link"];
+  EXPECT_NE(response->get_headers()["Link"].find("/api/v2/logs/since?page=2&per_page=2&since=0>; rel=\"next\""), std::string::npos)
+      << response->get_headers()["Link"];
 }
 
 TEST_F(LogControllerTest, PostWritesToTheAgentLog) {
@@ -279,12 +280,68 @@ TEST_F(LogControllerTest, StatusCountsErrorsUntilItIsReset) {
   EXPECT_EQ(parse(*send(controller, "GET", "/api/v2/logs/status")), json::parse(R"({"errors":0,"last_error":""})"));
 }
 
-TEST_F(LogControllerTest, DeleteEmptiesTheLog) {
+TEST_F(LogControllerTest, FilteredAndSincePagesDoNotOverlap) {
+  grant("logs.list");
+  fill(5);
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs", "level=info&page=2&per_page=2")), "message"), (strings{"message 2", "message 3"}));
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs/since", "since=0&page=2&per_page=2")), "message"), (strings{"message 3", "message 4"}));
+}
+
+TEST_F(LogControllerTest, TheLastPageLinkNamesAPageWithEntries) {
+  grant("logs.list");
+  const auto last_page_is = [this](const std::string &url, const std::string &query, const std::string &page) {
+    const auto response = send(controller, "GET", url, query);
+    const std::string link = response->get_headers()["Link"];
+    EXPECT_NE(link.find("<https://agent:8443" + url + "?page=" + page + "&"), std::string::npos) << link;
+    EXPECT_EQ(link.find("rel=\"next\""), std::string::npos) << link;
+  };
+  last_page_is("/api/v2/logs", "page=1&per_page=2", "1");
+  fill(5);
+  // Four entries are newer than index 0, five in all.
+  last_page_is("/api/v2/logs", "page=1&per_page=5", "1");
+  last_page_is("/api/v2/logs/since", "since=0&page=2&per_page=2", "2");
+}
+
+TEST_F(LogControllerTest, DeleteEmptiesTheLogForTheCaller) {
   grant("logs.list");
   grant("logs.delete");
   fill(3);
   EXPECT_EQ(parse(*send(controller, "DELETE", "/api/v2/logs")), json::parse(R"({"count":0})"));
   EXPECT_TRUE(parse(*send(controller, "GET", "/api/v2/logs")).as_array().empty());
+  add("info", "afterwards");
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs")), "message"), strings{"afterwards"});
+}
+
+TEST_F(LogControllerTest, ClearingIsPerSession) {
+  grant("logs.list");
+  grant("logs.delete");
+  session->add_user("viewer", "role", "other");
+  const auto as = [this](const std::string &token, const std::string &method, const std::string &url) {
+    Mongoose::Request::headers_type headers;
+    headers["Authorization"] = "Bearer " + token;
+    return send(controller, Mongoose::Request("127.0.0.1", true, method, url, "", headers, ""));
+  };
+  const auto entries = [](const std::unique_ptr<Mongoose::Response> &response) { return parse(*response).as_array().size(); };
+  const std::string first = session->generate_token("admin");
+  const std::string second = session->generate_token("admin");
+  const std::string viewer = session->generate_token("viewer");
+  add("error", "boom", true);
+
+  for (const std::string url : {"/api/v2/logs", "/api/v2/logs/status"}) {
+    const std::string cleared = url == "/api/v2/logs" ? first : viewer;
+    EXPECT_EQ(as(cleared, "DELETE", url)->getCode(), HTTP_OK);
+    EXPECT_EQ(entries(as(cleared, "GET", "/api/v2/logs")), 0u) << url;
+    EXPECT_EQ(parse(*as(cleared, "GET", "/api/v2/logs/status")), json::parse(R"({"errors":0,"last_error":""})")) << url;
+    // The same user's other session, and the same user without a session.
+    EXPECT_EQ(entries(as(second, "GET", "/api/v2/logs")), 1u) << url;
+    EXPECT_EQ(entries(send(controller, "GET", "/api/v2/logs")), 1u) << url;
+    EXPECT_EQ(parse(*as(second, "GET", "/api/v2/logs/status")), json::parse(R"({"errors":1,"last_error":"boom"})")) << url;
+  }
+
+  // Clearing without a session leaves the sessions alone.
+  EXPECT_EQ(send(controller, "DELETE", "/api/v2/logs")->getCode(), HTTP_OK);
+  EXPECT_EQ(entries(send(controller, "GET", "/api/v2/logs")), 0u);
+  EXPECT_EQ(entries(as(second, "GET", "/api/v2/logs")), 1u);
 }
 
 TEST_F(LogControllerTest, TheV1PrefixIsServedToo) {
