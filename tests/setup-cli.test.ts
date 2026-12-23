@@ -100,10 +100,37 @@ describe("nscp setup", () => {
     expect(readIni(nscp.settingsFile)["/modules"] ?? {}).toEqual({});
   });
 
+  it("sets nothing up less securely than it could unless told to", async () => {
+    const nscp = new NscpInstance();
+    // NRPE with nothing said is two-way TLS, which needs a CA: no plan, and
+    // the lower modes are named as something to ask for.
+    const nrpe = await nscp.run(["setup", "--target", "nrpe", "--yes"], { allowFailure: true });
+    expect(nrpe.exitCode).toBe(1);
+    expect(nrpe.stderr).toContain("--set ca=<file>");
+    expect(nrpe.stderr).toContain("--set tls=encrypted");
+    expect(nrpe.stderr).toContain("--set tls=legacy");
+    // NSCA without a password is a key everybody knows.
+    const nsca = await nscp.run(["setup", "--target", "nsca", "--set", "address=mon.example.com", "--yes"], { allowFailure: true });
+    expect(nsca.exitCode).toBe(1);
+    expect(nsca.stderr).toContain("--set password=");
+    expect(nsca.stderr).toContain("--set encryption=none");
+    expect(readIni(nscp.settingsFile)["/modules"] ?? {}).toEqual({});
+
+    // With a CA and nothing else, callers are verified.
+    const ok = await nscp.run(["setup", "--target", "nrpe", "--set", "ca=/etc/nscp/ca.pem", "--checks", "none", "--yes"]);
+    expect(ok.exitCode).toBe(0);
+    const server = readIni(nscp.settingsFile)["/settings/NRPE/server"];
+    expect(server["verify mode"]).toBe("peer-cert");
+    expect(server.insecure).toBe("false");
+    // Run again without naming anything: the mode is kept, not reset.
+    const again = await nscp.run(["setup", "--target", "nrpe", "--checks", "none", "--yes"]);
+    expect(again.stdout).toContain("No changes");
+  });
+
   it("shows the whole plan and leaves the configuration alone without --yes", async () => {
     const nscp = new NscpInstance();
     const before = fs.readFileSync(nscp.settingsFile, "utf8");
-    const dry = await nscp.run(["setup", "--target", "nrpe", "--set", "allowed-hosts=10.0.0.5", "--dry-run", "--json"]);
+    const dry = await nscp.run(["setup", "--target", "nrpe", "--set", "allowed-hosts=10.0.0.5", "--set", "tls=encrypted", "--dry-run", "--json"]);
     const plan = JSON.parse(dry.stdout) as Plan;
     expect(plan.target.id).toBe("nrpe");
     // Only what was found on this host is preselected: never a check every
@@ -126,7 +153,7 @@ describe("nscp setup", () => {
     // Without --dry-run and without --yes, away from a terminal: the plan on
     // stdout, and a sentence on stderr saying nothing was written. A check
     // every host is offered is added by naming it.
-    const shown = await nscp.run(["setup", "--target", "nrpe", "--set", "allowed-hosts=10.0.0.5", "--checks", "cpu"]);
+    const shown = await nscp.run(["setup", "--target", "nrpe", "--set", "allowed-hosts=10.0.0.5", "--set", "tls=encrypted", "--checks", "cpu"]);
     expect(shown.stdout).toContain("Target: NRPE");
     expect(shown.stdout).toContain("[/settings/check helpers/alias]");
     expect(shown.stdout).toContain("+ cpu = check_cpu");
@@ -136,7 +163,7 @@ describe("nscp setup", () => {
 
   it("writes the plan with --yes, exports what the server needs, and has nothing left to do the second time", async () => {
     const nscp = new NscpInstance();
-    const args = ["setup", "--target", "nrpe", "--set", "allowed-hosts=10.0.0.5", "--checks", "cpu,memory"];
+    const args = ["setup", "--target", "nrpe", "--set", "allowed-hosts=10.0.0.5", "--set", "tls=encrypted", "--checks", "cpu,memory"];
     const first = await nscp.run([...args, "--yes"]);
     expect(first.exitCode).toBe(0);
     expect(first.stderr).toContain("Restart the service");
@@ -178,10 +205,29 @@ describe("nscp setup", () => {
     expect(exported.stdout).toContain("freshness_threshold     600");
   });
 
+  it("does not enable a module a second time when it is loaded under another name, and keeps `allow arguments = yes`", async () => {
+    const nscp = new NscpInstance();
+    await nscp.run(["settings", "--path", "/modules", "--key", "sched", "--set", "Scheduler"]);
+    const r = await nscp.run([
+      "setup", "--target", "nsca", "--set", "address=mon.example.com", "--set", "password=s3cret-key", "--checks", "none", "--yes",
+    ]);
+    expect(r.exitCode).toBe(0);
+    const modules = readIni(nscp.settingsFile)["/modules"];
+    expect(modules.sched).toBe("Scheduler");
+    expect(modules.Scheduler).toBeUndefined();
+    expect(modules.NSCAClient).toBe("enabled");
+
+    // The server reads `yes` as true, so the wizard does too.
+    await nscp.run(["settings", "--path", "/settings/NRPE/server", "--key", "allow arguments", "--set", "yes"]);
+    const nrpe = await nscp.run(["setup", "--target", "nrpe", "--set", "tls=encrypted", "--checks", "none", "--yes"]);
+    expect(nrpe.stdout).toContain("keeps accepting arguments");
+    expect(readIni(nscp.settingsFile)["/settings/NRPE/server"]["allow arguments"]).not.toBe("false");
+  });
+
   it("leaves a module the configuration disables alone, with the checks that need it", async () => {
     const nscp = new NscpInstance();
     await nscp.run(["settings", "--path", "/modules", "--key", "CheckSystem", "--set", "disabled"]);
-    const r = await nscp.run(["setup", "--target", "nrpe", "--checks", "all", "--yes"]);
+    const r = await nscp.run(["setup", "--target", "nrpe", "--set", "tls=encrypted", "--checks", "all", "--yes"]);
     expect(r.stdout).toContain('CheckSystem is left alone: the configuration says "CheckSystem = disabled"');
     const ini = readIni(nscp.settingsFile);
     expect(ini["/modules"].CheckSystem).toBe("disabled");

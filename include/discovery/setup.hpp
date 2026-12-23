@@ -113,7 +113,21 @@ struct host {
   std::function<bool(const std::string &path, const std::string &key, std::string &value)> current;
   // How a web password is stored (nscp/password_hash.hpp).
   std::function<std::string(const std::string &password)> hash_password;
+  // The sections directly under a path. Optional: without it nothing a
+  // section's name holds (the scrape user) is read back.
+  std::function<std::vector<std::string>(const std::string &path)> sections;
+  // Whether a module is loaded by the configuration under any name, an
+  // alias included. Optional: without it only a key of the module's own
+  // name counts.
+  std::function<bool(const std::string &module)> loaded;
 };
+
+// What the configuration already answers a question with, and so what a run
+// that does not answer it keeps: the key the question is stored in, or for
+// the two that have none what the settings say about them (the TLS mode an
+// NRPE server runs in, the web user holding the metrics role). False when
+// the configuration says nothing, and the question's fallback applies.
+bool configured(const target &to, const question &q, const host &on, std::string &value);
 
 struct selection {
   // Answers to the target's questions, by question id.

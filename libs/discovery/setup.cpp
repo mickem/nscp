@@ -63,6 +63,13 @@ bool enables(const std::string &value) {
   return v == "enabled" || v == "1" || v == "true";
 }
 
+// How the settings layer reads a boolean key (settings_value::to_bool): the
+// server's own reading of `allow arguments = yes`.
+bool is_true(const std::string &value) {
+  const std::string v = lower(trim(value));
+  return v == "true" || v == "1" || v == "yes";
+}
+
 question ask(const std::string &id, const std::string &title, const std::string &fallback = "", const std::string &path = "", const std::string &key = "") {
   question q;
   q.id = id;
@@ -103,6 +110,8 @@ const question hostname_question(const std::string &client_path) {
 struct resolved {
   std::map<std::string, std::string> values;
   std::set<std::string> kept;
+  // Answered by the caller, rather than kept or defaulted.
+  std::set<std::string> given;
   const std::string &operator[](const std::string &id) const {
     static const std::string none;
     const std::map<std::string, std::string>::const_iterator it = values.find(id);
@@ -118,6 +127,43 @@ std::string current_or(const host &on, const std::string &path, const std::strin
   std::string value;
   return current(on, path, key, value) ? value : fallback;
 }
+
+// The mode an NRPE server that was already set up runs in, in the wizard's
+// words; empty when the configuration does not say. This is what a run that
+// names no mode keeps: a lower mode somebody chose stays chosen, and only a
+// host nobody set up gets the default.
+std::string configured_nrpe_tls(const host &on) {
+  std::string insecure, verify;
+  const bool has_insecure = current(on, ts::nrpe_server_path, "insecure", insecure);
+  const bool has_verify = current(on, ts::nrpe_server_path, "verify mode", verify);
+  if (has_insecure && is_true(insecure)) return "legacy";
+  if (has_verify) return lower(verify).find("peer") != std::string::npos ? "certificate" : "encrypted";
+  // Not legacy, and nothing verified.
+  return has_insecure ? "encrypted" : "";
+}
+
+// The web user an earlier run made for Prometheus: the first one holding
+// the metrics role.
+std::string configured_scrape_user(const host &on) {
+  if (!on.sections) return "";
+  const std::string users = std::string(ts::web_server_path) + "/users";
+  for (const std::string &user : on.sections(users)) {
+    if (current_or(on, users + "/" + user, "role", "") == ts::web_metrics_role) return user;
+  }
+  return "";
+}
+
+}  // namespace
+
+bool configured(const target &to, const question &q, const host &on, std::string &value) {
+  if (!q.path.empty()) return current(on, q.path, q.key, value);
+  if (to.id == "nrpe" && q.id == "tls") value = configured_nrpe_tls(on);
+  else if (to.id == "prometheus" && q.id == "user") value = configured_scrape_user(on);
+  else return false;
+  return !value.empty();
+}
+
+namespace {
 
 resolved resolve(const target &to, const std::map<std::string, std::string> &answers, const host &on) {
   for (const std::pair<const std::string, std::string> &a : answers) {
@@ -135,7 +181,8 @@ resolved resolve(const target &to, const std::map<std::string, std::string> &ans
     std::string value;
     if (given != answers.end() && !trim(given->second).empty()) {
       value = trim(given->second);
-    } else if (!q.path.empty() && current(on, q.path, q.key, value)) {
+      out.given.insert(q.id);
+    } else if (configured(to, q, on, value)) {
       out.kept.insert(q.id);
     } else {
       value = q.fallback;
@@ -151,6 +198,9 @@ resolved resolve(const target &to, const std::map<std::string, std::string> &ans
 // about them.
 ts::settings settings_for(const target &to, resolved &a, const host &on, std::vector<std::string> &notes) {
   if (to.id == "nrpe") {
+    // Nothing said: the mode the host already runs in (configured()), and on
+    // a host that was never set up the secure one. A lower mode is never a
+    // default - it has to be asked for.
     const std::string tls = lower(a["tls"]);
     if (tls != "certificate" && tls != "encrypted" && tls != "legacy") {
       throw setup_error("tls is one of certificate (callers present a certificate the CA signed), encrypted (TLS, callers not verified) or legacy "
@@ -158,7 +208,11 @@ ts::settings settings_for(const target &to, resolved &a, const host &on, std::ve
                         a["tls"]);
     }
     if (tls == "certificate" && a["ca"].empty()) {
-      throw setup_error("tls=certificate needs the CA the callers' certificates are issued from: --set ca=<file>, or --set tls=encrypted to verify nobody");
+      throw setup_error(std::string(a.given.count("tls") > 0 ? "tls=certificate" : "NRPE is set up with two-way TLS unless told otherwise (tls=certificate), which") +
+                        " needs the CA the callers' certificates are issued from:\n  --set ca=<file>\n"
+                        "To set it up less securely, say so:\n"
+                        "  --set tls=encrypted   TLS, but a caller is only checked against the allowed hosts\n"
+                        "  --set tls=legacy      old check_nrpe: anonymous ciphers, nobody verified");
     }
     ts::nrpe_server o;
     o.allowed_hosts = a["allowed-hosts"];
@@ -170,8 +224,8 @@ ts::settings settings_for(const target &to, resolved &a, const host &on, std::ve
     o.certificate = current_or(on, ts::nrpe_server_path, "certificate", o.certificate);
     o.certificate_key = current_or(on, ts::nrpe_server_path, "certificate key", "");
     o.payload_length = current_or(on, ts::nrpe_server_path, "payload length", o.payload_length);
-    if (enables(current_or(on, ts::nrpe_server_path, "allow arguments", "false"))) {
-      o.arguments = enables(current_or(on, ts::nrpe_server_path, "allow nasty characters", "false")) ? "all" : "safe";
+    if (is_true(current_or(on, ts::nrpe_server_path, "allow arguments", "false"))) {
+      o.arguments = is_true(current_or(on, ts::nrpe_server_path, "allow nasty characters", "false")) ? "all" : "safe";
       notes.push_back("NRPE keeps accepting arguments, as the configuration has it. The checks added here are aliases and need none: "
                       "`allow arguments = false` under [" + std::string(ts::nrpe_server_path) + "] is the safer setting.");
     }
@@ -192,9 +246,17 @@ ts::settings settings_for(const target &to, resolved &a, const host &on, std::ve
     o.password = a["password"];
     o.encryption = a["encryption"];
     o.hostname = a["hostname"];
-    if (o.password.empty()) {
-      notes.push_back("No NSCA password is set. NSCA derives its key from the password, so an empty one is a well-known key: "
-                      "pass --set password=<the key in the daemon's nsca.cfg>.");
+    const std::string cipher = lower(o.encryption);
+    const bool plain = cipher == "none" || cipher == "0";
+    if (plain) {
+      notes.push_back("NSCA results are sent unencrypted, as asked: anybody on the way can read and forge them.");
+    } else if (o.password.empty()) {
+      // NSCA derives its key from the password, so an empty one is a key
+      // everybody knows: encryption in name only, and not what a run that
+      // said nothing gets.
+      throw setup_error("The target nsca needs more to go on:\n  --set password=<the key in the daemon's nsca.cfg>\n"
+                        "Without one the " + o.encryption + " key is one everybody knows. For a daemon that takes results unencrypted, say so:\n"
+                        "  --set encryption=none");
     }
     return ts::nsca_client_settings(o);
   }
@@ -203,6 +265,9 @@ ts::settings settings_for(const target &to, resolved &a, const host &on, std::ve
     o.address = a["address"];
     o.token = a["token"];
     o.hostname = a["hostname"];
+    if (lower(o.address).compare(0, 7, "http://") == 0) {
+      notes.push_back("The NRDP url is http: the token and the results are sent unencrypted. An https url protects them.");
+    }
     return ts::nrdp_client_settings(o);
   }
   if (to.id == "checkmk") {
@@ -238,6 +303,9 @@ ts::settings settings_for(const target &to, resolved &a, const host &on, std::ve
     o.user = a["user"];
     o.password = a["password"];
     o.interval = a["interval"];
+    if (lower(o.server).compare(0, 7, "http://") == 0) {
+      notes.push_back("The Op5 url is http: the password and the results are sent unencrypted. An https url protects them.");
+    }
     return ts::op5_client_settings(o);
   }
   if (to.id == "prometheus") {
@@ -283,8 +351,8 @@ const std::vector<target> &targets() {
       make_target("nrpe", "NRPE (Nagios, Naemon, Icinga 1)", {"CheckHelpers"},
                   {ask("allowed-hosts", "The monitoring server(s) allowed to call NRPE", "127.0.0.1", "/settings/default", "allowed hosts"),
                    ask("port", "The port NRPE listens on", "5666", ts::nrpe_server_path, "port"),
-                   ask("tls", "certificate, encrypted or legacy", "encrypted"),
-                   ask("ca", "The CA callers' certificates are issued from (tls=certificate)", "", ts::nrpe_server_path, "ca")},
+                   ask("tls", "certificate (two-way TLS, needs ca), encrypted (callers not verified) or legacy (old check_nrpe)", "certificate"),
+                   ask("ca", "The CA callers' certificates are issued from (needed for tls=certificate)", "", ts::nrpe_server_path, "ca")},
                   delivery::alias, "", "An alias, called without arguments"),
       make_target("nsca", "NSCA, passive", {"Scheduler"},
                   {required(ask("address", "address of the NSCA server", "", ts::nsca_target_path, "address")),
@@ -407,10 +475,35 @@ plan make_plan(const target &to, const selection &chosen, const host &on) {
   ts::settings wanted = settings_for(to, answers, on, out.notes);
   for (const std::string &module : to.modules) ts::detail::put(wanted, ts::modules_path, module, "enabled");
 
+  // The modules the target itself cannot do without. One that is loaded
+  // already, under an alias (`sched = Scheduler`), is not enabled a second
+  // time under its own name: that would load it twice. One the
+  // configuration turned off is turned on, and that is said.
+  std::set<std::string> needed;
+  for (ts::settings::iterator it = wanted.begin(); it != wanted.end();) {
+    if (it->path != ts::modules_path) {
+      ++it;
+      continue;
+    }
+    const std::string module = it->key;
+    std::string now;
+    const bool has = current(on, ts::modules_path, module, now);
+    needed.insert(module);
+    if (!has && on.loaded && on.loaded(module)) {
+      it = wanted.erase(it);
+      continue;
+    }
+    if (has && !enables(now)) {
+      out.notes.push_back(module + " is enabled, though the configuration says \"" + module + " = " + now + "\": " + to.name + " does not work without it.");
+    }
+    ++it;
+  }
+
   // The check modules. One the configuration says something else about is
   // someone's decision (`CheckDisk = disabled`): said, and left alone.
   std::set<std::string> left_alone;
   for (const std::string &module : chosen.modules) {
+    if (needed.count(module) > 0) continue;
     std::string now;
     if (current(on, ts::modules_path, module, now) && !enables(now)) {
       left_alone.insert(module);

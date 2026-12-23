@@ -90,9 +90,9 @@ Restart the service afterwards: the running agent does not notice the change.
 Everything the prompts ask for can be given as options, and then nothing is asked:
 
 ```
-nscp setup --target nrpe --checks recommended --dry-run
-nscp setup --target nsca --set address=mon.example.com --yes
-nscp setup --target nrpe --json
+nscp setup --target nrpe --set ca=/etc/nscp/ca.pem --checks recommended --dry-run
+nscp setup --target nsca --set address=mon.example.com --set password=... --yes
+nscp setup --target nrpe --set tls=encrypted --json
 ```
 
 | Option            | Does                                                                                                   |
@@ -126,7 +126,7 @@ The JSON plan:
         { "path": "/modules", "key": "NRPEServer", "value": "enabled", "secret": false },
         { "path": "/settings/check helpers/alias", "key": "disk_root", "value": "check_drivesize drive=/", "secret": false }
     ],
-    "notes": [ "NRPE traffic is encrypted, but a caller is only checked against the allowed hosts. tls=certificate verifies it." ]
+    "notes": [ "Only this machine may call NRPE. Name the monitoring server with --set allowed-hosts=<address>." ]
 }
 ```
 
@@ -154,10 +154,27 @@ Icinga 2 is two targets, and `--target icinga2` is refused with the two names: `
 `icinga2-passive` [submits results](../scenarios/passive-monitoring-icinga.md) through the Icinga 2 REST API and
 creates the host and its services there.
 
+#### Secure unless told otherwise
+
+A setting that was not given never makes a target less secure than it could be. Where the secure way needs
+something only the operator has, the wizard stops and says what, and names the lower mode as a thing to ask for:
+
+| Target | With nothing said                                             | Less, when asked for                                   |
+|--------|---------------------------------------------------------------|--------------------------------------------------------|
+| `nrpe` | `tls=certificate`: needs `--set ca=<file>`, or there is no plan | `--set tls=encrypted`, `--set tls=legacy`              |
+| `nsca` | A password is needed: without one the key is one everybody knows | `--set encryption=none` for a daemon that takes results unencrypted |
+| `nrdp`, `op5` | The url is the operator's; an `http://` one is flagged in the plan's notes | |
+
+A host that was already set up keeps the mode it runs in when the wizard is run again without naming one: an NRPE
+server set up as `legacy` or `encrypted` (by the wizard, `nscp nrpe install` or by hand) stays that way, and the plan's
+notes still say what that mode means. The same goes for the Prometheus scrape user: a second run finds the web user
+holding the `metrics` role rather than adding `prometheus` beside it.
+
 Notes on single targets:
 
-- **`nrpe`.** `tls` is `encrypted` (TLS, callers checked against `allowed-hosts` only; the default), `certificate`
-  (callers present a certificate issued by `ca`) or `legacy` (old `check_nrpe`, nothing verified). Checks are aliases,
+- **`nrpe`.** `tls` is `certificate` (two-way TLS: callers present a certificate issued by `ca`; the default),
+  `encrypted` (TLS, callers checked against `allowed-hosts` only) or `legacy` (old `check_nrpe`, nothing verified).
+  See [Secure unless told otherwise](#secure-unless-told-otherwise). Checks are aliases,
   which NRPE calls by name, so `allow arguments` is written as `false`; a host that already allows arguments keeps
   doing so, and the plan says that it does.
 - **`prometheus`.** Adds a web user with the built-in `metrics` role, which may read the metrics and nothing else,
@@ -171,7 +188,9 @@ Notes on single targets:
 
 The modules are the ones `nscp discovery --suggest` shows: what was found on the host, and the modules every host is
 offered. A module the configuration disables explicitly (`CheckDisk = disabled`) is left alone, and so are the
-checks that need it; the plan says so.
+checks that need it; the plan says so. A module the target itself cannot work without (NRPEServer, the Scheduler
+of a passive target, CheckSystem and CheckDisk for Checkmk) is enabled even then, and the plan says that too. One
+already loaded under another name (`sched = Scheduler`) is not enabled a second time.
 
 The checks come from what is on the host, the way the module suggestions do. The agent reads the services, the
 installed software, the volumes and - on Windows - the scheduled tasks, and one table of rules turns what it finds

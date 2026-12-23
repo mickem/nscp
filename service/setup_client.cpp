@@ -99,6 +99,10 @@ discovery_setup::host nsclient_core::setup_client::host() const {
     return true;
   };
   on.hash_password = [](const std::string &password) { return password_hash::hash_password(password); };
+  on.sections = [settings](const std::string &path) {
+    const settings::settings_interface::string_list sections = settings->get_sections(path);
+    return std::vector<std::string>(sections.begin(), sections.end());
+  };
   return on;
 }
 
@@ -153,7 +157,7 @@ int nsclient_core::setup_client::run(setup_options options) {
       }
     }
     const ds::target &to = ds::find_target(options.target);
-    const ds::host on = host();
+    ds::host on = host();
 
     ds::selection chosen;
     for (const std::string &pair : options.set) {
@@ -168,7 +172,7 @@ int nsclient_core::setup_client::run(setup_options options) {
       for (const ds::question &q : to.questions) {
         if (chosen.answers.count(q.id) > 0) continue;
         std::string now;
-        const bool stored = !q.path.empty() && on.current(q.path, q.key, now) && !now.empty();
+        const bool stored = ds::configured(to, q, on, now);
         const std::string shown = q.secret ? (stored ? "keep the current one" : "") : (stored ? now : q.fallback);
         std::string title = q.title;
         if (!title.empty()) title[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(title[0])));
@@ -191,6 +195,7 @@ int nsclient_core::setup_client::run(setup_options options) {
     const auto active = [&](const std::string &module) {
       return known.enabled.count(module) > 0 || (known.loaded.count(module) > 0 && !discovery_.loaded_for_run(module));
     };
+    on.loaded = active;
     std::set<std::string> usable;
     for (const std::string &module : known.available) {
       if (active(module)) usable.insert(module);

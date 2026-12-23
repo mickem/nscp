@@ -14,7 +14,10 @@ volume, the checks of a module whose software is in use, the last result of
 each scheduled task and the known-bad events of the Windows roles the host
 has - as aliases for a system that calls the agent and as schedule entries
 for one that is submitted to. The checks every host could have (`check_cpu`,
-`check_memory`, ...) are offered and never preselected. The whole settings change is shown first and written
+`check_memory`, ...) are offered and never preselected. A setting left out
+never picks the less secure way: NRPE is two-way TLS and needs
+`--set ca=<file>` unless `--set tls=encrypted` or `--set tls=legacy` is
+asked for, and NSCA needs a password. The whole settings change is shown first and written
 only with `--yes`, or a "y" at the prompt; `--dry-run` never writes, and
 `nscp setup --export --target <system>` prints the service definitions or
 scrape job the monitoring server needs. `nscp discovery --suggest-checks`

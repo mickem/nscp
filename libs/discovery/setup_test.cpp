@@ -23,6 +23,8 @@ namespace {
 // A configuration held in a map, standing in for the agent's.
 struct fake_host {
   std::map<std::pair<std::string, std::string>, std::string> keys;
+  // Modules the configuration loads under another name.
+  std::set<std::string> aliased;
 
   void set(const std::string &path, const std::string &key, const std::string &value) { keys[std::make_pair(path, key)] = value; }
 
@@ -35,6 +37,15 @@ struct fake_host {
       return true;
     };
     on.hash_password = [](const std::string &password) { return "hashed(" + password + ")"; };
+    on.sections = [this](const std::string &path) {
+      std::set<std::string> found;
+      for (const auto &k : keys) {
+        if (k.first.first.compare(0, path.size() + 1, path + "/") != 0) continue;
+        found.insert(k.first.first.substr(path.size() + 1, k.first.first.find('/', path.size() + 1) - path.size() - 1));
+      }
+      return std::vector<std::string>(found.begin(), found.end());
+    };
+    on.loaded = [this](const std::string &module) { return aliased.count(module) > 0; };
     return on;
   }
 
@@ -175,6 +186,7 @@ TEST(SetupPlan, NrpeDeliversChecksAsAliasesWithArgumentsOff) {
   chosen.answers["allowed-hosts"] = "10.0.0.5";
   chosen.modules = {"CheckSystem", "CheckDisk"};
   chosen.checks = {check("cpu", "CheckSystem", "check_cpu"), check("disk_c", "CheckDisk", "check_drivesize", "drive=C:")};
+  chosen.answers["tls"] = "encrypted";
   const ds::plan p = ds::make_plan(ds::find_target("nrpe"), chosen, config.host());
 
   EXPECT_EQ(value_of(p, "/modules", "NRPEServer"), "enabled");
@@ -201,11 +213,99 @@ TEST(SetupPlan, NrpeCertificateModeNeedsACa) {
 TEST(SetupPlan, NrpeKeepsArgumentsTheOperatorAllowedAndSaysSo) {
   fake_host config;
   config.set(ts::nrpe_server_path, "allow arguments", "true");
-  const ds::plan p = ds::make_plan(ds::find_target("nrpe"), ds::selection(), config.host());
+  ds::selection chosen;
+  chosen.answers["tls"] = "encrypted";
+  const ds::plan p = ds::make_plan(ds::find_target("nrpe"), chosen, config.host());
   EXPECT_EQ(find(p, ts::nrpe_server_path, "allow arguments"), nullptr);
   bool said = false;
   for (const std::string &n : p.notes) said = said || n.find("keeps accepting arguments") != std::string::npos;
   EXPECT_TRUE(said);
+
+  // `yes` is how the server itself reads the key: kept too, not rewritten.
+  fake_host yes;
+  yes.set(ts::nrpe_server_path, "allow arguments", "yes");
+  yes.set(ts::nrpe_server_path, "allow nasty characters", "Yes");
+  const ds::plan kept = ds::make_plan(ds::find_target("nrpe"), chosen, yes.host());
+  EXPECT_EQ(value_of(kept, ts::nrpe_server_path, "allow arguments"), "true");
+  EXPECT_EQ(find(kept, ts::nrpe_server_path, "allow arguments")->previous, "yes");
+  EXPECT_EQ(value_of(kept, ts::nrpe_server_path, "allow nasty characters"), "true");
+  EXPECT_NE(ds::to_text(kept).find("keeps accepting arguments"), std::string::npos);
+}
+
+// --- Secure unless told otherwise ----------------------------------------------
+
+TEST(SetupPlan, NrpeWithNothingSaidIsTwoWayTlsAndALowerModeHasToBeAskedFor) {
+  fake_host config;
+  // Nothing said and no CA: no plan, and the error names every way on.
+  const std::string error = error_of([&] { ds::make_plan(ds::find_target("nrpe"), ds::selection(), config.host()); });
+  EXPECT_NE(error.find("--set ca=<file>"), std::string::npos);
+  EXPECT_NE(error.find("--set tls=encrypted"), std::string::npos);
+  EXPECT_NE(error.find("--set tls=legacy"), std::string::npos);
+
+  // A CA and nothing else: callers are verified.
+  ds::selection chosen;
+  chosen.answers["ca"] = "/etc/nscp/ca.pem";
+  const ds::plan p = ds::make_plan(ds::find_target("nrpe"), chosen, config.host());
+  EXPECT_EQ(value_of(p, ts::nrpe_server_path, "verify mode"), "peer-cert");
+  EXPECT_EQ(value_of(p, ts::nrpe_server_path, "insecure"), "false");
+  for (const std::string &n : p.notes) EXPECT_EQ(n.find("tls="), std::string::npos) << n;
+
+  // The lower modes work when named, and the plan says what they are.
+  ds::selection legacy;
+  legacy.answers["tls"] = "legacy";
+  const ds::plan old = ds::make_plan(ds::find_target("nrpe"), legacy, config.host());
+  EXPECT_EQ(value_of(old, ts::nrpe_server_path, "insecure"), "true");
+  EXPECT_NE(ds::to_text(old).find("nobody is verified"), std::string::npos);
+}
+
+TEST(SetupPlan, NrpeRunAgainKeepsTheModeTheHostWasSetUpIn) {
+  for (const std::string mode : {"certificate", "encrypted", "legacy"}) {
+    fake_host config;
+    ds::selection first;
+    first.answers["tls"] = mode;
+    if (mode == "certificate") first.answers["ca"] = "/etc/nscp/ca.pem";
+    config.apply(ds::make_plan(ds::find_target("nrpe"), first, config.host()));
+    // Run again to add a check, naming no mode: nothing about TLS changes.
+    ds::selection again;
+    again.checks = {check("cpu", "CheckSystem", "check_cpu")};
+    const ds::plan p = ds::make_plan(ds::find_target("nrpe"), again, config.host());
+    for (const ds::change &c : p.changes) EXPECT_NE(c.path, std::string(ts::nrpe_server_path)) << mode << ": " << c.key;
+    EXPECT_NE(find(p, "/settings/check helpers/alias", "cpu"), nullptr) << mode;
+  }
+  // As `nscp nrpe install` leaves it: verify mode peer-cert.
+  fake_host installed;
+  installed.set(ts::nrpe_server_path, "verify mode", "peer-cert");
+  installed.set(ts::nrpe_server_path, "ca", "/etc/nscp/ca.pem");
+  const ds::plan p = ds::make_plan(ds::find_target("nrpe"), ds::selection(), installed.host());
+  EXPECT_EQ(find(p, ts::nrpe_server_path, "verify mode"), nullptr);
+  EXPECT_EQ(find(p, ts::nrpe_server_path, "ca"), nullptr);
+  std::string mode;
+  const ds::target &nrpe = ds::find_target("nrpe");
+  EXPECT_TRUE(ds::configured(nrpe, nrpe.questions[2], installed.host(), mode));
+  EXPECT_EQ(mode, "certificate");
+  EXPECT_FALSE(ds::configured(nrpe, nrpe.questions[2], fake_host().host(), mode));
+}
+
+TEST(SetupPlan, NscaNeedsAPasswordUnlessNoEncryptionIsAskedFor) {
+  fake_host config;
+  ds::selection chosen;
+  chosen.answers["address"] = "mon.example.com";
+  const std::string error = error_of([&] { ds::make_plan(ds::find_target("nsca"), chosen, config.host()); });
+  EXPECT_NE(error.find("--set password="), std::string::npos);
+  EXPECT_NE(error.find("--set encryption=none"), std::string::npos);
+  chosen.answers["encryption"] = "none";
+  const ds::plan p = ds::make_plan(ds::find_target("nsca"), chosen, config.host());
+  EXPECT_EQ(value_of(p, ts::nsca_target_path, "encryption"), "none");
+  EXPECT_NE(ds::to_text(p).find("sent unencrypted"), std::string::npos);
+}
+
+TEST(SetupPlan, AnHttpUrlIsSaidToBeUnencrypted) {
+  fake_host config;
+  ds::selection nrdp;
+  nrdp.answers = {{"address", "http://mon.example.com/nrdp/"}, {"token", "t"}};
+  EXPECT_NE(ds::to_text(ds::make_plan(ds::find_target("nrdp"), nrdp, config.host())).find("sent unencrypted"), std::string::npos);
+  nrdp.answers["address"] = "https://mon.example.com/nrdp/";
+  EXPECT_EQ(ds::to_text(ds::make_plan(ds::find_target("nrdp"), nrdp, config.host())).find("sent unencrypted"), std::string::npos);
 }
 
 TEST(SetupPlan, APassiveTargetDeliversChecksAsScheduleEntriesOnItsChannel) {
@@ -265,6 +365,7 @@ TEST(SetupPlan, AChangedValueCarriesWhatItReplaces) {
   config.set(ts::nsca_target_path, "address", "old.example.com");
   ds::selection chosen;
   chosen.answers["address"] = "new.example.com";
+  chosen.answers["password"] = "key";
   const ds::plan p = ds::make_plan(ds::find_target("nsca"), chosen, config.host());
   const ds::change *c = find(p, ts::nsca_target_path, "address");
   ASSERT_NE(c, nullptr);
@@ -280,6 +381,7 @@ TEST(SetupPlan, AModuleTheConfigurationDisablesIsLeftAloneWithItsChecks) {
   ds::selection chosen;
   chosen.modules = {"CheckDisk", "CheckSystem"};
   chosen.checks = {check("disk_c", "CheckDisk", "check_drivesize", "drive=C:"), check("cpu", "CheckSystem", "check_cpu")};
+  chosen.answers["tls"] = "encrypted";
   const ds::plan p = ds::make_plan(ds::find_target("nrpe"), chosen, config.host());
   EXPECT_EQ(find(p, "/modules", "CheckDisk"), nullptr);
   // `1` already enables it: not rewritten as `enabled`.
@@ -288,6 +390,46 @@ TEST(SetupPlan, AModuleTheConfigurationDisablesIsLeftAloneWithItsChecks) {
   EXPECT_NE(find(p, "/settings/check helpers/alias", "cpu"), nullptr);
   ASSERT_EQ(p.checks.size(), 1u);
   EXPECT_NE(ds::to_text(p).find("CheckDisk is left alone"), std::string::npos);
+}
+
+TEST(SetupPlan, AModuleTheTargetNeedsIsEnabledAndSaidNotLeftAlone) {
+  fake_host config;
+  config.set("/modules", "CheckDisk", "disabled");
+  ds::selection chosen;
+  chosen.answers["allowed-hosts"] = "10.0.0.5";
+  // Also picked as a check module: still one story, not two.
+  chosen.modules = {"CheckDisk"};
+  const ds::plan p = ds::make_plan(ds::find_target("checkmk"), chosen, config.host());
+  EXPECT_EQ(value_of(p, "/modules", "CheckDisk"), "enabled");
+  const std::string text = ds::to_text(p);
+  EXPECT_EQ(text.find("left alone"), std::string::npos);
+  EXPECT_NE(text.find("CheckDisk is enabled, though the configuration says \"CheckDisk = disabled\""), std::string::npos);
+}
+
+TEST(SetupPlan, AModuleLoadedUnderAnAliasIsNotEnabledASecondTime) {
+  fake_host config;
+  config.set("/modules", "sched", "Scheduler");
+  config.aliased = {"Scheduler"};
+  ds::selection chosen;
+  chosen.answers = {{"address", "mon.example.com"}, {"password", "key"}};
+  const ds::plan p = ds::make_plan(ds::find_target("nsca"), chosen, config.host());
+  EXPECT_EQ(find(p, "/modules", "Scheduler"), nullptr);
+  EXPECT_EQ(value_of(p, "/modules", "NSCAClient"), "enabled");
+}
+
+TEST(SetupPlan, PrometheusRunAgainFindsTheScrapeUserItMade) {
+  fake_host config;
+  ds::selection first;
+  first.answers = {{"user", "scraper"}, {"password", "x"}};
+  config.apply(ds::make_plan(ds::find_target("prometheus"), first, config.host()));
+  const ds::plan again = ds::make_plan(ds::find_target("prometheus"), ds::selection(), config.host());
+  EXPECT_TRUE(again.changes.empty());
+  // A new password goes to that user, not to a second one.
+  ds::selection changed;
+  changed.answers["password"] = "y";
+  const ds::plan p = ds::make_plan(ds::find_target("prometheus"), changed, config.host());
+  EXPECT_EQ(value_of(p, "/settings/WEB/server/users/scraper", "password"), "hashed(y)");
+  EXPECT_EQ(find(p, "/settings/WEB/server/users/prometheus", "role"), nullptr);
 }
 
 TEST(SetupPlan, SecretsAreNeverShown) {
@@ -364,6 +506,7 @@ TEST(SetupPlan, JsonNamesTheTargetTheChecksAndEveryChange) {
   fake_host config;
   ds::selection chosen;
   chosen.answers["allowed-hosts"] = "10.0.0.5";
+  chosen.answers["tls"] = "encrypted";
   chosen.checks = {check("cpu", "CheckSystem", "check_cpu")};
   const json::object root = json::parse(ds::to_json(ds::make_plan(ds::find_target("nrpe"), chosen, config.host()))).as_object();
   EXPECT_EQ(root.at("target").as_object().at("id").as_string(), "nrpe");

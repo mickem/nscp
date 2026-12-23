@@ -27,10 +27,20 @@ already do:
   `--set password=...` is still visible to other users of the host in the
   process list while the command runs: at a terminal, leave it out and type
   it at the prompt.
+- **Secure unless told otherwise.** A setting left out never picks the less
+  secure way. NRPE is set up with two-way TLS (`tls=certificate`), and
+  without `--set ca=<file>` there is no plan: `tls=encrypted` (callers not
+  verified) and `tls=legacy` (old `check_nrpe`) have to be asked for by
+  name. NSCA needs a password, since without one its key is one everybody
+  knows; `encryption=none` has to be asked for. An `http://` NRDP or Op5
+  url is flagged in the plan. A host that already runs a lower mode keeps
+  it when the wizard is run again, and the plan says what the mode means -
+  and one set up with certificates is not reset to anything less.
 - **NRPE stays without arguments.** Checks are delivered to NRPE as aliases,
   which the server calls by name, so `allow arguments` is written as `false`
   on a host that had not allowed them. A host that already allows arguments
-  keeps doing so, and the plan says that it does.
+  (`true`, `1` or `yes`, as the server reads the key) keeps doing so, and
+  the plan says that it does.
 - **The Prometheus user can only scrape.** The web user the `prometheus`
   target adds holds the built-in `metrics` role, and its password is stored
   hashed like every other web password.
