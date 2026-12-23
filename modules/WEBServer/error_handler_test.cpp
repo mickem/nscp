@@ -5,9 +5,8 @@
 //
 // Two things live here and neither was covered: the error tally the status
 // endpoint reports, and the paging the log viewer scrolls with. The paging has
-// three separate implementations (unfiltered, level-filtered, and "everything
-// since index N") whose conventions do not agree - see the tests below, which
-// pin what each one actually does.
+// three listings (unfiltered, level-filtered, and "everything since index N"),
+// which must all page the same way.
 
 #include "error_handler.hpp"
 
@@ -255,21 +254,16 @@ TEST(ErrorHandlerPaging, ALevelNothingMatchesYieldsAnEmptyPage) {
   EXPECT_EQ(count, 0u);
 }
 
-TEST(ErrorHandlerPaging, TheFilteredWindowIsOneBasedAndInclusiveUnlikeTheUnfilteredOne) {
-  // Pinning the asymmetry rather than endorsing it: the unfiltered branch
-  // slices [position, position+ipp), while this one keeps matching entries
-  // whose 1-based ordinal falls in [position, position+ipp] - so it starts one
-  // entry earlier and returns one more. Anything that changes this has to
-  // change the log viewer's paging with it.
+TEST(ErrorHandlerPaging, FilteredPagesNeitherOverlapNorSkip) {
+  // Page 2 used to start with the last entry of page 1, and hold one too many.
   error_handler handler;
-  fill(handler, 12);  // six "error" entries: 1,3,5,7,9,11
+  fill(handler, 10);  // five "error" entries: 1,3,5,7,9
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages({"error"}, 2, 2, count);
-
-  EXPECT_EQ(count, 6u);
-  // Ordinals 2,3,4 of the matching entries - three of them for ipp=2.
-  EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 3", "message 5", "message 7"}));
+  EXPECT_EQ(messages_of(handler.get_messages({"error"}, 0, 2, count)), (std::vector<std::string>{"message 1", "message 3"}));
+  EXPECT_EQ(messages_of(handler.get_messages({"error"}, 2, 2, count)), (std::vector<std::string>{"message 5", "message 7"}));
+  EXPECT_EQ(messages_of(handler.get_messages({"error"}, 4, 2, count)), (std::vector<std::string>{"message 9"}));
+  EXPECT_EQ(count, 5u);
 }
 
 // --- "everything since" paging ----------------------------------------------
@@ -309,14 +303,13 @@ TEST(ErrorHandlerSince, NothingNewIsAnEmptyPage) {
   EXPECT_EQ(count, 0u);
 }
 
-TEST(ErrorHandlerSince, TheWindowFollowsTheSameOneBasedRuleAsTheLevelFilter) {
+TEST(ErrorHandlerSince, PagesNeitherOverlapNorSkip) {
   error_handler handler;
-  fill(handler, 10);
+  fill(handler, 6);
 
   std::size_t count = 0;
-  const error_handler::log_list page = handler.get_messages_since(0, 2, 2, count);
-
-  EXPECT_EQ(count, 9u);  // entries 1..9 are newer than index 0
-  // Ordinals 2,3,4 of those nine.
-  EXPECT_EQ(messages_of(page), (std::vector<std::string>{"message 2", "message 3", "message 4"}));
+  EXPECT_EQ(messages_of(handler.get_messages_since(0, 0, 2, count)), (std::vector<std::string>{"message 1", "message 2"}));
+  EXPECT_EQ(messages_of(handler.get_messages_since(0, 2, 2, count)), (std::vector<std::string>{"message 3", "message 4"}));
+  EXPECT_EQ(messages_of(handler.get_messages_since(0, 4, 2, count)), (std::vector<std::string>{"message 5"}));
+  EXPECT_EQ(count, 5u);  // entries 1..5 are newer than index 0
 }

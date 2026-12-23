@@ -38,6 +38,12 @@ struct error_handler : error_handler_interface {
   // dropped from the front on every overflow, which is O(n) on a vector.
   typedef std::deque<log_entry> entry_store;
 
+  // The one place a page is cut, so every listing pages the same way: the
+  // entries [position, position + ipp) of those that match, counted from 0.
+  // `count` is set to the number that match.
+  template <typename Matches>
+  log_list get_page(std::size_t position, std::size_t ipp, std::size_t &count, Matches matches);
+
   boost::timed_mutex mutex_;
   entry_store log_entries;
   // The index the next entry gets; see add_message.

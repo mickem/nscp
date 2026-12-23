@@ -3,6 +3,8 @@
 
 #include "error_handler.hpp"
 
+#include <algorithm>
+
 void error_handler::add_message(bool is_error, const log_entry &message) {
   {
     const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
@@ -50,60 +52,27 @@ error_handler::status error_handler::get_status() {
   ret.last_error = last_error_;
   return ret;
 }
-error_handler::log_list error_handler::get_messages(std::list<std::string> levels, std::size_t position, std::size_t ipp, std::size_t &count) {
+
+template <typename Matches>
+error_handler::log_list error_handler::get_page(const std::size_t position, const std::size_t ipp, std::size_t &count, Matches matches) {
   log_list ret;
+  count = 0;
   const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!lock.owns_lock()) return ret;
-  if (levels.empty()) {
-    count = log_entries.size();
-    if (position >= count) {
-      return ret;
-    }
-    if ((position + ipp) >= count) {
-      ipp = count - position;
-    }
-    entry_store::const_iterator cit = log_entries.begin() + position;
-    const entry_store::const_iterator end = log_entries.begin() + position + ipp;
-
-    for (; cit != end; ++cit) {
-      ret.push_back(*cit);
-    }
-  } else {
-    std::size_t i = 0;
-    for (const log_entry &e : log_entries) {
-      if (std::find(levels.begin(), levels.end(), e.type) == levels.end()) {
-        continue;
-      }
-      i++;
-      if (i < position) {
-        continue;
-      }
-      if (i <= position + ipp) {
-        ret.push_back(e);
-      }
-    }
-    count = i;
+  for (const log_entry &e : log_entries) {
+    if (!matches(e)) continue;
+    const std::size_t ordinal = count++;
+    // Subtract rather than add: position + ipp can wrap for a huge page number.
+    if (ordinal >= position && ordinal - position < ipp) ret.push_back(e);
   }
   return ret;
 }
 
+error_handler::log_list error_handler::get_messages(std::list<std::string> levels, std::size_t position, std::size_t ipp, std::size_t &count) {
+  return get_page(position, ipp, count,
+                  [&levels](const log_entry &e) { return levels.empty() || std::find(levels.begin(), levels.end(), e.type) != levels.end(); });
+}
+
 error_handler::log_list error_handler::get_messages_since(std::size_t since, std::size_t position, std::size_t ipp, std::size_t &count) {
-  log_list ret;
-  const boost::unique_lock<boost::timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
-  if (!lock.owns_lock()) return ret;
-  std::size_t i = 0;
-  for (const log_entry &e : log_entries) {
-    if (e.index <= since) {
-      continue;
-    }
-    i++;
-    if (i < position) {
-      continue;
-    }
-    if (i <= position + ipp) {
-      ret.push_back(e);
-    }
-  }
-  count = i;
-  return ret;
+  return get_page(position, ipp, count, [since](const log_entry &e) { return e.index > since; });
 }

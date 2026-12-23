@@ -124,7 +124,8 @@ Get the current log status.
 
 ## Reset Status
 
-Reset the log status.
+Reset the log status. This also deletes all cached log entries, the same as
+[Delete](#delete), so it needs the same grant: `logs.delete`.
 
 | Key     | Value               |
 |---------|---------------------|
@@ -138,7 +139,8 @@ Reset the log status.
 
 ## Delete
 
-Delete all cached log entries.
+Delete all cached log entries, for every user, and reset the
+[status](#status). Needs the `logs.delete` grant.
 
 | Key     | Value        |
 |---------|--------------|

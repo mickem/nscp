@@ -171,7 +171,9 @@ TEST_F(LogControllerTest, EveryRouteNeedsItsGrant) {
   EXPECT_TRUE(g_core.log.empty());
 
   grant("logs.list");
+  // Reading the log is not enough to empty it, by either route.
   EXPECT_EQ(send(controller, "DELETE", "/api/v2/logs")->getCode(), HTTP_FORBIDDEN);
+  EXPECT_EQ(send(controller, "DELETE", "/api/v2/logs/status")->getCode(), HTTP_FORBIDDEN);
   EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs")), "message"), strings{"kept"});
 }
 
@@ -238,7 +240,8 @@ TEST_F(LogControllerTest, SinceAdvertisesTheNextPage) {
   fill(6);
   const auto response = send(controller, "GET", "/api/v2/logs/since", "since=0&per_page=2");
   EXPECT_EQ(response->get_headers()["X-Pagination-Count"], "5");
-  EXPECT_NE(response->get_headers()["Link"].find("?page=2&per_page=2&since=0>; rel=\"next\""), std::string::npos) << response->get_headers()["Link"];
+  EXPECT_NE(response->get_headers()["Link"].find("/api/v2/logs/since?page=2&per_page=2&since=0>; rel=\"next\""), std::string::npos)
+      << response->get_headers()["Link"];
 }
 
 TEST_F(LogControllerTest, PostWritesToTheAgentLog) {
@@ -271,12 +274,35 @@ TEST_F(LogControllerTest, PostRejectsABodyItCannotRead) {
 
 TEST_F(LogControllerTest, StatusCountsErrorsUntilItIsReset) {
   grant("logs.list");
+  grant("logs.delete");
   add("error", "first", true);
   add("info", "fine");
   add("error", "second", true);
   EXPECT_EQ(parse(*send(controller, "GET", "/api/v2/logs/status")), json::parse(R"({"errors":2,"last_error":"second"})"));
   EXPECT_EQ(send(controller, "DELETE", "/api/v2/logs/status")->getCode(), HTTP_OK);
   EXPECT_EQ(parse(*send(controller, "GET", "/api/v2/logs/status")), json::parse(R"({"errors":0,"last_error":""})"));
+}
+
+TEST_F(LogControllerTest, FilteredAndSincePagesDoNotOverlap) {
+  grant("logs.list");
+  fill(5);
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs", "level=info&page=2&per_page=2")), "message"), (strings{"message 2", "message 3"}));
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs/since", "since=0&page=2&per_page=2")), "message"), (strings{"message 3", "message 4"}));
+}
+
+TEST_F(LogControllerTest, TheLastPageLinkNamesAPageWithEntries) {
+  grant("logs.list");
+  const auto last_page_is = [this](const std::string &url, const std::string &query, const std::string &page) {
+    const auto response = send(controller, "GET", url, query);
+    const std::string link = response->get_headers()["Link"];
+    EXPECT_NE(link.find("<https://agent:8443" + url + "?page=" + page + "&"), std::string::npos) << link;
+    EXPECT_EQ(link.find("rel=\"next\""), std::string::npos) << link;
+  };
+  last_page_is("/api/v2/logs", "page=1&per_page=2", "1");
+  fill(5);
+  // Four entries are newer than index 0, five in all.
+  last_page_is("/api/v2/logs", "page=1&per_page=5", "1");
+  last_page_is("/api/v2/logs/since", "since=0&page=2&per_page=2", "2");
 }
 
 TEST_F(LogControllerTest, DeleteEmptiesTheLog) {
