@@ -975,7 +975,7 @@ is the fetch that needs a Darwin implementation (`getmntinfo`, IOKit, kqueue).
 The source split is three-way. A file named `_win.cpp` is Windows, `_unix.cpp`
 is POSIX and compiles on both Linux and macOS (`file_finder_unix.cpp`,
 `check_users_unix.cpp`), `_linux.cpp` reads procfs, sysfs or `mntent` and is
-Linux only (`check_drive_linux.cpp`, `check_disk_io_linux.cpp`,
+Linux only (`mount_source_linux.cpp`, `check_disk_io_linux.cpp`,
 `network_facts_linux.cpp`), and a Darwin reader is `_darwin.cpp`. Porting a
 module means writing the `_darwin.cpp` behind the header the `_linux.cpp`
 already implements, selecting it in an `elseif(APPLE)` branch of the module's
@@ -983,8 +983,9 @@ already implements, selecting it in an `elseif(APPLE)` branch of the module's
 the fetch are not touched. CheckSystemUnix is the worked example: each
 `*_source_linux.cpp` there has a `*_source_darwin.cpp` twin defining the same
 functions, and the pure halves both call are unit-tested on every platform.
-CheckDisk's `check_mount.cpp` still reads mntent inline behind `#ifndef WIN32`
-and has to be split out first.
+CheckDisk's mount table is already behind such a header (`mount_source.hpp`):
+`check_drivesize`, `check_mount` and the free-space collector all read it
+there, so the port starts with a `mount_source_darwin.cpp`.
 
 ### Running the integration tests on a Mac
 

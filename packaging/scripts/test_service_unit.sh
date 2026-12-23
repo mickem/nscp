@@ -5,10 +5,10 @@
 # This is the regression that matters for a monitoring agent. ProtectSystem,
 # ProtectHome and PrivateTmp are each implemented as bind mounts that land in
 # the service's /proc/mounts, and check_drivesize enumerates that file skipping
-# only pseudo filesystems and repeated mount points (check_drive_linux.cpp). A
+# only pseudo filesystems and repeated mount points (check_drive_unix.cpp). A
 # ProtectSystem bind carries the root filesystem's own type and a fresh mount
 # point, so it survives both filters and becomes an extra drive reporting / 's
-# usage with writable = 0 - and check_disk_io_linux.cpp applies the identical
+# usage with writable = 0 - and check_disk_io_unix.cpp applies the identical
 # filter, so the same phantom rows reach perfdata and OpenMetrics. Adding any
 # of those three directives back would therefore corrupt what the agent
 # reports, silently and on every Linux host. This test fails if one reappears.

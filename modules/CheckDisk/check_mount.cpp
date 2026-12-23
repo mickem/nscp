@@ -14,8 +14,7 @@
 #include <set>
 
 #ifndef WIN32
-#include <mntent.h>
-#include <stdio.h>
+#include "mount_source.hpp"
 #endif
 
 namespace po = boost::program_options;
@@ -159,20 +158,16 @@ void check_with(const PB::Commands::QueryRequestMessage::Request &request, PB::C
 std::vector<mount_point> read_mount_points() {
   std::vector<mount_point> result;
 #ifndef WIN32
-  FILE *fp = setmntent("/proc/mounts", "r");
-  if (!fp) fp = setmntent("/etc/mtab", "r");
-  if (!fp) return result;
-  struct mntent ent;
-  char buf[4096];
-  while (getmntent_r(fp, &ent, buf, sizeof(buf)) != nullptr) {
+  std::vector<mount_source::mount_entry> mounts;
+  mount_source::read_mounts(mounts);
+  for (const mount_source::mount_entry &e : mounts) {
     mount_point m;
-    m.device = ent.mnt_fsname ? ent.mnt_fsname : "";
-    m.mount = ent.mnt_dir ? ent.mnt_dir : "";
-    m.fstype = ent.mnt_type ? ent.mnt_type : "";
-    m.options = ent.mnt_opts ? ent.mnt_opts : "";
+    m.device = e.device;
+    m.mount = e.mountpoint;
+    m.fstype = e.fstype;
+    m.options = e.options;
     result.push_back(m);
   }
-  endmntent(fp);
 #endif
   return result;
 }

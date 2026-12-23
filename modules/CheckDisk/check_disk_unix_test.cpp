@@ -13,7 +13,7 @@
 // those objects without a module wrapper, so define it here.
 nscapi::helper_singleton *nscapi::plugin_singleton = new nscapi::helper_singleton();
 
-// Test seam exported by check_drive_linux.cpp: maps a filesystem type string to
+// Test seam exported by check_drive_unix.cpp: maps a filesystem type string to
 // the drive-type keyword used by the `type` filter field (no syscalls, so it is
 // directly unit-testable).
 extern std::string checkdisk_unix_classify_fs(const std::string &fstype);
@@ -117,4 +117,49 @@ TEST(CheckDiskUnixMountSource, UnresolvableSourcesReturnEmpty) {
 TEST(CheckDiskUnixMountSource, RealpathFailureFallsBackToLiteralPath) {
   const auto broken = [](const std::string &) { return std::string(); };
   EXPECT_EQ(checkdisk_unix_mount_source_to_disk("/dev/sda1", broken, fake_slaves()), "sda");
+}
+
+// The mount reader itself (mount_source.hpp), against the machine the test
+// runs on. Every Unix has a root filesystem with room on it, which is all
+// these assume; the platform's reader is what is under test.
+#include "mount_source.hpp"
+
+TEST(CheckDiskMountSource, TheMountTableListsTheRoot) {
+  std::vector<mount_source::mount_entry> mounts;
+  ASSERT_TRUE(mount_source::read_mounts(mounts));
+  bool root = false;
+  for (const mount_source::mount_entry &m : mounts) {
+    EXPECT_FALSE(m.mountpoint.empty());
+    EXPECT_FALSE(m.fstype.empty()) << m.mountpoint;
+    if (m.mountpoint == "/") root = true;
+  }
+  EXPECT_TRUE(root);
+}
+
+TEST(CheckDiskMountSource, SpaceOfTheRootAddsUp) {
+  mount_source::space space;
+  ASSERT_TRUE(mount_source::read_space("/", space));
+  EXPECT_GT(space.total, 0u);
+  EXPECT_LE(space.free, space.total);
+  // What is reserved for root is free but not available.
+  EXPECT_LE(space.user_free, space.free);
+  EXPECT_LE(space.inodes_free, space.inodes_total);
+}
+
+TEST(CheckDiskMountSource, SpaceOfAMissingPathIsNotAnAnswer) {
+  mount_source::space space;
+  EXPECT_FALSE(mount_source::read_space("/no/such/path/for/the/mount/source/test", space));
+}
+
+TEST(CheckDiskMountSource, OnlyADevicePathHasACanonicalName) {
+  EXPECT_EQ(mount_source::canonical_device(""), "");
+  EXPECT_EQ(mount_source::canonical_device("tmpfs"), "");
+  EXPECT_EQ(mount_source::canonical_device("server:/export"), "");
+  EXPECT_EQ(mount_source::canonical_device("/dev/no-such-device-for-the-test"), "");
+  EXPECT_EQ(mount_source::canonical_device("/dev/null"), "/dev/null");
+}
+
+TEST(CheckDiskMountSource, WhatIsNotABlockDeviceHasNoBackingDisk) {
+  EXPECT_EQ(mount_source::backing_disk("tmpfs"), "");
+  EXPECT_EQ(mount_source::backing_disk("server:/export"), "");
 }
