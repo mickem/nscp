@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "ncpa_nodes.hpp"
 #include "ncpa_protocol.hpp"
 #include "ncpa_sources.hpp"
 
@@ -26,6 +27,11 @@ struct ncpa_config {
   std::string backup_token;
   bool allow_arguments = false;
   ncpa::plugin_policy plugins;
+  // NCPA's `[general] default_units`: the `units` a request gets when it
+  // names none. Empty scales nothing.
+  std::string default_units;
+  // What `system/agent_version` answers, and whether it answers it.
+  ncpa::tree_options tree;
   int auth_max_failures = auth_rate_limiter::kDefaultMaxFailures;
   int auth_block_seconds = auth_rate_limiter::kDefaultBlockSeconds;
 };
@@ -57,14 +63,22 @@ struct ncpa_auth_state {
   net::connection_log_throttle refusals;
 };
 
+// The `delta` samples of the built-in tree. Owned by the module and handed to
+// each controller, so a settings reload - which builds a new controller -
+// keeps the previous samples.
+struct ncpa_tree_state {
+  ncpa::delta_store deltas;
+};
+
 // The one controller on /api. It authenticates the request, resolves the node
-// path and answers in the NCPA JSON shapes; the `plugins/` node hands the
-// request to the core as an ordinary query. Called from several worker
+// path and answers in the NCPA JSON shapes: the built-in tree (cpu, memory,
+// system, user) from the agent's checks and facts, and the `plugins/` node by handing
+// the request to the core as an ordinary query. Called from several worker
 // threads at once (setWorkerThreads), so everything it holds is either
 // immutable or locks for itself.
 class ncpa_controller : public Mongoose::RegexpController {
  public:
-  ncpa_controller(ncpa_config config, std::shared_ptr<ncpa_sources> sources, std::shared_ptr<ncpa_auth_state> auth);
+  ncpa_controller(ncpa_config config, std::shared_ptr<ncpa_sources> sources, std::shared_ptr<ncpa_auth_state> auth, std::shared_ptr<ncpa_tree_state> tree);
 
   void api(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
 
@@ -76,6 +90,12 @@ class ncpa_controller : public Mongoose::RegexpController {
   // /api/plugins and /api/plugins/<name>/<args...>
   void plugins(const std::vector<std::string> &path, const ncpa::form_vector &args, bool check_mode, const std::string &full_path, const std::string &remote,
                Mongoose::StreamResponse &response);
+  // Everything that is not `plugins/`: walk or check a node of the built-in
+  // tree. An empty path is the root.
+  void tree(const std::vector<std::string> &path, const ncpa::form_vector &args, bool check_mode, const std::string &full_path, const std::string &remote,
+            Mongoose::StreamResponse &response);
+  // What the built-in tree is answered from, for one request.
+  ncpa::tree_sources tree_sources() const;
   // The names `plugins/` lists, sorted.
   std::vector<std::string> exposed_plugins() const;
 
@@ -83,6 +103,9 @@ class ncpa_controller : public Mongoose::RegexpController {
   std::shared_ptr<ncpa_sources> sources_;
   // Shared with the module; see ncpa_auth_state.
   std::shared_ptr<ncpa_auth_state> auth_;
+  std::shared_ptr<ncpa_tree_state> tree_;
+  // system/node, read when the controller is built.
+  std::string host_name_;
   // The tokens accepted so far, so a poller pays the derivation once rather
   // than on every request. Guarded by auth_->mutex. Per controller, as the
   // tokens are: a reload with new tokens starts with an empty cache.

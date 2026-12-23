@@ -12,6 +12,7 @@
 #include <string>
 
 #include "path_manager.hpp"
+#include "storage_admin.hpp"
 #include "storage_backend.hpp"
 
 struct sqlite3;
@@ -50,7 +51,14 @@ namespace core {
 // Entries are PERSISTENT unless a put says TRANSIENT; a transient entry
 // expires once it has not been written or read for its TTL (see
 // storage_backend for the contract, the constants below for the timing).
-class storage_sqlite_backend : public storage_backend {
+//
+// It is also what `nscp storage` works on (storage_admin): a separate
+// connection from another process, which is safe beside a running agent -
+// every change is one BEGIN IMMEDIATE transaction, and a database the agent
+// holds longer than the busy timeout is reported as busy, never as damaged.
+// The administrative operations never move a database aside, never fall back
+// to memory, and the read-only ones never create, import or prune anything.
+class storage_sqlite_backend : public storage_backend, public storage_admin {
  public:
   // The layout this build creates and understands. A database with a higher
   // one was written by a newer agent and is refused (moved aside).
@@ -95,6 +103,18 @@ class storage_sqlite_backend : public storage_backend {
   // True when no file could be had and the store lives in memory.
   bool is_in_memory();
 
+  // storage_admin (`nscp storage`).
+  std::string kind() const override { return "sqlite"; }
+  std::string location() const override { return get_filename(); }
+  bool records_metadata() const override { return true; }
+  bool writes_through() const override { return true; }
+  bool owners_by_name() const override { return false; }
+  storage_admin_result admin_list(const storage_selection &selection, bool include_expired, record_list &records) override;
+  storage_admin_result admin_delete(const storage_selection &selection, bool dry_run, storage_change_report &report) override;
+  storage_admin_result admin_move(const storage_move &request, bool dry_run, storage_change_report &report) override;
+  storage_admin_result admin_import(const record_list &records, conflict_policy on_conflict, bool dry_run, storage_change_report &report) override;
+  storage_admin_result admin_prune(bool dry_run, storage_change_report &report) override;
+
  private:
   enum class open_result { ok, corrupt, newer, busy, failed };
 
@@ -137,6 +157,15 @@ class storage_sqlite_backend : public storage_backend {
   sqlite3_stmt *prune_entries_;
   sqlite3_stmt *drop_expired_;
   sqlite3_stmt *drop_owner_expired_;
+  // Only `nscp storage` uses these: prepared the first time it does
+  // (prepare_admin_statements), so an agent never prepares them.
+  sqlite3_stmt *admin_select_;
+  sqlite3_stmt *admin_delete_;
+  sqlite3_stmt *admin_drop_empty_owners_;
+  sqlite3_stmt *admin_entry_state_;
+  sqlite3_stmt *admin_delete_entry_;
+  sqlite3_stmt *admin_move_entry_;
+  sqlite3_stmt *admin_put_;
 
   logging::logger_instance get_logger() const { return logger_; }
 
@@ -148,8 +177,11 @@ class storage_sqlite_backend : public storage_backend {
   // agent that stores nothing leaves nothing in its data folder, as the file
   // store never did, and neither does a one-shot `nscp client` or `nscp test`.
   bool nothing_stored() const;
-  open_result open_database(const std::string &name, std::string &error);
-  open_result create_or_check_schema(std::string &error);
+  // read_only: only to read (`nscp storage list`): the tables of an existing
+  // database are checked without taking the write lock, so a reader does not
+  // wait for an agent in the middle of a request.
+  open_result open_database(const std::string &name, std::string &error, bool read_only = false);
+  open_result create_or_check_schema(std::string &error, bool read_only);
   // What the tables must have for this build to read them (see kSchema).
   open_result check_tables(std::string &error);
   // An SQLite result code: SQLITE_OK, or why a statement was not prepared.
@@ -185,6 +217,45 @@ class storage_sqlite_backend : public storage_backend {
   void prune_expired(bool force);
   bool read_meta(const std::string &key, std::string &value, bool &found);
   bool write_meta(const std::string &key, const std::string &value);
+
+  // ----- storage_admin --------------------------------------------------
+  // How an administrative operation may open the database.
+  enum class admin_open_mode {
+    // Only an existing database, as it is: nothing created, imported or
+    // pruned. No database at all answers nothing_stored.
+    read,
+    // An existing database, or the one the agent would create to import an
+    // old nsclient.db waiting next to it: write verbs work on what the agent
+    // would see. Neither at all answers nothing_stored.
+    write_existing,
+    // Created when there is none (import).
+    create
+  };
+  // Never moves a database aside and never falls back to memory: what this
+  // build cannot use is reported and left for the agent to deal with.
+  //
+  // dry_run: a write verb that only says what it would do. When there is no
+  // database yet it works on a copy in memory (with the old nsclient.db
+  // imported into it, if one is waiting), so a dry run creates nothing.
+  storage_admin_result admin_open(admin_open_mode mode, bool dry_run = false);
+  int prepare_admin_statements(std::string &error);
+  // Why the last statement failed: busy when another process holds the
+  // database, failed otherwise.
+  storage_admin_result admin_failure(const std::string &what) const;
+  struct admin_row {
+    std::int64_t owner_id;
+    storage_record record;
+  };
+  bool admin_select_rows(const storage_selection &selection, bool include_expired, std::int64_t now, std::vector<admin_row> &rows);
+  enum class entry_state { absent, live, expired };
+  bool admin_entry_state(std::int64_t owner_id, const std::string &context, const std::string &key, std::int64_t now, entry_state &state);
+  bool admin_delete_one(std::int64_t owner_id, const std::string &context, const std::string &key);
+  bool admin_drop_empty_owners(std::size_t &removed);
+  // The entries of an old nsclient.db the agent has not imported yet (it
+  // will, the next time it opens the database), as they will be once it has:
+  // under owners known by name only. For the read-only verbs, which must not
+  // import it themselves.
+  bool admin_pending_legacy(record_list &records, std::string &warning);
 
   friend class sqlite_operation;
 };

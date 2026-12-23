@@ -9,6 +9,9 @@
 		"reload"		: true,
 		"experimental"	: true
 	},
-	"command line exec" : true,
+	"cli" : {
+		"install"	: "Set up the NCPA server: enable the module and the checks and facts its node tree is answered from, set the token and allowed hosts",
+		"token"		: "Set the NCPA token, or the backup token, stored hashed"
+	},
 	"prepare_shutdown" : true
 }

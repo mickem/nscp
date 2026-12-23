@@ -21,11 +21,14 @@
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
 #include <nscp/password_hash.hpp>
+#include <sstream>
 #include <str/utf8.hpp>
 #include <str/utils.hpp>
 #include <str/xtos.hpp>
+#include <vector>
 
 #include "ncpa_controller.hpp"
+#include "ncpa_nodes.hpp"
 #include "ncpa_sources.hpp"
 
 namespace sh = nscapi::settings_helper;
@@ -33,9 +36,22 @@ namespace sh = nscapi::settings_helper;
 namespace {
 const char *const kDefaultPort = "5693";
 const char *const kSettingsPath = "/settings/NCPA/server";
+// What a stock NCPA agent ships in ncpa.cfg (`default_units = Gi`), so a
+// check written against one reads the same here.
+const char *const kDefaultUnits = "Gi";
+// The modules whose checks the built-in tree is answered by (modules/
+// CheckSystemUnix registers under the same name off Windows), and where the
+// system module's fact sets are switched on: system/* reads the `os` set.
+const char *const kSystemModule = "CheckSystem";
+const char *const kUsersModule = "CheckSecurity";
+#ifdef WIN32
+const char *const kSystemFactsPath = "/settings/system/windows/facts";
+#else
+const char *const kSystemFactsPath = "/settings/system/unix/facts";
+#endif
 }  // namespace
 
-NCPAServer::NCPAServer() : auth_(std::make_shared<ncpa_auth_state>()) {}
+NCPAServer::NCPAServer() : auth_(std::make_shared<ncpa_auth_state>()), tree_(std::make_shared<ncpa_tree_state>()) {}
 NCPAServer::~NCPAServer() {
   try {
     stop_server();
@@ -117,6 +133,13 @@ bool NCPAServer::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode mo
                   "Which queries the plugins node exposes: `any` (every registered query - checks, aliases and external scripts), `scripts` (only "
                   "the commands CheckExternalScripts registers) or a comma-separated list of query names. A query that is not exposed answers "
                   "exactly like one that does not exist.")
+      .add_string("default units", sh::string_key(&config.default_units, kDefaultUnits), "DEFAULT UNITS",
+                  "The `units` a request to the built-in tree gets when it names none (NCPA's `[general] default_units`): k, Ki, M, Mi, G, Gi, T or Ti, "
+                  "scaling byte values such as memory/virtual. The default, Gi, is what a stock NCPA agent ships with. B reports whole bytes. "
+                  "check_ncpa.py -u overrides it per check; the plugins node is not affected.")
+      .add_bool("expose version", sh::bool_key(&config.tree.expose_version, true), "EXPOSE VERSION",
+                "Whether system/agent_version reports the NSClient++ version. False answers `hidden`; the node stays, since the Nagios XI wizard "
+                "reads it.")
       .add_int("auth rate limit max failures", sh::int_key(&config.auth_max_failures, auth_rate_limiter::kDefaultMaxFailures), "AUTH RATE LIMIT (FAILURES)",
                "How many consecutive wrong tokens from one address block it. Default 10; 0 disables the limiter.")
       .add_int("auth rate limit block seconds", sh::int_key(&config.auth_block_seconds, auth_rate_limiter::kDefaultBlockSeconds),
@@ -175,6 +198,10 @@ bool NCPAServer::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode mo
       return true;
     }
   }
+  // The core's string is "<version> <build date>"; NCPA answers the bare
+  // version, which is what the Nagios XI wizard compares.
+  const std::string version = get_core()->getApplicationVersionString();
+  config.tree.agent_version = version.substr(0, version.find(' '));
   if (config.token.empty()) {
     // Started anyway, so the port answers and the log line below is what a
     // failing poller leads the operator to.
@@ -278,7 +305,7 @@ bool NCPAServer::loadModuleEx(std::string alias, const NSCAPI::moduleLoadMode mo
     server_->setThreadReporting("ncpa server", NSC_THREAD_REPORTER);
     // No error sink is installed: it is process-global and the WEB server owns
     // it. The controller catches and logs its own failures.
-    server_->registerController(new ncpa_controller(config, std::make_shared<ncpa_sources>(get_core(), get_id(), config.plugins.needs_module()), auth_));
+    server_->registerController(new ncpa_controller(config, std::make_shared<ncpa_sources>(get_core(), get_id(), config.plugins.needs_module()), auth_, tree_));
     if (!server_->start(bind)) {
       NSC_LOG_ERROR("NCPA: the NCPA listener has NOT been started on port " + port + " (" + bind + "; see the error above). Fix the configuration and reload.");
       server_.reset();
@@ -315,23 +342,100 @@ bool NCPAServer::unloadModule() {
   return true;
 }
 
-bool NCPAServer::commandLineExec(const int target_mode, const PB::Commands::ExecuteRequestMessage::Request &request,
-                                 PB::Commands::ExecuteResponseMessage::Response *response, const PB::Commands::ExecuteRequestMessage &) {
-  // `nscp ncpa <command> ...` from the CLI, or `nscp --module NCPAServer
-  // <command> ...`: as the WEB server's `nscp web ...`.
-  std::string command = request.command();
-  if (command == "ncpa" && request.arguments_size() > 0)
-    command = request.arguments(0);
-  else if (target_mode == NSCAPI::target_module && request.arguments_size() > 0)
-    command = request.arguments(0);
-  else if (command.empty() && target_mode == NSCAPI::target_module)
-    command = "help";
-  if (command == "token") return cli_token(request, response);
-  if (target_mode == NSCAPI::target_module) {
-    nscapi::protobuf::functions::set_response_bad(*response, "Usage: nscp ncpa token --help");
+bool NCPAServer::stage_token(nscapi::protobuf::functions::settings_query &query, const std::string &key, const std::string &token, std::string &how,
+                             std::string &error) {
+  std::string stored = token;
+  if (!password_hash::is_hashed(token)) {
+    stored = password_hash::hash_password(token);
+    if (stored.empty()) {
+      error = "Failed to hash the token (RNG / KDF failure)";
+      return false;
+    }
+  }
+  query.set(kSettingsPath, key, stored);
+  // Without OpenSSL hash_password() hands back the clear text; say what was
+  // actually written rather than claim a hash this build cannot make.
+  how = password_hash::is_hashed(stored) ? "stored hashed" : "stored in clear text: this build has no password hashing";
+  return true;
+}
+
+bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
+  namespace po = boost::program_options;
+  namespace pf = nscapi::protobuf::functions;
+  po::variables_map vm;
+  po::options_description desc;
+
+  std::string token, allowed_hosts, port, default_units;
+  // clang-format off
+  desc.add_options()
+      ("help", "Show help.")
+      ("token,t", po::value<std::string>(&token),
+       "The NCPA token (what check_ncpa.py passes as -t). Stored hashed. Left as it is when not given; until one is set every request is refused.")
+      ("allowed-hosts,h", po::value<std::string>(&allowed_hosts),
+       "Which hosts may connect, written to /settings/default like `nscp web install` does (so it applies to the other servers too). Left as it is "
+       "when not given.")
+      ("port", po::value<std::string>(&port), "Port to listen on. Left as it is (default 5693) when not given.")
+      ("default-units", po::value<std::string>(&default_units),
+       "The `units` a request gets when it names none: k, Ki, M, Mi, G, Gi, T or Ti. Left as it is (default Gi, as a stock NCPA agent) when not given.")
+      ;
+  // clang-format on
+  try {
+    nscapi::program_options::basic_command_line_parser cmd(request);
+    cmd.options(desc);
+    po::store(cmd.run(), vm);
+    po::notify(vm);
+    if (vm.count("help")) {
+      pf::set_response_good(*response, nscapi::program_options::help(desc));
+      return true;
+    }
+  } catch (...) {
+    nscapi::program_options::report_command_exception(desc, request.command(), *response);
     return true;
   }
-  return false;
+
+  std::stringstream result;
+  pf::settings_query s(get_id());
+  s.set("/modules", "NCPAServer", "enabled");
+  result << "Enabled NCPAServer." << std::endl;
+  // The built-in tree is answered by the system module's checks (cpu, memory,
+  // system/uptime), the users check (user) and the system module's `os`
+  // facts (the rest of system).
+  s.set("/modules", kSystemModule, "enabled");
+  s.set("/modules", kUsersModule, "enabled");
+  s.set(kSystemFactsPath, "os", "true");
+  result << "Enabled " << kSystemModule << " and " << kUsersModule << ", and the 'os' facts under " << kSystemFactsPath
+         << ": the NCPA cpu, memory, system and user nodes are answered from them." << std::endl;
+  if (vm.count("token")) {
+    std::string how, error;
+    if (!stage_token(s, "token", token, how, error)) {
+      pf::set_response_bad(*response, error);
+      return true;
+    }
+    result << "Token set (" << how << ")." << std::endl;
+  } else {
+    result << "No token given: every request is refused until one is set (`nscp ncpa token --set <token>`)." << std::endl;
+  }
+  if (vm.count("allowed-hosts")) {
+    s.set("/settings/default", "allowed hosts", allowed_hosts);
+    result << "Allowed hosts: " << allowed_hosts << std::endl;
+  }
+  if (vm.count("port")) {
+    s.set(kSettingsPath, "port", port);
+    result << "Port: " << port << std::endl;
+  }
+  if (vm.count("default-units")) {
+    s.set(kSettingsPath, "default units", default_units);
+    result << "Default units: " << default_units << std::endl;
+  }
+  s.save();
+  get_core()->settings_query(s.request(), s.response());
+  if (!s.validate_response()) {
+    pf::set_response_bad(*response, s.get_response_error());
+    return true;
+  }
+  result << "Restart NSClient++ for the change to take effect.";
+  pf::set_response_good(*response, result.str());
+  return true;
 }
 
 bool NCPAServer::cli_token(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
@@ -374,25 +478,18 @@ bool NCPAServer::cli_token(const PB::Commands::ExecuteRequestMessage::Request &r
     return true;
   }
   const std::string key = backup ? "backup token" : "token";
-  std::string stored = token;
-  if (!password_hash::is_hashed(token)) {
-    stored = password_hash::hash_password(token);
-    if (stored.empty()) {
-      pf::set_response_bad(*response, "Failed to hash the token (RNG / KDF failure)");
-      return true;
-    }
-  }
   pf::settings_query s(get_id());
-  s.set(kSettingsPath, key, stored);
+  std::string how, error;
+  if (!stage_token(s, key, token, how, error)) {
+    pf::set_response_bad(*response, error);
+    return true;
+  }
   s.save();
   get_core()->settings_query(s.request(), s.response());
   if (!s.validate_response()) {
     pf::set_response_bad(*response, s.get_response_error());
     return true;
   }
-  // Without OpenSSL hash_password() hands back the clear text; say what was
-  // actually written rather than claim a hash this build cannot make.
-  const std::string how = password_hash::is_hashed(stored) ? "stored hashed" : "stored in clear text: this build has no password hashing";
   pf::set_response_good(*response, "The " + key + " under " + kSettingsPath + " has been updated (" + how + ")." + "\n" +
                                        "Reload the NCPA server or restart NSClient++ for the change to take effect.");
   return true;

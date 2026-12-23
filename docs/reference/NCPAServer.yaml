@@ -99,6 +99,22 @@ common:
           description: The private key for the certificate if it is not in the same file.
           sample: false
           title: TLS PRIVATE KEY
+        default units:
+          advanced: false
+          default_value: Gi
+          description: 'The `units` a request to the built-in tree gets when it names none (NCPA''s `[general]
+            default_units`): k, Ki, M, Mi, G, Gi, T or Ti, scaling byte values such as memory/virtual.
+            The default, Gi, is what a stock NCPA agent ships with. B reports whole bytes. check_ncpa.py
+            -u overrides it per check; the plugins node is not affected.'
+          sample: false
+          title: DEFAULT UNITS
+        expose version:
+          advanced: false
+          default_value: 'true'
+          description: Whether system/agent_version reports the NSClient++ version. False answers `hidden`;
+            the node stays, since the Nagios XI wizard reads it.
+          sample: false
+          title: EXPOSE VERSION
         plugins:
           advanced: false
           default_value: any

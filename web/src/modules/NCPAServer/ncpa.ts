@@ -1,6 +1,6 @@
 // What the NCPA server page knows about NCPAServer's settings
 // (modules/NCPAServer/NCPAServer.cpp).
-import { Settings } from "../../api/api.ts";
+import { Settings, SettingsDescription } from "../../api/api.ts";
 import { httpTlsKeys } from "../kit/httpTls.ts";
 import { fixed, KeyTable, tableIni } from "../kit/keys.ts";
 import type { Risk } from "../kit/RiskBanner.tsx";
@@ -20,6 +20,8 @@ export const NCPA_TABLE: KeyTable = {
     "backup token": { builtIn: fixed("") },
     plugins: { builtIn: fixed("any") },
     "allow arguments": { builtIn: fixed("false") },
+    "default units": { builtIn: fixed("Gi") },
+    "expose version": { builtIn: fixed("true") },
     "auth rate limit max failures": { builtIn: fixed("10") },
     "auth rate limit block seconds": { builtIn: fixed("60") },
     ...httpTlsKeys(),
@@ -36,13 +38,37 @@ export function tokenRisk(token: string): Risk | null {
     ? {
         severity: "warning",
         title: "No token: every request is refused",
-        reason:
-          "Set the token check_ncpa.py sends with -t (nscp ncpa token --set stores it hashed).",
+        reason: "Set the token check_ncpa.py sends with -t (nscp ncpa token --set stores it hashed).",
       }
     : null;
 }
 
 const isTrue = (v: string) => v.toLowerCase() === "true" || v === "1";
+
+// The built-in tree is answered by the agent's own checks and facts: cpu,
+// memory and system/uptime by the system module's checks, user by
+// CheckSecurity's check_users, and the rest of system by the system module's
+// `os` facts, which are off until switched on.
+const SYSTEM_FACTS = /^\/settings\/system\/(windows|unix)\/facts$/;
+const USERS_MODULE = "CheckSecurity";
+
+export interface TreeSources {
+  // No system module is loaded: cpu, memory and system have nothing to answer from.
+  systemMissing: boolean;
+  // CheckSecurity is not loaded: user has nothing to answer from.
+  usersMissing: boolean;
+  // Where the `os` facts are switched on, when they are off; null when they
+  // are on (or there is no system module to switch them on in).
+  osFactsOff: { path: string } | null;
+}
+
+export function treeSources(descriptions: SettingsDescription[]): TreeSources {
+  const os = descriptions.find((d) => SYSTEM_FACTS.test(d.path) && d.key === "os");
+  const usersMissing = !descriptions.some((d) => d.plugins.includes(USERS_MODULE));
+  if (os === undefined) return { systemMissing: true, usersMissing, osFactsOff: null };
+  const on = isTrue(os.value || os.default_value || "false");
+  return { systemMissing: false, usersMissing, osFactsOff: on ? null : { path: os.path } };
+}
 
 export function argumentsRisk(allow: string, plugins: string): Risk | null {
   if (!isTrue(allow)) return null;

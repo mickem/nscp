@@ -5,13 +5,17 @@
 
 #include <boost/filesystem.hpp>
 #include <boost/thread/locks.hpp>
+#include <ctime>
 #include <file_helpers.hpp>
 #include <fstream>
 #include <memory>
+#include <net/socket/socket_helpers.hpp>
 #include <nscapi/protobuf/io.hpp>
+#include <set>
 #include <str/utf8.hpp>
 #include <str/xtos.hpp>
 #include <utility>
+#include <vector>
 
 const std::string nsclient::core::storage_backend::legacy_owner = "";
 
@@ -67,7 +71,13 @@ bool write_chunk(::google::protobuf::io::CodedOutputStream &stream, const T &obj
 }  // namespace
 
 nsclient::core::storage_file_backend::storage_file_backend(path_instance path, logging::logger_instance logger, std::string file, std::string tmp_file)
-    : path_(std::move(path)), logger_(std::move(logger)), file_(std::move(file)), tmp_file_(std::move(tmp_file)), has_changed_(false) {}
+    : path_(std::move(path)),
+      logger_(std::move(logger)),
+      file_(std::move(file)),
+      tmp_file_(std::move(tmp_file)),
+      has_changed_(false),
+      admin_loaded_(false),
+      admin_read_(0) {}
 
 void nsclient::core::storage_file_backend::load() { read(); }
 
@@ -292,3 +302,230 @@ bool nsclient::core::storage_file_backend::save() {
 
 std::string nsclient::core::storage_file_backend::get_filename() const { return path_->expand_path(file_); }
 std::string nsclient::core::storage_file_backend::get_tmp_name() const { return path_->expand_path(tmp_file_); }
+
+// ----- storage_admin (`nscp storage`) ----------------------------------------
+
+namespace {
+typedef nsclient::core::storage_admin_result admin_result;
+typedef nsclient::core::storage_admin_result::code_type admin_code;
+
+std::int64_t unix_now() { return static_cast<std::int64_t>(std::time(nullptr)); }
+
+nsclient::core::storage_record to_record(const nsclient::core::storage_file_backend::storage_item &item) {
+  // Known by its name only, as the SQLite store keeps an owner imported from
+  // this file until a module adopts it.
+  nsclient::core::storage_record r;
+  r.alias = item.owner;
+  r.entry.CopyFrom(item.entry);
+  return r;
+}
+
+std::string entry_name(const std::string &owner, const std::string &context, const std::string &key) {
+  return nsclient::core::describe_owner("", owner, true) + " / " + context + " / " + key;
+}
+
+// The owners that hold something.
+std::set<std::string> owner_names(const storage_type &storage) {
+  std::set<std::string> ret;
+  for (const storage_type::value_type &v : storage) ret.insert(std::get<0>(v.first));
+  return ret;
+}
+std::size_t owners_gone(const storage_type &before, const storage_type &after) {
+  const std::set<std::string> a = owner_names(before);
+  const std::set<std::string> b = owner_names(after);
+  std::size_t count = 0;
+  for (const std::string &name : a) {
+    if (b.find(name) == b.end()) count++;
+  }
+  return count;
+}
+}  // namespace
+
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_load(const bool write) {
+  if (!admin_loaded_) {
+    admin_read_ = static_cast<int>(read());
+    admin_loaded_ = true;
+  }
+  const read_status status = static_cast<read_status>(admin_read_);
+  if (status == read_status::incomplete) {
+    if (write) {
+      return admin_result::make(admin_code::failed,
+                                get_filename() + " could not be read to the end; it is not changed, since writing it back would lose what could not be read");
+    }
+    return admin_result::make(admin_code::ok, get_filename() + " could not be read to the end: only what could be read is shown");
+  }
+  if (status == read_status::missing && !write) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
+  return admin_result::success();
+}
+
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_save(storage_type updated) {
+  {
+    boost::unique_lock<boost::shared_mutex> writeLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
+    if (!writeLock.owns_lock()) return admin_result::make(admin_code::failed, "could not get the storage mutex");
+    storage_.swap(updated);
+    has_changed_ = true;
+  }
+  if (!save()) return admin_result::make(admin_code::failed, "could not write " + get_filename() + " (see the error above)");
+  // Written by a root run (`sudo nscp storage ...`), the file would be root's
+  // and the service could no longer read it: hand it to the owner of its
+  // directory, as the SQLite store does with a database it creates.
+  try {
+    const std::string file = get_filename();
+    const std::string reference = boost::filesystem::path(file).parent_path().string();
+    std::string error;
+    if (socket_helpers::adopt_file_owner(file, reference, error) == socket_helpers::owner_handoff::failed) {
+      return admin_result::make(
+          admin_code::ok, error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(file, reference, false));
+    }
+  } catch (const std::exception &e) {
+    return admin_result::make(admin_code::ok, "could not hand " + get_filename() + " to the service account: " + utf8::utf8_from_native(e.what()));
+  }
+  return admin_result::success();
+}
+
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_list(const storage_selection &selection, bool, record_list &records) {
+  const admin_result loaded = admin_load(false);
+  if (!loaded.ok()) return loaded;
+  boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
+  if (!readLock.owns_lock()) return admin_result::make(admin_code::failed, "could not get the storage mutex");
+  // Nothing expires here, so there is nothing expired to include.
+  for (const storage_type::value_type &v : storage_) {
+    if (selection.matches("", v.second.owner, v.second.entry.context(), v.second.entry.key(), true)) records.push_back(to_record(v.second));
+  }
+  return loaded;
+}
+
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_delete(const storage_selection &selection, const bool dry_run,
+                                                                                        storage_change_report &report) {
+  const admin_result loaded = admin_load(true);
+  if (!loaded.ok()) return loaded;
+  if (static_cast<read_status>(admin_read_) == read_status::missing) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
+  storage_type updated;
+  {
+    boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
+    if (!readLock.owns_lock()) return admin_result::make(admin_code::failed, "could not get the storage mutex");
+    for (const storage_type::value_type &v : storage_) {
+      if (selection.matches("", v.second.owner, v.second.entry.context(), v.second.entry.key(), true)) {
+        report.changed++;
+      } else {
+        updated.insert(v);
+      }
+    }
+    report.owners_removed = owners_gone(storage_, updated);
+  }
+  if (dry_run || report.changed == 0) return admin_result::success();
+  return admin_save(updated);
+}
+
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_move(const storage_move &request, const bool dry_run,
+                                                                                      storage_change_report &report) {
+  const admin_result loaded = admin_load(true);
+  if (!loaded.ok()) return loaded;
+  if (static_cast<read_status>(admin_read_) == read_status::missing) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
+  storage_type updated;
+  {
+    boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
+    if (!readLock.owns_lock()) return admin_result::make(admin_code::failed, "could not get the storage mutex");
+    std::vector<storage_type::const_iterator> moving;
+    for (storage_type::const_iterator it = storage_.begin(); it != storage_.end(); ++it) {
+      if (request.from.matches("", it->second.owner, it->second.entry.context(), it->second.entry.key(), true)) moving.push_back(it);
+    }
+    if (moving.empty()) return admin_result::make(admin_code::refused, "nothing is stored under that selection");
+    const std::string source = moving.front()->second.owner;
+    for (const storage_type::const_iterator &it : moving) {
+      if (it->second.owner != source) {
+        return admin_result::make(admin_code::refused, "the selection matches more than one owner (" + describe_owner("", source, true) + ", " +
+                                                           describe_owner("", it->second.owner, true) + ", ...): name the one to rename");
+      }
+    }
+    // One name per owner: the alias when one is given, else the module.
+    const std::string target =
+        request.to_plugin || request.to_alias ? storage_owner(request.to_plugin.get_value_or(""), request.to_alias.get_value_or("")).name() : source;
+    if (target.empty() && !source.empty()) {
+      // ("", "") is the legacy owner here, not "the same module, no alias".
+      return admin_result::make(admin_code::refused,
+                                "this store knows an owner by one name (the alias, or the module when there is none): with --to-alias \"\" give the "
+                                "module as --to-plugin");
+    }
+    updated = storage_;
+    std::vector<std::pair<storage_key, storage_item>> moved;
+    for (const storage_type::const_iterator &it : moving) {
+      PB::Storage::Storage_Entry entry = it->second.entry;
+      if (request.to_context) entry.set_context(request.to_context.value());
+      if (request.to_key) entry.set_key(request.to_key.value());
+      const storage_key to = mk_key(target, entry.context(), entry.key());
+      if (to == it->first) return admin_result::make(admin_code::refused, "the target is the entry itself: nothing to rename");
+      if (storage_.find(to) != storage_.end()) report.conflicts.push_back(entry_name(target, entry.context(), entry.key()));
+      moved.emplace_back(to, mk_item(target, entry));
+    }
+    if (!report.conflicts.empty() && request.on_conflict == conflict_policy::refuse) {
+      return admin_result::make(admin_code::refused, str::xtos(report.conflicts.size()) +
+                                                         " of the entries to move are already stored under the target: nothing was changed. "
+                                                         "--merge keeps those, --overwrite replaces them");
+    }
+    for (const storage_type::const_iterator &it : moving) updated.erase(it->first);
+    for (const std::pair<storage_key, storage_item> &m : moved) {
+      if (storage_.find(m.first) != storage_.end()) {
+        if (request.on_conflict == conflict_policy::keep_target) {
+          report.kept++;
+          continue;
+        }
+        report.replaced++;
+      }
+      updated[m.first] = m.second;
+      report.changed++;
+    }
+    report.owners_removed = owners_gone(storage_, updated);
+  }
+  if (dry_run) return admin_result::success();
+  return admin_save(updated);
+}
+
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_import(const record_list &records, const conflict_policy on_conflict,
+                                                                                        const bool dry_run, storage_change_report &report) {
+  const admin_result loaded = admin_load(true);
+  if (!loaded.ok()) return loaded;
+  const std::int64_t now = unix_now();
+  storage_type updated;
+  {
+    boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
+    if (!readLock.owns_lock()) return admin_result::make(admin_code::failed, "could not get the storage mutex");
+    updated = storage_;
+    std::vector<std::pair<storage_key, storage_item>> planned;
+    for (const storage_record &r : records) {
+      PB::Storage::Storage_Entry e = r.entry;
+      if (e.last_written() <= 0) e.set_last_written(now);
+      // This store keeps everything for good, but an entry that had already
+      // expired where it was exported is gone, and is not brought back.
+      const std::int64_t expires = storage_expires_at(e);
+      if (expires != 0 && expires <= now) {
+        report.expired++;
+        continue;
+      }
+      const std::string name = storage_owner(r.plugin, r.alias).name();
+      const storage_key key = mk_key(name, r.entry.context(), r.entry.key());
+      if (storage_.find(key) != storage_.end()) report.conflicts.push_back(entry_name(name, r.entry.context(), r.entry.key()));
+      planned.emplace_back(key, mk_item(name, r.entry));
+    }
+    if (!report.conflicts.empty() && on_conflict == conflict_policy::refuse) {
+      return admin_result::make(admin_code::refused, str::xtos(report.conflicts.size()) + " of the entries are stored already: nothing was imported");
+    }
+    for (const std::pair<storage_key, storage_item> &p : planned) {
+      if (updated.find(p.first) != updated.end()) {
+        if (on_conflict == conflict_policy::keep_target) {
+          report.kept++;
+          continue;
+        }
+        report.replaced++;
+      }
+      updated[p.first] = p.second;
+      report.changed++;
+    }
+  }
+  if (dry_run || report.changed == 0) return admin_result::success();
+  return admin_save(updated);
+}
+
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_prune(bool, storage_change_report &) {
+  return admin_result::make(admin_code::ok, "nothing to do: this build's store keeps every entry, nothing expires");
+}

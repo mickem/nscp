@@ -14,6 +14,7 @@
 #include "service_manager.hpp"
 #include "settings_client.hpp"
 #include "setup_client.hpp"
+#include "storage_cli.hpp"
 #ifndef WIN32
 #include <pid_file.hpp>
 #endif
@@ -202,6 +203,7 @@ cli_parser::handler_map cli_parser::get_handlers() {
   handlers["enroll"] = [this](const int argc, char **argv) { return this->parse_enroll(argc, argv); };
   handlers["discovery"] = [this](const int argc, char **argv) { return this->parse_discovery(argc, argv); };
   handlers["setup"] = [this](const int argc, char **argv) { return this->parse_setup(argc, argv); };
+  handlers["storage"] = [this](const int argc, char **argv) { return this->parse_storage(argc, argv); };
   return handlers;
 }
 
@@ -810,8 +812,7 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
       ("module", po::value<std::string>()->default_value(""),
        "With --run: the module that answers (its alias, or its name), when several loaded modules answer the probe.")
       ("suggest", "Show the modules worth enabling on this host, from what is installed and running on it, and whether each is enabled.")
-      ("suggest-checks", "Show the checks worth adding on this host, each with what was found that it is proposed for. Writes nothing: "
-                         "`nscp setup` adds them.")
+      ("suggest-checks", "Show the checks worth adding on this host, each with what was found that it is proposed for. Writes nothing.")
       ("enable-suggested", "Enable every suggested module that is not enabled yet and save the configuration. "
                            "A running service loads them when it is restarted.")
       ("json", "Print the answer as JSON (what /api/v2/discovery gives, where it has the question) instead of text. "
@@ -928,6 +929,63 @@ int cli_parser::parse_setup(int argc, char *argv[]) {
   } catch (...) {
     std::cerr << "Unable to parse command line (setup): UNKNOWN" << std::endl;
     return 1;
+  }
+}
+
+int cli_parser::parse_storage(int argc, char *argv[]) {
+  namespace storage_cli = nsclient::core::storage_cli;
+  try {
+    po::options_description all("Allowed options (storage)");
+    all.add(common_light).add(common).add(storage_cli::describe_options());
+
+    po::variables_map vm;
+    po::store(do_parse(argc, argv, all), vm);
+    po::notify(vm);
+    // `nscp storage <verb> [options]`: the verb is the one word that is not
+    // an option (wherever it is: scripts put the common options first).
+    std::string verb;
+    if (!unknown_options.empty() && !boost::algorithm::starts_with(unknown_options.front(), "-")) {
+      verb = utf8::cvt<std::string>(unknown_options.front());
+      unknown_options.erase(unknown_options.begin());
+    }
+
+    // Standard output is for the answer (a listing, JSON, an export): only
+    // errors are logged to the console unless a level is asked for.
+    if (log_level.empty() && !log_debug) log_level.emplace_back("error");
+    if (process_common_options("storage", all)) {
+      if (help) std::cout << storage_cli::usage();
+      return help || version ? 0 : 1;
+    }
+    if (verb.empty() || verb == "help") {
+      std::cout << storage_cli::usage() << std::endl << all << std::endl;
+      return verb.empty() ? storage_cli::exit_usage : storage_cli::exit_ok;
+    }
+    if (!unknown_options.empty()) {
+      std::cerr << "Unrecognised argument: " << utf8::cvt<std::string>(unknown_options.front()) << std::endl;
+      std::cerr << "See: nscp storage help" << std::endl;
+      return storage_cli::exit_usage;
+    }
+    storage_cli::options options;
+    std::string error;
+    if (!storage_cli::read_options(verb, vm, options, error)) {
+      std::cerr << error << std::endl;
+      std::cerr << "See: nscp storage help" << std::endl;
+      return storage_cli::exit_usage;
+    }
+    // Only what resolves ${data-path} (boot.ini, --path-override): no module
+    // is loaded and nothing is started.
+    if (!core_->load_configuration_1()) {
+      std::cerr << "Could not load the configuration, so the data path is not known" << std::endl;
+      return storage_cli::exit_failed;
+    }
+    std::unique_ptr<nsclient::core::storage_admin> store = storage_cli::make_store(core_->get_path(), core_->get_logger());
+    return storage_cli::run(*store, options, std::cout, std::cerr, std::cin);
+  } catch (const std::exception &e) {
+    std::cerr << "Unable to parse command line (storage): " << utf8::utf8_from_native(e.what()) << std::endl;
+    return storage_cli::exit_usage;
+  } catch (...) {
+    std::cerr << "Unable to parse command line (storage): UNKNOWN" << std::endl;
+    return storage_cli::exit_usage;
   }
 }
 
@@ -1304,8 +1362,8 @@ std::string cli_parser::get_description(const std::string &key) {
     return "Enroll (onboard) this host with a fleet server using a one-time bootstrap token.";
   } else if (key == "discovery") {
     return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
-  } else if (key == "setup") {
-    return "Set this host up for a monitoring system in one pass: the system's settings, the modules that fit the host and checks for what was found on it.";
+  } else if (key == "storage") {
+    return "List, export, import, delete, rename and prune what modules keep in the core's store (sessions, bookmarks, script state).";
   } else if (key == "nrpe") {
     return "Use a NRPE client to request information from other systems via NRPE similar to standard NRPE check_nrpe command.";
   } else if (key == "nscp") {
