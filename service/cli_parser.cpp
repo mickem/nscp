@@ -812,7 +812,8 @@ int cli_parser::parse_discovery(int argc, char *argv[]) {
       ("module", po::value<std::string>()->default_value(""),
        "With --run: the module that answers (its alias, or its name), when several loaded modules answer the probe.")
       ("suggest", "Show the modules worth enabling on this host, from what is installed and running on it, and whether each is enabled.")
-      ("suggest-checks", "Show the checks worth adding on this host, each with what was found that it is proposed for. Writes nothing.")
+      ("suggest-checks", "Show the checks worth adding on this host, each with what was found that it is proposed for. Writes nothing: "
+                         "`nscp setup` adds them.")
       ("enable-suggested", "Enable every suggested module that is not enabled yet and save the configuration. "
                            "A running service loads them when it is restarted.")
       ("json", "Print the answer as JSON (what /api/v2/discovery gives, where it has the question) instead of text. "
@@ -1362,6 +1363,8 @@ std::string cli_parser::get_description(const std::string &key) {
     return "Enroll (onboard) this host with a fleet server using a one-time bootstrap token.";
   } else if (key == "discovery") {
     return "Ask what is on this host: list and run the discovery probes, show the modules worth enabling here, and enable them.";
+  } else if (key == "setup") {
+    return "Set this host up for a monitoring system in one pass: the system's settings, the modules that fit the host and checks for what was found on it.";
   } else if (key == "storage") {
     return "List, export, import, delete, rename and prune what modules keep in the core's store (sessions, bookmarks, script state).";
   } else if (key == "nrpe") {
