@@ -6,6 +6,7 @@
 
 #include <dirent.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -65,47 +66,32 @@ filter_obj read_process_info(int pid, bool resolve_owner = false) {
     info.error = "Cannot read exe link";
   }
 
-  try {
-    std::ifstream cmdline_file(proc_path + "/cmdline");
-    if (cmdline_file.is_open()) {
-      std::string cmdline;
-      std::getline(cmdline_file, cmdline, '\0');
-      // cmdline uses null bytes as separators, replace with spaces
-      std::string full_cmdline;
-      while (cmdline_file.good()) {
-        if (!full_cmdline.empty()) full_cmdline += " ";
-        full_cmdline += cmdline;
-        std::getline(cmdline_file, cmdline, '\0');
-      }
-      if (!full_cmdline.empty()) {
-        info.command_line = full_cmdline;
-      } else if (!cmdline.empty()) {
-        info.command_line = cmdline;
-      }
-    }
-  } catch (...) {
-    info.error = "Cannot read cmdline";
+  // The arguments, NUL separated, joined with spaces.
+  const std::string cmdline = read_file(proc_path + "/cmdline");
+  {
+    std::string full_cmdline = cmdline;
+    while (!full_cmdline.empty() && full_cmdline.back() == '\0') full_cmdline.pop_back();
+    std::replace(full_cmdline.begin(), full_cmdline.end(), '\0', ' ');
+    info.command_line = full_cmdline;
   }
+  const std::string argv0 = proc_cmdline_argv0(cmdline);
 
-  // If we couldn't get exe from /exe symlink, try to get it from cmdline or comm
+  // The exe link of a process another user runs cannot be read. Then, as
+  // psutil does, the executable is argv[0] when that is an absolute path to an
+  // executable file, and the name is comm, which the kernel cuts at 15
+  // characters, completed from argv[0].
+  if (info.filename.empty() && !argv0.empty() && argv0[0] == '/') {
+    struct stat st{};
+    if (stat(argv0.c_str(), &st) == 0 && S_ISREG(st.st_mode) && access(argv0.c_str(), X_OK) == 0) info.filename = argv0;
+  }
   if (info.exe.empty()) {
-    // Try /proc/[pid]/comm
-    try {
-      std::ifstream comm_file(proc_path + "/comm");
-      if (comm_file.is_open()) {
-        std::getline(comm_file, info.exe);
-        boost::trim(info.exe);
-      }
-    } catch (...) {
-    }
-
-    // If still empty, try from command line
-    if (info.exe.empty() && !info.command_line.empty()) {
-      std::size_t pos = info.command_line.find(' ');
-      std::string first_arg = (pos != std::string::npos) ? info.command_line.substr(0, pos) : info.command_line;
-      pos = first_arg.find_last_of('/');
-      info.exe = (pos != std::string::npos) ? first_arg.substr(pos + 1) : first_arg;
-    }
+    std::string comm = read_file(proc_path + "/comm");
+    boost::trim(comm);
+    info.exe = extend_proc_comm(comm, argv0);
+  }
+  if (info.exe.empty() && !argv0.empty()) {
+    const std::size_t pos = argv0.find_last_of('/');
+    info.exe = pos != std::string::npos ? argv0.substr(pos + 1) : argv0;
   }
 
   // Read /proc/[pid]/stat for status and other info

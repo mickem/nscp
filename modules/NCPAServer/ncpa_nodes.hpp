@@ -109,8 +109,12 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
 // An NCPA range as a filter expression on the keyword `s` names, "none" for
 // an empty range. NCPA's ":10" alerts where "10" does (outside 0..10), so it
 // is passed on as "10". `factor` multiplies every bound first: a byte value
-// is compared after `units` scaled it, and the check compares bytes.
-bool range_expression(const std::string &range, const modern_filter::shorthand::spec &s, double factor, std::string &out);
+// is compared after `units` scaled it, and the check compares bytes. `whole`
+// rounds every bound to a whole number, and `suffix` is appended to it ("B"
+// on a keyword that reads a bare number as a percentage); a bound then has to
+// be a plain number, as NCPA's float(warning) wants.
+bool range_expression(const std::string &range, const modern_filter::shorthand::spec &s, double factor, std::string &out,
+                      const std::string &suffix = std::string(), bool whole = false);
 
 // The query answering `source`, with the thresholds of `check` when it is
 // bound to that source. `select` narrows what the check lists: the filter
@@ -130,6 +134,10 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
 // The root: the built-in nodes. The `plugins` node is not part of it;
 // the controller answers that one.
 node_ptr build_root(const tree_sources &src);
+
+// The names under NCPA's root, in its order, plugins included (the controller
+// adds that one).
+const std::vector<std::string> &root_section_names();
 
 // The node builders, from the messages the queries answer with, split out so
 // they can be tested on their own. False when the message is not the list the

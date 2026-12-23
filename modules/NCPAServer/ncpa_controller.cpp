@@ -244,9 +244,14 @@ void ncpa_controller::tree(const std::vector<std::string> &path, const ncpa::for
   }
 
   std::string failed;
-  const ncpa::node_ptr node = ncpa::resolve(root, path, failed);
+  std::vector<std::string> seen;
+  const ncpa::node_ptr node = ncpa::resolve(root, path, failed, &seen);
   if (!node) {
-    answer_json(response, check_mode ? ncpa::missing_node_check_body("node", failed) : ncpa::missing_node_body(full_path, "node", failed));
+    // The root built here holds the one section asked for: a top-level name
+    // that is no section is held against all of them, as NCPA does.
+    if (path.size() > 0 && failed == path.front() && seen.empty()) seen = ncpa::root_section_names();
+    const std::string hint = ncpa::missing_node_hint(failed, seen);
+    answer_json(response, check_mode ? ncpa::missing_node_check_body("node", failed, hint) : ncpa::missing_node_body(full_path, "node", failed, hint));
     return;
   }
 
@@ -259,10 +264,20 @@ void ncpa_controller::tree(const std::vector<std::string> &path, const ncpa::for
 
   boost::json::object body = node->walk(ctx);
   if (path.empty()) {
-    // The root lists the plugins node with the rest of the tree.
+    // The root lists the plugins node with the rest of the tree, where NCPA
+    // has it: after interface.
     boost::json::array names;
     for (const std::string &name : exposed_plugins()) names.emplace_back(name);
-    body["root"].as_object()["plugins"] = std::move(names);
+    boost::json::object ordered;
+    for (const std::string &name : ncpa::root_section_names()) {
+      if (name == "plugins") {
+        ordered["plugins"] = std::move(names);
+        continue;
+      }
+      const auto it = body["root"].as_object().find(name);
+      if (it != body["root"].as_object().end()) ordered[name] = std::move(it->value());
+    }
+    body["root"] = std::move(ordered);
   }
   answer_json(response, boost::json::serialize(body));
 }

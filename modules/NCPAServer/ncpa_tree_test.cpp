@@ -55,6 +55,24 @@ TEST(ncpa_resolve, a_missing_child_resolves_to_nothing_and_names_the_segment) {
   EXPECT_EQ(failed, "deeper");
 }
 
+TEST(ncpa_resolve, a_missing_child_collects_what_ncpa_would_hint_from) {
+  const auto root = std::make_shared<parent_node>("root");
+  const auto cpu = std::make_shared<parent_node>("cpu");
+  cpu->add(leaf("count", values_type{value::from_int(4)}, "cores", false));
+  cpu->add(leaf("percent", values_type{value::from_int(4)}, "%", false));
+  root->add(cpu);
+  std::string failed;
+  std::vector<std::string> seen;
+  // Each segment found, then every child of the node the failed one was
+  // looked for in.
+  EXPECT_FALSE(ncpa::resolve(root, {"cpu", "nosuch"}, failed, &seen));
+  EXPECT_EQ(seen, (std::vector<std::string>{"cpu", "count", "percent"}));
+  seen.clear();
+  // A leaf has no children to offer.
+  EXPECT_FALSE(ncpa::resolve(root, {"cpu", "count", "deeper"}, failed, &seen));
+  EXPECT_EQ(seen, (std::vector<std::string>{"cpu", "count"}));
+}
+
 TEST(ncpa_resolve, names_are_matched_with_their_case) {
   const auto root = std::make_shared<parent_node>("root");
   root->add(std::make_shared<parent_node>("cpu"));

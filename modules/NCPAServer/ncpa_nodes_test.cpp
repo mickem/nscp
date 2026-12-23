@@ -176,9 +176,10 @@ check_result check(fake_agent &agent, const std::vector<std::string> &path, walk
 
 const ncpa::query &last_query(const fake_agent &agent) { return agent.seen.back(); }
 
-std::string expression(const std::string &range, const sh::spec &s, const double factor = 1.0) {
+std::string expression(const std::string &range, const sh::spec &s, const double factor = 1.0, const std::string &suffix = std::string(),
+                       const bool whole = false) {
   std::string out;
-  if (!ncpa::range_expression(range, s, factor, out)) return "<invalid>";
+  if (!ncpa::range_expression(range, s, factor, out, suffix, whole)) return "<invalid>";
   return out;
 }
 
@@ -209,6 +210,15 @@ TEST(ncpa_thresholds, a_byte_range_is_scaled_to_bytes) {
   EXPECT_EQ(expression("@1:2", sh::spec("free", sh::above), 1000.0), "free >= 1000 and free <= 2000");
   // -u G -w 1.5: a fractional bound scales too; NCPA takes float(warning).
   EXPECT_EQ(expression("1.5", sh::spec("used", sh::above), 1e9), "used > 1500000000");
+  // A size keyword reads a bare number as a percentage: the bytes say so.
+  EXPECT_EQ(expression("8", sh::spec("used", sh::above), 1073741824.0, "B"), "used > 8589934592B");
+  EXPECT_EQ(expression("1000:", sh::spec("user_free", sh::above), 1.0, "B"), "user_free < 1000B");
+  EXPECT_EQ(expression("~:10", sh::spec("size", sh::above), 1.0, "B"), "size > 10B");
+  // NCPA's float(warning) refuses a bound with a unit.
+  EXPECT_EQ(expression("10%", sh::spec("used", sh::above), 1.0, "B"), "<invalid>");
+  // A byte bound is a whole number of bytes.
+  EXPECT_EQ(expression("0.0001", sh::spec("size", sh::above), 1073741824.0, "", true), "size > 107374");
+  EXPECT_EQ(expression("@0.5:1.5", sh::spec("free", sh::above), 3.0, "B", true), "free >= 2B and free <= 5B");
 }
 
 TEST(ncpa_thresholds, a_range_ncpa_refuses_is_refused) {
@@ -257,9 +267,21 @@ TEST(ncpa_thresholds, each_checkable_node_is_judged_by_its_keyword) {
   std::string error;
   ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "total"}, opts, bound, error));
   EXPECT_EQ(bound.warning, "size > 8589934592");
+  // used and free read a bare number as a percentage; size does not.
+  ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "used"}, opts, bound, error));
+  EXPECT_EQ(bound.warning, "used > 8589934592B");
+  ASSERT_TRUE(ncpa::bind_check({"memory", "swap", "free"}, opts, bound, error));
+  EXPECT_EQ(bound.warning, "free > 8589934592B");
+  ASSERT_TRUE(ncpa::bind_check({"disk", "logical", "|", "total"}, opts, bound, error));
+  EXPECT_EQ(bound.warning, "size > 8589934592B");
   opts.unit = "B";
   ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "total"}, opts, bound, error));
   EXPECT_EQ(bound.warning, "size > 8");
+  // check_network's byte rates are plain numbers.
+  opts.unit.clear();
+  opts.units = "k";
+  ASSERT_TRUE(ncpa::bind_check({"interface", "eth0", "bytes_sent"}, opts, bound, error, ncpa::platform::posix));
+  EXPECT_EQ(bound.warning, "sent > 8000");
 }
 
 TEST(ncpa_thresholds, what_no_check_can_judge_is_refused) {
@@ -779,7 +801,7 @@ TEST(ncpa_disk, a_byte_threshold_is_scaled_to_bytes) {
   walk_context ctx = gi();
   ctx.opts.warning = "5";
   check(agent, {"disk", "logical", "|", "free"}, ctx);
-  EXPECT_EQ(arg(agent.seen.back(), "warning="), "user_free > 5368709120");
+  EXPECT_EQ(arg(agent.seen.back(), "warning="), "user_free > 5368709120B");
 }
 
 TEST(ncpa_disk, a_disk_that_is_not_there_is_a_missing_node) {
@@ -790,8 +812,14 @@ TEST(ncpa_disk, a_disk_that_is_not_there_is_a_missing_node) {
   int status = 0;
   const node_ptr disk = ncpa::build_section("disk", agent.sources(), &bound, status, error);
   std::string failed;
-  EXPECT_FALSE(ncpa::resolve(disk, {"logical", "|nosuch"}, failed));
+  std::vector<std::string> seen;
+  EXPECT_FALSE(ncpa::resolve(disk, {"logical", "|nosuch"}, failed, &seen));
   EXPECT_EQ(failed, "|nosuch");
+  // What NCPA 3.5's hint is taken from: the mounts, the root file system
+  // among them, whose name the failed one holds.
+  ASSERT_GE(seen.size(), 3u);
+  EXPECT_EQ(seen[0], "logical");
+  EXPECT_NE(std::find(seen.begin(), seen.end(), "|"), seen.end());
   // Only the list ran: nothing was judged.
   EXPECT_EQ(agent.seen.size(), 1u);
   // tmpfs is not a disk to NCPA, so not one to check either.
@@ -817,7 +845,7 @@ TEST(ncpa_interface, walks_like_the_real_agent) {
   const node_ptr iface = ncpa::build_section("interface", agent.sources(), nullptr, status, error);
   EXPECT_EQ(walk(at(iface, {"eth0"})), R"({"eth0":{"packets_sent":[40,"packets"],"bytes_recv":[2048,"B"],"packets_recv":[12,"packets"],"errin":[3,"errors"],)"
                                        R"("bytes_sent":[61440,"B"],"errout":[0,"errors"],"status":0}})");
-  EXPECT_EQ(walk(at(iface, {"lo", "status"})), R"({"status":3})");
+  EXPECT_EQ(walk(at(iface, {"lo", "status"})), R"({"status":0})");
   EXPECT_EQ(arg(last_query(agent), "filter="), "is_total = 0");
 }
 
@@ -1068,8 +1096,10 @@ TEST(ncpa_windows, thresholds_use_the_windows_keywords) {
 TEST(ncpa_interface, the_status_is_read_in_both_spellings) {
   EXPECT_EQ(ncpa::interface_status("up"), 0);
   EXPECT_EQ(ncpa::interface_status("2"), 0);
+  // Linux's loopback, whose driver keeps no operational state.
+  EXPECT_EQ(ncpa::interface_status("unknown"), 0);
   for (const char *down : {"down", "0", "3", "4", "5", "6", "7"}) EXPECT_EQ(ncpa::interface_status(down), 2) << down;
-  for (const char *unknown : {"", "unknown", "1", "8", "9", "10", "12"}) EXPECT_EQ(ncpa::interface_status(unknown), 3) << unknown;
+  for (const char *unknown : {"", "dormant", "1", "8", "9", "10", "12"}) EXPECT_EQ(ncpa::interface_status(unknown), 3) << unknown;
 }
 
 TEST(ncpa_processes, the_owner_is_looked_up_for_a_walk_only) {
@@ -1147,6 +1177,19 @@ TEST(ncpa_processes, a_command_line_holding_the_separators_breaks_neither_the_wa
   const check_result r = check(agent, {"processes"}, walk_context());
   EXPECT_EQ(r.returncode, 0);
   EXPECT_EQ(r.stdout_text, "OK: Process count for processes named sleep was 3 | 'process_count'=3;;;");
+}
+
+TEST(ncpa_processes, a_path_the_agent_may_not_read_is_unknown) {
+  // Another user's process, whose argv[0] is no path: psutil's exe() fails,
+  // and NCPA says Unknown.
+  fake_agent agent;
+  agent.messages["check_process"] =
+      "1:qmgr\x1f"
+      "257\x1f\x1fpostfix\x1fqmgr -l -t unix -u";
+  int status = 0;
+  std::string error;
+  EXPECT_EQ(walk(ncpa::build_section("processes", agent.sources(), nullptr, status, error)),
+            R"({"processes":[{"username":"postfix","exe":"Unknown","name":"qmgr","cmd":"qmgr -l -t unix -u","pid":257}]})");
 }
 
 TEST(ncpa_services, a_row_that_does_not_split_is_left_out) {

@@ -359,6 +359,16 @@ bool parse_proc_stat_cpu_total(const std::string &content, unsigned long long &t
 // Boot time (unix timestamp) from the btime line of /proc/stat.
 bool parse_proc_stat_btime(const std::string &content, unsigned long long &btime);
 
+// The first argument of /proc/[pid]/cmdline content, as psutil reads it: the
+// arguments are NUL separated, unless the process rewrote them as one string
+// ("sshd: /usr/sbin/sshd -D"), which is split at spaces.
+std::string proc_cmdline_argv0(const std::string &content);
+
+// The process name psutil's name() gives. The kernel cuts comm at 15
+// characters, so a comm that long is completed from argv[0]'s base name when
+// that starts with it ("systemd-journal" is "systemd-journald").
+std::string extend_proc_comm(const std::string &comm, const std::string &argv0);
+
 typedef parsers::where::filter_handler_impl<std::shared_ptr<filter_obj>> native_context;
 struct filter_obj_handler : native_context {
   filter_obj_handler();

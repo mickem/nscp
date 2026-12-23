@@ -281,3 +281,20 @@ TEST(NcpaBody, MissingNodeInCheckModeIsUnknown) {
   // A '|' would start the perfdata on the Nagios side.
   EXPECT_EQ(v.at("stdout").as_string(), "UNKNOWN: The node (a/b) requested does not exist.");
 }
+
+TEST(NcpaBody, MissingNodeHintMatchesNcpa) {
+  // The last name passed that holds the failed one or is held by it.
+  EXPECT_EQ(ncpa::missing_node_hint("|nosuch", {"disk", "logical", "|", "|boot", "|home"}), "You may be trying to access the '|' node.");
+  EXPECT_EQ(ncpa::missing_node_hint("cpus", {"cpu", "memory", "disk"}), "You may be trying to access the 'cpu' node.");
+  EXPECT_EQ(ncpa::missing_node_hint("e", {"eth0", "lo", "veth1"}), "You may be trying to access the 'veth1' node.");
+  EXPECT_EQ(ncpa::missing_node_hint("nosuch", {"interface", "eth0", "lo"}), "");
+  EXPECT_EQ(ncpa::missing_node_hint("nosuch", {}), "");
+  // The check answer turns the '|' into '/', hint and all; a walk keeps it.
+  EXPECT_EQ(json::parse(ncpa::missing_node_check_body("node", "|nosuch", "You may be trying to access the '|' node.")).at("stdout").as_string(),
+            "UNKNOWN: The node (/nosuch) requested does not exist. You may be trying to access the '/' node.");
+  EXPECT_EQ(json::parse(ncpa::missing_node_body("/api/disk/logical/|nosuch", "node", "|nosuch", "You may be trying to access the '|' node."))
+                .at("error")
+                .at("message")
+                .as_string(),
+            "The node requested does not exist. You may be trying to access the '|' node.");
+}

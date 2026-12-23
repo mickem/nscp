@@ -254,6 +254,20 @@ bool parse_proc_stat_cpu_total(const std::string &content, unsigned long long &t
   return false;
 }
 
+std::string proc_cmdline_argv0(const std::string &content) {
+  std::string data = content;
+  if (!data.empty() && data.back() == '\0') data.pop_back();
+  const char separator = data.find('\0') != std::string::npos ? '\0' : ' ';
+  return data.substr(0, data.find(separator));
+}
+
+std::string extend_proc_comm(const std::string &comm, const std::string &argv0) {
+  if (comm.size() < 15) return comm;
+  const std::string::size_type slash = argv0.find_last_of('/');
+  const std::string base = slash == std::string::npos ? argv0 : argv0.substr(slash + 1);
+  return base.size() > comm.size() && base.compare(0, comm.size(), comm) == 0 ? base : comm;
+}
+
 bool parse_proc_stat_btime(const std::string &content, unsigned long long &btime) {
   std::istringstream iss(content);
   std::string line;
