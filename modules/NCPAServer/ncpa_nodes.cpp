@@ -26,7 +26,9 @@ namespace {
 const char *const kRowSeparator = ",";
 // The lists whose fields are free text - a service description, a command
 // line, a mount point - are separated by the ASCII unit and record
-// separators, which none of them contains.
+// separators. Those are not expected in the text, but nothing stops one: a
+// Linux command line is any bytes the process was started with. So a row
+// that does not split into its fields is skipped, rather than the list.
 const char kField = '\x1f';
 const char *const kRecordSeparator = "\x1e";
 
@@ -40,26 +42,30 @@ std::string record(const std::vector<std::string> &keywords) {
 }
 
 // "<count>:<records>": the rows of a record list, each split into its fields.
-// False when the message is not that, or when a row has another number of
-// fields than `fields`.
-bool split_records(const std::string &message, const std::size_t fields, std::vector<std::vector<std::string> > &out) {
+// False when the message is not that. A row with another number of fields
+// than `fields` is left out - unless `rest_in_last` and it has more, when the
+// last field (a command line) takes the rest of the row, separators and all.
+// A separator inside a value can also split one row in two, so the list may
+// have more rows than `count`, but never fewer.
+bool split_records(const std::string &message, const std::size_t fields, std::vector<std::vector<std::string> > &out, const bool rest_in_last = false) {
   out.clear();
   const std::string::size_type colon = message.find(':');
   if (colon == std::string::npos) return false;
   unsigned long long count = 0;
   if (!str::no_locale::parse_unsigned(boost::algorithm::trim_copy(message.substr(0, colon)), count)) return false;
   const std::string list = message.substr(colon + 1);
-  if (!list.empty()) {
-    std::vector<std::string> rows;
-    boost::algorithm::split(rows, list, boost::algorithm::is_any_of(kRecordSeparator));
-    for (const std::string &row : rows) {
-      std::vector<std::string> f;
-      boost::algorithm::split(f, row, [](const char c) { return c == kField; });
-      if (f.size() != fields) return false;
-      out.push_back(f);
+  std::vector<std::string> rows;
+  if (!list.empty()) boost::algorithm::split(rows, list, boost::algorithm::is_any_of(kRecordSeparator));
+  for (const std::string &row : rows) {
+    std::vector<std::string> f;
+    boost::algorithm::split(f, row, [](const char c) { return c == kField; });
+    if (rest_in_last && f.size() > fields) {
+      for (std::size_t i = fields; i < f.size(); ++i) f[fields - 1] += kField + f[i];
+      f.resize(fields);
     }
+    if (f.size() == fields) out.push_back(f);
   }
-  return out.size() == count;
+  return rows.size() >= count;
 }
 
 // A value for a filter expression, quoted. Refused when it holds the quote.
@@ -446,7 +452,9 @@ query source_query(const std::string &source, const bound_check *check, const st
     q.arguments.push_back("filter=is_total = 0" + (select.empty() ? std::string() : " and " + select));
     thresholds();
     const network_keywords &net = network_keywords_of(os);
-    records({"name", "sent", "received", net.packets_sent, net.packets_received, net.errors_in, net.errors_out, "link_status"});
+    std::vector<std::string> keywords = {"name", "sent", "received", net.packets_sent, net.packets_received, net.errors_in, net.errors_out, "link_status"};
+    if (os == platform::windows) keywords.push_back("net_connection_id");
+    records(keywords);
   } else if (source == "service") {
     q.command = "check_service";
     q.arguments.push_back(filter);
@@ -591,7 +599,7 @@ bool parse_disks(const std::string &message, std::vector<disk_row> &rows, const 
     r.drive = f[0];
     r.device = f[1];
     r.filesystem = f[2];
-    if (!parse_number(f[3], r.size, 'B') || !parse_number(f[4], r.used, 'B') || !parse_number(f[5], r.free, 'B')) return false;
+    if (!parse_number(f[3], r.size, 'B') || !parse_number(f[4], r.used, 'B') || !parse_number(f[5], r.free, 'B')) continue;
     // Not every file system counts inodes sensibly (a 9p share reports a
     // negative number used): such a disk is listed without its inode values.
     if (fields == 9 && (!parse_number(f[6], r.inodes) || !parse_number(f[7], r.inodes_used) || !parse_number(f[8], r.inodes_free))) {
@@ -645,16 +653,23 @@ node_ptr build_disk(const std::vector<disk_row> &rows) {
   return disk;
 }
 
-bool parse_interfaces(const std::string &message, std::vector<interface_row> &rows) {
+bool parse_interfaces(const std::string &message, std::vector<interface_row> &rows, const platform os) {
+  const std::size_t fields = os == platform::windows ? 9 : 8;
   std::vector<std::vector<std::string> > records;
-  if (!split_records(message, 8, records)) return false;
+  if (!split_records(message, fields, records)) return false;
   rows.clear();
   for (const auto &f : records) {
     interface_row r;
-    r.name = f[0];
+    r.id = f[0];
+    // NCPA names a Windows interface by its connection ("Ethernet"), which
+    // check_network has as net_connection_id; its name is the adapter
+    // ("Intel(R) PRO/1000 MT Desktop Adapter"). An adapter without a
+    // connection keeps that. A / would split the node path, so it is written
+    // | as in a mount point; no Linux interface name holds one.
+    r.name = disk_name(fields == 9 && !f[8].empty() ? f[8] : f[0]);
     if (!parse_number(f[1], r.sent) || !parse_number(f[2], r.received) || !parse_number(f[3], r.sent_packets) || !parse_number(f[4], r.received_packets) ||
         !parse_number(f[5], r.rx_errors) || !parse_number(f[6], r.tx_errors))
-      return false;
+      continue;
     r.link_status = f[7];
     rows.push_back(r);
   }
@@ -861,13 +876,14 @@ node_ptr build_services(const service_states &services, const request_params &pa
 bool parse_processes(const std::string &message, std::vector<process_row> &rows, const platform os) {
   const std::size_t fields = os == platform::windows ? 3 : 5;
   std::vector<std::vector<std::string> > records;
-  if (!split_records(message, fields, records)) return false;
+  // The command line is the last field, and the one that can hold anything.
+  if (!split_records(message, fields, records, true)) return false;
   rows.clear();
   for (const auto &f : records) {
     process_row r;
     r.name = f[0];
     double pid = 0;
-    if (!parse_number(f[1], pid)) return false;
+    if (!parse_number(f[1], pid)) continue;
     r.pid = static_cast<long long>(pid);
     r.exe = f[2];
     if (fields == 5) {
@@ -1025,17 +1041,33 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     return build_disk(rows);
   }
   if (name == "interface") {
+    // As for a disk: a check on one interface lists them all first, to find
+    // the check_network name behind the NCPA name, then has check_network
+    // judge that one.
     std::string message;
-    std::string select;
-    if (check != nullptr && check->source == "interface" && !check->subject.empty() && !quoted(check->subject, select))
-      return build_interface({}, src.os_platform);
-    if (!select.empty()) select = "name = " + select;
     std::vector<interface_row> rows;
-    const int code = src.run(source_query("interface", check, select, src.os_platform), message);
-    if (check != nullptr && check->source == "interface") status = code;
-    if (parse_interfaces(message, rows)) return build_interface(rows, src.os_platform);
-    failed("interface", message);
-    return std::make_shared<parent_node>("interface");
+    const bool bound = check != nullptr && check->source == "interface" && !check->subject.empty();
+    src.run(source_query("interface", nullptr, std::string(), src.os_platform), message);
+    if (!parse_interfaces(message, rows, src.os_platform)) {
+      failed("interface", message);
+      if (bound) status = 3;
+      return std::make_shared<parent_node>("interface");
+    }
+    if (!bound) return build_interface(rows, src.os_platform);
+    std::vector<interface_row> one;
+    for (const interface_row &r : rows) {
+      if (r.name == check->subject) one.push_back(r);
+    }
+    std::string id;
+    if (one.empty() || !quoted(one.front().id, id)) return build_interface({}, src.os_platform);
+    message.clear();
+    status = src.run(source_query("interface", check, "name = " + id, src.os_platform), message);
+    if (!parse_interfaces(message, rows, src.os_platform) || rows.empty()) {
+      failed("interface", message);
+      status = 3;
+      return build_interface(one, src.os_platform);
+    }
+    return build_interface(rows, src.os_platform);
   }
   if (name == "services") {
     std::string select, critical;

@@ -121,7 +121,7 @@ OK: Process count for processes named sshd was 1 | 'process_count'=1;;1:;
 | `memory/virtual`          | Physical memory: `total`, `available`, `free`, `used`, `percent`                     |
 | `memory/swap`             | Swap (the page file on Windows): `total`, `free`, `used`, `percent`                  |
 | `disk/logical/<mount>`    | A file system: `used_percent`, `used`, `free`, `total`, `device_name`, `fstype`, and off Windows the inode counts `inodes`, `inodes_used`, `inodes_free`, `inodes_used_percent` |
-| `interface/<name>`        | A network interface: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv` (per second), `errin`, `errout` (per second on Windows, totals elsewhere), `status` (0 up, 2 down, 3 unknown) |
+| `interface/<name>`        | A network interface, named as NCPA names it: on Windows by its connection (`Ethernet`), not the adapter (`Intel(R) PRO/1000 MT Desktop Adapter`), which names only an adapter without a connection, with any `/` written `\|`. Its children: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv` (per second), `errin`, `errout` (per second on Windows, totals elsewhere), `status` (0 up, 2 down, 3 unknown) |
 | `services`                | Each service and whether it is `running` or `stopped`; checked with `service=` (and `status=`, `match=`) |
 | `processes`               | The processes (`name`, `exe`, `pid`, and off Windows `username`, `cmd`); checked as a count with `name=` or `exe=` (and `match=`, `combiner=`) |
 | `system`                  | `uptime`, `node`, `system`, `release` (`version` on Windows), `machine`, `processor`, `time`, `agent_version` |

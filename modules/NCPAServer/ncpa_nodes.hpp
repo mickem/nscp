@@ -160,11 +160,12 @@ bool excluded_filesystem(const std::string &filesystem);
 // per second, as the collector measures them; so are the error counts on
 // Windows, while elsewhere they are totals.
 struct interface_row {
-  std::string name;
+  // id is check_network's name, name the one NCPA gives it.
+  std::string id, name;
   double sent = 0, received = 0, sent_packets = 0, received_packets = 0, rx_errors = 0, tx_errors = 0;
   std::string link_status;
 };
-bool parse_interfaces(const std::string &message, std::vector<interface_row> &rows);
+bool parse_interfaces(const std::string &message, std::vector<interface_row> &rows, platform os = native_platform);
 node_ptr build_interface(const std::vector<interface_row> &rows, platform os = native_platform);
 // NCPA's status of an interface: 0 up, 2 down, 3 when it is not known.
 long long interface_status(const std::string &link_status);

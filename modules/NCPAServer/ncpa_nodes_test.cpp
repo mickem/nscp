@@ -722,18 +722,30 @@ TEST(ncpa_disk, inode_counts_that_make_no_sense_are_left_out) {
   const node_ptr disk = ncpa::build_section("disk", agent.sources(), nullptr, status, error);
   EXPECT_EQ(walk(at(disk, {"logical", "|mnt|c"})),
             R"({"|mnt|c":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["C:\\"],"fstype":"9p","total":[1000,"B"]}})");
-  // A size that is not a number is not a disk this can read.
+  // A size that is not a number is not a disk this can read: it is left out,
+  // and the others are listed.
   agent.messages["check_drivesize"] =
-      "1:/\x1f/dev/sda\x1f"
+      "2:/\x1f/dev/sda\x1f"
       "ext4\x1f"
       "big\x1f"
       "1B\x1f"
       "1B\x1f"
       "1\x1f"
       "1\x1f"
+      "1\x1e"
+      "/home\x1f/dev/sdb\x1f"
+      "ext4\x1f"
+      "2B\x1f"
+      "1B\x1f"
+      "1B\x1f"
+      "1\x1f"
+      "1\x1f"
       "1";
-  ncpa::build_section("disk", agent.sources(), nullptr, status, error);
-  EXPECT_NE(error, "");
+  error.clear();
+  const node_ptr two = ncpa::build_section("disk", agent.sources(), nullptr, status, error);
+  EXPECT_EQ(error, "");
+  EXPECT_EQ(walk(at(two, {"logical"})).find("\"|\":"), std::string::npos);
+  EXPECT_NE(walk(at(two, {"logical"})).find("\"|home\":"), std::string::npos);
 }
 
 TEST(ncpa_disk, checks_like_the_real_agent) {
@@ -978,23 +990,25 @@ fake_agent windows_agent() {
       "600B\x1f"
       "400B";
   // name, sent, received, packets out, packets in, errors in, errors out,
-  // link status (Win32_NetworkAdapter's NetConnectionStatus)
+  // link status (Win32_NetworkAdapter's NetConnectionStatus), connection
   agent.messages["check_network"] =
-      "2:Intel(R) Ethernet\x1f"
+      "2:Intel(R) PRO/1000 MT Desktop Adapter\x1f"
       "61440\x1f"
       "2048\x1f"
       "40\x1f"
       "12\x1f"
       "3\x1f"
       "0\x1f"
-      "2\x1e"
+      "2\x1f"
+      "Ethernet\x1e"
       "vEthernet\x1f"
       "0\x1f"
       "0\x1f"
       "0\x1f"
       "0\x1f"
       "0\x1f"
-      "0\x1f";
+      "0\x1f"
+      "\x1f";
   agent.messages["check_service"] =
       "2:Dnscache\x1frunning\x1e"
       "Spooler\x1fstopped";
@@ -1016,12 +1030,12 @@ TEST(ncpa_windows, walks_what_the_windows_checks_list) {
   };
   EXPECT_EQ(section("disk"), R"({"disk":{"mount":{},"logical":{"C:|":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["System"],)"
                              R"("fstype":"NTFS","total":[1000,"B"]}},"physical":{}}})");
-  EXPECT_EQ(section("interface"), R"({"interface":{"Intel(R) Ethernet":{"packets_sent":[40,"packets"],"bytes_recv":[2048,"B"],"packets_recv":[12,"packets"],)"
+  EXPECT_EQ(section("interface"), R"({"interface":{"Ethernet":{"packets_sent":[40,"packets"],"bytes_recv":[2048,"B"],"packets_recv":[12,"packets"],)"
                                   R"("errin":[3,"errors"],"bytes_sent":[61440,"B"],"errout":[0,"errors"],"status":0},)"
                                   R"("vEthernet":{"packets_sent":[0,"packets"],"bytes_recv":[0,"B"],"packets_recv":[0,"packets"],)"
                                   R"("errin":[0,"errors"],"bytes_sent":[0,"B"],"errout":[0,"errors"],"status":3}}})");
   EXPECT_EQ(arg(last_query(agent), "detail-syntax="),
-            "%(name)\x1f%(sent)\x1f%(received)\x1f%(packets_out)\x1f%(packets_in)\x1f%(errors_in)\x1f%(errors_out)\x1f%(link_status)");
+            "%(name)\x1f%(sent)\x1f%(received)\x1f%(packets_out)\x1f%(packets_in)\x1f%(errors_in)\x1f%(errors_out)\x1f%(link_status)\x1f%(net_connection_id)");
   EXPECT_EQ(section("services"), R"({"services":{"Dnscache":"running","Spooler":"stopped"}})");
   EXPECT_EQ(section("processes"), R"({"processes":[{"exe":"C:\\nscp\\nscp.exe","name":"nscp.exe","pid":110}]})");
   // An option the Windows check_process does not have.
@@ -1065,4 +1079,84 @@ TEST(ncpa_processes, the_owner_is_looked_up_for_a_walk_only) {
   EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "true");
   check(agent, {"processes"}, walk_context());
   EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "<none>");
+}
+
+TEST(ncpa_windows, an_interface_is_named_by_its_connection_and_checked_by_its_adapter) {
+  // interface/Ethernet/bytes_sent, as an NCPA service definition has it.
+  fake_agent agent = windows_agent();
+  walk_context ctx;
+  ctx.opts.warning = "10";
+  const check_result r = check(agent, {"interface", "Ethernet", "bytes_sent"}, ctx);
+  EXPECT_EQ(r.returncode, 0);
+  EXPECT_EQ(arg(last_query(agent), "filter="), "is_total = 0 and name = 'Intel(R) PRO/1000 MT Desktop Adapter'");
+  // The adapter's own name is not an NCPA name.
+  agent = windows_agent();
+  int status = 0;
+  std::string error, failed;
+  ncpa::bound_check bound;
+  ASSERT_TRUE(ncpa::bind_check({"interface", "vEthernet", "bytes_sent"}, thresholds("10", ""), bound, error, platform::windows));
+  bound.subject = "Intel(R) PRO|1000 MT Desktop Adapter";
+  EXPECT_FALSE(ncpa::resolve(ncpa::build_section("interface", agent.sources(), &bound, status, error), {"Intel(R) PRO|1000 MT Desktop Adapter"}, failed));
+  EXPECT_EQ(agent.seen.size(), 1u);
+}
+
+TEST(ncpa_windows, an_adapter_without_a_connection_keeps_its_name_with_a_slash_written_as_a_bar) {
+  std::vector<ncpa::interface_row> rows;
+  ASSERT_TRUE(
+      ncpa::parse_interfaces("1:WAN Miniport (IP/v6)\x1f"
+                             "0\x1f"
+                             "0\x1f"
+                             "0\x1f"
+                             "0\x1f"
+                             "0\x1f"
+                             "0\x1f"
+                             "7\x1f",
+                             rows, platform::windows));
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].name, "WAN Miniport (IP|v6)");
+  EXPECT_EQ(rows[0].id, "WAN Miniport (IP/v6)");
+}
+
+TEST(ncpa_processes, a_command_line_holding_the_separators_breaks_neither_the_walk_nor_the_check) {
+  // Any user can start a process with these bytes in its arguments.
+  fake_agent agent;
+  agent.messages["check_process"] =
+      "3:sshd\x1f"
+      "110\x1f/usr/sbin/sshd\x1froot\x1f/usr/sbin/sshd -D\x1e"
+      "sleep\x1f"
+      "200\x1f/usr/bin/sleep\x1f"
+      "bob\x1f"
+      "sleep a\x1f"
+      "b\x1e"
+      "sleep\x1f"
+      "201\x1f/usr/bin/sleep\x1f"
+      "bob\x1f"
+      "sleep c\x1e"
+      "d";
+  int status = 0;
+  std::string error;
+  const node_ptr processes = ncpa::build_section("processes", agent.sources(), nullptr, status, error);
+  EXPECT_EQ(error, "");
+  // The unit separator stays in the command line; the record separator cuts
+  // it there, and the stray rest is left out.
+  EXPECT_EQ(walk(processes), R"({"processes":[{"username":"root","exe":"/usr/sbin/sshd","name":"sshd","cmd":"/usr/sbin/sshd -D","pid":110},)"
+                             R"({"username":"bob","exe":"/usr/bin/sleep","name":"sleep","cmd":"sleep a\u001fb","pid":200},)"
+                             R"({"username":"bob","exe":"/usr/bin/sleep","name":"sleep","cmd":"sleep c","pid":201}]})");
+  agent.params = {{"name", "sleep"}};
+  const check_result r = check(agent, {"processes"}, walk_context());
+  EXPECT_EQ(r.returncode, 0);
+  EXPECT_EQ(r.stdout_text, "OK: Process count for processes named sleep was 3 | 'process_count'=3;;;");
+}
+
+TEST(ncpa_services, a_row_that_does_not_split_is_left_out) {
+  fake_agent agent;
+  agent.messages["check_service"] =
+      "2:ssh\x1f"
+      "active\x1frunning\x1e"
+      "odd\x1fname\x1f"
+      "active\x1frunning";
+  int status = 0;
+  std::string error;
+  EXPECT_EQ(walk(ncpa::build_section("services", agent.sources(), nullptr, status, error)), R"({"services":{"ssh":"running"}})");
+  EXPECT_EQ(error, "");
 }

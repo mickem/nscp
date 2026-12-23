@@ -504,6 +504,8 @@ describe("NCPA server", () => {
         (await get(`/api/interface?token=${TOKEN}`).expect(200)).body,
       ) as Record<string, { bytes_sent: [number, string]; status: number }>;
       expect(Object.keys(ifaces).length).toBeGreaterThan(0);
+      // A / would split the node path (an adapter name on Windows can hold one).
+      for (const name of Object.keys(ifaces)) expect(name).not.toContain("/");
       for (const i of Object.values(ifaces)) {
         expect(i.bytes_sent[1]).toMatch(/B$/);
         expect([0, 2, 3]).toContain(i.status);
