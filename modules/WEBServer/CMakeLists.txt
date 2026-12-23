@@ -173,6 +173,16 @@ NSCP_CREATE_TEST(
         web_installer_test.cpp
         static_controller.cpp
         static_controller_test.cpp
+        # The REST controllers against real stores and a fake core.
+        rest_controllers_test.cpp
+        events_controller.cpp
+        failures_controller.cpp
+        log_controller.cpp
+        login_controller.cpp
+        metrics_controller.cpp
+        openmetrics_controller.cpp
+        results_controller.cpp
+        tags_controller.cpp
         upload_staging.cpp
         upload_staging_test.cpp
         ${NSCP_INCLUDEDIR}/bytes/base64.c

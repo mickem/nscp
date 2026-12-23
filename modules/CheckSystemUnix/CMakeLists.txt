@@ -106,6 +106,7 @@ else()
     )
     set(PLATFORM_TEST_SRCS
         service_facts_linux_test.cpp
+        service_source_linux_test.cpp
         systemd_units_linux_test.cpp
         presence_services_linux_test.cpp
         sensors_source_linux_test.cpp
