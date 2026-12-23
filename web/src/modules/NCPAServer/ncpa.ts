@@ -46,28 +46,37 @@ export function tokenRisk(token: string): Risk | null {
 const isTrue = (v: string) => v.toLowerCase() === "true" || v === "1";
 
 // The built-in tree is answered by the agent's own checks and facts: cpu,
-// memory and system/uptime by the system module's checks, user by
-// CheckSecurity's check_users, and the rest of system by the system module's
-// `os` facts, which are off until switched on.
+// memory, interface, services, processes and system/uptime by the system
+// module's checks, disk by CheckDisk's check_drivesize, user by CheckSecurity's
+// check_users, and the rest of system by the system module's `os` facts, which
+// are off until switched on.
 const SYSTEM_FACTS = /^\/settings\/system\/(windows|unix)\/facts$/;
 const USERS_MODULE = "CheckSecurity";
+const DISK_MODULE = "CheckDisk";
 
 export interface TreeSources {
   // No system module is loaded: cpu, memory and system have nothing to answer from.
   systemMissing: boolean;
   // CheckSecurity is not loaded: user has nothing to answer from.
   usersMissing: boolean;
+  // CheckDisk is not loaded: disk has nothing to answer from. False where the
+  // build has no CheckDisk at all (macOS), as loading it cannot help there.
+  diskMissing: boolean;
   // Where the `os` facts are switched on, when they are off; null when they
   // are on (or there is no system module to switch them on in).
   osFactsOff: { path: string } | null;
 }
 
-export function treeSources(descriptions: SettingsDescription[]): TreeSources {
+// `installed`: the ids of the modules this agent has, when known.
+export function treeSources(descriptions: SettingsDescription[], installed?: string[]): TreeSources {
   const os = descriptions.find((d) => SYSTEM_FACTS.test(d.path) && d.key === "os");
   const usersMissing = !descriptions.some((d) => d.plugins.includes(USERS_MODULE));
-  if (os === undefined) return { systemMissing: true, usersMissing, osFactsOff: null };
+  const diskMissing =
+    (installed === undefined || installed.includes(DISK_MODULE)) &&
+    !descriptions.some((d) => d.plugins.includes(DISK_MODULE));
+  if (os === undefined) return { systemMissing: true, usersMissing, diskMissing, osFactsOff: null };
   const on = isTrue(os.value || os.default_value || "false");
-  return { systemMissing: false, usersMissing, osFactsOff: on ? null : { path: os.path } };
+  return { systemMissing: false, usersMissing, diskMissing, osFactsOff: on ? null : { path: os.path } };
 }
 
 export function argumentsRisk(allow: string, plugins: string): Risk | null {

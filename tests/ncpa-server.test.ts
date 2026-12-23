@@ -2,11 +2,11 @@
  * NCPAServer: the Nagios NCPA HTTP API on port 5693, driven over HTTPS the way
  * check_ncpa.py drives it (GET /api/<node path>/<arg>/<arg>?token=...&check=1),
  * without Docker. Covers the token gate (primary, backup, wrong, missing, none
- * configured), the `plugins/` node (listing, dispatch, argument handling and
- * the `allow arguments` / `plugins` policies), the built-in node tree (cpu,
- * memory, system, user: walks, checks, units, aggregate), `nscp ncpa
- * install`, the NCPA error shapes, a POST
- * form body, `allowed hosts`, `bind to`, the refusal to serve the token in
+ * configured), the XI wizard's `/testconnect/`, the `plugins/` node (listing,
+ * dispatch, argument handling and the `allow arguments` / `plugins` policies),
+ * the built-in node tree (cpu, memory, disk, interface, services, processes,
+ * system, user: walks, checks, units, aggregate), `nscp ncpa install`, the
+ * NCPA error shapes, a POST form body, `allowed hosts`, `bind to`, the refusal to serve the token in
  * clear when there is no certificate (and plain HTTP when asked for it), and
  * the hashed form of the token that `nscp ncpa token --set` stores.
  *
@@ -26,6 +26,7 @@ import {
   executeQuery,
   iniValue,
   isStoredHash,
+  onDarwin,
   onWindows,
   pbkdf2StoredForm,
   setupQueryNscp,
@@ -214,10 +215,24 @@ describe("NCPA server", () => {
       });
     });
 
-    it("answers a node that is not served yet as a missing node", async () => {
-      const res = await get(`/api/disk/logical?token=${TOKEN}&check=1`).expect(200);
+    it("answers a node that is not served as a missing node", async () => {
+      // NCPA's Windows event log node, which this does not serve.
+      const res = await get(`/api/logs?token=${TOKEN}&check=1`).expect(200);
       expect(res.body.returncode).toBe(3);
-      expect(res.body.stdout).toContain("The node (disk) requested does not exist.");
+      expect(res.body.stdout).toContain("The node (logs) requested does not exist.");
+    });
+
+    it("answers the XI wizard's connection test, in NCPA's words", async () => {
+      expect((await get(`/testconnect/?token=${TOKEN}`).expect(200)).body).toEqual({
+        value: "Success.",
+      });
+      expect((await get(`/testconnect?token=${BACKUP}`).expect(200)).body).toEqual({
+        value: "Success.",
+      });
+      expect((await get("/testconnect/?token=wrong").expect(200)).body).toEqual({
+        error: "Bad token.",
+      });
+      await get(`/testconnectx?token=${TOKEN}`).expect(404);
     });
 
     it("takes the token and parameters from a POST form body", async () => {
@@ -262,7 +277,7 @@ describe("NCPA server", () => {
   });
 
   // The built-in tree is answered by the agent's checks (check_cpu,
-  // check_memory, check_pagefile, check_uptime, check_users) and the `os`
+  // check_drivesize, check_network, ...) and the `os`
   // facts. The expected shapes and lines are those of a real NCPA 3.1.2 agent,
   // captured under fixtures/ncpa-golden.
   describe("the built-in tree", () => {
@@ -278,10 +293,12 @@ describe("NCPA server", () => {
         const mem = await get(`/api/memory/virtual/total?token=${TOKEN}`);
         const cpu = await get(`/api/cpu/count?token=${TOKEN}`);
         const sys = await get(`/api/system?token=${TOKEN}`);
+        const net = await get(`/api/interface?token=${TOKEN}`);
         if (
           mem.body.total !== undefined &&
           cpu.body.count !== undefined &&
-          sys.body.system?.system !== undefined
+          sys.body.system?.system !== undefined &&
+          Object.keys(net.body.interface ?? {}).length > 0
         )
           return;
         await new Promise((r) => setTimeout(r, 500));
@@ -301,6 +318,7 @@ describe("NCPA server", () => {
             CheckExternalScripts: "enabled",
             [SYSTEM]: "enabled",
             CheckSecurity: "enabled",
+            CheckDisk: "enabled",
           },
           [FACTS]: { os: "true" },
         },
@@ -315,10 +333,15 @@ describe("NCPA server", () => {
     it("lists the tree and the plugins at the root", async () => {
       const res = await get(`/api?token=${TOKEN}`).expect(200);
       expect(Object.keys(res.body)).toEqual(["root"]);
+      // NCPA's root on Linux (golden root-keys.json).
       expect(Object.keys(res.body.root).sort()).toEqual([
         "cpu",
+        "disk",
+        "interface",
         "memory",
         "plugins",
+        "processes",
+        "services",
         "system",
         "user",
       ]);
@@ -456,6 +479,138 @@ describe("NCPA server", () => {
       expect(check.body.stdout).toMatch(/^OK: Count was \d+ users \| 'count'=\d+;100000;100000;$/);
     });
 
+    // What the Nagios XI NCPA wizard reads after its connection test: each
+    // answer, unwrapped one level as the wizard does, without an error.
+    it("answers every node the XI wizard reads", async () => {
+      const unwrap = (body: Record<string, unknown>): unknown => {
+        expect(body).not.toHaveProperty("error");
+        const keys = Object.keys(body);
+        expect(keys).toHaveLength(1);
+        return body[keys[0]];
+      };
+      const disk = unwrap((await get(`/api/disk?token=${TOKEN}`).expect(200)).body) as {
+        logical: Record<string, { device_name: string[]; total: [number, string] }>;
+      };
+      // CheckDisk is not built on macOS: disk is then empty, not an error.
+      if (onDarwin) expect(disk).toEqual({});
+      else expect(Object.keys(disk.logical).length).toBeGreaterThan(0);
+      for (const [name, d] of Object.entries(disk.logical ?? {})) {
+        expect(name).not.toMatch(/[\\/]/);
+        expect(d.device_name).toHaveLength(1);
+        // Scaled by the agent's default units (Gi, as a stock NCPA has it).
+        expect(d.total[1]).toMatch(/B$/);
+      }
+      const ifaces = unwrap(
+        (await get(`/api/interface?token=${TOKEN}`).expect(200)).body,
+      ) as Record<string, { bytes_sent: [number, string]; status: number }>;
+      expect(Object.keys(ifaces).length).toBeGreaterThan(0);
+      // A / would split the node path (an adapter name on Windows can hold one).
+      for (const name of Object.keys(ifaces)) expect(name).not.toContain("/");
+      for (const i of Object.values(ifaces)) {
+        expect(i.bytes_sent[1]).toMatch(/B$/);
+        expect([0, 2, 3]).toContain(i.status);
+      }
+      const processes = unwrap((await get(`/api/processes?token=${TOKEN}`).expect(200)).body) as {
+        name: string;
+        pid: number;
+        username?: string;
+      }[];
+      expect(processes.length).toBeGreaterThan(0);
+      expect(processes[0]).toEqual(
+        expect.objectContaining({ name: expect.any(String), pid: expect.any(Number) }),
+      );
+      // Off Windows the owner is listed too, by name.
+      if (!onWindows) {
+        const own = processes.find((p) => p.name === "nscp");
+        expect(own?.username).toBe(os.userInfo().username);
+      }
+      // A machine without systemd (a container) has no services to list: the
+      // node is then empty rather than an error.
+      const services = unwrap((await get(`/api/services?token=${TOKEN}`).expect(200)).body);
+      for (const state of Object.values(services as Record<string, string>)) {
+        expect(["running", "stopped"]).toContain(state);
+      }
+      expect(unwrap((await get(`/api/plugins?token=${TOKEN}`).expect(200)).body)).toEqual(
+        expect.arrayContaining(["check_cpu"]),
+      );
+    });
+
+    it("runs the disk check the XI wizard generates", async () => {
+      if (onDarwin) {
+        // Without CheckDisk there is nothing to judge: UNKNOWN, never OK.
+        const res = await get(
+          `/api/disk/logical/%7C?token=${TOKEN}&check=1&warning=70&critical=90`,
+        ).expect(200);
+        expect(res.body.returncode).toBe(3);
+        return;
+      }
+      const disk = (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body.logical;
+      const name = encodeURIComponent(Object.keys(disk)[0]);
+      // -M 'disk/logical/<name>' -w 70 -c 90, with bounds no disk crosses.
+      const ok = await get(
+        `/api/disk/logical/${name}?token=${TOKEN}&check=1&warning=101&critical=102`,
+      ).expect(200);
+      expect(ok.body.returncode).toBe(0);
+      expect(ok.body.stdout).toMatch(
+        /^OK: Used disk space was [\d.]+ % \(Used: [\d.]+ GiB, Free: [\d.]+ GiB, Total: [\d.]+ GiB\) \| 'used'=/,
+      );
+      // check_drivesize judges it: a bound every disk with data crosses.
+      const crit = await get(
+        `/api/disk/logical/${name}/total?token=${TOKEN}&check=1&critical=0`,
+      ).expect(200);
+      expect(crit.body.returncode).toBe(2);
+      // A mount point that is not there is a missing node, as in NCPA.
+      const missing = await get(
+        `/api/disk/logical/%7Cno%7Csuch?token=${TOKEN}&check=1&warning=70`,
+      ).expect(200);
+      expect(missing.body).toEqual({
+        returncode: 3,
+        // A | in a check line would start the perfdata, so it is written as /.
+        stdout: "UNKNOWN: The node (/no/such) requested does not exist.",
+      });
+    });
+
+    it("runs the bandwidth check the XI wizard generates", async () => {
+      const ifaces = (await get(`/api/interface?token=${TOKEN}`).expect(200)).body.interface;
+      const name = encodeURIComponent(Object.keys(ifaces)[0]);
+      // -M 'interface/<name>/bytes_sent' -d -u M -w 10 -c 100
+      const res = await get(
+        `/api/interface/${name}/bytes_sent?token=${TOKEN}&check=1&delta=1&units=M&warning=100000&critical=100001`,
+      ).expect(200);
+      expect(res.body.returncode).toBe(0);
+      expect(res.body.stdout).toMatch(
+        /^OK: Bytes_sent was [\d.]+ MB\/s \| 'bytes_sent'=[\d.]+;100000;100001;$/,
+      );
+    });
+
+    it("runs the process and service checks the XI wizard generates", async () => {
+      // -M processes -q 'name=<n>' -c 1: this agent's own process is there.
+      const exe = onWindows ? "nscp.exe" : "nscp";
+      const own = await get(`/api/processes?token=${TOKEN}&check=1&name=${exe}&critical=1:`).expect(
+        200,
+      );
+      expect(own.body.returncode).toBe(0);
+      expect(own.body.stdout).toMatch(
+        /^OK: Process count for processes named nscp(\.exe)? was [1-9]\d* \| 'process_count'=\d+;;1:;$/,
+      );
+      const none = await get(
+        `/api/processes?token=${TOKEN}&check=1&name=no-such-process&critical=1:`,
+      ).expect(200);
+      expect(none.body.returncode).toBe(2);
+      // -M services -q 'service=<n>,status=running', for one that is not there.
+      const svc = await get(
+        `/api/services?token=${TOKEN}&check=1&service=no-such-service&status=running`,
+      ).expect(200);
+      expect(svc.body.returncode).toBe(3);
+      expect(svc.body.stdout).toMatch(/^UNKNOWN: /);
+      // A filter this does not have is refused rather than ignored.
+      const refused = await get(`/api/processes?token=${TOKEN}&check=1&username=root`).expect(200);
+      expect(refused.body).toEqual({
+        returncode: 3,
+        stdout: "UNKNOWN: The processes filter username= is not supported; name= and exe= are.",
+      });
+    });
+
     it("answers a child that does not exist like NCPA, in list and in check mode", async () => {
       const list = await get(`/api/cpu/nosuchchild?token=${TOKEN}`).expect(200);
       expect(list.body).toEqual({
@@ -542,6 +697,10 @@ describe("NCPA server", () => {
       expect(iniValue(nscp.settingsFile, "/modules", "NCPAServer")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSystem")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSecurity")).toBe("enabled");
+      // CheckDisk is not built on macOS, so the install leaves it out there.
+      expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe(
+        onDarwin ? undefined : "enabled",
+      );
       expect(iniValue(nscp.settingsFile, FACTS, "os")).toBe("true");
       expect(
         storedHashMatches(iniValue(nscp.settingsFile, "/settings/NCPA/server", "token"), TOKEN),

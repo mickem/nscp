@@ -44,6 +44,10 @@ const char *const kDefaultUnits = "Gi";
 // system module's fact sets are switched on: system/* reads the `os` set.
 const char *const kSystemModule = "CheckSystem";
 const char *const kUsersModule = "CheckSecurity";
+// check_drivesize, which answers disk.
+#ifndef __APPLE__
+const char *const kDiskModule = "CheckDisk";
+#endif
 #ifdef WIN32
 const char *const kSystemFactsPath = "/settings/system/windows/facts";
 #else
@@ -398,13 +402,22 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
   s.set("/modules", "NCPAServer", "enabled");
   result << "Enabled NCPAServer." << std::endl;
   // The built-in tree is answered by the system module's checks (cpu, memory,
-  // system/uptime), the users check (user) and the system module's `os`
-  // facts (the rest of system).
+  // interface, services, processes, system/uptime), the drive check (disk),
+  // the users check (user) and the system module's `os` facts (the rest of
+  // system).
   s.set("/modules", kSystemModule, "enabled");
   s.set("/modules", kUsersModule, "enabled");
+#ifdef __APPLE__
+  // CheckDisk is not built on macOS (modules/CheckDisk/module.cmake): there
+  // is nothing to enable, and the disk node stays empty.
+  const std::string modules = std::string(kSystemModule) + " and " + kUsersModule;
+#else
+  s.set("/modules", kDiskModule, "enabled");
+  const std::string modules = std::string(kSystemModule) + ", " + kDiskModule + " and " + kUsersModule;
+#endif
   s.set(kSystemFactsPath, "os", "true");
-  result << "Enabled " << kSystemModule << " and " << kUsersModule << ", and the 'os' facts under " << kSystemFactsPath
-         << ": the NCPA cpu, memory, system and user nodes are answered from them." << std::endl;
+  result << "Enabled " << modules << ", and the 'os' facts under " << kSystemFactsPath
+         << ": the NCPA cpu, memory, disk, interface, services, processes, system and user nodes are answered from them." << std::endl;
   if (vm.count("token")) {
     std::string how, error;
     if (!stage_token(s, "token", token, how, error)) {
