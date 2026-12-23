@@ -970,7 +970,7 @@ a file that does not exist for darwin.
 `CheckDisk` (`mntent`, `/proc/diskstats`) and `CheckLogFile` (`inotify`) read
 Linux kernel interfaces and are skipped with a reason at configure time. The
 checks, filters and output builders in those modules are platform-neutral; it
-is the fetch that needs a Darwin implementation (`getmntinfo`, IOKit, kqueue).
+is the fetch that needs a Darwin implementation (`getfsstat(2)`, IOKit, kqueue).
 
 The source split is three-way. A file named `_win.cpp` is Windows, `_unix.cpp`
 is POSIX and compiles on both Linux and macOS (`file_finder_unix.cpp`,

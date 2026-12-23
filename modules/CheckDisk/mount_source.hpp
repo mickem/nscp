@@ -20,21 +20,30 @@ struct mount_entry {
   std::string mountpoint;  // where
   std::string fstype;
   std::string options;     // comma separated, as the mount table spells them
+  // The kernel's own flags for the mount, where the platform keeps what the
+  // strings above do not say: on macOS, whether a volume is local and whether
+  // it is one the system hides (MNT_LOCAL, MNT_DONTBROWSE). They belong to the
+  // reader that filled them in and mean nothing outside it; 0 on Linux, where
+  // the filesystem type says it all.
+  unsigned long long flags = 0;
 };
 
 // The mount table, in the order the kernel lists it. False when it could not
 // be read at all, which is not the same thing as a host with nothing mounted.
 bool read_mounts(std::vector<mount_entry> &mounts);
 
-// A filesystem that is not storage anyone monitors: kernel interfaces (proc,
+// A mount that is not storage anyone monitors: kernel interfaces (proc,
 // sysfs), memory-backed ones, and read-only images that are full by design.
-// These are left out when every drive is asked for.
-bool is_pseudo_fs(const std::string &fstype);
+// These are left out when every drive is asked for. Both this and
+// classify_fs() take the whole entry, because what decides it is not the same
+// field everywhere: the type on Linux, the flags and the mount point on macOS,
+// where the hidden system volumes are all `apfs`.
+bool is_pseudo_fs(const mount_entry &mount);
 
-// What a filesystem type says about the drive under it, as the `type` keyword
-// of check_drivesize spells it on every platform.
+// What a mount says about the drive under it, as the `type` keyword of
+// check_drivesize spells it on every platform.
 enum fs_kind { kind_fixed, kind_remote, kind_ramdisk, kind_cdrom };
-fs_kind classify_fs(const std::string &fstype);
+fs_kind classify_fs(const mount_entry &mount);
 
 // The room on the filesystem holding `path`, in bytes and inodes.
 struct space {

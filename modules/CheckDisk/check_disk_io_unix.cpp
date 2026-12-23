@@ -22,7 +22,7 @@ bool disk_free_data::fetch() {
   drives_type tmp;
   std::set<std::string> seen;
   for (const mount_source::mount_entry &m : mounts) {
-    if (m.mountpoint.empty() || mount_source::is_pseudo_fs(m.fstype)) continue;
+    if (m.mountpoint.empty() || mount_source::is_pseudo_fs(m)) continue;
     if (!seen.insert(m.mountpoint).second) continue;
 
     mount_source::space space;

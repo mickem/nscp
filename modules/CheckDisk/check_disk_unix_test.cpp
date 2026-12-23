@@ -120,20 +120,35 @@ TEST(CheckDiskUnixMountSource, RealpathFailureFallsBackToLiteralPath) {
 }
 
 // The mount reader itself (mount_source.hpp), against the machine the test
-// runs on. Every Unix has a root filesystem with room on it, which is all
-// these assume; the platform's reader is what is under test.
+// runs on. These assume little about it, because a package build root is a
+// machine too: a chroot may have no /proc, its `/` is often not a mount point,
+// and /dev may be all but empty. What does not exist there is skipped rather
+// than failed; the platform's reader is what is under test, not the host.
+#include <unistd.h>
+
 #include "mount_source.hpp"
 
-TEST(CheckDiskMountSource, TheMountTableListsTheRoot) {
+TEST(CheckDiskMountSource, EveryListedMountNamesWhereAndWhat) {
   std::vector<mount_source::mount_entry> mounts;
-  ASSERT_TRUE(mount_source::read_mounts(mounts));
-  bool root = false;
+  if (!mount_source::read_mounts(mounts)) GTEST_SKIP() << "no readable mount table on this host";
   for (const mount_source::mount_entry &m : mounts) {
     EXPECT_FALSE(m.mountpoint.empty());
     EXPECT_FALSE(m.fstype.empty()) << m.mountpoint;
-    if (m.mountpoint == "/") root = true;
   }
-  EXPECT_TRUE(root);
+}
+
+TEST(CheckDiskMountSource, ThePseudoFilterTakesTheWholeMount) {
+  mount_source::mount_entry proc;
+  proc.fstype = "proc";
+  proc.mountpoint = "/proc";
+  mount_source::mount_entry disk;
+  disk.fstype = "ext4";
+  disk.mountpoint = "/";
+#ifdef __linux__
+  EXPECT_TRUE(mount_source::is_pseudo_fs(proc));
+#endif
+  EXPECT_FALSE(mount_source::is_pseudo_fs(disk));
+  EXPECT_EQ(mount_source::classify_fs(disk), mount_source::kind_fixed);
 }
 
 TEST(CheckDiskMountSource, SpaceOfTheRootAddsUp) {
@@ -156,7 +171,7 @@ TEST(CheckDiskMountSource, OnlyADevicePathHasACanonicalName) {
   EXPECT_EQ(mount_source::canonical_device("tmpfs"), "");
   EXPECT_EQ(mount_source::canonical_device("server:/export"), "");
   EXPECT_EQ(mount_source::canonical_device("/dev/no-such-device-for-the-test"), "");
-  EXPECT_EQ(mount_source::canonical_device("/dev/null"), "/dev/null");
+  if (access("/dev/null", F_OK) == 0) EXPECT_EQ(mount_source::canonical_device("/dev/null"), "/dev/null");
 }
 
 TEST(CheckDiskMountSource, WhatIsNotABlockDeviceHasNoBackingDisk) {

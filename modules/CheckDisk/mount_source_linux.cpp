@@ -38,7 +38,8 @@ bool read_mounts(std::vector<mount_entry> &mounts) {
   return true;
 }
 
-bool is_pseudo_fs(const std::string &fstype) {
+// On Linux the filesystem type alone decides both of these.
+bool is_pseudo_fs(const mount_entry &mount) {
   static const std::set<std::string> pseudo = {
       "proc",       "sysfs",       "cgroup",     "cgroup2",         "devtmpfs",    "devpts",  "mqueue",      "hugetlbfs",
       "debugfs",    "tracefs",     "securityfs", "pstore",          "bpf",         "configfs", "fusectl",    "autofs",
@@ -46,10 +47,11 @@ bool is_pseudo_fs(const std::string &fstype) {
       "overlay",    "tmpfs",       "sysvfs",
       // Read-only image mounts (snap packages): always 100% full by design.
       "squashfs",   "fuse.snapfuse"};
-  return pseudo.count(fstype) > 0;
+  return pseudo.count(mount.fstype) > 0;
 }
 
-fs_kind classify_fs(const std::string &fstype) {
+fs_kind classify_fs(const mount_entry &mount) {
+  const std::string &fstype = mount.fstype;
   static const std::set<std::string> remote = {"nfs", "nfs4", "cifs", "smbfs", "smb3", "ncpfs", "afs", "9p", "fuse.sshfs", "glusterfs", "ceph", "beegfs"};
   static const std::set<std::string> ramdisk = {"tmpfs", "ramfs", "devtmpfs"};
   static const std::set<std::string> cdrom = {"iso9660", "udf"};

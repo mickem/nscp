@@ -84,9 +84,9 @@ int do_convert_type(const std::string &keyword) {
   return -1;
 }
 
-// The drive type of a filesystem type, from the platform's mount reader.
-drive_type classify_fs(const std::string &fstype) {
-  switch (mount_source::classify_fs(fstype)) {
+// The drive type of a mount, from the platform's mount reader.
+drive_type drive_type_of(const mount_source::mount_entry &mount) {
+  switch (mount_source::classify_fs(mount)) {
     case mount_source::kind_remote:
       return dt_remote;
     case mount_source::kind_ramdisk:
@@ -541,9 +541,9 @@ std::list<drive_container> find_drives(const std::vector<std::string> &drives, s
   for (const std::string &d : drives) {
     if (d == "*" || d == "all" || d == "all-drives" || d == "all-volumes" || d == "drives" || d == "volumes") {
       for (const mount_entry &m : mounts) {
-        if (is_pseudo_fs(m.fstype)) continue;
+        if (is_pseudo_fs(m)) continue;
         if (!seen.insert(m.mountpoint).second) continue;
-        ret.emplace_back(m.device, m.mountpoint, m.fstype, classify_fs(m.fstype), m.mountpoint);
+        ret.emplace_back(m.device, m.mountpoint, m.fstype, drive_type_of(m), m.mountpoint);
       }
     } else {
       mount_source::space probe;
@@ -559,7 +559,8 @@ std::list<drive_container> find_drives(const std::vector<std::string> &drives, s
       // exact match: a prefix search over the collector's keys would silently
       // hand a filesystem the collector skips (tmpfs, overlay, ...) the trend
       // of its nearest tracked ancestor.
-      ret.emplace_back(device, d, fs, classify_fs(fs), m ? m->mountpoint : d);
+      // A path on no listed mount is a fixed drive, as an unknown type is.
+      ret.emplace_back(device, d, fs, m ? drive_type_of(*m) : dt_fixed, m ? m->mountpoint : d);
     }
   }
   return ret;
@@ -711,7 +712,11 @@ void check_drive::check(const PB::Commands::QueryRequestMessage::Request &reques
 }
 
 // Test seam: classify a filesystem type string into the drive-type keyword.
-std::string checkdisk_unix_classify_fs(const std::string &fstype) { return type_to_string(classify_fs(fstype)); }
+std::string checkdisk_unix_classify_fs(const std::string &fstype) {
+  mount_source::mount_entry mount;
+  mount.fstype = fstype;
+  return type_to_string(drive_type_of(mount));
+}
 
 std::vector<storage_facts::volume> storage_facts::gather() {
   std::vector<volume> volumes;
