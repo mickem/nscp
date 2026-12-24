@@ -122,6 +122,7 @@ struct memory_entry {
 struct memory_info {
   memory_entry physical;
   memory_entry cached;
+  memory_entry available;
   memory_entry swap;
 
   memory_info() {}
@@ -129,12 +130,14 @@ struct memory_info {
   void add(const memory_info &other) {
     physical.add(other.physical);
     cached.add(other.cached);
+    available.add(other.available);
     swap.add(other.swap);
   }
 
   void normalize(double value) {
     physical.normalize(value);
     cached.normalize(value);
+    available.normalize(value);
     swap.normalize(value);
   }
 };

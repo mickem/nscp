@@ -65,6 +65,7 @@ TEST(collector_calc, memory_views) {
   s.physical_total = 1000;
   s.physical_free = 100;
   s.cached_free = 400;
+  s.available_free = 300;
   s.swap_total = 50;
   s.swap_free = 20;
   const memory_info m = collector_calc::to_memory_info(s);
@@ -72,6 +73,8 @@ TEST(collector_calc, memory_views) {
   EXPECT_EQ(m.physical.get_used(), 900u);
   EXPECT_EQ(m.cached.total, 1000u);
   EXPECT_EQ(m.cached.get_used(), 600u);
+  EXPECT_EQ(m.available.total, 1000u);
+  EXPECT_EQ(m.available.get_used(), 700u);
   EXPECT_EQ(m.swap.get_used(), 30u);
 }
 
@@ -80,6 +83,13 @@ TEST(collector_calc, cached_free_never_exceeds_the_total) {
   s.physical_total = 1000;
   s.cached_free = 1200;
   EXPECT_EQ(collector_calc::to_memory_info(s).cached.get_used(), 0u);
+}
+
+TEST(collector_calc, available_free_never_exceeds_the_total) {
+  collector_source::memory_sample s;
+  s.physical_total = 1000;
+  s.available_free = 1200;
+  EXPECT_EQ(collector_calc::to_memory_info(s).available.get_used(), 0u);
 }
 
 TEST(collector_calc, network_rates_and_metadata) {

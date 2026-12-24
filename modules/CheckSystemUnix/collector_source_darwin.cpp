@@ -100,6 +100,9 @@ memory_sample read_memory() {
   const unsigned long long speculative = static_cast<unsigned long long>(vm.stats.speculative_count) * page;
   const unsigned long long free_only = result.physical_free > speculative ? result.physical_free - speculative : 0;
   result.cached_free = std::min(total, free_only + cache);
+  // Darwin has no estimate of its own: the cached view already counts what
+  // the kernel can drop without paging out.
+  result.available_free = result.cached_free;
 
   struct xsw_usage swap;
   std::memset(&swap, 0, sizeof(swap));

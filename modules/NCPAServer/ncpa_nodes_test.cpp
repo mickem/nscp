@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <boost/algorithm/string/join.hpp>
 #include <boost/json.hpp>
 #include <map>
 #include <nscapi/nscapi_helper_singleton.hpp>
@@ -40,7 +41,10 @@ std::string bytes(const long long v) { return std::to_string(v) + "B"; }
 struct fake_agent {
   std::map<std::string, std::string> messages = {
       {"check_cpu", "core_0=3/1/2/97,core_10=10/5/5/90,core_2=40/30/10/60"},
-      {"check_memory", bytes(16 * kGiB) + "|" + bytes(4 * kGiB) + "|" + bytes(12 * kGiB)},
+      // type, size, used, free: the available row (MemAvailable), then the
+      // physical one (MemFree), which counts the page cache as used.
+      {"check_memory", "available|" + bytes(16 * kGiB) + "|" + bytes(4 * kGiB) + "|" + bytes(12 * kGiB) + ",physical|" + bytes(16 * kGiB) + "|" +
+                           bytes(14 * kGiB) + "|" + bytes(2 * kGiB)},
       {"check_pagefile", bytes(4 * kGiB) + "|" + bytes(1 * kGiB) + "|" + bytes(3 * kGiB)},
       {"check_uptime", "1325s"},
       {"check_users", "2:alice,bob"},
@@ -245,8 +249,8 @@ TEST(ncpa_thresholds, each_checkable_node_is_judged_by_its_keyword) {
       {{"cpu", "system"}, "cpu", "system > 80"},
       {{"cpu", "idle"}, "cpu", "idle > 80"},
       {{"cpu", "count"}, "cpu", "count > 80"},
-      {{"memory", "virtual"}, "virtual", "used > 80%"},
-      {{"memory", "virtual", "percent"}, "virtual", "used > 80%"},
+      {{"memory", "virtual"}, "virtual", "type = 'available' and (used > 80%)"},
+      {{"memory", "virtual", "percent"}, "virtual", "type = 'available' and (used > 80%)"},
       {{"memory", "swap"}, "swap", "used > 80%"},
       {{"system", "uptime"}, "uptime", "uptime > 80"},
       {{"user", "count"}, "user", "count > 80"},
@@ -254,7 +258,7 @@ TEST(ncpa_thresholds, each_checkable_node_is_judged_by_its_keyword) {
   for (const sample &s : samples) {
     ncpa::bound_check bound;
     std::string error;
-    ASSERT_TRUE(ncpa::bind_check(s.path, thresholds("80", ""), bound, error)) << error;
+    ASSERT_TRUE(ncpa::bind_check(s.path, thresholds("80", ""), bound, error, platform::posix)) << error;
     EXPECT_EQ(bound.source, s.source);
     EXPECT_EQ(bound.warning, s.warning);
     EXPECT_EQ(bound.critical, "none");
@@ -265,23 +269,63 @@ TEST(ncpa_thresholds, each_checkable_node_is_judged_by_its_keyword) {
   opts.units = "Gi";
   ncpa::bound_check bound;
   std::string error;
-  ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "total"}, opts, bound, error));
+  ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "total"}, opts, bound, error, platform::windows));
   EXPECT_EQ(bound.warning, "size > 8589934592");
   // used and free read a bare number as a percentage; size does not.
-  ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "used"}, opts, bound, error));
+  ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "used"}, opts, bound, error, platform::windows));
   EXPECT_EQ(bound.warning, "used > 8589934592B");
   ASSERT_TRUE(ncpa::bind_check({"memory", "swap", "free"}, opts, bound, error));
   EXPECT_EQ(bound.warning, "free > 8589934592B");
   ASSERT_TRUE(ncpa::bind_check({"disk", "logical", "|", "total"}, opts, bound, error));
   EXPECT_EQ(bound.warning, "size > 8589934592B");
   opts.unit = "B";
-  ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "total"}, opts, bound, error));
+  ASSERT_TRUE(ncpa::bind_check({"memory", "virtual", "total"}, opts, bound, error, platform::windows));
   EXPECT_EQ(bound.warning, "size > 8");
   // check_network's byte rates are plain numbers.
   opts.unit.clear();
   opts.units = "k";
   ASSERT_TRUE(ncpa::bind_check({"interface", "eth0", "bytes_sent"}, opts, bound, error, ncpa::platform::posix));
   EXPECT_EQ(bound.warning, "sent > 8000");
+}
+
+// memory/virtual reads one check_memory row on Windows and two elsewhere,
+// where only the row a node reads may decide its status: `free` is MemFree
+// (the physical row), everything else is measured against MemAvailable.
+TEST(ncpa_thresholds, virtual_memory_is_judged_on_the_row_it_reads) {
+  struct sample {
+    std::vector<std::string> path;
+    platform os;
+    const char *warning;
+  } samples[] = {
+      {{"memory", "virtual"}, platform::windows, "used > 80%"},
+      {{"memory", "virtual", "percent"}, platform::windows, "used > 80%"},
+      {{"memory", "virtual", "free"}, platform::windows, "free > 80B"},
+      {{"memory", "virtual"}, platform::posix, "type = 'available' and (used > 80%)"},
+      {{"memory", "virtual", "percent"}, platform::posix, "type = 'available' and (used > 80%)"},
+      {{"memory", "virtual", "used"}, platform::posix, "type = 'available' and (used > 80B)"},
+      {{"memory", "virtual", "available"}, platform::posix, "type = 'available' and (free > 80B)"},
+      {{"memory", "virtual", "total"}, platform::posix, "type = 'available' and (size > 80)"},
+      {{"memory", "virtual", "free"}, platform::posix, "type = 'physical' and (free > 80B)"},
+  };
+  for (const sample &s : samples) {
+    ncpa::request_options opts = thresholds("80", "");
+    opts.unit = "B";
+    ncpa::bound_check bound;
+    std::string error;
+    ASSERT_TRUE(ncpa::bind_check(s.path, opts, bound, error, s.os)) << error;
+    EXPECT_EQ(bound.source, "virtual");
+    EXPECT_EQ(bound.warning, s.warning) << boost::algorithm::join(s.path, "/");
+    // A threshold not given stays "none", which the check reads as no threshold.
+    EXPECT_EQ(bound.critical, "none");
+  }
+  // A range keeps its own grouping inside the row's.
+  ncpa::bound_check bound;
+  std::string error;
+  ASSERT_TRUE(ncpa::bind_check({"memory", "virtual"}, thresholds("", "10:20"), bound, error, platform::posix));
+  EXPECT_EQ(bound.critical, "type = 'available' and (used < 10% or used > 20%)");
+  // swap has one row on every platform.
+  ASSERT_TRUE(ncpa::bind_check({"memory", "swap"}, thresholds("80", ""), bound, error, platform::posix));
+  EXPECT_EQ(bound.warning, "used > 80%");
 }
 
 TEST(ncpa_thresholds, what_no_check_can_judge_is_refused) {
@@ -324,6 +368,12 @@ TEST(ncpa_queries, each_source_asks_its_check_for_a_plain_list) {
             (std::list<std::string>{"time=5s", "filter=core != 'total'", "warning=none", "critical=none", "top-syntax=%(list)",
                                     "detail-syntax=%(core_id)=%(load)/%(user)/%(system)/%(idle)", "list-separator=,"}));
   EXPECT_EQ(ncpa::source_query("virtual", nullptr).command, "check_memory");
+  EXPECT_EQ(ncpa::source_query("virtual", nullptr, "", platform::posix).arguments,
+            (std::list<std::string>{"type=available", "type=physical", "warning=none", "critical=none", "top-syntax=%(list)",
+                                    "detail-syntax=%(type)|%(size)|%(used)|%(free)", "list-separator=,", "byte-unit=B", "decimals=0"}));
+  EXPECT_EQ(ncpa::source_query("virtual", nullptr, "", platform::windows).arguments,
+            (std::list<std::string>{"type=physical", "warning=none", "critical=none", "top-syntax=%(list)", "detail-syntax=%(size)|%(used)|%(free)",
+                                    "list-separator=,", "byte-unit=B", "decimals=0"}));
   EXPECT_EQ(ncpa::source_query("swap", nullptr).command, "check_pagefile");
   EXPECT_EQ(ncpa::source_query("uptime", nullptr).arguments.back(), "max-unit=s");
   EXPECT_EQ(ncpa::source_query("user", nullptr).command, "check_users");
@@ -473,10 +523,13 @@ TEST(ncpa_memory, walks_like_the_real_agent) {
   const node_ptr memory = ncpa::build_section("memory", agent.sources(), nullptr, status, error);
   // golden memory.json, with `default_units = Gi` as a stock agent has it.
   EXPECT_EQ(walk(memory, gi()),
-            R"({"memory":{"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[1.2E1,"GiB"],"used":[4E0,"GiB"]},)"
+            R"({"memory":{"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[2E0,"GiB"],"used":[4E0,"GiB"]},)"
             R"("swap":{"used":[1E0,"GiB"],"total":[4E0,"GiB"],"percent":[2.5E1,"%"],"free":[3E0,"GiB"]}}})");
   // Without units the values are whole bytes.
   EXPECT_EQ(walk(at(memory, {"virtual", "total"})), R"({"total":[17179869184,"B"]})");
+  // Off Windows both rows are asked for in one query.
+  ASSERT_FALSE(agent.seen.empty());
+  EXPECT_EQ(agent.seen[0].arguments.front(), "type=available");
 }
 
 TEST(ncpa_memory, virtual_checks_like_the_real_agent) {
@@ -488,8 +541,8 @@ TEST(ncpa_memory, virtual_checks_like_the_real_agent) {
   const check_result r = check(agent, {"memory", "virtual"}, ctx);
   EXPECT_EQ(r.returncode, 0);
   EXPECT_EQ(r.stdout_text,
-            "OK: Memory usage was 25.00 % (Available: 12.00 GiB, Total: 16.00 GiB, Free: 12.00 GiB, Used: 4.00 GiB) | "
-            "'available'=12.00GiB;;; 'total'=16.00GiB;;; 'percent'=25.00%;80;90; 'free'=12.00GiB;;; 'used'=4.00GiB;;;");
+            "OK: Memory usage was 25.00 % (Available: 12.00 GiB, Total: 16.00 GiB, Free: 2.00 GiB, Used: 4.00 GiB) | "
+            "'available'=12.00GiB;;; 'total'=16.00GiB;;; 'percent'=25.00%;80;90; 'free'=2.00GiB;;; 'used'=4.00GiB;;;");
   // Only check_memory ran: the swap query is not needed for this check.
   ASSERT_EQ(agent.seen.size(), 1u);
   EXPECT_EQ(agent.seen[0].command, "check_memory");
@@ -518,6 +571,12 @@ TEST(ncpa_memory, a_single_value_checks_like_the_real_agent) {
 TEST(ncpa_memory, an_answer_that_is_not_whole_numbers_is_refused) {
   ncpa::node_ptr out;
   EXPECT_TRUE(ncpa::parse_memory("virtual", "100B|40B|60B", out));
+  EXPECT_TRUE(ncpa::parse_memory("virtual", "available|100B|40B|60B,physical|100B|90B|10B", out));
+  // Both rows are needed, and each has a type and three whole numbers.
+  EXPECT_FALSE(ncpa::parse_memory("virtual", "available|100B|40B|60B", out));
+  EXPECT_FALSE(ncpa::parse_memory("virtual", "available|100B|40B|60B,cached|100B|50B|50B", out));
+  EXPECT_FALSE(ncpa::parse_memory("virtual", "available|100B|40B|60B,physical|100B|90B", out));
+  EXPECT_FALSE(ncpa::parse_memory("virtual", "available|100B|40B|60B,physical|100B|9.5B|10B", out));
   EXPECT_FALSE(ncpa::parse_memory("virtual", "16,5B|4B|12B", out));
   EXPECT_FALSE(ncpa::parse_memory("virtual", "16.5B|4B|12B", out));
   EXPECT_FALSE(ncpa::parse_memory("virtual", "16GB|4GB|12GB", out));
@@ -1012,6 +1071,8 @@ TEST(ncpa_processes, the_selection_follows_ncpa) {
 fake_agent windows_agent() {
   fake_agent agent;
   agent.os_platform = platform::windows;
+  // One row: Windows' free physical memory is what psutil calls available.
+  agent.messages["check_memory"] = bytes(16 * kGiB) + "|" + bytes(4 * kGiB) + "|" + bytes(12 * kGiB);
   agent.messages["check_drivesize"] =
       "1:C:\\\x1f"
       "System\x1fNTFS\x1f"
@@ -1046,6 +1107,17 @@ fake_agent windows_agent() {
       "110\x1f"
       "C:\\nscp\\nscp.exe";
   return agent;
+}
+
+TEST(ncpa_memory, windows_free_memory_is_both_free_and_available) {
+  fake_agent agent = windows_agent();
+  int status = 0;
+  std::string error;
+  const node_ptr memory = ncpa::build_section("memory", agent.sources(), nullptr, status, error);
+  EXPECT_EQ(walk(at(memory, {"virtual"}), gi()),
+            R"({"virtual":{"available":[1.2E1,"GiB"],"total":[1.6E1,"GiB"],"percent":[2.5E1,"%"],"free":[1.2E1,"GiB"],"used":[4E0,"GiB"]}})");
+  ASSERT_FALSE(agent.seen.empty());
+  EXPECT_EQ(agent.seen[0].arguments.front(), "type=physical");
 }
 
 TEST(ncpa_windows, walks_what_the_windows_checks_list) {

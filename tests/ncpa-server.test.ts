@@ -429,6 +429,26 @@ describe("NCPA server", () => {
       expect(v.percent[1]).toBe("%");
     });
 
+    // As psutil: available is MemAvailable, free is MemFree, and the share in
+    // use is measured against what is available, not what is free.
+    (process.platform === "linux" ? it : it.skip)(
+      "measures memory/virtual against MemAvailable on Linux, as NCPA does",
+      async () => {
+        const res = await get(`/api/memory/virtual?token=${TOKEN}&units=Mi`).expect(200);
+        const v = res.body.virtual;
+        const meminfo = fs.readFileSync("/proc/meminfo", "utf8");
+        const mib = (key: string) =>
+          Number(new RegExp(`^${key}:\\s+(\\d+) kB$`, "m").exec(meminfo)![1]) / 1024;
+        const total = mib("MemTotal");
+        // Memory moves between the two reads; allow 5% of the total.
+        const slack = total * 0.05;
+        expect(Math.abs(v.available[0] - mib("MemAvailable"))).toBeLessThan(slack);
+        expect(Math.abs(v.free[0] - mib("MemFree"))).toBeLessThan(slack);
+        expect(Math.abs(v.used[0] - (v.total[0] - v.available[0]))).toBeLessThan(1);
+        expect(v.percent[0]).toBeCloseTo((100 * v.used[0]) / v.total[0], 0);
+      },
+    );
+
     it("checks memory/virtual with the line and perfdata of the real agent", async () => {
       const res = await get(
         `/api/memory/virtual/?token=${TOKEN}&check=1&warning=101&critical=102`,

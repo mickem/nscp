@@ -146,10 +146,10 @@ std::shared_ptr<leaf_node> leaf(const std::string &name, values_type vals, const
   return out;
 }
 
-// memory/virtual or memory/swap from its three numbers, in bytes. The
-// percentage is computed rather than read: NCPA's `percent` is the used share
-// rounded to one decimal, as psutil rounds it.
-node_ptr memory_node(const std::string &name, const double total, const double free, const double used) {
+// memory/virtual or memory/swap from its numbers, in bytes. The percentage is
+// computed rather than read: NCPA's `percent` is the used share rounded to one
+// decimal, as psutil rounds it. `available` is shown on memory/virtual only.
+node_ptr memory_node(const std::string &name, const double total, const double free, const double used, const double available) {
   const double percent = total > 0 ? std::round((1000.0 * used) / total) / 10.0 : 0;
   const auto out = std::make_shared<runnable_parent_node>(name, "percent", "%");
   // Child order is the order the secondary values appear in the check line, so
@@ -159,7 +159,7 @@ node_ptr memory_node(const std::string &name, const double total, const double f
     // NCPA sets this on memory/virtual only; see
     // https://github.com/NagiosEnterprises/ncpa/issues/783.
     out->set_add_primary_to_perfdata(true);
-    out->add(leaf("available", values_type{as_int(free)}, "B"));
+    out->add(leaf("available", values_type{as_int(available)}, "B"));
     out->add(leaf("total", values_type{as_int(total)}, "B"));
     out->add(leaf("percent", values_type{value::from_double(percent)}, "%"));
     out->add(leaf("free", values_type{as_int(free)}, "B"));
@@ -265,7 +265,10 @@ bool find_target(const std::vector<std::string> &path, const platform os, target
   }
   if ((path.size() == 2 || path.size() == 3) && path[0] == "memory" && (path[1] == "virtual" || path[1] == "swap")) {
     // check_memory and check_pagefile share the keywords. The parent's check is
-    // on its primary child, the used share.
+    // on its primary child, the used share. Off Windows memory/virtual reads
+    // two of check_memory's rows: `free` is the physical one's (MemFree), and
+    // everything else the available one's, as psutil computes them.
+    if (path[1] == "virtual" && os != platform::windows) out.subject = path.size() == 3 && path[2] == "free" ? "physical" : "available";
     if (path.size() == 2 || path[2] == "percent") return set(path[1], sh::spec("used", sh::above, sh::unit_percent), false);
     if (path[2] == "used") return set(path[1], sh::spec("used", sh::above), true, true);
     // size is a plain number of bytes.
@@ -397,6 +400,12 @@ bool bind_check(const std::vector<std::string> &path, const request_options &opt
   }
   out.source = t.source;
   out.subject = t.subject;
+  if (out.source == "virtual" && !out.subject.empty()) {
+    // Only the row the node reads decides the status.
+    for (std::string *expression : {&out.warning, &out.critical}) {
+      if (*expression != "none") *expression = "type = '" + out.subject + "' and (" + *expression + ")";
+    }
+  }
   if (out.source == "cpu" && aggregate == "avg" && path[1] != "count") out.source = "cpu_total";
   return true;
 }
@@ -433,11 +442,20 @@ query source_query(const std::string &source, const bound_check *check, const st
   } else if (source == "virtual" || source == "swap") {
     // NCPA's `virtual` is psutil's virtual_memory() - physical RAM - and its
     // `swap` the page file, which check_pagefile sums into a `total` row on
-    // every platform.
+    // every platform. On Windows the physical row's free memory is what psutil
+    // calls available; elsewhere that is the available row (MemAvailable on
+    // Linux), and psutil's `free` the physical row's.
     q.command = source == "virtual" ? "check_memory" : "check_pagefile";
-    q.arguments.push_back(source == "virtual" ? "type=physical" : "filter=name = 'total'");
-    thresholds();
-    list_syntax("%(list)", "%(size)|%(used)|%(free)");
+    if (source == "virtual" && os != platform::windows) {
+      q.arguments.push_back("type=available");
+      q.arguments.push_back("type=physical");
+      thresholds();
+      list_syntax("%(list)", "%(type)|%(size)|%(used)|%(free)");
+    } else {
+      q.arguments.push_back(source == "virtual" ? "type=physical" : "filter=name = 'total'");
+      thresholds();
+      list_syntax("%(list)", "%(size)|%(used)|%(free)");
+    }
     // Whole bytes, so the renderer can scale them as NCPA would (`units`).
     q.arguments.push_back("byte-unit=B");
     q.arguments.push_back("decimals=0");
@@ -558,11 +576,36 @@ bool parse_cpu(const std::string &message, node_ptr &out) {
 }
 
 bool parse_memory(const std::string &name, const std::string &message, node_ptr &out) {
-  // "<size>B|<used>B|<free>B"
-  const std::vector<std::string> parts = split(message, "|");
+  const auto numbers = [](const std::vector<std::string> &parts, const std::size_t first, double &total, double &used, double &free) {
+    return parse_number(parts[first], total, 'B') && parse_number(parts[first + 1], used, 'B') && parse_number(parts[first + 2], free, 'B');
+  };
   double total = 0, used = 0, free = 0;
-  if (parts.size() != 3 || !parse_number(parts[0], total, 'B') || !parse_number(parts[1], used, 'B') || !parse_number(parts[2], free, 'B')) return false;
-  out = memory_node(name, total, free, used);
+  if (message.find(kRowSeparator) == std::string::npos) {
+    // "<size>B|<used>B|<free>B"
+    const std::vector<std::string> parts = split(message, "|");
+    if (parts.size() != 3 || !numbers(parts, 0, total, used, free)) return false;
+    out = memory_node(name, total, free, used, free);
+    return true;
+  }
+  // "available|<size>B|<used>B|<free>B,physical|<size>B|<used>B|<free>B"
+  bool have_available = false, have_physical = false;
+  double physical_free = 0;
+  for (const std::string &row : split(message, kRowSeparator)) {
+    const std::vector<std::string> parts = split(row, "|");
+    double t = 0, u = 0, f = 0;
+    if (parts.size() != 4 || !numbers(parts, 1, t, u, f)) return false;
+    if (parts[0] == "available") {
+      total = t;
+      used = u;
+      free = f;
+      have_available = true;
+    } else if (parts[0] == "physical") {
+      physical_free = f;
+      have_physical = true;
+    }
+  }
+  if (!have_available || !have_physical) return false;
+  out = memory_node(name, total, physical_free, used, free);
   return true;
 }
 

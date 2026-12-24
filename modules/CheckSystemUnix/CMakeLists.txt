@@ -105,6 +105,7 @@ else()
         diagnostics_source_linux.cpp
     )
     set(PLATFORM_TEST_SRCS
+        collector_source_linux_test.cpp
         service_facts_linux_test.cpp
         service_source_linux_test.cpp
         systemd_units_linux_test.cpp

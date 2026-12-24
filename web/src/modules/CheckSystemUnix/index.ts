@@ -1,15 +1,15 @@
 // The real-time collections of the Linux / macOS system module. Same layout as
 // CheckSystem's, but the vocabularies differ: memory types are physical,
-// cached and swap; `type` / `time` / `process` take one value and their plural
-// siblings (`types`, `times`, `processes`) the comma-separated list; and the
-// process collector only sees running processes, so there is no `new` flag and
-// no `state=stopped` row to match on.
+// cached, available and swap; `type` / `time` / `process` take one value and
+// their plural siblings (`types`, `times`, `processes`) the comma-separated
+// list; and the process collector only sees running processes, so there is no
+// `new` flag and no `state=stopped` row to match on.
 import type { ModulePage } from "../types.ts";
 import { plainOptions } from "../shared/options.ts";
 import { REALTIME_FILTER_FIELD_GROUPS } from "../shared/realtime.ts";
 
 const REALTIME = "/settings/system/unix/real-time";
-const MEMORY_TYPES = ["physical", "cached", "swap"];
+const MEMORY_TYPES = ["physical", "cached", "available", "swap"];
 
 const CheckSystemUnix: ModulePage = {
   id: "CheckSystemUnix",

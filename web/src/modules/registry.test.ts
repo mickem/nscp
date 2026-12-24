@@ -180,6 +180,7 @@ describe("module page registry", () => {
     expect(unix?.kind === "select" && unix.options.map((o) => o.value)).toEqual([
       "physical",
       "cached",
+      "available",
       "swap",
     ]);
   });
