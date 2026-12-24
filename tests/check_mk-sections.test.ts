@@ -41,7 +41,7 @@ function parseSections(dump: string): Map<string, string[]> {
   return sections;
 }
 
-// macOS: no CheckDisk, and no /proc for the Linux counter sections.
+// Not on macOS: no /proc for the Linux counter sections.
 describeIf(!onDarwin && moduleBuiltHere("CheckDisk"))("check_mk agent system sections", () => {
   let nscp: NscpInstance;
   let sections: Map<string, string[]>;

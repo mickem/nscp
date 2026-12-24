@@ -40,13 +40,11 @@ bool read_mounts(std::vector<mount_entry> &mounts) {
 
 // On Linux the filesystem type alone decides both of these.
 bool is_pseudo_fs(const mount_entry &mount) {
-  static const std::set<std::string> pseudo = {
-      "proc",       "sysfs",       "cgroup",     "cgroup2",         "devtmpfs",    "devpts",  "mqueue",      "hugetlbfs",
-      "debugfs",    "tracefs",     "securityfs", "pstore",          "bpf",         "configfs", "fusectl",    "autofs",
-      "binfmt_misc", "rpc_pipefs", "nsfs",       "efivarfs",        "ramfs",       "selinuxfs", "fuse.gvfsd-fuse", "fuse.portal",
-      "overlay",    "tmpfs",       "sysvfs",
-      // Read-only image mounts (snap packages): always 100% full by design.
-      "squashfs",   "fuse.snapfuse"};
+  static const std::set<std::string> pseudo = {"proc", "sysfs", "cgroup", "cgroup2", "devtmpfs", "devpts", "mqueue", "hugetlbfs", "debugfs", "tracefs",
+                                               "securityfs", "pstore", "bpf", "configfs", "fusectl", "autofs", "binfmt_misc", "rpc_pipefs", "nsfs", "efivarfs",
+                                               "ramfs", "selinuxfs", "fuse.gvfsd-fuse", "fuse.portal", "overlay", "tmpfs", "sysvfs",
+                                               // Read-only image mounts (snap packages): always 100% full by design.
+                                               "squashfs", "fuse.snapfuse"};
   return pseudo.count(mount.fstype) > 0;
 }
 

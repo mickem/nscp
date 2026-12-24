@@ -1,22 +1,22 @@
 /**
- * Exercises the Unix CheckDisk module (modules/CheckDiskUnix, which builds as
- * the "CheckDisk" module on Linux) end-to-end against the real nscp binary.
+ * Exercises CheckDisk on Linux and macOS end-to-end against the real nscp
+ * binary: the checks are shared, the data sources under them are per kernel.
  *
  * Each case runs a one-shot client query — `nscp client --module CheckDisk
  * --boot --query <cmd> ...` — which loads the module, runs the check, and
  * prints the Nagios-style result line. No server/port/docker needed.
  *
- * The module is Linux-only (the Windows build ships its own CheckDisk), so the
- * whole suite is skipped off Linux.
+ * Windows has its own suites for its own data sources, so the whole suite is
+ * skipped there; the few cases that read a Linux-only source say so.
  */
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { NscpInstance, describeOnLinux } from "@fixtures/index";
+import { NscpInstance, describeOnUnix, itOnDarwin, itOnLinux } from "@fixtures/index";
 
 jest.setTimeout(120_000);
 
-describeOnLinux("CheckDisk (Unix)", () => {
+describeOnUnix("CheckDisk (Unix)", () => {
   let nscp: NscpInstance;
   let scratch: string;
 
@@ -701,7 +701,16 @@ describeOnLinux("CheckDisk (Unix)", () => {
     expect(out).not.toMatch(/\|/);
   }
 
-  it("check_smart lists each readable or unsupported block device's SMART state", async () => {
+  // macOS has no SMART reader yet. An OK with no drives would say the disks
+  // are healthy; UNKNOWN says nobody looked.
+  itOnDarwin("check_smart says it has no reader on this platform", async () => {
+    const { out, code } = await queryWithCode("check_smart", ["warning=none", "critical=none", "empty-state=ok"]);
+    expect(code).toBe(3);
+    expect(out).toMatch(/no SMART reader on macOS/);
+    expect(out).not.toMatch(/\|/);
+  });
+
+  itOnLinux("check_smart lists each readable or unsupported block device's SMART state", async () => {
     // Leaving denied/error drives out keeps the result deterministic.
     const { out, code } = await queryWithCode("check_smart", [
       "filter=smart_state = 'available' or smart_state = 'unsupported'",
@@ -718,7 +727,7 @@ describeOnLinux("CheckDisk (Unix)", () => {
     if (rows.length === 0) expect(out).toMatch(/No drives with SMART data found/);
   });
 
-  it("check_smart is OK on virtual disks, or UNKNOWN without perfdata on a drive it cannot read", async () => {
+  itOnLinux("check_smart is OK on virtual disks, or UNKNOWN without perfdata on a drive it cannot read", async () => {
     // Virtual (vd*) disks are dropped by the default filter, so a VM is the
     // empty state; a host with a SATA/NVMe drive and an unprivileged agent is
     // UNKNOWN. Never an evaluation error, never a WARNING for an unread drive.

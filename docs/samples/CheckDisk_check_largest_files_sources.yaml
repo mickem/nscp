@@ -15,3 +15,9 @@ linux:
   privilege: conditional
   note: Needs search and list access to the folders walked; stays on the root's filesystem and does not follow symbolic links. Paths are also held against `file access` in `[/settings/disk]`.
   without: '"Unable to read folder <path>: <error>" when the root cannot be read.'
+macos:
+- source: Directory walk with `fts(3)` (`FTS_PHYSICAL`, `FTS_XDEV`)
+  provides: file and folder sizes
+  privilege: conditional
+  note: Needs search and list access to the folders walked; stays on the root's filesystem and does not follow symbolic links. macOS also keeps some folders (Mail, Desktop, Documents, removable and network volumes) from a process without Full Disk Access, root included. Paths are also held against `file access` in `[/settings/disk]`.
+  without: '"Unable to read folder <path>: <error>" when the root cannot be read.'

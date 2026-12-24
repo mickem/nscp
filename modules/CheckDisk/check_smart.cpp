@@ -3,6 +3,7 @@
 
 #include "check_smart.hpp"
 
+#include <stdexcept>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
 #include <str/format.hpp>
@@ -159,8 +160,16 @@ void check_smart_from(const PB::Commands::QueryRequestMessage::Request &request,
   // it. The whole check is UNKNOWN, naming each such drive and why. match()
   // only renders, nothing reaches the response before post_process(), so
   // returning before it sends no performance data at all.
+  // A platform with no reader says so by throwing; that is an answer, not a
+  // fault, so it is reported in its own words.
+  std::vector<smart_drive> drives;
+  try {
+    drives = reader();
+  } catch (const std::runtime_error &e) {
+    return nscapi::protobuf::functions::set_response_bad(*response, e.what());
+  }
   std::string not_read;
-  for (const smart_drive &drive : reader()) {
+  for (const smart_drive &drive : drives) {
     const std::shared_ptr<smart_drive> record(new smart_drive(drive));
     const modern_filter::match_result r = filter.match(record);
     if (r.matched_filter && unreadable(drive)) {

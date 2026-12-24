@@ -132,3 +132,15 @@ With `total=true` the total row adds up the changes of the drives that have
 one. The same values are published as the `disk.free.<drive>.used_change_1h`
 and `used_change_24h` metrics, which are absent (rather than 0) for as long as
 the keywords are `unknown`.
+
+#### macOS
+
+The drives come from `getfsstat(2)` and their sizes from `statfs`. Volumes of
+one APFS container share its space, so each reports the container's size and
+free space; the ones macOS itself hides (`nobrowse`: the Data, Preboot, VM and
+Update volumes beside the system volume) are left out when all drives are
+listed, and `/` stands for the container. Name one with `drive=` to check it
+anyway. `/` is the sealed system volume and is always read-only (`writable`
+is 0). Space macOS could reclaim on demand (purgeable: local snapshots,
+caches) is not counted as free, so `free` can be lower than the figure Finder
+shows.

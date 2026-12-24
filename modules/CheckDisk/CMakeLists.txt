@@ -110,17 +110,29 @@ else()
         smb_client_source_unix.cpp
         mount_source.hpp
     )
-    # The Linux readers: mounts through mntent(3), block-device statistics from
-    # /proc/diskstats, SMART through SG_IO / the NVMe admin ioctl. Darwin has
-    # none of them (getfsstat(2) and IOKit spell the same thing), which is why
-    # module.cmake skips the module there. A port adds the `_darwin` twin of
-    # each file in this list in an elseif(APPLE) branch of this if.
-    set(CHECKDISK_PLATFORM_SRCS
-        mount_source_linux.cpp
-        check_disk_io_linux.cpp
-        growth_spots_linux.cpp
-        smart_source_linux.cpp
-    )
+    # The per-kernel readers, and the tests of the seams only they have. The
+    # two lists define the same functions: mounts (mntent(3) on Linux,
+    # getfsstat(2) on macOS), disk statistics (/proc/diskstats; none on macOS
+    # yet), the places that fill a disk, and SMART (SG_IO and the NVMe admin
+    # ioctl; none on macOS yet).
+    if(APPLE)
+        set(CHECKDISK_PLATFORM_SRCS
+            mount_source_darwin.cpp
+            mount_source_darwin.hpp
+            check_disk_io_darwin.cpp
+            growth_spots_darwin.cpp
+            smart_source_darwin.cpp
+        )
+        set(CHECKDISK_PLATFORM_TEST_SRCS check_disk_darwin_test.cpp)
+    else()
+        set(CHECKDISK_PLATFORM_SRCS
+            mount_source_linux.cpp
+            check_disk_io_linux.cpp
+            growth_spots_linux.cpp
+            smart_source_linux.cpp
+        )
+        set(CHECKDISK_PLATFORM_TEST_SRCS check_disk_linux_test.cpp)
+    endif()
     set(SRCS ${SRCS} ${CHECKDISK_PLATFORM_SRCS})
 endif()
 
@@ -254,9 +266,10 @@ else()
         check_disk_unix_test
         SOURCES
             check_disk_unix_test.cpp
-            # The platform's readers, whose seams (classify_fs,
-            # mount_source_to_disk) the test exercises.
+            # The platform's readers, and the tests of the seams only they
+            # have (a Linux filesystem type, a macOS mount flag).
             ${CHECKDISK_PLATFORM_SRCS}
+            ${CHECKDISK_PLATFORM_TEST_SRCS}
             check_disk_io_unix.cpp
             check_drive_unix.cpp
             # The module class itself: its settings parsing and dispatch

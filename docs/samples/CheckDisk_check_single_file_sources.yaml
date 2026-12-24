@@ -24,3 +24,15 @@ linux:
   note: Needs read access to the file; only read when one of these keywords is used. `version` is always empty on Linux.
   requires:
   - OpenSSL in the build for the checksum keywords (they are empty otherwise)
+macos:
+- source: '`stat` on the named file (follows a symbolic link)'
+  provides: name, path, size, times
+  privilege: conditional
+  note: Needs search access to the file's folders for the agent's account. macOS also keeps some folders (Mail, Desktop, Documents, removable and network volumes) from a process without Full Disk Access, root included. Paths are also held against `file access` in `[/settings/disk]`.
+  without: '"File not found: <path>" (or OK with `ignore-missing=true`).'
+- source: File contents (`fopen`)
+  provides: line_count, md5/sha1/sha256/sha384/sha512 checksums
+  privilege: conditional
+  note: Needs read access to the file; only read when one of these keywords is used. `version` is always empty on macOS.
+  requires:
+  - OpenSSL in the build for the checksum keywords (they are empty otherwise)

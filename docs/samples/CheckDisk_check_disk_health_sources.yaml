@@ -22,3 +22,9 @@ linux:
   provides: space keywords (size, free, used, free_pct, used_pct, user_free)
   privilege: none
   note: There are no device-state rows on Linux.
+macos:
+- source: '`getfsstat` + `statfs`, sampled by the CheckDisk background collector'
+  provides: space keywords (size, free, used, free_pct, used_pct, user_free)
+  privilege: none
+  note: There is no disk statistics reader on macOS yet, so every row is space-only, and there are no device-state rows.
+  without: Returns "Collector not started" when the module's collector is not running.

@@ -35,7 +35,6 @@ import {
   itOnUnix,
   moduleBuiltHere,
   NscpInstance,
-  onDarwin,
   onWindows,
   type CertBundle,
 } from "@fixtures/index";
@@ -486,9 +485,7 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
           `check_drivesize drive=${onWindows ? "C:" : "/"} warning=used > 0% ` +
             "critical=used > 1000000000000000000b",
         );
-        // CheckDisk has no drive reader on macOS yet, so the query the plugin
-        // became is not there to run; the translation is what is checked.
-        if (!onDarwin) expect(cr.exit_status).toBe(1);
+        expect(cr.exit_status).toBe(1);
       });
 
       it("keeps a partition check without -Include to fixed disks", async () => {
@@ -503,7 +500,7 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
           "check_drivesize filter=mounted = 1 and type = 'fixed' w=none c=0%:",
         );
         // No fixed disk has less than nothing free.
-        if (!onDarwin) expect(cr.exit_status).toBe(0);
+        expect(cr.exit_status).toBe(0);
       });
 
       it("reads the parameters of an ifw-api command by their names", async () => {

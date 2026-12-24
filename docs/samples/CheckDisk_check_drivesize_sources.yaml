@@ -24,3 +24,16 @@ linux:
 - source: CheckDisk background collector (used-space history)
   provides: full_in, rate, trend_span, trend_samples, used_change_1h, used_change_24h
   without: The keywords have no value (`never`/`unknown`) when the collector is not running or `disk_free`/`trend` is in its `disable` list.
+macos:
+- source: '`getfsstat` (`MNT_NOWAIT`)'
+  provides: drive list, device, mount point, file system, type
+  privilege: none
+  note: Kernel filesystems (devfs, autofs) and the volumes the system hides (`nobrowse` - the Data, Preboot, VM and Update volumes beside the system volume) are skipped when enumerating all drives; `/` stands for the APFS container they share. Local or remote is the mount's `local` flag.
+- source: '`statfs`'
+  provides: size, free, used, user_free, inode counts, writable
+  privilege: none
+  note: Every volume of an APFS container reports the container's size and free space. Purgeable space is not counted as free, so the figure can be lower than the one Finder shows. `/` is the sealed system volume and reads writable = 0.
+  without: A mount `statfs` cannot reach reports zero sizes and is marked not readable/writable; a `drive=` path that fails `statfs` is reported as not found.
+- source: CheckDisk background collector (used-space history)
+  provides: full_in, rate, trend_span, trend_samples, used_change_1h, used_change_24h
+  without: The keywords have no value (`never`/`unknown`) when the collector is not running or `disk_free`/`trend` is in its `disable` list.

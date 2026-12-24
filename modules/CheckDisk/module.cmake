@@ -1,11 +1,6 @@
-# The Linux data sources (mount_source_linux.cpp, check_disk_io_linux.cpp)
-# enumerate mounts through <mntent.h> and read /proc/diskstats. Neither exists
-# on Darwin, which spells the same thing getfsstat(2) and IOKit - so the module
-# has no data source there yet. The checks themselves are platform-neutral; it
-# is only the fetch that has to be written, as mount_source_darwin.cpp /
-# check_disk_io_darwin.cpp in the APPLE branch of CMakeLists.txt.
-if(APPLE)
-    set(BUILD_MODULE_SKIP_REASON "Not supported on macOS (mntent/diskstats)")
-else()
-    set(BUILD_MODULE 1)
-endif()
+# Built on every platform. The checks, filters and collector are
+# platform-neutral; the data sources are picked in CMakeLists.txt: `_win`,
+# or the shared `_unix` files over a `_linux` (mntent, /proc/diskstats, sysfs)
+# or `_darwin` (getfsstat) reader. The macOS build has no disk statistics or
+# SMART reader yet, and check_disk_io and check_smart say so there.
+set(BUILD_MODULE 1)
