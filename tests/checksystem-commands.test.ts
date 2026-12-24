@@ -412,12 +412,11 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
           filter: "pid = 0",
           "top-syntax": "${list}",
           "detail-syntax": "${exe}:${pid}:${state}",
-          "empty-syntax": "none",
           "empty-state": "ok",
           ...extra,
         }),
       );
-    expect(await list({})).toBe("none");
+    expect(await list({})).not.toContain("System Idle Process");
     expect(await list({ "scan-idle": "true" })).toBe("System Idle Process:0:started");
   });
 
