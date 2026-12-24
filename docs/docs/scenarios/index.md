@@ -64,6 +64,7 @@ direction (active vs. passive) and protocol that matches your setup.
 | Scenario                                                      | Description                                                                      |
 |---------------------------------------------------------------|----------------------------------------------------------------------------------|
 | [Active Monitoring with NRPE](nrpe.md)                        | Let the monitoring server poll NSClient++ over NRPE (Nagios-style active checks) |
+| [Nagios NCPA](ncpa.md)                                        | Let Nagios Core or XI poll NSClient++ as an NCPA agent: stock `check_ncpa.py`, existing service definitions and the XI wizard (experimental) |
 | [Passive Monitoring (NSCA/NRDP)](passive-monitoring-nsca.md)  | Have NSClient++ push results to your monitoring server on a schedule             |
 | [Passive Monitoring (NSCA-NG)](passive-monitoring-nsca-ng.md) | TLS-PSK successor to NSCA — modern crypto, same passive-push pattern             |
 | [Native Icinga 2 Agent](icinga-agent.md)                      | Let an Icinga 2 master schedule checks on NSClient++ over the cluster protocol, with certificates from the Icinga CA (experimental) |
