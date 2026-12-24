@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "description": "Cross-platform scenario tests for NSClient++ (replaces tests/<proto>/run-test.bat).",
   "scripts": {
-    "test": "jest --runInBand",
+    "test": "jest",
     "test:one": "jest --runInBand --testPathPattern",
-    "test:no-docker": "NSCP_SKIP_DOCKER=1 jest --runInBand",
+    "test:no-docker": "NSCP_SKIP_DOCKER=1 jest",
     "test:live": "jest --runInBand --config jest.live.config.js",
     "test:stress": "jest --runInBand --config jest.stress.config.js",
     "test:estate": "jest --runInBand --config jest.estate.config.js",
