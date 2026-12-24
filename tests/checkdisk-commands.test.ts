@@ -334,12 +334,14 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
   it("check_disk_health reports no space rather than 0% on IO-only rows", async () => {
     // Rows with no filesystem behind them used to render "0% free" and record
     // a flat 0% free_pct series. Hosts where every device maps to a filesystem
-    // select zero rows, which is also a pass.
+    // (or, on macOS, where there are no I/O rows at all) select zero rows,
+    // which is also a pass.
     const q = await pollQuery(
       key,
       "check_disk_health",
       {
         filter: "has_space = 0",
+        "empty-state": "ok",
         "detail-syntax": "${name}=${free_pct}",
         warning: "percent_disk_time > 999999",
         critical: "percent_disk_time > 999999",
@@ -376,6 +378,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
       "check_disk_health",
       {
         filter: "has_space = 0",
+        "empty-state": "ok",
         warning: "has_space = 1 and free_pct < 20",
         critical: "has_space = 1 and free_pct < 10",
       },

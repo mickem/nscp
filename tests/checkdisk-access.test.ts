@@ -23,7 +23,6 @@ jest.setTimeout(180_000);
 
 const UNKNOWN = 3;
 
-// Skipped where the build has no CheckDisk (macOS, until it is ported).
 describeWithModules("CheckDisk")("CheckDisk file access modes", () => {
   let nscp: NscpInstance;
   let scratch: string;

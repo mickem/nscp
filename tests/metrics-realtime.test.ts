@@ -26,6 +26,7 @@ import {
   NscpInstance,
   REST_URL,
   setupQueryNscp,
+  onDarwin,
   onWindows,
   onLinux,
   describeWithModules,
@@ -306,22 +307,23 @@ describeWithModules("CheckSystem")("metrics and real-time checks", () => {
 
   itWithModules("CheckDisk")("publishes CheckDisk io and free-space metrics", async () => {
     // disk.io.* comes from CheckDisk's own 1 Hz sampler, disk.free.* from the
-    // mounted-filesystem walk; both need a sample before they show up.
+    // mounted-filesystem walk; both need a sample before they show up. macOS
+    // has no disk statistics reader yet, so there is no disk.io there.
     const metrics = await poll(
       () => getMetrics(key),
       (m) =>
-        Object.keys(m).some((k) => k.startsWith("disk.io.")) &&
+        (onDarwin || Object.keys(m).some((k) => k.startsWith("disk.io."))) &&
         Object.keys(m).some((k) => k.startsWith("disk.free.")),
     );
     const keys = Object.keys(metrics);
     expect(keys.some((k) => k.startsWith("disk.io.") && k.endsWith(".read_bytes_per_sec"))).toBe(
-      true,
+      !onDarwin,
     );
     expect(keys.some((k) => k.startsWith("disk.free.") && k.endsWith(".free_pct"))).toBe(true);
     // The pressure figures, next to the instantaneous queue_length: the
     // average over the interval, which a 1-second sample cannot catch at 0.
     expect(keys.some((k) => k.startsWith("disk.io.") && k.endsWith(".avg_queue_length"))).toBe(
-      true,
+      !onDarwin,
     );
     // The hour and day change in used space need a sample a full window old,
     // which an agent started a moment ago does not have: absent, not 0.
@@ -874,11 +876,12 @@ describeWithModules("CheckSystem")("metrics publishing levels", () => {
     const metrics = await poll(
       () => getMetrics(key),
       (m) =>
-        Object.keys(m).some((k) => k.startsWith("disk.io.")) &&
+        (onDarwin || Object.keys(m).some((k) => k.startsWith("disk.io."))) &&
         Object.keys(m).some((k) => k.startsWith("disk.free.")),
     );
     const keys = Object.keys(metrics);
-    expect(keys.some((k) => k.startsWith("disk.io._Total."))).toBe(true);
+    // No disk statistics reader on macOS yet, so no disk.io there.
+    expect(keys.some((k) => k.startsWith("disk.io._Total."))).toBe(!onDarwin);
     expect(
       keys.filter((k) => k.startsWith("disk.io.") && !k.startsWith("disk.io._Total.")),
     ).toEqual([]);

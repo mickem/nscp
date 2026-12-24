@@ -171,6 +171,9 @@ describeOnUnix("CheckDisk (Unix)", () => {
     const r = await queryWithCode("check_drivesize", [
       "drive=/",
       "filter=full_in = 'never'",
+      // However full the host's disk is.
+      "warning=none",
+      "critical=none",
       "empty-state=critical",
     ]);
     expect(r.out).toMatch(/All 1 drive\(s\) are ok/);

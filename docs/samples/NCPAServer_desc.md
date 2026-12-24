@@ -184,8 +184,6 @@ check's own message as UNKNOWN.
     first `-d` check after a start reports 0. A disk's `used_percent` is used over total, the share
     `check_drivesize` judges; NCPA's is used over used plus the space left to users, so on a file system with
     reserved blocks it is a little higher.
-*   `disk` is empty on macOS, where the `CheckDisk` module is not built (so `nscp ncpa install` does not enable it
-    there); a check on it answers UNKNOWN.
 *   `disk/mount`, `disk/physical`, a disk's `opts`, `max_file_length` and `max_path_length`, an interface's `dropin`
     and `dropout`, and a process's CPU and memory values have no source and are left out. A process check therefore
     has no "Processes Matched" list below its line and no `cpu` or `memory` perfdata, and the processes filters

@@ -26,7 +26,6 @@ import {
   executeQuery,
   iniValue,
   isStoredHash,
-  onDarwin,
   onWindows,
   pbkdf2StoredForm,
   setupQueryNscp,
@@ -506,9 +505,7 @@ describe("NCPA server", () => {
       const disk = unwrap((await get(`/api/disk?token=${TOKEN}`).expect(200)).body) as {
         logical: Record<string, { device_name: string[]; total: [number, string] }>;
       };
-      // CheckDisk is not built on macOS: disk is then empty, not an error.
-      if (onDarwin) expect(disk).toEqual({});
-      else expect(Object.keys(disk.logical).length).toBeGreaterThan(0);
+      expect(Object.keys(disk.logical).length).toBeGreaterThan(0);
       for (const [name, d] of Object.entries(disk.logical ?? {})) {
         expect(name).not.toMatch(/[\\/]/);
         expect(d.device_name).toHaveLength(1);
@@ -551,14 +548,6 @@ describe("NCPA server", () => {
     });
 
     it("runs the disk check the XI wizard generates", async () => {
-      if (onDarwin) {
-        // Without CheckDisk there is nothing to judge: UNKNOWN, never OK.
-        const res = await get(
-          `/api/disk/logical/%7C?token=${TOKEN}&check=1&warning=70&critical=90`,
-        ).expect(200);
-        expect(res.body.returncode).toBe(3);
-        return;
-      }
       const disk = (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body.logical;
       const name = encodeURIComponent(Object.keys(disk)[0]);
       // -M 'disk/logical/<name>' -w 70 -c 90, with bounds no disk crosses.
@@ -714,10 +703,7 @@ describe("NCPA server", () => {
       expect(iniValue(nscp.settingsFile, "/modules", "NCPAServer")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSystem")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSecurity")).toBe("enabled");
-      // CheckDisk is not built on macOS, so the install leaves it out there.
-      expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe(
-        onDarwin ? undefined : "enabled",
-      );
+      expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, FACTS, "os")).toBe("true");
       expect(
         storedHashMatches(iniValue(nscp.settingsFile, "/settings/NCPA/server", "token"), TOKEN),
