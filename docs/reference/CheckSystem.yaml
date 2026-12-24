@@ -7703,6 +7703,16 @@ windows:
       - content_type: 4
         default_value: 'false'
         is_simple: false
+        long_description: Include the System Idle Process (pid 0), as Task Manager and psutil list
+          it. It has no counters to read.
+        name: scan-idle
+        repeatable: false
+        required: false
+        short_description: Include the System Idle Process (pid 0), as Task Manager and psutil list
+          it. It has no counters to read.
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
         long_description: Include the total of all matching files
         name: total
         repeatable: false

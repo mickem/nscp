@@ -8096,6 +8096,7 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
     | scan-16bit                                    | N/A           | If 16bit processes should be included                                                                                                                                           |
     | [delta](#check_process_delta)                 | false         | Report CPU usage as a percentage of total CPU instead of cumulative seconds.                                                                                                    |
     | scan-unreadable                               | N/A           | If unreadable processes should be included (will not have information)                                                                                                          |
+    | [scan-idle](#check_process_scan-idle)         | false         | Include the System Idle Process (pid 0), as Task Manager and psutil list it. It has no counters to read.                                                                        |
     | [total](#check_process_total)                 | false         | Include the total of all matching files                                                                                                                                         |
     | [resolve-owner](#check_process_resolve-owner) | false         | Populate the username/uid keywords with the process owner. Off by default: resolving the owner name can block for seconds on domain / Azure-AD accounts.                        |
     | [w](#check_process_w)                         |               | Short form of warning: -w N is the same as warning="state not in ('started')" and "count > N": the default warning with its bound moved, the other conditions stay.             |
@@ -8107,6 +8108,12 @@ bash rss=8.594MB ws=8.594MB, bash rss=9.219MB ws=9.219MB, bash rss=4.688MB ws=4.
 
     Report CPU usage as a percentage of total CPU instead of cumulative seconds.
     With delta=true the 'time' (and 'kernel'/'user') fields report the process CPU usage over a one second window as a whole percentage of total CPU. The reading is taken from the CheckSystem background collector (no per-check sleep), so it requires 'process cpu = true' under [/settings/system/windows]; without that the check returns UNKNOWN telling you to enable it.
+
+    *Default Value:* `false`
+
+    <h5 id="check_process_scan-idle">scan-idle:</h5>
+
+    Include the System Idle Process (pid 0), as Task Manager and psutil list it. It has no counters to read.
 
     *Default Value:* `false`
 

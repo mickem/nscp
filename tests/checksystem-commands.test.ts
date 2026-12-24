@@ -388,6 +388,39 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(msg).toMatch(/uid=\[S-\d[-\d]+\]/); // a SID string
   });
 
+  it("check_process names the processes that have no image file (Windows)", async () => {
+    if (!onWindows) return;
+    // System (pid 4) has no path to read, whatever the agent's rights; it is
+    // named from the process snapshot, and so is found by its name.
+    const q = await executeQuery(key, "check_process", {
+      process: "System",
+      filter: "none",
+      warning: "none",
+      critical: "none",
+      "top-syntax": "${list}",
+      "detail-syntax": "${exe}:${pid}",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toBe("System:4");
+  });
+
+  it("check_process lists the System Idle Process only with scan-idle (Windows)", async () => {
+    if (!onWindows) return;
+    const list = async (extra: Record<string, string>) =>
+      messageOf(
+        await executeQuery(key, "check_process", {
+          filter: "pid = 0",
+          "top-syntax": "${list}",
+          "detail-syntax": "${exe}:${pid}:${state}",
+          "empty-syntax": "none",
+          "empty-state": "ok",
+          ...extra,
+        }),
+      );
+    expect(await list({})).toBe("none");
+    expect(await list({ "scan-idle": "true" })).toBe("System Idle Process:0:started");
+  });
+
   it("check_process reads a protected process's CPU times through the limited handle (Windows)", async () => {
     if (!onWindows) return;
     // csrss.exe is a protected process: even an elevated agent can only open
