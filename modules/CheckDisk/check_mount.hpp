@@ -17,8 +17,8 @@ struct mount_point {
   std::string options;  // comma-separated mount options
 };
 
-// Read the current mount table (/proc/mounts on Linux). Returns an empty list
-// on platforms without a mount table.
+// Read the current mount table, through the platform's mount reader
+// (mount_source.hpp). Returns an empty list on platforms without one.
 std::vector<mount_point> read_mount_points();
 
 // Evaluate the mount table against the requested mount/options/fstype. Exposed

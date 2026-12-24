@@ -96,28 +96,32 @@ if(WIN32)
     )
 else()
     # POSIX: the file finder, the filter glue, the write probe and the checksum
-    # code are portable and stay `_unix`. Only the data sources below are
-    # per-kernel, and those are named for the kernel they read.
+    # code are portable and stay `_unix`, and so do check_drivesize and the
+    # free-space half of the collector, which read the mount table through
+    # mount_source.hpp. Only the data sources below are per-kernel, and those
+    # are named for the kernel they read.
     set(SRCS
         ${SRCS}
+        check_drive_unix.cpp
+        check_disk_io_unix.cpp
         file_finder_unix.cpp
         filter_unix.cpp
         largest_files_source_unix.cpp
         smb_client_source_unix.cpp
+        mount_source.hpp
     )
     # The Linux readers: mounts through mntent(3), block-device statistics from
-    # /proc/diskstats, SMART through SG_IO / the NVMe admin ioctl. Darwin has neither (getmntinfo(3) and IOKit spell the
-    # same thing), which is why module.cmake skips the module there. A port
-    # adds check_drive_darwin.cpp / check_disk_io_darwin.cpp in an
-    # elseif(APPLE) branch of this if, and moves check_mount.cpp's inline
-    # mntent reader out with them.
-    set(SRCS
-        ${SRCS}
-        check_drive_linux.cpp
+    # /proc/diskstats, SMART through SG_IO / the NVMe admin ioctl. Darwin has
+    # none of them (getfsstat(2) and IOKit spell the same thing), which is why
+    # module.cmake skips the module there. A port adds the `_darwin` twin of
+    # each file in this list in an elseif(APPLE) branch of this if.
+    set(CHECKDISK_PLATFORM_SRCS
+        mount_source_linux.cpp
         check_disk_io_linux.cpp
         growth_spots_linux.cpp
         smart_source_linux.cpp
     )
+    set(SRCS ${SRCS} ${CHECKDISK_PLATFORM_SRCS})
 endif()
 
 add_definitions(${NSCP_GLOBAL_DEFINES})
@@ -250,11 +254,11 @@ else()
         check_disk_unix_test
         SOURCES
             check_disk_unix_test.cpp
-            # The Linux readers, whose seams (classify_fs, mount_source_to_disk)
-            # the test exercises; a Darwin port pairs them with its own the way
-            # the module list above does.
-            check_disk_io_linux.cpp
-            check_drive_linux.cpp
+            # The platform's readers, whose seams (classify_fs,
+            # mount_source_to_disk) the test exercises.
+            ${CHECKDISK_PLATFORM_SRCS}
+            check_disk_io_unix.cpp
+            check_drive_unix.cpp
             # The module class itself: its settings parsing and dispatch
             # wrappers are ordinary C++ that only needs a stubbed core, and
             # the branches they add (bad intervals, "collector not started",
@@ -274,7 +278,6 @@ else()
             used_history_test.cpp
             check_drive_growth_test.cpp
             growth_spots.cpp
-            growth_spots_linux.cpp
             growth_spots_test.cpp
             check_files.cpp
             check_files_checksum_test.cpp
@@ -303,12 +306,11 @@ else()
             check_smb_client_test.cpp
             smb_client_source_unix.cpp
             # check_smart: the decoders and the check run over canned
-            # drives; smart_source_linux.cpp only needs to link (no disk is
-            # touched unless a test calls read_drives()).
+            # drives; the platform's SMART reader only needs to link (no disk
+            # is touched unless a test calls read_drives()).
             check_smart.cpp
             check_smart_test.cpp
             smart_data.cpp
-            smart_source_linux.cpp
             check_storagepool.cpp
             check_storagepool_test.cpp
             check_uncpath.cpp

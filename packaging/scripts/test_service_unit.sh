@@ -5,10 +5,10 @@
 # This is the regression that matters for a monitoring agent. ProtectSystem,
 # ProtectHome and PrivateTmp are each implemented as bind mounts that land in
 # the service's /proc/mounts, and check_drivesize enumerates that file skipping
-# only pseudo filesystems and repeated mount points (check_drive_linux.cpp). A
+# only pseudo filesystems and repeated mount points (check_drive_unix.cpp). A
 # ProtectSystem bind carries the root filesystem's own type and a fresh mount
 # point, so it survives both filters and becomes an extra drive reporting / 's
-# usage with writable = 0 - and check_disk_io_linux.cpp applies the identical
+# usage with writable = 0 - and check_disk_io_unix.cpp applies the identical
 # filter, so the same phantom rows reach perfdata and OpenMetrics. Adding any
 # of those three directives back would therefore corrupt what the agent
 # reports, silently and on every Linux host. This test fails if one reappears.
@@ -87,14 +87,15 @@ chown "$NAME" "$WORK/host-mounts"
 # copied here, so the two cannot drift apart: whatever check_drivesize skips,
 # this skips.
 #
-# Located by content, not by path. It lived in check_drive_unix.cpp until the
-# Linux-only data sources were renamed _linux.cpp for macOS support, and this
-# test then failed on a missing file - which says nothing about the unit it is
-# supposed to be checking. Any check_drive_*.cpp that declares the set will do.
-PSEUDO_SRC=$(grep -l 'const std::set<std::string> pseudo = {' modules/CheckDisk/check_drive_*.cpp 2>/dev/null \
+# Located by content, not by path. The list has moved twice - with the rename
+# of the Linux-only data sources to _linux.cpp, and then into the mount reader
+# every check shares (mount_source_linux.cpp) - and a test that fails on a
+# missing file says nothing about the unit it is supposed to be checking. Any
+# Linux source of the module that declares the set will do.
+PSEUDO_SRC=$(grep -l 'const std::set<std::string> pseudo = {' modules/CheckDisk/*_linux.cpp 2>/dev/null \
   | grep -v '_test\.cpp$' | head -1 || true)
 if [ -z "$PSEUDO_SRC" ]; then
-  echo "FAIL: no modules/CheckDisk/check_drive_*.cpp declares the is_pseudo_fs() set."
+  echo "FAIL: no modules/CheckDisk/*_linux.cpp declares the is_pseudo_fs() set."
   echo "      If the filter moved, point this at its new home - the list must be"
   echo "      read from the check, never copied into this script."
   exit 1

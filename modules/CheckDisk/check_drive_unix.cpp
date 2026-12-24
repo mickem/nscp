@@ -1,14 +1,11 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
-// Linux implementation of check_drivesize: enumerate mounts via getmntent and
-// query space via statvfs. Field registration / derived math / filter
-// scaffolding mirror check_drive_win.cpp so queries are portable.
+// The Unix implementation of check_drivesize. The mounts, their kind and their
+// room come from mount_source.hpp, which is the only part that differs between
+// Linux and macOS; field registration / derived math / filter scaffolding
+// mirror check_drive_win.cpp so queries are portable.
 
-#include <dirent.h>
-#include <limits.h>
-#include <mntent.h>
-#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -38,6 +35,7 @@
 
 #include "check_drive.hpp"
 #include "drive_trend.hpp"
+#include "mount_source.hpp"
 #include "storage_facts.hpp"
 
 namespace po = boost::program_options;
@@ -86,48 +84,28 @@ int do_convert_type(const std::string &keyword) {
   return -1;
 }
 
-drive_type classify_fs(const std::string &fstype) {
-  static const std::set<std::string> remote = {"nfs", "nfs4", "cifs", "smbfs", "smb3", "ncpfs", "afs", "9p", "fuse.sshfs", "glusterfs", "ceph", "beegfs"};
-  static const std::set<std::string> ramdisk = {"tmpfs", "ramfs", "devtmpfs"};
-  static const std::set<std::string> cdrom = {"iso9660", "udf"};
-  if (remote.count(fstype)) return dt_remote;
-  if (ramdisk.count(fstype)) return dt_ramdisk;
-  if (cdrom.count(fstype)) return dt_cdrom;
-  return dt_fixed;
-}
-
-bool is_pseudo_fs(const std::string &fstype) {
-  static const std::set<std::string> pseudo = {
-      "proc",       "sysfs",       "cgroup",     "cgroup2",         "devtmpfs",    "devpts",  "mqueue",      "hugetlbfs",
-      "debugfs",    "tracefs",     "securityfs", "pstore",          "bpf",         "configfs", "fusectl",    "autofs",
-      "binfmt_misc", "rpc_pipefs", "nsfs",       "efivarfs",        "ramfs",       "selinuxfs", "fuse.gvfsd-fuse", "fuse.portal",
-      "overlay",    "tmpfs",       "sysvfs",
-      // Read-only image mounts (snap packages): always 100% full by design.
-      "squashfs",   "fuse.snapfuse"};
-  return pseudo.count(fstype) > 0;
-}
-
-struct mount_entry {
-  std::string device;
-  std::string mountpoint;
-  std::string fstype;
-};
-
-std::list<mount_entry> read_mounts() {
-  std::list<mount_entry> ret;
-  FILE *fp = setmntent("/proc/mounts", "r");
-  if (!fp) fp = setmntent("/etc/mtab", "r");
-  if (!fp) return ret;
-  struct mntent ent;
-  char buf[4096];
-  while (getmntent_r(fp, &ent, buf, sizeof(buf)) != nullptr) {
-    mount_entry e;
-    e.device = ent.mnt_fsname ? ent.mnt_fsname : "";
-    e.mountpoint = ent.mnt_dir ? ent.mnt_dir : "";
-    e.fstype = ent.mnt_type ? ent.mnt_type : "";
-    ret.push_back(e);
+// The drive type of a mount, from the platform's mount reader.
+drive_type drive_type_of(const mount_source::mount_entry &mount) {
+  switch (mount_source::classify_fs(mount)) {
+    case mount_source::kind_remote:
+      return dt_remote;
+    case mount_source::kind_ramdisk:
+      return dt_ramdisk;
+    case mount_source::kind_cdrom:
+      return dt_cdrom;
+    default:
+      return dt_fixed;
   }
-  endmntent(fp);
+}
+
+using mount_source::is_pseudo_fs;
+using mount_source::mount_entry;
+
+std::vector<mount_entry> read_mounts() {
+  std::vector<mount_entry> ret;
+  // A table that cannot be read is a host with no drives to this check, as it
+  // always was: every named drive then resolves by path alone.
+  mount_source::read_mounts(ret);
   return ret;
 }
 
@@ -203,20 +181,19 @@ struct filter_obj {
     if (has_size) return;
     has_size = true;
     if (drive.type == dt_total) return;
-    struct statvfs vfs;
-    if (statvfs(drive.mountpoint.c_str(), &vfs) != 0) {
+    mount_source::space space;
+    if (!mount_source::read_space(drive.mountpoint, space)) {
       readable = false;
       writable = false;
       user_free = total_free = drive_size = 0;
       return;
     }
-    const unsigned long long bs = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
-    drive_size = static_cast<long long>(vfs.f_blocks * bs);
-    total_free = static_cast<long long>(vfs.f_bfree * bs);
-    user_free = static_cast<long long>(vfs.f_bavail * bs);
-    inode_total = static_cast<long long>(vfs.f_files);
-    inode_free = static_cast<long long>(vfs.f_ffree);
-    writable = (vfs.f_flag & ST_RDONLY) == 0;
+    drive_size = static_cast<long long>(space.total);
+    total_free = static_cast<long long>(space.free);
+    user_free = static_cast<long long>(space.user_free);
+    inode_total = static_cast<long long>(space.inodes_total);
+    inode_free = static_cast<long long>(space.inodes_free);
+    writable = !space.read_only;
   }
 
   long long get_inodes_total(parsers::where::evaluation_context context) {
@@ -311,7 +288,7 @@ struct filter_obj {
   long long get_media_type(parsers::where::evaluation_context) const { return drive.type; }
 
   // Trend keywords. full_in projects from the current free space, so it pulls
-  // the (lazy) statvfs numbers; rate/span/samples come from the history alone.
+  // the (lazy) space numbers; rate/span/samples come from the history alone.
   boost::optional<long long> get_full_in(parsers::where::evaluation_context context) {
     if (is_total_) return trend_total_.full_in;
     get_size(context);
@@ -541,7 +518,7 @@ struct filter_obj_handler : public native_context {
 
 typedef modern_filter::modern_filters<filter_obj, filter_obj_handler> filter_type;
 
-const mount_entry *find_containing_mount(const std::list<mount_entry> &mounts, const std::string &path) {
+const mount_entry *find_containing_mount(const std::vector<mount_entry> &mounts, const std::string &path) {
   const mount_entry *best = nullptr;
   std::size_t best_len = 0;
   for (const mount_entry &m : mounts) {
@@ -558,19 +535,19 @@ const mount_entry *find_containing_mount(const std::list<mount_entry> &mounts, c
 
 std::list<drive_container> find_drives(const std::vector<std::string> &drives, std::vector<std::string> &not_found) {
   std::list<drive_container> ret;
-  const std::list<mount_entry> mounts = read_mounts();
+  const std::vector<mount_entry> mounts = read_mounts();
   std::set<std::string> seen;
 
   for (const std::string &d : drives) {
     if (d == "*" || d == "all" || d == "all-drives" || d == "all-volumes" || d == "drives" || d == "volumes") {
       for (const mount_entry &m : mounts) {
-        if (is_pseudo_fs(m.fstype)) continue;
+        if (is_pseudo_fs(m)) continue;
         if (!seen.insert(m.mountpoint).second) continue;
-        ret.emplace_back(m.device, m.mountpoint, m.fstype, classify_fs(m.fstype), m.mountpoint);
+        ret.emplace_back(m.device, m.mountpoint, m.fstype, drive_type_of(m), m.mountpoint);
       }
     } else {
-      struct statvfs probe;
-      if (statvfs(d.c_str(), &probe) != 0) {
+      mount_source::space probe;
+      if (!mount_source::read_space(d, probe)) {
         not_found.push_back(d);
         continue;
       }
@@ -582,7 +559,8 @@ std::list<drive_container> find_drives(const std::vector<std::string> &drives, s
       // exact match: a prefix search over the collector's keys would silently
       // hand a filesystem the collector skips (tmpfs, overlay, ...) the trend
       // of its nearest tracked ancestor.
-      ret.emplace_back(device, d, fs, classify_fs(fs), m ? m->mountpoint : d);
+      // A path on no listed mount is a fixed drive, as an unknown type is.
+      ret.emplace_back(device, d, fs, m ? drive_type_of(*m) : dt_fixed, m ? m->mountpoint : d);
     }
   }
   return ret;
@@ -702,16 +680,16 @@ void do_fetch_only(PB::Commands::QueryResponseMessage::Response *response) {
   std::vector<std::string> wanted = {"*"};
   std::vector<std::string> not_found;
   for (const drive_container &drive : find_drives(wanted, not_found)) {
-    struct statvfs vfs;
-    if (statvfs(drive.mountpoint.c_str(), &vfs) != 0) continue;
-    const unsigned long long bs = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
-    const long long total_kb = static_cast<long long>(vfs.f_blocks * bs / 1024);
-    const long long avail_kb = static_cast<long long>(vfs.f_bavail * bs / 1024);
-    const long long free_kb = static_cast<long long>(vfs.f_bfree * bs / 1024);
+    mount_source::space space;
+    if (!mount_source::read_space(drive.mountpoint, space)) continue;
+    const long long total_kb = static_cast<long long>(space.total / 1024);
+    const long long avail_kb = static_cast<long long>(space.user_free / 1024);
+    const long long free_kb = static_cast<long long>(space.free / 1024);
     const long long used_kb = total_kb - free_kb;
     const std::string device = drive.device.empty() ? drive.mountpoint : drive.device;
     blocks += check_mk_format::df_line(device, drive.fs, total_kb, used_kb, avail_kb, drive.mountpoint) + "\n";
-    inodes += check_mk_format::df_inodes_line(device, drive.fs, static_cast<long long>(vfs.f_files), static_cast<long long>(vfs.f_ffree), drive.mountpoint) +
+    inodes += check_mk_format::df_inodes_line(device, drive.fs, static_cast<long long>(space.inodes_total), static_cast<long long>(space.inodes_free),
+                                              drive.mountpoint) +
               "\n";
   }
   std::string body = blocks;
@@ -734,37 +712,11 @@ void check_drive::check(const PB::Commands::QueryRequestMessage::Request &reques
 }
 
 // Test seam: classify a filesystem type string into the drive-type keyword.
-std::string checkdisk_unix_classify_fs(const std::string &fstype) { return type_to_string(classify_fs(fstype)); }
-
-namespace {
-// The canonical path of a device node, so `/dev/mapper/vg-root` in
-// /proc/mounts and the `../../dm-0` a by-label link points at compare equal.
-// Empty when the path does not resolve (a pseudo device, a remote spec).
-std::string canonical_device(const std::string &path) {
-  if (path.empty() || path[0] != '/') return "";
-  char resolved[PATH_MAX];
-  if (realpath(path.c_str(), resolved) == nullptr) return "";
-  return resolved;
+std::string checkdisk_unix_classify_fs(const std::string &fstype) {
+  mount_source::mount_entry mount;
+  mount.fstype = fstype;
+  return type_to_string(drive_type_of(mount));
 }
-
-// Filesystem labels, keyed by the canonical device they belong to. udev keeps
-// them as symlinks under /dev/disk/by-label, which is what `lsblk` reads too -
-// without forking blkid, and without needing the privileges it would.
-std::map<std::string, std::string> read_labels() {
-  std::map<std::string, std::string> labels;
-  const std::string folder = "/dev/disk/by-label/";
-  DIR *dir = opendir(folder.c_str());
-  if (dir == nullptr) return labels;
-  while (const struct dirent *entry = readdir(dir)) {
-    const std::string name = entry->d_name;
-    if (name == "." || name == "..") continue;
-    const std::string device = canonical_device(folder + name);
-    if (!device.empty()) labels[device] = storage_facts::decode_udev_label(name);
-  }
-  closedir(dir);
-  return labels;
-}
-}  // namespace
 
 std::vector<storage_facts::volume> storage_facts::gather() {
   std::vector<volume> volumes;
@@ -773,23 +725,20 @@ std::vector<storage_facts::volume> storage_facts::gather() {
   // overlay, squashfs) are not storage anyone monitors.
   const std::vector<std::string> wanted = {"*"};
   std::vector<std::string> not_found;
-  const std::map<std::string, std::string> labels = read_labels();
+  const std::map<std::string, std::string> labels = mount_source::read_labels();
   for (const drive_container &drive : find_drives(wanted, not_found)) {
     volume v;
     v.id = drive.mountpoint;
     v.device = drive.device;
     v.filesystem = drive.fs;
     v.type = type_to_string(drive.type);
-    const std::map<std::string, std::string>::const_iterator label = labels.find(canonical_device(drive.device));
+    const std::map<std::string, std::string>::const_iterator label = labels.find(mount_source::canonical_device(drive.device));
     if (label != labels.end()) v.label = label->second;
-    // Not for a remote mount: a hung NFS server hangs statvfs, and this runs
+    // Not for a remote mount: a hung NFS server hangs the call, and this runs
     // on the core's background round where nobody is waiting for the answer.
     if (drive.type != dt_remote) {
-      struct statvfs vfs;
-      if (statvfs(drive.mountpoint.c_str(), &vfs) == 0) {
-        const unsigned long long block = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
-        v.size_bytes = static_cast<unsigned long long>(vfs.f_blocks) * block;
-      }
+      mount_source::space space;
+      if (mount_source::read_space(drive.mountpoint, space)) v.size_bytes = space.total;
     }
     volumes.push_back(v);
   }

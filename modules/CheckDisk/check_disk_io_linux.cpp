@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
 // Linux data acquisition for the disk I/O / disk free subsystem. Disk I/O rates
-// are derived from /proc/diskstats cumulative counters sampled over time; free
-// space is read with statvfs over the real mounts. The metric builders / check
-// logic are shared in check_disk_io.cpp.
+// are derived from /proc/diskstats cumulative counters sampled over time, and
+// a mounted device is mapped to the disk those counters are keyed by through
+// sysfs. The metric builders / check logic are shared in check_disk_io.cpp,
+// and the free-space half of the collector in check_disk_io_unix.cpp.
 
 #include <dirent.h>
-#include <mntent.h>
-#include <sys/stat.h>
-#include <sys/statvfs.h>
 
 #include <algorithm>
 #include <boost/date_time/posix_time/posix_time.hpp>
@@ -25,6 +23,7 @@
 #include <vector>
 
 #include "check_disk_io.hpp"
+#include "mount_source.hpp"
 
 namespace {
 
@@ -121,15 +120,6 @@ std::string mount_source_to_disk(const std::string &fsname, const std::function<
     n = *std::min_element(s.begin(), s.end());
   }
   return is_physical_disk(n) ? n : "";
-}
-
-std::string device_to_disk(const std::string &fsname) { return mount_source_to_disk(fsname, canonicalize_dev, sysfs_slaves); }
-
-bool is_pseudo_fs(const std::string &fstype) {
-  static const std::set<std::string> pseudo = {"proc",    "sysfs",      "cgroup", "cgroup2",   "devtmpfs", "devpts",  "mqueue",   "hugetlbfs",    "debugfs",
-                                               "tracefs", "securityfs", "pstore", "bpf",       "configfs", "fusectl", "autofs",   "binfmt_misc",  "rpc_pipefs",
-                                               "nsfs",    "efivarfs",   "ramfs",  "selinuxfs", "overlay",  "tmpfs",   "squashfs", "fuse.snapfuse"};
-  return pseudo.count(fstype) > 0;
 }
 
 }  // namespace
@@ -230,43 +220,7 @@ namespace disk_device_check {
 devices_type query() { return {}; }
 }  // namespace disk_device_check
 
-namespace disk_free_check {
-
-bool disk_free_data::fetch() {
-  drives_type tmp;
-  FILE *fp = setmntent("/proc/mounts", "r");
-  if (!fp) return false;
-  struct mntent ent;
-  char buf[4096];
-  std::set<std::string> seen;
-  while (getmntent_r(fp, &ent, buf, sizeof(buf)) != nullptr) {
-    const std::string mountpoint = ent.mnt_dir ? ent.mnt_dir : "";
-    const std::string fstype = ent.mnt_type ? ent.mnt_type : "";
-    if (mountpoint.empty() || is_pseudo_fs(fstype)) continue;
-    if (!seen.insert(mountpoint).second) continue;
-
-    struct statvfs vfs;
-    if (statvfs(mountpoint.c_str(), &vfs) != 0) continue;
-    const unsigned long long bs = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
-    disk_free d;
-    d.name = mountpoint;
-    d.source = ent.mnt_fsname ? ent.mnt_fsname : "";
-    d.device = device_to_disk(d.source);
-    // A ZFS dataset is `<pool>[/<dataset>...]`.
-    if (fstype == "zfs") d.pool = d.source.substr(0, d.source.find('/'));
-    struct stat st;
-    if (stat(mountpoint.c_str(), &st) == 0) d.fs_id = static_cast<unsigned long long>(st.st_dev);
-    d.total = static_cast<long long>(vfs.f_blocks * bs);
-    d.free = static_cast<long long>(vfs.f_bfree * bs);
-    d.user_free = static_cast<long long>(vfs.f_bavail * bs);
-    tmp.push_back(d);
-  }
-  endmntent(fp);
-  set(tmp);
-  return true;
-}
-
-}  // namespace disk_free_check
+std::string mount_source::backing_disk(const std::string &device) { return mount_source_to_disk(device, canonicalize_dev, sysfs_slaves); }
 
 // Test seam: resolve a mount source to its backing physical disk with
 // injectable symlink/sysfs lookups (no syscalls, so it is directly
