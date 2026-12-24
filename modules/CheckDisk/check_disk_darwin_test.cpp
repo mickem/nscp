@@ -61,7 +61,8 @@ TEST(CheckDiskDarwinMountSource, LocalOrRemoteIsAFlag) {
 }
 
 TEST(CheckDiskDarwinMountSource, ADeviceNodeIsItsOwnCanonicalName) {
-  EXPECT_EQ(mount_source::canonical_device("/dev/disk3s1s1"), "/dev/disk3s1s1");
+  EXPECT_EQ(mount_source::canonical_device("/dev/null"), "/dev/null");
+  EXPECT_EQ(mount_source::canonical_device("/dev/disk-that-is-not-there"), "");
   EXPECT_EQ(mount_source::canonical_device("//server/share"), "");
   EXPECT_EQ(mount_source::canonical_device("map auto_home"), "");
 }

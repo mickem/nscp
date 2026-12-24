@@ -115,10 +115,12 @@ bool read_space(const std::string &path, space &out) {
 }
 
 // A device node has one name here: there is no by-label or mapper link to
-// resolve, so the mount table's own spelling is the canonical one.
+// resolve, so the mount table's own spelling is the canonical one - for a
+// node that is there, as on Linux.
 std::string canonical_device(const std::string &device) {
   static const std::string prefix = "/dev/";
   if (device.compare(0, prefix.size(), prefix) != 0) return "";
+  if (access(device.c_str(), F_OK) != 0) return "";
   return device;
 }
 
