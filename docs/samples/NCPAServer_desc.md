@@ -169,7 +169,8 @@ check's own message as UNKNOWN.
     `check_cpu`'s `total` row.
 *   `system` has no `timezone`, no `os_release` (NCPA 3.5), and no `version` off Windows (no `release` on Windows):
     no check or fact holds the time zone, the os-release fields or the kernel build string. `processor` is the
-    architecture; NCPA's is what `uname -p` prints, which is empty on Debian and Ubuntu.
+    architecture; NCPA's is what `uname -p` prints, which is empty on Debian and Ubuntu, and on Windows the CPU's
+    name (`Intel64 Family 15 Model 107 Stepping 1, GenuineIntel`).
 *   `memory/virtual/used` off Windows is total less available, the share `percent` is computed from; psutil, and so
     NCPA, also leaves the reclaimable cache out of its `used`, so on Linux the two can differ by a little. `percent`,
     `available` and `free` are the same as NCPA's: `available` is `MemAvailable` (`check_memory type=available`) and
@@ -185,6 +186,13 @@ check's own message as UNKNOWN.
     first `-d` check after a start reports 0. A disk's `used_percent` is used over total, the share
     `check_drivesize` judges; NCPA's is used over used plus the space left to users, so on a file system with
     reserved blocks it is a little higher.
+*   The pseudo file systems NCPA lists with a size of 0 - `cgroup2` (`/sys/fs/cgroup`) and systemd's
+    `/run/credentials/*` mounts - are left out, as `check_drivesize drive=*` leaves them out. On macOS that includes
+    the volumes the system hides (`/System/Volumes/Data`, `Preboot`, `VM`, `Update`), which NCPA lists: only `/`
+    and the volumes the Finder shows are listed.
+*   On Windows the loopback (`Loopback Pseudo-Interface 1`) is not listed under `interface`: `check_network` lists
+    network adapters, and it is not one. Interfaces may also be listed in another order than NCPA's.
+*   A walk of the root fills `cpu/percent` and `services`, which NCPA leaves empty there.
 *   `disk/mount`, `disk/physical`, a disk's `opts`, `max_file_length` and `max_path_length`, an interface's `dropin`
     and `dropout`, and a process's CPU and memory values have no source and are left out. A process check therefore
     has no "Processes Matched" list below its line and no `cpu` or `memory` perfdata, and the processes filters
@@ -193,7 +201,12 @@ check's own message as UNKNOWN.
     (`systemd-journald`), as psutil does; it is matched exactly, with case (NCPA ignores case). A process `exe` the
     agent may not read (another user's, when NSClient++ does not run as root) is the command line's first argument
     when that is the path of an executable file, and `Unknown` otherwise, as in NCPA. `match=search` and `match=regex` are handed to the check as
-    `like` and `regexp`.
+    `like` and `regexp`. A process that rewrote its command line (`sshd-session: root@notty`) has `cmd` without the
+    trailing spaces NCPA keeps.
+*   On Windows a process `exe` is the path as Windows reports it for the loaded image, which can differ in case from
+    NCPA's (`C:\WINDOWS\system32\lsass.exe` against `C:\Windows\System32\lsass.exe`); as `exe=` is matched with
+    case, write it as `processes` lists it. A process with no image file has its name as `exe`; NCPA has the
+    same for Registry, but an empty `exe` for System and `Unknown` for the System Idle Process.
 
 #### Securing the server
 
