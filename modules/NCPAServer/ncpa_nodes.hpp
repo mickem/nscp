@@ -162,8 +162,9 @@ node_ptr build_disk(const std::vector<disk_row> &rows);
 // NCPA's name for a mount point: every run of / and \ becomes |, so "/" is
 // "|", "/var/lib" is "|var|lib" and "C:\" is "C:|".
 std::string disk_name(const std::string &drive);
-// Whether NCPA leaves a file system of this type out (its exclude_fs_types
-// default; "fuse.lxcfs" is matched as "fuse").
+// NCPA's exclude_fs_types default, and whether it leaves a file system of
+// this type out ("fuse.lxcfs" is matched as "fuse").
+const std::vector<std::string> &excluded_filesystems();
 bool excluded_filesystem(const std::string &filesystem);
 
 // interface: one row of check_network. The byte and packet values are rates,

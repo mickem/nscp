@@ -118,8 +118,11 @@ OK: Process count for processes named sshd was 1 | 'process_count'=1;;1:;
 | `user`                    | `count` and `list`: the users logged on                                              |
 
 A disk is named by its mount point with every `/` (or `\`) written as `|`, as in NCPA: `disk/logical/|` is `/`,
-`disk/logical/|var|lib` is `/var/lib` and `disk/logical/C:|` is `C:\`. NCPA's list of file system types it leaves
-out (`tmpfs`, `proc`, `overlayfs`, `fuse`, ... ) is left out here too. `/testconnect/` answers
+`disk/logical/|var|lib` is `/var/lib` and `disk/logical/C:|` is `C:\`. Off Windows every mount is listed, as in
+NCPA, less the file system types NCPA leaves out (`tmpfs`, `proc`, `overlayfs`, `fuse`, ... ), which are never
+looked into (`check_drivesize drive=all-mounts` with an `exclude-type=` for each). That includes the APFS volumes
+macOS hides from the Finder: `disk/logical/|System|Volumes|Data` is the volume the user's files are on, while `/`
+is the read-only system volume. `/testconnect/` answers
 `{"value": "Success."}` to a valid token and `{"error": "Bad token."}` to any other, as NCPA does.
 
 `-w` and `-c` take Nagios ranges (`80`, `10:`, `@10:20`) and are judged by the check that measures the node (see
@@ -186,10 +189,6 @@ check's own message as UNKNOWN.
     first `-d` check after a start reports 0. A disk's `used_percent` is used over total, the share
     `check_drivesize` judges; NCPA's is used over used plus the space left to users, so on a file system with
     reserved blocks it is a little higher.
-*   The pseudo file systems NCPA lists with a size of 0 - `cgroup2` (`/sys/fs/cgroup`) and systemd's
-    `/run/credentials/*` mounts - are left out, as `check_drivesize drive=*` leaves them out. On macOS that includes
-    the volumes the system hides (`/System/Volumes/Data`, `Preboot`, `VM`, `Update`), which NCPA lists: only `/`
-    and the volumes the Finder shows are listed.
 *   On Windows the loopback (`Loopback Pseudo-Interface 1`) is not listed under `interface`: `check_network` lists
     network adapters, and it is not one. Interfaces may also be listed in another order than NCPA's.
 *   A walk of the root fills `cpu/percent` and `services`, which NCPA leaves empty there.

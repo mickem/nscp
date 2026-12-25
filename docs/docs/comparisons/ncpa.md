@@ -122,9 +122,7 @@ check's verdict on the value it measured.
    interface's `delta` value does work, since NSClient++ holds those as rates already.
 2. Percentages of the last sample; NCPA reports milliseconds of CPU time since boot.
 3. Without `swapped_in` and `swapped_out`.
-4. Without `opts`, `max_file_length` and `max_path_length`, and without the pseudo file systems NCPA lists with a
-   size of 0 (`cgroup2`, `/run/credentials/*`). On macOS the volumes the system hides (`/System/Volumes/Data`,
-   `Preboot`, `VM`, `Update`) are left out too, so only `/` and the volumes the Finder shows are listed.
+4. Without `opts`, `max_file_length` and `max_path_length`.
 5. Without `dropin` and `dropout`. The values are per-second rates, not counters since boot, so without `delta`
    they differ from NCPA's. The Windows loopback interface is not listed.
 6. Without `timezone` and `os_release`, and with one of `release` and `version` depending on the platform.

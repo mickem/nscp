@@ -6,6 +6,7 @@
 // Linux and macOS; field registration / derived math / filter scaffolding
 // mirror check_drive_win.cpp so queries are portable.
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -98,7 +99,6 @@ drive_type drive_type_of(const mount_source::mount_entry &mount) {
   }
 }
 
-using mount_source::is_pseudo_fs;
 using mount_source::mount_entry;
 
 std::vector<mount_entry> read_mounts() {
@@ -533,15 +533,21 @@ const mount_entry *find_containing_mount(const std::vector<mount_entry> &mounts,
   return best;
 }
 
-std::list<drive_container> find_drives(const std::vector<std::string> &drives, std::vector<std::string> &not_found) {
+bool is_directory(const std::string &path) {
+  struct stat st{};
+  return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+std::list<drive_container> find_drives(const std::vector<std::string> &drives, std::vector<std::string> &not_found,
+                                       const std::vector<std::string> &exclude_types = std::vector<std::string>()) {
   std::list<drive_container> ret;
   const std::vector<mount_entry> mounts = read_mounts();
   std::set<std::string> seen;
 
   for (const std::string &d : drives) {
-    if (d == "*" || d == "all" || d == "all-drives" || d == "all-volumes" || d == "drives" || d == "volumes") {
-      for (const mount_entry &m : mounts) {
-        if (is_pseudo_fs(m)) continue;
+    const bool every_mount = d == "all-mounts";
+    if (every_mount || d == "*" || d == "all" || d == "all-drives" || d == "all-volumes" || d == "drives" || d == "volumes") {
+      for (const mount_entry &m : mount_source::select_mounts(mounts, every_mount, exclude_types, is_directory)) {
         if (!seen.insert(m.mountpoint).second) continue;
         ret.emplace_back(m.device, m.mountpoint, m.fstype, drive_type_of(m), m.mountpoint);
       }
@@ -570,7 +576,7 @@ void do_check(const PB::Commands::QueryRequestMessage::Request &request, PB::Com
               const check_drive::trend_map &trends, const check_drive::change_map &changes) {
   modern_filter::data_container data;
   modern_filter::cli_helper<filter_type> filter_helper(request, response, data);
-  std::vector<std::string> drives, excludes;
+  std::vector<std::string> drives, excludes, exclude_types;
   bool total = false;
   bool ignore_missing = false;
   std::string trend_window_str;
@@ -582,8 +588,12 @@ void do_check(const PB::Commands::QueryRequestMessage::Request &request, PB::Com
   filter_helper.add_syntax("${status} ${problem_list}", "${drive_or_name}: ${used}/${size} used", "${drive_or_id}", "%(status): No drives found", "%(status) All %(count) drive(s) are ok");
   filter_helper.get_desc().add_options()
     ("drive", po::value<std::vector<std::string>>(&drives),
-      "The drives to check.\nMultiple options can be used to check more than one mount or wildcards can be used to indicate multiple drives to check. Examples: drive=/, drive=/home, drive=*, drive=all-drives")
+      "The drives to check.\nMultiple options can be used to check more than one mount or wildcards can be used to indicate multiple drives to check. Examples: drive=/, drive=/home, drive=*, drive=all-drives. "
+      "drive=* leaves out pseudo filesystems (proc, tmpfs, the volumes macOS hides, ...); drive=all-mounts lists every mount whose mount point is a directory, those included.")
     ("exclude", po::value<std::vector<std::string>>(&excludes), "A list of drives (mount points) not to check")
+    ("exclude-type", po::value<std::vector<std::string>>(&exclude_types),
+      "Filesystem types drive=* and drive=all-mounts leave out, by name or by the part before the first dot (fuse covers fuse.sshfs). "
+      "Such a mount is never looked into, so an automounter's (autofs) is not triggered.")
     ("total", po::value<bool>(&total)->implicit_value(true)->default_value(false), "Include the total of all matching drives")
     ("ignore-missing", po::value<bool>(&ignore_missing)->implicit_value(true)->default_value(false),
       "Silently skip drives named with drive= that do not exist, instead of failing the whole check. Intended for optional mounts. "
@@ -626,7 +636,7 @@ void do_check(const PB::Commands::QueryRequestMessage::Request &request, PB::Com
   if (total) total_obj->make_total();
 
   std::vector<std::string> not_found;
-  const std::list<drive_container> resolved = find_drives(drives, not_found);
+  const std::list<drive_container> resolved = find_drives(drives, not_found, exclude_types);
   if (!not_found.empty() && !ignore_missing) {
     std::string msg = "Drive";
     msg += not_found.size() == 1 ? " " : "s ";

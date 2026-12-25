@@ -467,7 +467,16 @@ query source_query(const std::string &source, const bound_check *check, const st
     q.arguments.push_back("max-unit=s");
   } else if (source == "disk") {
     q.command = "check_drivesize";
-    q.arguments.push_back("drive=*");
+    if (os == platform::windows) {
+      q.arguments.push_back("drive=*");
+    } else {
+      // Every mount, as NCPA lists them (psutil's all partitions), less the
+      // types NCPA leaves out, which check_drivesize then never looks into:
+      // on macOS that keeps the APFS volumes drive=* hides, such as
+      // /System/Volumes/Data, where the user's files are.
+      q.arguments.push_back("drive=all-mounts");
+      for (const std::string &type : excluded_filesystems()) q.arguments.push_back("exclude-type=" + type);
+    }
     // check_drivesize's own default, which a filter replaces: an empty DVD
     // drive or card reader is not a disk.
     q.arguments.push_back("filter=mounted = 1" + (select.empty() ? std::string() : " and " + select));
@@ -639,18 +648,21 @@ std::string disk_name(const std::string &drive) {
   return out;
 }
 
+// NCPA's exclude_fs_types default.
+const std::vector<std::string> &excluded_filesystems() {
+  static const std::vector<std::string> excluded = {"aufs",      "autofs",   "binfmt_misc", "cifs",     "cgroup",  "configfs",   "debugfs",
+                                                    "devpts",    "devtmpfs", "encryptfs",   "efivarfs", "fuse",    "fusectl",    "hugetlbfs",
+                                                    "mqueue",    "nfs",      "overlayfs",   "proc",     "pstore",  "rpc_pipefs", "securityfs",
+                                                    "selinuxfs", "smb",      "sysfs",       "tmpfs",    "tracefs", "nfsd",       "xenfs"};
+  return excluded;
+}
+
 bool excluded_filesystem(const std::string &filesystem) {
-  // NCPA's exclude_fs_types default. A type such as "fuse.lxcfs" is matched
-  // by what comes before the dot, as NCPA matches it.
-  static const char *const excluded[] = {"aufs",      "autofs",   "binfmt_misc", "cifs",     "cgroup",  "configfs",   "debugfs",
-                                         "devpts",    "devtmpfs", "encryptfs",   "efivarfs", "fuse",    "fusectl",    "hugetlbfs",
-                                         "mqueue",    "nfs",      "overlayfs",   "proc",     "pstore",  "rpc_pipefs", "securityfs",
-                                         "selinuxfs", "smb",      "sysfs",       "tmpfs",    "tracefs", "nfsd",       "xenfs"};
+  // A type such as "fuse.lxcfs" is matched by what comes before the dot, as
+  // NCPA matches it.
   const std::string type = filesystem.substr(0, filesystem.find('.'));
-  for (const char *e : excluded) {
-    if (type == e) return true;
-  }
-  return false;
+  const std::vector<std::string> &excluded = excluded_filesystems();
+  return std::find(excluded.begin(), excluded.end(), type) != excluded.end();
 }
 
 bool parse_disks(const std::string &message, std::vector<disk_row> &rows, const platform os) {

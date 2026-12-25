@@ -180,6 +180,40 @@ describeOnUnix("CheckDisk (Unix)", () => {
     expect(r.code).toBe(0);
   });
 
+  /** The mount points check_drivesize lists for these drive arguments. */
+  async function listed(args: string[]): Promise<string[]> {
+    const out = await query("check_drivesize", [
+      ...args,
+      "warning=none",
+      "critical=none",
+      "top-syntax=%(list)",
+      "detail-syntax=%(drive)",
+      "perf-config=*(ignored:true)",
+    ]);
+    return out
+      .split("\n")
+      .filter((l) => !/^\s*[A-Z] +\w+ /.test(l))
+      .join("\n")
+      .split(", ")
+      .map((d) => d.trim());
+  }
+
+  itOnLinux("drive=all-mounts lists the pseudo filesystems drive=* leaves out", async () => {
+    expect(await listed(["drive=*"])).not.toContain("/proc");
+    expect(await listed(["drive=all-mounts"])).toContain("/proc");
+    // exclude-type leaves a type out by name, or by the part before its dot.
+    expect(await listed(["drive=all-mounts", "exclude-type=proc"])).not.toContain("/proc");
+  });
+
+  itOnDarwin("drive=all-mounts lists the volumes macOS hides", async () => {
+    // /System/Volumes/Data is where the user's files are; the system hides it
+    // from the Finder, and drive=* with it.
+    expect(await listed(["drive=*"])).not.toContain("/System/Volumes/Data");
+    expect(await listed(["drive=all-mounts"])).toContain("/System/Volumes/Data");
+    expect(await listed(["drive=all-mounts"])).toContain("/dev");
+    expect(await listed(["drive=all-mounts", "exclude-type=devfs"])).not.toContain("/dev");
+  });
+
   it("rejects an invalid trend-window", async () => {
     const r = await queryWithCode("check_drivesize", ["drive=/", "trend-window=bogus"]);
     expect(r.out).toMatch(/Invalid trend-window/i);
