@@ -202,6 +202,11 @@ void collector_thread::thread_proc() {
   bool disable_disk_io = disable_.find("disk_io") != std::string::npos;
   if (disable_disk_io) {
     NSC_LOG_MESSAGE("WARNING: disk I/O checking is disabled");
+  } else if (!disk_io_check::unavailable_reason().empty()) {
+    // A platform without a reader is not a failing source: there is nothing
+    // to retry and nothing to log on every tick.
+    NSC_DEBUG_MSG("Not collecting disk I/O: " + disk_io_check::unavailable_reason());
+    disable_disk_io = true;
   }
   bool disable_disk_free = disable_.find("disk_free") != std::string::npos;
   if (disable_disk_free) {

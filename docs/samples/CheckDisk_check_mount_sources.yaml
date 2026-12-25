@@ -2,3 +2,8 @@ linux:
 - source: '`/proc/mounts` (fallback `/etc/mtab`) via `getmntent`'
   provides: mount point, device, fstype, options
   privilege: none
+macos:
+- source: '`getfsstat` (`MNT_NOWAIT`)'
+  provides: mount point, device, fstype, options
+  privilege: none
+  note: There is no option string on macOS; `options` is rendered from the mount flags - `rw` or `ro` first, then `sync`, `noexec`, `nosuid`, `nodev`, `union`, `async`, `quarantine`, `local`, `quota`, `nobrowse`, `noowners`, `automounted`, `journaled`, `nouserxattr`, `noatime` for each flag that is set.

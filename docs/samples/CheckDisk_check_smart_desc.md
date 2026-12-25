@@ -13,6 +13,9 @@ The data is read natively, with no `smartctl` or vendor tool installed:
 | Linux    | SATA/ATA on a libata port | `SG_IO` with an ATA PASS-THROUGH(16) command (`source=sg_io`) |
 | Linux    | NVMe       | `NVME_IOCTL_ADMIN_CMD`, Get Log Page 02h (`source=nvme_ioctl`) |
 
+macOS has no SMART reader yet: the check answers `UNKNOWN` saying so there,
+rather than reporting no drives.
+
 #### Privileges
 
 Reading SMART needs an elevated agent: the Windows service (LocalSystem) has

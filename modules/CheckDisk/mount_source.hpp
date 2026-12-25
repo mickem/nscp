@@ -19,7 +19,7 @@ struct mount_entry {
   std::string device;      // what is mounted: /dev/sda1, server:/export, tmpfs
   std::string mountpoint;  // where
   std::string fstype;
-  std::string options;     // comma separated, as the mount table spells them
+  std::string options;  // comma separated, as the mount table spells them
   // The kernel's own flags for the mount, where the platform keeps what the
   // strings above do not say: on macOS, whether a volume is local and whether
   // it is one the system hides (MNT_LOCAL, MNT_DONTBROWSE). They belong to the

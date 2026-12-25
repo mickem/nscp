@@ -60,7 +60,7 @@ export interface TreeSources {
   // CheckSecurity is not loaded: user has nothing to answer from.
   usersMissing: boolean;
   // CheckDisk is not loaded: disk has nothing to answer from. False where the
-  // build has no CheckDisk at all (macOS), as loading it cannot help there.
+  // build has no CheckDisk at all, as loading it cannot help there.
   diskMissing: boolean;
   // Where the `os` facts are switched on, when they are off; null when they
   // are on (or there is no system module to switch them on in).
