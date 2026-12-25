@@ -109,7 +109,7 @@ check's verdict on the value it measured.
 | `disk/physical`, `disk/mount`                 | ❌          | ✅    |
 | `interface/<name>`                            | 🟡 ⁵       | ✅    |
 | `services`                                    | ✅          | ✅    |
-| `processes`, counted by name or path          | ✅          | ✅    |
+| `processes`, counted by name or path          | 🟡 ⁹       | ✅    |
 | `processes`, by user, command line, CPU, memory | ❌        | ✅    |
 | `system`                                      | 🟡 ⁶       | ✅    |
 | `user/count`, `user/list`                     | ✅          | ✅    |
@@ -122,13 +122,19 @@ check's verdict on the value it measured.
    interface's `delta` value does work, since NSClient++ holds those as rates already.
 2. Percentages of the last sample; NCPA reports milliseconds of CPU time since boot.
 3. Without `swapped_in` and `swapped_out`.
-4. Without `opts`, `max_file_length` and `max_path_length`. Empty on macOS.
-5. Without `dropin` and `dropout`.
+4. Without `opts`, `max_file_length` and `max_path_length`, and without the pseudo file systems NCPA lists with a
+   size of 0 (`cgroup2`, `/run/credentials/*`). Empty on macOS.
+5. Without `dropin` and `dropout`. The values are per-second rates, not counters since boot, so without `delta`
+   they differ from NCPA's. The Windows loopback interface is not listed.
 6. Without `timezone` and `os_release`, and with one of `release` and `version` depending on the platform.
+   `processor` is the architecture; NCPA's is what `uname -p` prints, and the CPU's name on Windows.
 7. NCPA runs the files in its plugin directory. NSClient++ runs its queries, aliases and external scripts, and
    refuses arguments unless `allow arguments` is set.
 8. The same data is reached through `plugins/check_pdh` and `plugins/check_eventlog`, with different arguments, so
    services that use these two nodes have to be rewritten.
+9. The count and the status are the same, but the check has no "Processes Matched" list and no CPU or memory
+   performance data. Names are matched with case, where NCPA ignores it, and on Windows a path can differ in case
+   from NCPA's (`C:\WINDOWS\system32` against `C:\Windows\System32`).
 
 The [NCPAServer reference](../reference/client/NCPAServer.md#differences-from-a-real-ncpa-agent) lists every
 difference, down to rounding.
