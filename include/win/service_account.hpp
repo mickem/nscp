@@ -19,8 +19,8 @@
 #include <string>
 #include <vector>
 
-// The questions nscp/service_account.hpp needs Windows to answer, and the one
-// change it asks for: an entry for the service's account.
+// The questions nscp/service_account.hpp needs Windows to answer. Nothing here
+// changes anything.
 //
 // Header only, because its two users are linked into different sets of
 // targets: win/acl.cpp (the service and the installer) and socket_helpers.cpp
@@ -99,17 +99,6 @@ inline std::string computer_name() {
   DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
   if (!::GetComputerNameW(buffer, &size)) return std::string();
   return utf8::cvt<std::string>(std::wstring(buffer, size));
-}
-
-// Whether this process's token carries a well-known group (or user), enabled:
-// an administrator's process that is not elevated has Administrators for
-// denying only, which does not count.
-inline bool token_has(const WELL_KNOWN_SID_TYPE type) {
-  unsigned char sid[SECURITY_MAX_SID_SIZE] = {};
-  DWORD size = sizeof(sid);
-  if (!::CreateWellKnownSid(type, nullptr, sid, &size)) return false;
-  BOOL member = FALSE;
-  return ::CheckTokenMembership(nullptr, sid, &member) != 0 && member != FALSE;
 }
 
 // The SID of the account this process runs as; empty when it cannot be read.
@@ -242,100 +231,63 @@ inline bool caller_is_service(const identity &service) {
   return service.type != identity::kind::unknown && detail::current_user() == service.sid;
 }
 
-// What the service needs of its files: everything but changing who else has
-// access, which icacls calls Modify.
-constexpr DWORD service_rights = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE;
-
-// Adds one entry, for the service's account, to the access list of a file or
-// folder, and leaves the rest of the list as it is. On a folder it is
-// inherited by everything in it. A link is refused.
-inline grant_result grant_access(const std::string &path, const identity &service, std::string &error) {
-  const std::string sid_text = extra_entry(service);
-  if (sid_text.empty()) return grant_result::not_needed;
+// Whether `service`, an account of its own, can read (and with `write`, write,
+// which icacls calls Modify) a file or folder: by an entry of its own, or by
+// one of a group it is in as far as Windows can tell. False when the access
+// list cannot be read.
+inline bool can_use(const std::string &path, const bool directory, const identity &service, const bool write) {
   const std::wstring wide = utf8::cvt<std::wstring>(path);
-  const DWORD attributes = ::GetFileAttributesW(wide.c_str());
-  if (attributes == INVALID_FILE_ATTRIBUTES) {
-    error = path + ": " + detail::win_error("GetFileAttributes", ::GetLastError());
-    return grant_result::failed;
-  }
-  if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-    error = path + " is a junction or symbolic link";
-    return grant_result::failed;
-  }
-  const bool directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-  detail::local_ptr sid;
-  if (!detail::string_to_sid(sid_text, sid, error)) return grant_result::failed;
-
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
-  DWORD result =
-      ::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &raw_descriptor);
-  if (result != ERROR_SUCCESS) {
-    error = path + ": " + detail::win_error("GetNamedSecurityInfo", result);
-    return grant_result::failed;
+  if (::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr,
+                              &raw_descriptor) != ERROR_SUCCESS) {
+    return false;
   }
   const detail::local_ptr descriptor(raw_descriptor);
   // No access list at all: everybody has every access.
-  if (dacl == nullptr) return grant_result::not_needed;
+  if (dacl == nullptr) return true;
+  DWORD granted = 0;
   for (DWORD i = 0; i < dacl->AceCount; i++) {
     void *entry = nullptr;
-    if (!::GetAce(dacl, i, &entry)) {
-      error = path + ": " + detail::win_error("GetAce", ::GetLastError());
-      return grant_result::failed;
-    }
+    if (!::GetAce(dacl, i, &entry)) return false;
     const ACE_HEADER *header = static_cast<const ACE_HEADER *>(entry);
     if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || (header->AceFlags & INHERIT_ONLY_ACE) != 0) continue;
-    if (directory && (header->AceFlags & (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE)) != (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE)) continue;
     ACCESS_ALLOWED_ACE *allowed = static_cast<ACCESS_ALLOWED_ACE *>(entry);
-    if ((allowed->Mask & service_rights) != service_rights) continue;
-    if (::EqualSid(reinterpret_cast<PSID>(&allowed->SidStart), sid.get())) return grant_result::not_needed;
+    if (detail::sid_to_string(reinterpret_cast<PSID>(&allowed->SidStart)) == service.sid) granted |= allowed->Mask;
   }
-
-  EXPLICIT_ACCESS_W access = {};
-  access.grfAccessPermissions = service_rights;
-  access.grfAccessMode = GRANT_ACCESS;
-  access.grfInheritance = directory ? (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE) : NO_INHERITANCE;
-  access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-  access.Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
-  access.Trustee.ptstrName = static_cast<LPWSTR>(sid.get());
-  PACL raw_acl = nullptr;
-  result = ::SetEntriesInAclW(1, &access, dacl, &raw_acl);
-  if (result != ERROR_SUCCESS) {
-    error = path + ": " + detail::win_error("SetEntriesInAcl", result);
-    return grant_result::failed;
+  // The groups it is in. Best effort: this has to ask a domain controller for a
+  // domain account, and what it cannot find out is not counted.
+  detail::local_ptr sid;
+  std::string ignored;
+  if (detail::string_to_sid(service.sid, sid, ignored)) {
+    TRUSTEE_W trustee = {};
+    trustee.TrusteeForm = TRUSTEE_IS_SID;
+    trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+    trustee.ptstrName = static_cast<LPWSTR>(sid.get());
+    ACCESS_MASK effective = 0;
+    if (::GetEffectiveRightsFromAclW(dacl, &trustee, &effective) == ERROR_SUCCESS) granted |= effective;
   }
-  const detail::local_ptr acl(raw_acl);
-
-  // Say again whether the list inherits: it is a property of the descriptor,
-  // not of the entries, and this is not what changes it.
-  SECURITY_DESCRIPTOR_CONTROL control = 0;
-  DWORD revision = 0;
-  if (!::GetSecurityDescriptorControl(raw_descriptor, &control, &revision)) {
-    error = path + ": " + detail::win_error("GetSecurityDescriptorControl", ::GetLastError());
-    return grant_result::failed;
-  }
-  const SECURITY_INFORMATION inheritance = (control & SE_DACL_PROTECTED) != 0 ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION;
-  // By name rather than by handle: this is the one that carries the new entry
-  // on to what is in the folder already.
-  result =
-      ::SetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | inheritance, nullptr, nullptr, raw_acl, nullptr);
-  if (result != ERROR_SUCCESS) {
-    error = path + ": " + detail::win_error("SetNamedSecurityInfo", result);
-    return grant_result::failed;
-  }
-  return grant_result::granted;
+  DWORD needed = FILE_GENERIC_READ;
+  if (directory) needed |= FILE_GENERIC_EXECUTE;
+  if (write) needed |= FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE;
+  return (granted & needed) == needed;
 }
 
-// The warning for what was just created when the service's account could not
-// be given access because it is not known; empty when there is nothing to say.
-inline std::string access_warning(const identity &service, const std::vector<std::string> &paths) {
-  if (service.type != identity::kind::unknown || caller_is_service(service)) return std::string();
+// The warning for what was just created or restricted when the service's
+// account cannot use it, or when it is not known; empty when there is nothing
+// to say.
+inline std::string access_warning(const identity &service, const std::vector<std::string> &paths, const bool write) {
+  if (service.type == identity::kind::local_system) return std::string();
+  const bool known = service.type == identity::kind::account;
+  if (!known && caller_is_service(service)) return std::string();
   std::vector<created_path> created;
   for (const std::string &path : paths) {
     const DWORD attributes = ::GetFileAttributesW(utf8::cvt<std::wstring>(path).c_str());
-    created.push_back(created_path{path, attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0});
+    const bool directory = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (known && can_use(path, directory, service, write)) continue;
+    created.push_back(created_path{path, directory});
   }
-  return unknown_account_warning(service, created);
+  return known ? own_account_warning(service, created) : unknown_account_warning(service, created);
 }
 
 }  // namespace service_account

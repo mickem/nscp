@@ -6,7 +6,6 @@
 #include <boost/filesystem.hpp>
 #include <nscp/layout_migration.hpp>
 #include <nscp/path_defaults.hpp>
-#include <nscp/service_account.hpp>
 #include <win/acl.hpp>
 
 namespace fs = boost::filesystem;
@@ -81,25 +80,6 @@ std::string reset_acl_after_rename(const fs::path &moved) {
   return "moved, but its permissions could not be reset to the destination's (" + joined + "); it keeps the access it had at the source until the next service start";
 #else
   static_cast<void>(moved);
-  return "";
-#endif
-}
-
-// The private key of a CA the agent generated (socket_helpers::ca_key_path of
-// the default ca.pem). It mints client certificates and nothing in the service
-// reads it, so it is written for SYSTEM and Administrators alone; inheriting
-// from the destination would let the service's account in as well.
-bool is_ca_key(const std::string &name) { return name == nsclient::service_account::generated_ca_key; }
-
-std::string restrict_ca_key(const fs::path &file) {
-#ifdef WIN32
-  std::list<std::string> errors;
-  if (nsclient::windows_acl::restrict_to_administrators(file.string(), errors)) return "";
-  std::string joined;
-  for (const std::string &e : errors) joined += (joined.empty() ? "" : "; ") + e;
-  return "could not be restricted to SYSTEM and administrators (" + joined + ")";
-#else
-  static_cast<void>(file);
   return "";
 #endif
 }
@@ -253,12 +233,7 @@ void migrate_security(const fs::path &from, const fs::path &to, const bool dry_r
       report.steps.push_back(make(name, migration_action::dropped, "re-exported from the Windows ROOT store at every start"));
       continue;
     }
-    migration_step step = move_file(entry, to / "security" / file, name, dry_run);
-    if (is_ca_key(file) && !dry_run && step.action == migration_action::moved) {
-      const std::string warning = restrict_ca_key(to / "security" / file);
-      if (!warning.empty()) step.detail += (step.detail.empty() ? "" : "; ") + warning;
-    }
-    report.steps.push_back(step);
+    report.steps.push_back(move_file(entry, to / "security" / file, name, dry_run));
   }
 }
 

@@ -13,7 +13,6 @@
 #include <settings/settings_interface.hpp>
 #include <string>
 #include <win/acl.hpp>
-#include <win/service_account.hpp>
 
 #include "path_manager.hpp"
 
@@ -41,13 +40,9 @@ namespace shared_folder {
 // privileges it takes to get a real one there. The defaults are the real ones.
 struct acl_functions {
   std::function<bool(const std::string &, std::list<std::string> &)> is_reparse_point = &windows_acl::is_reparse_point;
-  std::function<windows_acl::protection(const std::string &, std::list<std::string> &)> inspect_protection = &windows_acl::inspect_protection;
+  std::function<windows_acl::protection(const std::string &, std::list<std::string> &, std::string *)> inspect_protection = &windows_acl::inspect_protection;
   std::function<bool(const std::string &, std::list<std::string> &)> protect_directory = &windows_acl::protect_directory;
   std::function<bool(const std::string &, std::list<std::string> &)> is_protected = &windows_acl::is_protected;
-  // What to say when the service's account could not be let in, or nothing.
-  std::function<std::string(const std::string &)> access_warning = [](const std::string &path) {
-    return service_account::access_warning(service_account::resolve(), {path});
-  };
 };
 
 enum class outcome {
@@ -57,7 +52,8 @@ enum class outcome {
   // Already restricted to SYSTEM, Administrators and the service's account.
   // Left alone.
   already_restricted,
-  // The permissions could not be read. Left to the service, quietly.
+  // The permissions could not be read. Left to the service, quietly. Or they
+  // may be there for a service whose account is not known: left with a warning.
   cannot_inspect,
   // Created if it was missing, locked down, and verified.
   restricted,
@@ -112,10 +108,10 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
     boost::system::error_code ec;
     if (boost::filesystem::is_directory(shared, ec)) {
       std::list<std::string> state_errors;
-      switch (acl.inspect_protection(shared, state_errors)) {
+      std::string warning;
+      switch (acl.inspect_protection(shared, state_errors, &warning)) {
         case windows_acl::protection::restricted:
-          for (const std::string &e : state_errors) LOG_WARN_CORE(e);
-          LOG_DEBUG_CORE(shared + " is already restricted to SYSTEM, Administrators and the service's account");
+          LOG_DEBUG_CORE(shared + " is already restricted to SYSTEM and Administrators");
           return outcome::already_restricted;
         case windows_acl::protection::unknown:
           // Reading the security descriptor needs READ_CONTROL, which the
@@ -123,6 +119,7 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
           // itself evidence that the folder is not open, and there is nothing
           // useful an unprivileged process could do about it either way.
           for (const std::string &e : state_errors) LOG_DEBUG_CORE("acl: " + e);
+          if (!warning.empty()) LOG_WARN_CORE(warning);
           LOG_DEBUG_CORE("Cannot inspect the permissions on " + shared + "; leaving that to the service");
           return outcome::cannot_inspect;
         case windows_acl::protection::open:
@@ -153,12 +150,10 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
       // Setting the DACL and the DACL actually excluding everyone else are
       // different claims; check the second one rather than assume it.
       for (const std::string &e : errors) LOG_ERROR_CORE("acl: " + e);
-      LOG_ERROR_CORE("Access to " + shared + " is wider than SYSTEM, Administrators and the service's account after locking it down.");
+      LOG_ERROR_CORE("Access to " + shared + " is wider than SYSTEM and Administrators after locking it down.");
       return outcome::still_open;
     }
-    LOG_DEBUG_CORE("Restricted " + shared + " to SYSTEM, Administrators and the service's account");
-    const std::string warning = acl.access_warning(shared);
-    if (!warning.empty()) LOG_WARN_CORE(warning);
+    LOG_DEBUG_CORE("Restricted " + shared + " to SYSTEM and Administrators");
     return outcome::restricted;
   } catch (const std::exception &e) {
     LOG_ERROR_CORE(std::string("Failed to prepare the shared folder: ") + e.what());

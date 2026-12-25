@@ -10,8 +10,9 @@
 #include <vector>
 
 // Which account the service runs as, and what a command run by somebody else
-// (an administrator, root) has to do or say for that account to be able to use
-// what the command creates.
+// (an administrator, root) has to say when that account cannot use what the
+// command creates. On Windows nobody is given access on its behalf: that is an
+// administrator's decision, and the warning names the command for it.
 //
 // The rules and the wording are here, free of any platform API, so they can be
 // tested everywhere; win/service_account.hpp asks Windows the questions and
@@ -25,7 +26,7 @@ struct identity {
     local_system,
     // An account of its own, with the SID in `sid`.
     account,
-    // Not known: `problem` says why. Nobody is granted anything on a guess.
+    // Not known: `problem` says why.
     unknown,
   };
   kind type = kind::unknown;
@@ -54,10 +55,12 @@ inline std::string to_lower(std::string value) {
 
 inline bool starts_with(const std::string &value, const std::string &prefix) { return value.compare(0, prefix.size(), prefix) == 0; }
 
-// Whether a SID may be given an entry of its own on a folder that is otherwise
-// for SYSTEM and Administrators. A list of what a service can run as rather
-// than of what is too wide, so a group (Users, Everyone, Authenticated Users)
-// is never let in, whatever the lookup came back with.
+// Whether a SID can be the account a service runs as, and so may have an entry
+// of its own on a folder that is otherwise for SYSTEM and Administrators. A
+// list of what a service can run as rather than of what is too wide, so a
+// well-known group (Users, Everyone, Authenticated Users) is never accepted,
+// whatever the lookup came back with. A group of the machine or the domain has
+// the same form as an account of it and cannot be told apart here.
 inline bool is_service_sid(const std::string &sid) {
   if (sid == "S-1-5-19" || sid == "S-1-5-20") return true;  // LocalService, NetworkService
   if (sid == "S-1-5-80-0") return false;                    // every service there is
@@ -97,19 +100,6 @@ inline identity from_start_name(const std::string &start_name, const std::string
   return ret;
 }
 
-// The SID that gets an entry next to SYSTEM and Administrators; empty when
-// nobody does.
-inline std::string extra_entry(const identity &service) {
-  return service.type == identity::kind::account && is_service_sid(service.sid) ? service.sid : std::string();
-}
-
-// What giving the service's account an entry on a file or folder came to.
-enum class grant_result {
-  not_needed,  // nobody to grant, or the account has an entry already
-  granted,
-  failed,
-};
-
 // The program in a service's command line.
 inline std::string executable_of(const std::string &command_line) {
   const std::string::size_type start = command_line.find_first_not_of(' ');
@@ -146,27 +136,16 @@ inline service_choice choose_service(const bool default_exists, const std::strin
   return default_exists ? service_choice::by_default_name : service_choice::not_installed;
 }
 
-// The account whose entry stays on a folder while the service's account is not
-// known; empty when none does. That is the state the agent, or an
-// administrator, leaves for such a service: SYSTEM or Administrators owns the
-// folder, it inherits nothing, and one account of its own is let in besides
-// them. Only an administrator can have brought it about. A folder somebody
-// else made keeps its owner, and one that inherits says nothing about who was
-// let in on purpose. `extra` is everybody else the list lets in, as SIDs.
-inline std::string entry_to_keep(const bool owner_trusted, const bool inherits, const std::vector<std::string> &extra) {
-  if (!owner_trusted || inherits || extra.empty() || !is_service_sid(extra.front())) return std::string();
-  for (const std::string &sid : extra) {
-    if (sid != extra.front()) return std::string();
-  }
-  return extra.front();
+// Whether the entries on a folder may be there for a service whose account is
+// not known, so that taking them away could shut it out. `extra` is everybody
+// the list lets in besides SYSTEM and Administrators, as SIDs. Only a list an
+// administrator can have written counts: SYSTEM or Administrators owns the
+// folder, it inherits nothing, and nobody on it is a well-known group.
+inline bool may_be_for_service(const bool owner_trusted, const bool inherits, const std::vector<std::string> &extra) {
+  return owner_trusted && !inherits && !extra.empty() && std::all_of(extra.begin(), extra.end(), &is_service_sid);
 }
 
-// The private key of the CA the agent generates, in the security folder beside
-// ca.pem (socket_helpers::ca_key_path). It mints client certificates and the
-// service never reads it, so the service's account is kept out of it.
-constexpr const char *generated_ca_key = "ca-key.pem";
-
-// ----- what is said when it cannot be fixed ----------------------------------
+// ----- what is said ----------------------------------------------------------
 
 struct created_path {
   std::string path;
@@ -191,6 +170,15 @@ inline std::string no_access_warning(const std::string &subject, const std::vect
   return subject + " cannot use " + names + ". Fix it with: " + commands;
 }
 
+// For what a service with an account of its own has no access to: empty for
+// any other. By SID, which is right for every spelling of the name and on every
+// localised Windows.
+inline std::string own_account_warning(const identity &service, const std::vector<created_path> &paths) {
+  if (service.type != identity::kind::account) return std::string();
+  return no_access_warning("The service runs as " + service.name + ", which", paths,
+                           [&service](const created_path &p) { return icacls_hint(p, "*" + service.sid); });
+}
+
 // For what was made for SYSTEM and Administrators (or inherits that) while the
 // service's account is not known. Empty when it is.
 inline std::string unknown_account_warning(const identity &service, const std::vector<created_path> &paths) {
@@ -200,26 +188,9 @@ inline std::string unknown_account_warning(const identity &service, const std::v
   return text.empty() ? text : text + " (where ACCOUNT is the service's)";
 }
 
-// For a folder that is left with the entry it had (entry_to_keep).
-inline std::string kept_entry_warning(const identity &service, const std::string &sid, const std::string &folder) {
-  return "Could not tell which account the service runs as (" + service.problem + "); left the entry for " + sid + " on " + folder + " in place";
-}
-
-// For the key of a generated CA that is not out of the service's reach.
-inline std::string ca_key_warning(const std::string &key) {
-  return "Could not restrict " + key +
-         ", the private key of a generated CA, to SYSTEM and Administrators. The account the service runs as must not be able to read it. Fix it with: "
-         "icacls \"" +
-         key + "\" /setowner *S-1-5-32-544 && icacls \"" + key + "\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F";
-}
-
-// For a folder made on Windows by somebody who is neither an administrator nor
-// the service: restricting it would shut them out, and handing it over is not
-// theirs to do.
-inline std::string not_elevated_warning(const std::string &folder) {
-  return folder +
-         " was created without administrator rights, so it has the permissions of the folder it is in: every user who can read that one can read what "
-         "is stored, and the service may not be able to write it. Remove it and run this again from an elevated prompt";
+// For a folder that is left as it is (may_be_for_service).
+inline std::string kept_entry_warning(const identity &service, const std::string &sids, const std::string &folder) {
+  return "Could not tell which account the service runs as (" + service.problem + "); left the entry for " + sids + " on " + folder + " in place";
 }
 
 // The access of one file or folder on Unix, as far as another account's use of

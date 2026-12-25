@@ -17,10 +17,9 @@
 #include <io.h>
 #include <share.h>
 #include <sys/stat.h>
-//
+
 #include <algorithm>
 #include <cstdio>
-#include <net/socket/socket_helpers.hpp>
 #else
 #include <dirent.h>
 #include <fcntl.h>
@@ -286,11 +285,12 @@ bool chown_subtree(int dir_fd, uid_t uid, gid_t gid, const std::string &label, s
 
 bool onboarding::adopt_owner(const std::string &target, const std::string &reference, std::string &error) {
 #ifdef WIN32
-  // An entry for the service's account, inherited by everything in a folder;
-  // nothing for LocalSystem, which reads what an administrator writes.
-  boost::system::error_code ec;
-  if (!fs::exists(target, ec)) return true;
-  return socket_helpers::adopt_file_owner(target, reference, error) != socket_helpers::owner_handoff::failed;
+  // Windows has no equivalent handoff: the service runs as LocalSystem and the
+  // installer writes as SYSTEM, so the material is readable as written.
+  static_cast<void>(target);
+  static_cast<void>(reference);
+  static_cast<void>(error);
+  return true;
 #else
   if (::geteuid() != 0) {
     // Only root can give a file away, and a non-root enrollment already writes

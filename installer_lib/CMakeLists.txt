@@ -176,7 +176,7 @@ set(CONFIG_LOG_FOLDER "\${shared-path}/log" CACHE STRING "Path for log files")
 # This target configures the same config.h.in, so every define it grows has to
 # be set here too or it substitutes to an empty string. Windows-only target, so
 # these mirror the Windows values from the top-level CMakeLists.
-# The service whose account the ACL helper lets into the shared folder.
+# The service whose account the ACL helper looks up.
 set(CONFIG_DEFAULT_SERVICE_NAME "NSCP" CACHE STRING "The name of the service")
 set(CONFIG_FLEET_STATE_LOCATION
     "\${certificate-path}/agent-state.json"

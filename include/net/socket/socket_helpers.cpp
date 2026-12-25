@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include <net/socket/socket_helpers.hpp>
+#include <nscp/service_account.hpp>
 #include <sstream>
 #include <str/format.hpp>
 #include <str/utf8.hpp>
@@ -227,18 +228,10 @@ std::string socket_helpers::expand_hostname(std::string spec) {
 }
 socket_helpers::owner_handoff socket_helpers::adopt_file_owner(const std::string &path, const std::string &reference, std::string &error) {
 #ifdef WIN32
-  if (reference.empty()) return owner_handoff::not_needed;
-  const nsclient::service_account::identity service = nsclient::service_account::resolve();
-  // The service itself, or nobody to give anything to.
-  if (nsclient::service_account::extra_entry(service).empty() || nsclient::service_account::caller_is_service(service)) return owner_handoff::not_needed;
-  switch (nsclient::service_account::grant_access(path, service, error)) {
-    case nsclient::service_account::grant_result::granted:
-      return owner_handoff::handed_over;
-    case nsclient::service_account::grant_result::failed:
-      return owner_handoff::failed;
-    default:
-      return owner_handoff::not_needed;
-  }
+  static_cast<void>(path);
+  static_cast<void>(reference);
+  static_cast<void>(error);
+  return owner_handoff::not_needed;
 #else
   if (reference.empty() || ::geteuid() != 0) {
     // Only root can give a file away, and an unprivileged run already writes
@@ -301,33 +294,14 @@ bool socket_helpers::is_private_to_caller(const std::string &path) {
 #endif
 }
 
-std::string socket_helpers::service_account_name(const std::string &reference) {
-#ifdef WIN32
-  static_cast<void>(reference);
-  const nsclient::service_account::identity service = nsclient::service_account::resolve();
-  return "the account the service runs as" + (service.name.empty() ? std::string() : " (" + service.name + ")");
-#else
-  return "the owner of " + reference;
-#endif
-}
-
-std::string socket_helpers::service_repair_hint(const std::string &target, const std::string &reference, const bool recursive) {
-#ifdef WIN32
-  static_cast<void>(reference);
-  const std::string sid = nsclient::service_account::extra_entry(nsclient::service_account::resolve());
-  boost::system::error_code ec;
-  const bool directory = recursive || boost::filesystem::is_directory(target, ec);
-  return nsclient::service_account::icacls_hint({target, directory}, sid.empty() ? "ACCOUNT" : "*" + sid);
-#else
+std::string socket_helpers::chown_repair_hint(const std::string &target, const std::string &reference, const bool recursive) {
   return std::string("chown ") + (recursive ? "-R " : "") + "--reference=" + reference + " " + target;
-#endif
 }
 
 std::string socket_helpers::service_access_warning(const std::vector<std::string> &paths, const std::string &reference, const bool write) {
 #ifdef WIN32
   static_cast<void>(reference);
-  static_cast<void>(write);
-  return nsclient::service_account::access_warning(nsclient::service_account::resolve(), paths);
+  return nsclient::service_account::access_warning(nsclient::service_account::resolve(), paths, write);
 #else
   // Who the service is, as far as the disk says so: the owner of the state
   // directory, or where that is missing or root's, of the folder the file was
@@ -358,7 +332,7 @@ std::string socket_helpers::service_access_warning(const std::vector<std::string
   }
   return nsclient::service_account::no_access_warning(
       whose == reference ? "The service runs as the owner of " + whose + ", which" : whose + " belongs to another account, which", unusable,
-      [&whose](const nsclient::service_account::created_path &p) { return service_repair_hint(p.path, whose, false); });
+      [&whose](const nsclient::service_account::created_path &p) { return chown_repair_hint(p.path, whose, false); });
 #endif
 }
 
@@ -505,17 +479,17 @@ void socket_helpers::validate_certificate(const std::string &certificate, std::l
     std::string error;
     switch (adopt_file_owner(path, owner_reference, error)) {
       case owner_handoff::handed_over:
-        list.emplace_back(what + " handed to the service account (" + service_account_name(owner_reference) + "): " + path);
+        list.emplace_back(what + " handed to the service account (the owner of " + owner_reference + "): " + path);
         break;
       case owner_handoff::failed:
         list.emplace_back("WARNING: " + error + ". The service may not be able to read the " + what +
-                          "; fix it with: " + service_repair_hint(path, owner_reference, false));
+                          "; fix it with: " + chown_repair_hint(path, owner_reference, false));
         break;
       case owner_handoff::not_needed:
         break;
     }
   };
-  // What could not even be tried, said once for everything that was made.
+  // What the service cannot use all the same, said once for what was made.
   const auto warn_unusable = [&list, &owner_reference](const std::vector<std::string> &paths) {
     if (owner_reference.empty()) return;
     const std::string warning = service_access_warning(paths, owner_reference);
@@ -1287,7 +1261,7 @@ bool current_user_sid(std::vector<unsigned char> &storage, std::list<std::string
 }
 }  // namespace
 
-bool socket_helpers::restrict_to_owner(const std::string &path, const nsclient::service_account::identity &service, std::list<std::string> &errors) {
+bool socket_helpers::restrict_to_owner(const std::string &path, std::list<std::string> &errors) {
   // Well-known SIDs are built rather than parsed so a machine whose
   // Administrators group is named in another language still matches.
   std::vector<unsigned char> system_sid_bytes(SECURITY_MAX_SID_SIZE, 0);
@@ -1306,23 +1280,8 @@ bool socket_helpers::restrict_to_owner(const std::string &path, const nsclient::
   std::vector<unsigned char> user_sid_bytes;
   if (!current_user_sid(user_sid_bytes, errors)) return false;
 
-  // Whoever runs this is seldom the service: a key an administrator generates
-  // is one a service with an account of its own could not load.
-  nsclient::service_account::detail::local_ptr service_sid;
-  const std::string service_sid_text = nsclient::service_account::extra_entry(service);
-  if (!service_sid_text.empty()) {
-    std::string error;
-    if (!nsclient::service_account::detail::string_to_sid(service_sid_text, service_sid, error)) {
-      errors.emplace_back(error);
-      return false;
-    }
-    // Two entries that set the access of one account are one entry, the last:
-    // the one it has as the caller is the wider.
-    if (::EqualSid(service_sid.get(), user_sid_bytes.data())) service_sid.reset();
-  }
-
-  EXPLICIT_ACCESS_W access[4] = {};
-  for (int i = 0; i < 4; i++) {
+  EXPLICIT_ACCESS_W access[3] = {};
+  for (int i = 0; i < 3; i++) {
     access[i].grfAccessPermissions = GENERIC_ALL;
     access[i].grfAccessMode = SET_ACCESS;
     access[i].grfInheritance = NO_INHERITANCE;
@@ -1333,19 +1292,16 @@ bool socket_helpers::restrict_to_owner(const std::string &path, const nsclient::
   access[1].Trustee.ptstrName = reinterpret_cast<LPWSTR>(admin_sid_bytes.data());
   access[2].Trustee.ptstrName = reinterpret_cast<LPWSTR>(user_sid_bytes.data());
   access[2].Trustee.TrusteeType = TRUSTEE_IS_USER;
-  access[3].grfAccessPermissions = nsclient::service_account::service_rights;
-  access[3].Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
-  access[3].Trustee.ptstrName = static_cast<LPWSTR>(service_sid.get());
 
   PACL raw_acl = nullptr;
-  if (::SetEntriesInAclW(service_sid ? 4 : 3, access, nullptr, &raw_acl) != ERROR_SUCCESS) {
+  if (::SetEntriesInAclW(3, access, nullptr, &raw_acl) != ERROR_SUCCESS) {
     errors.emplace_back("SetEntriesInAcl failed: GetLastError=" + std::to_string(::GetLastError()));
     return false;
   }
 
   // PROTECTED_DACL_SECURITY_INFORMATION is what breaks inheritance. Without
   // it the "Users: Read & Execute" a file under Program Files inherits
-  // survives beside the ACEs above and the key stays world-readable.
+  // survives beside the two ACEs above and the key stays world-readable.
   const std::wstring wide = utf8::cvt<std::wstring>(path);
   const DWORD result = ::SetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT,
                                                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, raw_acl, nullptr);
@@ -1399,7 +1355,7 @@ void write_and_close(FILE *file, const std::string &content, const std::string &
 // keep starting without a usable certificate until someone deleted it by
 // hand. A rename preserves the mode (and, on Windows, the DACL) it was
 // created with, and replaces any previous file atomically.
-void write_secured(const std::string &path, const std::string &content, const bool service_reads) {
+void write_secured(const std::string &path, const std::string &content) {
 #ifdef WIN32
   // On Windows the mode bits do nothing; the DACL is what matters. Create the
   // file empty, lock it down, and only then write the key into it, so a
@@ -1414,9 +1370,7 @@ void write_secured(const std::string &path, const std::string &content, const bo
   fclose(file);
 
   std::list<std::string> errors;
-  const nsclient::service_account::identity service =
-      service_reads ? nsclient::service_account::resolve() : nsclient::service_account::identity::local_system();
-  if (!socket_helpers::restrict_to_owner(path, service, errors)) {
+  if (!socket_helpers::restrict_to_owner(path, errors)) {
     const std::string reason = errors.empty() ? std::string("unknown error") : errors.front();
     throw socket_helpers::socket_exception("Refusing to write an unprotected private key to " + path + ": " + reason);
   }
@@ -1427,7 +1381,6 @@ void write_secured(const std::string &path, const std::string &content, const bo
 #endif
   if (file == nullptr) throw socket_helpers::socket_exception("Failed to write " + path + ": " + errno_text(errno));
 #else
-  static_cast<void>(service_reads);
   // O_EXCL: the temporary is ours alone, so nothing can pre-create it with a
   // mode or an owner of somebody else's choosing.
   const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
@@ -1443,13 +1396,13 @@ void write_secured(const std::string &path, const std::string &content, const bo
 
 }  // namespace
 
-void socket_helpers::write_private_file(const std::string &path, const std::string &content, const bool service_reads) {
+void socket_helpers::write_private_file(const std::string &path, const std::string &content) {
   const boost::filesystem::path target(path);
   const boost::filesystem::path temporary = target.parent_path() / (target.filename().string() + ".new");
   boost::system::error_code ignored;
   boost::filesystem::remove(temporary, ignored);
   try {
-    write_secured(temporary.string(), content, service_reads);
+    write_secured(temporary.string(), content);
   } catch (...) {
     boost::filesystem::remove(temporary, ignored);
     throw;
@@ -1530,7 +1483,7 @@ void socket_helpers::write_certs(const std::string &cert, const bool ca, const i
     // certificates and walk straight through `verify mode = peer-cert`, which
     // is NRPE's only real authentication. The key goes to a private sibling
     // file so an operator can still issue certificates from it.
-    write_private_file(ca_key_path(cert), key_pem, false);
+    write_private_file(ca_key_path(cert), key_pem);
     write_public_file(cert, cert_pem);
     return;
   }

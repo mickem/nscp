@@ -7,8 +7,8 @@
 #include <string>
 #include <vector>
 
-// Who gets an entry next to SYSTEM and Administrators, and what is said when
-// that is not known. No Windows here: the lookup is handed in.
+// Which account the service runs as, and what is said when that account cannot
+// use what a command made or is not known. No Windows here: the lookup is handed in.
 namespace sa = nsclient::service_account;
 using kind = sa::identity::kind;
 
@@ -30,12 +30,11 @@ struct accounts {
 const char *const user_sid = "S-1-5-21-1-2-3-1001";
 }  // namespace
 
-TEST(ServiceAccount, LocalSystemNeedsNoEntryUnderAnyOfItsNames) {
+TEST(ServiceAccount, LocalSystemIsKnownUnderAnyOfItsNames) {
   accounts machine;
   for (const char *name : {"", "LocalSystem", "localsystem", ".\\LocalSystem", "NT AUTHORITY\\SYSTEM"}) {
     const sa::identity who = machine.of(name);
     EXPECT_EQ(who.type, kind::local_system) << name;
-    EXPECT_EQ(sa::extra_entry(who), "") << name;
     EXPECT_EQ(machine.asked, "") << "looked up " << name;
   }
   // Also when the lookup is what says so.
@@ -47,38 +46,37 @@ TEST(ServiceAccount, TheBuiltInServiceAccountsAreKnownWithoutALookup) {
   // Their display names are localised; the names in a service's configuration
   // are not, and need not resolve on this machine.
   accounts machine;
-  EXPECT_EQ(sa::extra_entry(machine.of("NT AUTHORITY\\LocalService")), "S-1-5-19");
-  EXPECT_EQ(sa::extra_entry(machine.of("NT AUTHORITY\\NetworkService")), "S-1-5-20");
-  EXPECT_EQ(sa::extra_entry(machine.of("nt authority\\network service")), "S-1-5-20");
+  EXPECT_EQ(machine.of("NT AUTHORITY\\LocalService").sid, "S-1-5-19");
+  EXPECT_EQ(machine.of("NT AUTHORITY\\NetworkService").sid, "S-1-5-20");
+  EXPECT_EQ(machine.of("nt authority\\network service").sid, "S-1-5-20");
   EXPECT_EQ(machine.asked, "");
 }
 
-TEST(ServiceAccount, AnAccountOfItsOwnGetsAnEntry) {
+TEST(ServiceAccount, AnAccountOfItsOwnIsLookedUp) {
   accounts machine;
   machine.sid = user_sid;
   const sa::identity who = machine.of("CORP\\svc-nscp");
   EXPECT_EQ(who.type, kind::account);
   EXPECT_EQ(who.name, "CORP\\svc-nscp");
-  EXPECT_EQ(sa::extra_entry(who), user_sid);
+  EXPECT_EQ(who.sid, user_sid);
   EXPECT_EQ(machine.asked, "CORP\\svc-nscp");
 
   // "." is the service manager's shorthand, not a domain a lookup knows.
-  EXPECT_EQ(sa::extra_entry(machine.of(".\\svc")), user_sid);
+  EXPECT_EQ(machine.of(".\\svc").sid, user_sid);
   EXPECT_EQ(machine.asked, "HOST\\svc");
 
   machine.sid = "S-1-5-80-11-22-33-44-55";
-  EXPECT_EQ(sa::extra_entry(machine.of("NT SERVICE\\NSCP")), machine.sid);
+  EXPECT_EQ(machine.of("NT SERVICE\\NSCP").sid, machine.sid);
 }
 
-TEST(ServiceAccount, AnAccountThatCannotBeLookedUpGetsNothing) {
+TEST(ServiceAccount, AnAccountThatCannotBeLookedUpIsNotGuessedAt) {
   accounts machine;
   const sa::identity who = machine.of("CORP\\gone");
   EXPECT_EQ(who.type, kind::unknown);
-  EXPECT_EQ(sa::extra_entry(who), "");
   EXPECT_EQ(who.problem, "the service runs as CORP\\gone, which could not be looked up: no such account");
 }
 
-TEST(ServiceAccount, AGroupIsNeverLetIn) {
+TEST(ServiceAccount, AWellKnownGroupIsNeverTheService) {
   // Everyone, Authenticated Users, Interactive, Users, Administrators, every
   // service, every app container, Domain Users' well-known relatives.
   for (const char *sid : {"S-1-1-0", "S-1-5-11", "S-1-5-4", "S-1-5-32-545", "S-1-5-32-544", "S-1-5-80-0", "S-1-15-2-1", "S-1-5-7", ""}) {
@@ -86,11 +84,6 @@ TEST(ServiceAccount, AGroupIsNeverLetIn) {
     accounts machine;
     machine.sid = sid;
     EXPECT_EQ(machine.of("somebody").type, kind::unknown) << sid;
-    // Nor when somebody builds the identity by hand.
-    sa::identity made;
-    made.type = kind::account;
-    made.sid = sid;
-    EXPECT_EQ(sa::extra_entry(made), "") << sid;
   }
 }
 
@@ -126,27 +119,33 @@ TEST(ServiceAccount, OnlyTheAgentLooksForAServiceThatRunsItsOwnProgram) {
   EXPECT_FALSE(sa::is_agent_program("C:\\nscp.exe\\msiexec.exe"));
 }
 
-TEST(ServiceAccount, TheOneAccountAnAdministratorLetInKeepsItsEntry) {
-  EXPECT_EQ(sa::entry_to_keep(true, false, {user_sid}), user_sid);
-  // One account may have more than one entry.
-  EXPECT_EQ(sa::entry_to_keep(true, false, {"S-1-5-20", "S-1-5-20"}), "S-1-5-20");
+TEST(ServiceAccount, EntriesThatMayBeForTheServiceAreNotTakenAway) {
+  EXPECT_TRUE(sa::may_be_for_service(true, false, {user_sid}));
+  // One account may have more than one entry, and more than one may be let in.
+  EXPECT_TRUE(sa::may_be_for_service(true, false, {"S-1-5-20", "S-1-5-20"}));
+  EXPECT_TRUE(sa::may_be_for_service(true, false, {user_sid, "S-1-5-20"}));
 
-  EXPECT_EQ(sa::entry_to_keep(true, false, {}), "");
-  EXPECT_EQ(sa::entry_to_keep(false, false, {user_sid}), "") << "somebody else's folder";
-  EXPECT_EQ(sa::entry_to_keep(true, true, {user_sid}), "") << "an entry that may come from the parent";
-  EXPECT_EQ(sa::entry_to_keep(true, false, {user_sid, "S-1-5-20"}), "") << "two accounts";
-  EXPECT_EQ(sa::entry_to_keep(true, false, {user_sid, "S-1-5-32-545"}), "") << "an account and a group";
+  EXPECT_FALSE(sa::may_be_for_service(true, false, {}));
+  EXPECT_FALSE(sa::may_be_for_service(false, false, {user_sid})) << "somebody else's folder";
+  EXPECT_FALSE(sa::may_be_for_service(true, true, {user_sid})) << "an entry that may come from the parent";
+  EXPECT_FALSE(sa::may_be_for_service(true, false, {user_sid, "S-1-5-32-545"})) << "an account and everybody";
   for (const char *group : {"S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-3-0", "S-1-5-80-0", "<unknown sid>", ""}) {
-    EXPECT_EQ(sa::entry_to_keep(true, false, {group}), "") << group;
+    EXPECT_FALSE(sa::may_be_for_service(true, false, {group})) << group;
   }
 }
 
-TEST(ServiceAccount, WhatIsSaidAboutAKeptEntryAndAnExposedKey) {
+TEST(ServiceAccount, WhatIsSaidAboutAKeptEntry) {
   EXPECT_EQ(sa::kept_entry_warning(sa::identity::unknown("no domain controller"), user_sid, "C:\\data"),
             "Could not tell which account the service runs as (no domain controller); left the entry for S-1-5-21-1-2-3-1001 on C:\\data in place");
-  const std::string text = sa::ca_key_warning("C:\\data\\security\\ca-key.pem");
-  EXPECT_NE(text.find("Could not restrict C:\\data\\security\\ca-key.pem,"), std::string::npos) << text;
-  EXPECT_NE(text.find("icacls \"C:\\data\\security\\ca-key.pem\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F"), std::string::npos) << text;
+}
+
+TEST(ServiceAccount, AnAccountThatIsKnownIsNamedWithTheCommandThatLetsItIn) {
+  accounts machine;
+  machine.sid = user_sid;
+  EXPECT_EQ(sa::own_account_warning(machine.of("CORP\\svc"), {{"C:\\data", true}}),
+            "The service runs as CORP\\svc, which cannot use C:\\data. Fix it with: icacls \"C:\\data\" /grant \"*S-1-5-21-1-2-3-1001:(OI)(CI)M\"");
+  EXPECT_EQ(sa::own_account_warning(machine.of("CORP\\svc"), {{"C:\\cert.pem", false}}),
+            "The service runs as CORP\\svc, which cannot use C:\\cert.pem. Fix it with: icacls \"C:\\cert.pem\" /grant \"*S-1-5-21-1-2-3-1001:M\"");
 }
 
 TEST(ServiceAccount, TheWarningNamesThePathsTheReasonAndTheCommand) {
@@ -163,6 +162,9 @@ TEST(ServiceAccount, NothingIsSaidWhenThereIsNothingToSay) {
   EXPECT_EQ(sa::unknown_account_warning(sa::identity::local_system(), {{"C:\\data", true}}), "");
   EXPECT_EQ(sa::unknown_account_warning(machine.of("CORP\\svc"), {{"C:\\data", true}}), "");
   EXPECT_EQ(sa::unknown_account_warning(sa::identity::unknown("why"), {}), "");
+  EXPECT_EQ(sa::own_account_warning(sa::identity::local_system(), {{"C:\\data", true}}), "");
+  EXPECT_EQ(sa::own_account_warning(sa::identity::unknown("why"), {{"C:\\data", true}}), "");
+  EXPECT_EQ(sa::own_account_warning(machine.of("CORP\\svc"), {}), "");
 }
 
 TEST(ServiceAccount, WhatAUnixAccountCanUse) {

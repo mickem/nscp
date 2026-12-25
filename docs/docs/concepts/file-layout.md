@@ -267,7 +267,7 @@ C:\Program Files\NSClient++\        ${exe-path} - the program, plus boot.ini
 │   └── nrpe_dh_*.pem               shipped DH parameters, ${nrpe-dh}
 └── web\                            ${web-path}
 
-C:\ProgramData\NSClient++\          ${shared-path} - SYSTEM, Administrators, the service
+C:\ProgramData\NSClient++\          ${shared-path} - SYSTEM + Administrators only
 ├── nsclient.ini                    your configuration
 ├── security\                       ${certificate-path}
 │   ├── agent-state.json            fleet identity
@@ -281,13 +281,14 @@ C:\ProgramData\NSClient++\          ${shared-path} - SYSTEM, Administrators, the
 
 The agent creates that folder with an explicit DACL granting **SYSTEM** and
 **Administrators** full control, and breaks inheritance so `%ProgramData%`'s
-default `Users: Read & Execute` does not apply. When the service runs under an
-account of its own, that account gets *Modify*, inherited by everything in the
-folder; a CA key generated there (`ca-key.pem`) stays with SYSTEM and
-Administrators, because the service never reads it. Without that, moving the
+default `Users: Read & Execute` does not apply. Without that, moving the
 configuration (which holds passwords) and the fleet private key out of Program
 Files would make them readable by every account on the machine — a downgrade,
 not a fix.
+
+A service that runs under an account of its own is not let in automatically. The
+command that creates the folder prints the `icacls` command to run, and an entry
+you add for that account stays. See [User account](../setup/securing.md#user-account).
 
 That has a consequence worth knowing: **an ordinary user cannot read the
 configuration on the modern layout**, so administrative commands need an
@@ -297,13 +298,6 @@ needs no access to the machine's files.
 `check_nrpe` and `check_nscp` read the same `[layout]` setting from the
 `boot.ini` next to them, so they resolve `${certificate-path}` to the same place
 the service does.
-
-The service's account is read from the installed service, by the commands an
-administrator runs as well as by the agent. If you change that account after
-the folder was created, run `nscp settings --migrate-layout modern` once more
-from an elevated prompt: it moves nothing, and gives the new account its access.
-When the account cannot be determined (the service is not installed yet), the
-command prints a warning with the `icacls` command to run instead.
 
 ### The web root stays with the program
 

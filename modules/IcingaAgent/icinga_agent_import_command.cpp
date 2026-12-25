@@ -226,8 +226,8 @@ std::vector<fs::path> missing_levels(const fs::path &directory) {
 // read, while the packaged service runs as its own account: a key written
 // private to root is one the service cannot load. Hand what was written, and
 // any folder made for it, to the owner of ${data-path}, as `nscp nrpe install`
-// does with a certificate it generates. On Windows that means an entry for the
-// account the service runs as, when it has one of its own. False when a file
+// does with a certificate it generates. Nothing happens unless this is root
+// and the service is somebody else (never on Windows). False when a file
 // could not be handed over, with the command that repairs it in `out`.
 bool hand_to_service_account(nscapi::core_wrapper *core, const pki_paths &paths, const std::vector<fs::path> &created, std::ostream &out) {
   const std::string reference = core->expand_path("${data-path}");
@@ -246,13 +246,13 @@ bool hand_to_service_account(nscapi::core_wrapper *core, const pki_paths &paths,
         break;
       case socket_helpers::owner_handoff::failed:
         failed = true;
-        out << "WARNING: " << error << ". Fix it with: " << socket_helpers::service_repair_hint(target, reference, false) << std::endl;
+        out << "WARNING: " << error << ". Fix it with: " << socket_helpers::chown_repair_hint(target, reference, false) << std::endl;
         break;
       case socket_helpers::owner_handoff::not_needed:
         break;
     }
   }
-  if (handed_over) out << "The imported files were handed to the service account (" << socket_helpers::service_account_name(reference) << ")." << std::endl;
+  if (handed_over) out << "The imported files were handed to the service account (the owner of " << reference << ")." << std::endl;
   if (!failed) {
     const std::string warning = socket_helpers::service_access_warning(targets, reference);
     if (!warning.empty()) out << "WARNING: " << warning << std::endl;

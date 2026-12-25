@@ -70,7 +70,6 @@ class SharedFolderTest : public ::testing::Test {
   protection state_ = protection::open;
   bool protect_succeeds_ = true;
   bool protected_after_ = true;
-  std::string warning_;
   std::vector<std::string> calls_;
 
   void SetUp() override {
@@ -97,7 +96,7 @@ class SharedFolderTest : public ::testing::Test {
       calls_.push_back("is_reparse_point");
       return reparse_;
     };
-    acl.inspect_protection = [this](const std::string &, std::list<std::string> &errors) {
+    acl.inspect_protection = [this](const std::string &, std::list<std::string> &errors, std::string *) {
       calls_.push_back("inspect_protection");
       if (state_ == protection::unknown) errors.push_back("GetSecurityInfo failed: error=5");
       return state_;
@@ -115,8 +114,6 @@ class SharedFolderTest : public ::testing::Test {
       if (!protected_after_) errors.push_back("BUILTIN\\Users still has access");
       return protected_after_;
     };
-    // The real one looks for the service, which a test machine does not have.
-    acl.access_warning = [this](const std::string &) { return warning_; };
     return acl;
   }
 
@@ -190,30 +187,6 @@ TEST_F(SharedFolderTest, AFolderThatIsAlreadyRestrictedIsNotTouched) {
   EXPECT_TRUE(log_->visible.empty());
 }
 
-TEST_F(SharedFolderTest, WhatIsToBeSaidAboutARestrictedFolderIsAWarning) {
-  // The service's account is not known, and the entry of the one that was let
-  // in earlier stays.
-  boost::filesystem::create_directories(shared_);
-  sf::acl_functions acl = scripted();
-  acl.inspect_protection = [](const std::string &, std::list<std::string> &errors) {
-    errors.push_back("left the entry");
-    return protection::restricted;
-  };
-  EXPECT_EQ(sf::prepare(*paths_, log_, acl), sf::outcome::already_restricted);
-  EXPECT_EQ(log_->visible, std::vector<std::string>({"left the entry"}));
-
-  // Likewise when it had to be restricted first.
-  log_->visible.clear();
-  acl = scripted();
-  acl.protect_directory = [](const std::string &, std::list<std::string> &errors) {
-    errors.push_back("the key is still readable");
-    return true;
-  };
-  EXPECT_EQ(sf::prepare(*paths_, log_, acl), sf::outcome::restricted);
-  EXPECT_EQ(log_->visible, std::vector<std::string>({"the key is still readable"}));
-  EXPECT_TRUE(log_->errors.empty());
-}
-
 TEST_F(SharedFolderTest, AFolderThatCannotBeInspectedIsLeftToTheServiceQuietly) {
   // What a correctly locked-down folder looks like to an unelevated
   // `nscp client ...`: it has no READ_CONTROL, so it cannot look. Trying the
@@ -227,6 +200,19 @@ TEST_F(SharedFolderTest, AFolderThatCannotBeInspectedIsLeftToTheServiceQuietly) 
   // Still findable by someone who goes looking.
   EXPECT_TRUE(mentions(log_->debugs, "GetSecurityInfo failed"));
   EXPECT_TRUE(mentions(log_->debugs, "leaving that to the service"));
+}
+
+TEST_F(SharedFolderTest, AFolderThatMayBeSetUpForTheServiceIsLeftAloneWithAWarning) {
+  boost::filesystem::create_directories(shared_);
+  sf::acl_functions acl = scripted();
+  acl.inspect_protection = [](const std::string &, std::list<std::string> &errors, std::string *warning) {
+    errors.push_back("unexpected grant to somebody");
+    *warning = "left the entry";
+    return protection::unknown;
+  };
+  EXPECT_EQ(sf::prepare(*paths_, log_, acl), sf::outcome::cannot_inspect);
+  EXPECT_FALSE(was_called("protect_directory"));
+  EXPECT_EQ(log_->visible, std::vector<std::string>({"left the entry"}));
 }
 
 // --- the lockdown ------------------------------------------------------------
@@ -249,10 +235,14 @@ TEST_F(SharedFolderTest, AMissingFolderIsCreatedThenLockedDown) {
   EXPECT_TRUE(log_->visible.empty());
 }
 
-TEST_F(SharedFolderTest, AServiceAccountThatCouldNotBeLetInIsWarnedAbout) {
-  warning_ = "nobody knows who the service is";
-  EXPECT_EQ(prepare(), sf::outcome::restricted);
-  EXPECT_EQ(log_->visible, std::vector<std::string>({warning_}));
+TEST_F(SharedFolderTest, AServiceAccountThatIsShutOutIsWarnedAbout) {
+  sf::acl_functions acl = scripted();
+  acl.protect_directory = [](const std::string &, std::list<std::string> &errors) {
+    errors.push_back("the service cannot use it");
+    return true;
+  };
+  EXPECT_EQ(sf::prepare(*paths_, log_, acl), sf::outcome::restricted);
+  EXPECT_EQ(log_->visible, std::vector<std::string>({"the service cannot use it"}));
   EXPECT_TRUE(log_->errors.empty());
 
   // Once, when the folder is made: not from every process after that.
@@ -290,7 +280,7 @@ TEST_F(SharedFolderTest, ALockdownThatDidNotTakeIsNotTakenAtItsWord) {
   protected_after_ = false;
   EXPECT_EQ(prepare(), sf::outcome::still_open);
   EXPECT_TRUE(mentions(log_->errors, "acl: BUILTIN\\Users still has access"));
-  EXPECT_TRUE(mentions(log_->errors, "is wider than SYSTEM, Administrators and the service's account after locking it down"));
+  EXPECT_TRUE(mentions(log_->errors, "is wider than SYSTEM and Administrators after locking it down"));
 }
 
 TEST_F(SharedFolderTest, AnExceptionFromTheAclLayerIsReportedNotRaised) {
@@ -298,7 +288,7 @@ TEST_F(SharedFolderTest, AnExceptionFromTheAclLayerIsReportedNotRaised) {
   // process, so anything else escaping would stop the agent from starting.
   boost::filesystem::create_directories(shared_);
   sf::acl_functions acl = scripted();
-  acl.inspect_protection = [](const std::string &, std::list<std::string> &) -> protection { throw std::runtime_error("the disk is on fire"); };
+  acl.inspect_protection = [](const std::string &, std::list<std::string> &, std::string *) -> protection { throw std::runtime_error("the disk is on fire"); };
   EXPECT_EQ(sf::prepare(*paths_, log_, acl), sf::outcome::failed);
   EXPECT_TRUE(mentions(log_->errors, "Failed to prepare the shared folder: the disk is on fire"));
 }
@@ -311,7 +301,9 @@ TEST_F(SharedFolderTest, TheRealLockdownAgreesWithWhatItReports) {
   // the answer has to match the folder.
   // Whether the service is installed on the test machine is not the question.
   sf::acl_functions real;
-  real.access_warning = [](const std::string &) { return std::string(); };
+  real.protect_directory = [](const std::string &path, std::list<std::string> &errors) {
+    return nsclient::windows_acl::protect_directory_for(path, nsclient::service_account::identity::local_system(), errors);
+  };
   const sf::outcome result = sf::prepare(*paths_, log_, real);
   ASSERT_TRUE(boost::filesystem::is_directory(shared_));
   std::list<std::string> errors;
