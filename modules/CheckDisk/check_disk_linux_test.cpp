@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <boost/filesystem.hpp>
 #include <functional>
 #include <map>
@@ -134,6 +135,60 @@ TEST(CheckDiskLinuxMountSource, TheFilesystemTypeDecidesWhatIsPseudo) {
   EXPECT_TRUE(mount_source::is_pseudo_fs(proc));
   EXPECT_FALSE(mount_source::is_pseudo_fs(disk));
   EXPECT_EQ(mount_source::classify_fs(disk), mount_source::kind_fixed);
+}
+
+namespace {
+mount_source::mount_entry mount_of(const std::string &mountpoint, const std::string &fstype) {
+  mount_source::mount_entry m;
+  m.device = fstype;
+  m.mountpoint = mountpoint;
+  m.fstype = fstype;
+  return m;
+}
+
+std::vector<std::string> mountpoints(const std::vector<mount_source::mount_entry> &mounts) {
+  std::vector<std::string> out;
+  for (const auto &m : mounts) out.push_back(m.mountpoint);
+  return out;
+}
+
+const std::vector<mount_source::mount_entry> kTable = {mount_of("/", "ext4"),
+                                                       mount_of("/proc", "proc"),
+                                                       mount_of("/sys/fs/cgroup", "cgroup2"),
+                                                       mount_of("/home", "autofs"),
+                                                       mount_of("/mnt/share", "fuse.sshfs"),
+                                                       mount_of("/run/netns/a", "nsfs"),
+                                                       mount_of("/", "ext4")};
+const auto kDirectories = [](const std::string &path) { return path != "/run/netns/a"; };
+}  // namespace
+
+TEST(CheckDiskSelectMounts, EveryDriveLeavesThePseudoFilesystemsOut) {
+  EXPECT_EQ(mountpoints(mount_source::select_mounts(kTable, false, {}, kDirectories)), (std::vector<std::string>{"/", "/mnt/share"}));
+}
+
+TEST(CheckDiskSelectMounts, AllMountsKeepsThemButOnlyDirectories) {
+  EXPECT_EQ(mountpoints(mount_source::select_mounts(kTable, true, {}, kDirectories)),
+            (std::vector<std::string>{"/", "/proc", "/sys/fs/cgroup", "/home", "/mnt/share"}));
+}
+
+TEST(CheckDiskSelectMounts, AnExcludedTypeIsNeverLookedInto) {
+  std::vector<std::string> asked;
+  const auto watched = [&asked](const std::string &path) {
+    asked.push_back(path);
+    return true;
+  };
+  // fuse covers fuse.sshfs.
+  EXPECT_EQ(mountpoints(mount_source::select_mounts(kTable, true, {"autofs", "proc", "fuse"}, watched)),
+            (std::vector<std::string>{"/", "/sys/fs/cgroup", "/run/netns/a"}));
+  EXPECT_EQ(std::count(asked.begin(), asked.end(), "/home"), 0);
+  EXPECT_EQ(std::count(asked.begin(), asked.end(), "/mnt/share"), 0);
+}
+
+TEST(CheckDiskSelectMounts, ATypeMatchesByNameOrFamily) {
+  EXPECT_TRUE(mount_source::type_in("fuse.sshfs", {"fuse"}));
+  EXPECT_TRUE(mount_source::type_in("fuse.sshfs", {"fuse.sshfs"}));
+  EXPECT_FALSE(mount_source::type_in("fuse.sshfs", {"fuse.gvfsd"}));
+  EXPECT_FALSE(mount_source::type_in("cgroup2", {"cgroup"}));
 }
 
 namespace {

@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,6 +41,36 @@ bool read_mounts(std::vector<mount_entry> &mounts);
 // field everywhere: the type on Linux, the flags and the mount point on macOS,
 // where the hidden system volumes are all `apfs`.
 bool is_pseudo_fs(const mount_entry &mount);
+
+// Whether a filesystem type is one of `types`: by its whole name, or by the
+// part before its first dot, so `fuse` covers `fuse.sshfs`.
+inline bool type_in(const std::string &fstype, const std::vector<std::string> &types) {
+  const std::string family = fstype.substr(0, fstype.find('.'));
+  for (const std::string &t : types) {
+    if (t == fstype || t == family) return true;
+  }
+  return false;
+}
+
+// The mounts check_drivesize lists for drive=* (every_mount false) or
+// drive=all-mounts (true), in the order of the table, once per mount point,
+// and none of a type in exclude_types. drive=* leaves the pseudo filesystems
+// out. drive=all-mounts keeps them, but only where the mount point is a
+// directory: a namespace file bind-mounted under /run/netns holds no files.
+// is_directory is asked only about a mount whose type is not excluded, so an
+// excluded mount (an automounter's) is never looked into.
+inline std::vector<mount_entry> select_mounts(const std::vector<mount_entry> &mounts, const bool every_mount, const std::vector<std::string> &exclude_types,
+                                              const std::function<bool(const std::string &)> &is_directory) {
+  std::vector<mount_entry> out;
+  std::set<std::string> seen;
+  for (const mount_entry &m : mounts) {
+    if (type_in(m.fstype, exclude_types)) continue;
+    if (every_mount ? !is_directory(m.mountpoint) : is_pseudo_fs(m)) continue;
+    if (!seen.insert(m.mountpoint).second) continue;
+    out.push_back(m);
+  }
+  return out;
+}
 
 // What a mount says about the drive under it, as the `type` keyword of
 // check_drivesize spells it on every platform.

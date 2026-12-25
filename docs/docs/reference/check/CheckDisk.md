@@ -1207,6 +1207,7 @@ check_drivesize drive=c: "filter=used_change_1h = 'unknown'" "top-syntax=${count
     |---------------------------------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     | [drive](#check_drivesize_drive)                   |               | The drives to check.                                                                                                                                                                                                                                                      |
     | exclude                                           |               | A list of drives (mount points) not to check                                                                                                                                                                                                                              |
+    | [exclude-type](#check_drivesize_exclude-type)     |               | Filesystem types drive=* and drive=all-mounts leave out, by name or by the part before the first dot (fuse covers fuse.sshfs). Such a mount is never looked into, so an automounter's (autofs) is not triggered.                                                          |
     | [total](#check_drivesize_total)                   | false         | Include the total of all matching drives                                                                                                                                                                                                                                  |
     | [ignore-missing](#check_drivesize_ignore-missing) | false         | Silently skip drives named with drive= that do not exist, instead of failing the whole check. Intended for optional mounts. Implies empty-state=ok, so a check whose drives are all missing reports OK rather than UNKNOWN (pass empty-state= to choose a different one). |
     | [trend-window](#check_drivesize_trend-window)     | 24h           | Lookback window for the full_in/rate trend keywords (e.g. 2h, 24h, 7d). A long window measures the net growth across cleanup cycles; a short one catches something filling the disk right now. Bounded by the collector's trend retention (default 7d).                   |
@@ -1218,7 +1219,12 @@ check_drivesize drive=c: "filter=used_change_1h = 'unknown'" "top-syntax=${count
     <h5 id="check_drivesize_drive">drive:</h5>
 
     The drives to check.
-    Multiple options can be used to check more than one mount or wildcards can be used to indicate multiple drives to check. Examples: drive=/, drive=/home, drive=*, drive=all-drives
+    Multiple options can be used to check more than one mount or wildcards can be used to indicate multiple drives to check. Examples: drive=/, drive=/home, drive=*, drive=all-drives. drive=* leaves out pseudo filesystems (proc, tmpfs, the volumes macOS hides, ...); drive=all-mounts lists every mount whose mount point is a directory, those included.
+
+
+    <h5 id="check_drivesize_exclude-type">exclude-type:</h5>
+
+    Filesystem types drive=* and drive=all-mounts leave out, by name or by the part before the first dot (fuse covers fuse.sshfs). Such a mount is never looked into, so an automounter's (autofs) is not triggered.
 
 
     <h5 id="check_drivesize_total">total:</h5>
