@@ -252,12 +252,15 @@ void check_disk_health(const PB::Commands::QueryRequestMessage::Request &request
   // Only judge free space on rows that actually have space data; I/O-only rows
   // (has_space = 0) would otherwise read as free_pct=0 and falsely go critical.
   // Device rows (has_device = 1) are judged on physical-disk health/offline
-  // state; space rows on free space; I/O rows on busy time. Each clause is
-  // gated on its row kind so it only applies where that data is real.
-  filter_helper.add_options(
-      "(has_space = 1 and free_pct < 20) or percent_disk_time > 80 or (has_device = 1 and health_status = 'Warning')",
-      "(has_space = 1 and free_pct < 10) or percent_disk_time > 95 or (has_device = 1 and (health_status = 'Unhealthy' or is_offline = 1))",
-      "name != '_Total'", filter.get_filter_syntax(), "critical");
+  // state; space rows on free space; I/O rows on the platform's own measure
+  // of a disk that is not keeping up (busy time, or latency where that is
+  // all there is). Each clause is gated on its row kind so it only applies
+  // where that data is real.
+  const disk_io_check::load_thresholds load = disk_io_check::default_load_thresholds();
+  filter_helper.add_options("(has_space = 1 and free_pct < 20) or " + load.warning + " or (has_device = 1 and health_status = 'Warning')",
+                            "(has_space = 1 and free_pct < 10) or " + load.critical +
+                                " or (has_device = 1 and (health_status = 'Unhealthy' or is_offline = 1))",
+                            "name != '_Total'", filter.get_filter_syntax(), "critical");
   // `${free_pct}` renders through the human form, which carries its own `%`
   // (and a `-` where the row has no filesystem).
   filter_helper.add_syntax("${status}: ${list}", "${name}: ${free_pct} free, ${percent_disk_time}% busy, q=${queue_length} iops=${iops}", "${name}", "",

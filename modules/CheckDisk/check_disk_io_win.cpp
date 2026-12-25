@@ -151,8 +151,6 @@ bool disk_io_data::fetch(const threads::stop_signal *stop) {
 
 }  // namespace disk_io_check
 
-std::string disk_io_check::unavailable_reason() { return ""; }
-
 namespace disk_device_check {
 
 // Best-effort physical-disk device state. MSFT_PhysicalDisk carries
@@ -234,3 +232,6 @@ bool disk_free_data::fetch() {
 }
 
 }  // namespace disk_free_check
+
+// Busy time is measured here, and is what says a disk is saturated.
+disk_io_check::load_thresholds disk_io_check::default_load_thresholds() { return {"percent_disk_time > 80", "percent_disk_time > 95"}; }

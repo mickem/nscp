@@ -8,11 +8,14 @@
 #include <gtest/gtest.h>
 #include <sys/mount.h>
 
+#include <chrono>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "check_disk_io.hpp"
+#include "check_disk_io_darwin.hpp"
 #include "mount_source.hpp"
 #include "mount_source_darwin.hpp"
 #include "smart_data.hpp"
@@ -86,8 +89,91 @@ TEST(CheckDiskDarwinMountSource, TheRootIsListedLocalAndLabelled) {
   EXPECT_FALSE(label->second.empty());
 }
 
-TEST(CheckDiskDarwin, TheReadersThatDoNotExistYetSaySo) {
-  EXPECT_NE(disk_io_check::unavailable_reason().find("macOS"), std::string::npos);
-  EXPECT_THROW(smart_check::read_drives(), std::runtime_error);
-  EXPECT_EQ(mount_source::backing_disk("/dev/disk3s1s1"), "");
+TEST(CheckDiskDarwin, TheSmartReaderThatDoesNotExistYetSaysSo) { EXPECT_THROW(smart_check::read_drives(), std::runtime_error); }
+
+TEST(CheckDiskDarwinDiskIo, TheRegistryListsWholeDisksOnly) {
+  disk_io_check::rates::sample sample;
+  ASSERT_TRUE(disk_io_check::darwin_source::read_counters(sample));
+  // A Mac that is running has the disk it booted from.
+  ASSERT_FALSE(sample.empty());
+  for (const disk_io_check::rates::sample::value_type &disk : sample) {
+    EXPECT_EQ(disk.first.compare(0, 4, "disk"), 0) << disk.first;
+    // disk0, never the partition disk0s2 or the volume disk3s1.
+    EXPECT_EQ(disk.first.find('s', 4), std::string::npos) << disk.first;
+  }
+}
+
+TEST(CheckDiskDarwinDiskIo, TheBootDiskHasBeenReadFrom) {
+  disk_io_check::rates::sample sample;
+  ASSERT_TRUE(disk_io_check::darwin_source::read_counters(sample));
+  unsigned long long reads = 0, bytes = 0;
+  for (const disk_io_check::rates::sample::value_type &disk : sample) {
+    reads += disk.second.reads;
+    bytes += disk.second.bytes_read;
+  }
+  EXPECT_GT(reads, 0u);
+  EXPECT_GT(bytes, 0u);
+}
+
+TEST(CheckDiskDarwinDiskIo, TheRootVolumeLeadsToADiskTheStatisticsName) {
+  std::vector<mount_source::mount_entry> mounts;
+  ASSERT_TRUE(mount_source::read_mounts(mounts));
+  const mount_source::mount_entry *root = nullptr;
+  for (const mount_source::mount_entry &m : mounts) {
+    if (m.mountpoint == "/") root = &m;
+  }
+  ASSERT_NE(root, nullptr);
+  // An APFS snapshot of a volume of a container on a partition of the disk:
+  // the walk has to cross all of it.
+  const std::string disk = mount_source::backing_disk(root->device);
+  ASSERT_FALSE(disk.empty()) << root->device;
+  disk_io_check::rates::sample sample;
+  ASSERT_TRUE(disk_io_check::darwin_source::read_counters(sample));
+  EXPECT_EQ(sample.count(disk), 1u) << disk;
+}
+
+TEST(CheckDiskDarwinDiskIo, WhatIsNotADeviceHasNoBackingDisk) {
+  EXPECT_EQ(mount_source::backing_disk("//server/share"), "");
+  EXPECT_EQ(mount_source::backing_disk("/dev/"), "");
+  EXPECT_EQ(mount_source::backing_disk("/dev/disk-that-is-not-there"), "");
+  EXPECT_EQ(mount_source::backing_disk("/dev/fd/0"), "");
+}
+
+TEST(CheckDiskDarwinDiskIo, AFetchRightAfterAnotherKeepsTheIdleRows) {
+  disk_io_check::disk_io_data data;
+  ASSERT_TRUE(data.fetch());
+  EXPECT_TRUE(data.stored_data());
+  // What the collector does when it starts: the second fetch is milliseconds
+  // after the first, which is no interval to take a rate over.
+  ASSERT_TRUE(data.fetch());
+  EXPECT_TRUE(data.stored_data());
+  const disk_io_check::disks_type disks = data.get();
+  ASSERT_GE(disks.size(), 2u);
+  EXPECT_EQ(disks.back().name, "_Total");
+  for (const disk_io_check::disk_io &d : disks) {
+    EXPECT_EQ(d.percent_disk_time, 0) << d.name;
+    EXPECT_EQ(d.percent_idle_time, 100) << d.name;
+    EXPECT_EQ(d.reads_per_sec, 0) << d.name;
+    EXPECT_DOUBLE_EQ(d.avg_queue_length, 0.0) << d.name;
+  }
+}
+
+TEST(CheckDiskDarwinDiskIo, AFetchAfterTheFloorHasRates) {
+  disk_io_check::disk_io_data data;
+  ASSERT_TRUE(data.fetch());
+  std::this_thread::sleep_for(std::chrono::milliseconds(disk_io_check::rates::min_wall_ms + 200));
+  ASSERT_TRUE(data.fetch());
+  for (const disk_io_check::disk_io &d : data.get()) {
+    EXPECT_GE(d.percent_disk_time, 0) << d.name;
+    EXPECT_LE(d.percent_disk_time, 100) << d.name;
+    EXPECT_EQ(d.percent_disk_time + d.percent_idle_time, 100) << d.name;
+  }
+}
+
+TEST(CheckDiskDarwinDiskIo, TheDefaultLoadThresholdsAreOnLatency) {
+  // percent_disk_time is request time here and reads 100% on a fast disk
+  // under parallel load (DiskIoRates.AFastDiskUnderParallelLoadReadsBusyButNotSlow).
+  const disk_io_check::load_thresholds load = disk_io_check::default_load_thresholds();
+  EXPECT_EQ(load.warning, "total_latency > 20");
+  EXPECT_EQ(load.critical, "total_latency > 50");
 }

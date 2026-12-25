@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "check_disk_io.hpp"
 #include "mount_source.hpp"
 #include "smart_source_linux.hpp"
 
@@ -236,4 +237,11 @@ TEST(SmartLinux, NvmeControllerUnknownShape) {
   EXPECT_EQ(smart_check::linux_source::nvme_controller_of((sys.root / "block" / "missing").string()), "");
   const std::string ns = sys.block("nvme0n1", sys.root / "devices" / "something-else");
   EXPECT_EQ(smart_check::linux_source::nvme_controller_of(ns), "");
+}
+
+TEST(CheckDiskLinuxDiskIo, TheDefaultLoadThresholdsAreOnBusyTime) {
+  // /proc/diskstats counts the time the disk had something outstanding.
+  const disk_io_check::load_thresholds load = disk_io_check::default_load_thresholds();
+  EXPECT_EQ(load.warning, "percent_disk_time > 80");
+  EXPECT_EQ(load.critical, "percent_disk_time > 95");
 }

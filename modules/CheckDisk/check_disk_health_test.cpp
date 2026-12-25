@@ -525,7 +525,10 @@ TEST(CheckDiskHealth, IoOnlyRowStillEvaluatedAgainstIoThresholds) {
   disk_io_check::disks_type io;
   disk_io_check::disk_io d;
   d.name = "sda";
+  // Past the default on either measure of load: busy time where the platform
+  // has it, latency where it does not (default_load_thresholds()).
   d.percent_disk_time = 99;
+  d.total_latency = 99;
   io.push_back(d);
 
   EXPECT_EQ(run_health_check(disk_health_check::join(io, {})), PB::Common::ResultCode::CRITICAL);
@@ -540,8 +543,9 @@ TEST(CheckDiskHealth, IoOnlyRowStillEvaluatedAgainstIoThresholds) {
 // ============================================================================
 
 TEST(CheckDiskHealth, DefaultCheckEmitsDistinctPerfLabels) {
-  // The default thresholds reference both free_pct and percent_disk_time, so
-  // the plain command used to emit 'C:' twice.
+  // The default thresholds reference both free_pct and the platform's load
+  // keyword (percent_disk_time, or total_latency where busy time has no
+  // source), so the plain command used to emit 'C:' twice.
   PB::Commands::QueryResponseMessage::Response response;
   run_health_check(one_space_row(), {}, response);
 
@@ -552,7 +556,8 @@ TEST(CheckDiskHealth, DefaultCheckEmitsDistinctPerfLabels) {
   // free_pct is the primary metric and keeps the bare drive name; the busy
   // percentage no longer lands on top of it.
   EXPECT_TRUE(has_perf(response, "C:"));
-  EXPECT_TRUE(has_perf(response, "C:_percent_disk_time"));
+  const std::string load = disk_io_check::default_load_thresholds().warning;
+  EXPECT_TRUE(has_perf(response, "C:_" + load.substr(0, load.find(' ')))) << all_messages(response);
 }
 
 TEST(CheckDiskHealth, SecondaryKeywordsCarryTheirOwnPerfLabel) {

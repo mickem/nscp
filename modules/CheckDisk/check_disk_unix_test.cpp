@@ -20,6 +20,7 @@ nscapi::helper_singleton *nscapi::plugin_singleton = new nscapi::helper_singleto
 // than failed; the platform's reader is what is under test, not the host.
 #include <unistd.h>
 
+#include "disk_io_rates.hpp"
 #include "mount_source.hpp"
 
 TEST(CheckDiskMountSource, EveryListedMountNamesWhereAndWhat) {
@@ -51,10 +52,156 @@ TEST(CheckDiskMountSource, OnlyADevicePathHasACanonicalName) {
   EXPECT_EQ(mount_source::canonical_device("tmpfs"), "");
   EXPECT_EQ(mount_source::canonical_device("server:/export"), "");
   EXPECT_EQ(mount_source::canonical_device("/dev/no-such-device-for-the-test"), "");
-  if (access("/dev/null", F_OK) == 0) EXPECT_EQ(mount_source::canonical_device("/dev/null"), "/dev/null");
+  if (access("/dev/null", F_OK) == 0) {
+    EXPECT_EQ(mount_source::canonical_device("/dev/null"), "/dev/null");
+  }
 }
 
 TEST(CheckDiskMountSource, WhatIsNotABlockDeviceHasNoBackingDisk) {
   EXPECT_EQ(mount_source::backing_disk("tmpfs"), "");
   EXPECT_EQ(mount_source::backing_disk("server:/export"), "");
+}
+
+// --- disk_io_rates: rates from cumulative counters --------------------------
+
+namespace {
+
+using disk_io_check::rates::counters;
+using disk_io_check::rates::sample;
+
+counters make_counters(unsigned long long bytes_read, unsigned long long bytes_written, unsigned long long reads, unsigned long long writes,
+                       unsigned long long read_ms, unsigned long long write_ms) {
+  counters c;
+  c.bytes_read = bytes_read;
+  c.bytes_written = bytes_written;
+  c.reads = reads;
+  c.writes = writes;
+  c.read_ns = read_ms * 1000000ull;
+  c.write_ns = write_ms * 1000000ull;
+  return c;
+}
+
+const disk_io_check::disk_io &row(const disk_io_check::disks_type &disks, const std::string &name) {
+  for (const disk_io_check::disk_io &d : disks) {
+    if (d.name == name) return d;
+  }
+  throw std::runtime_error("no row named " + name);
+}
+
+}  // namespace
+
+TEST(DiskIoRates, TheFirstSampleIsIdleRowsAndATotal) {
+  sample now;
+  now["disk0"] = make_counters(1000, 2000, 10, 20, 5, 6);
+  const disk_io_check::disks_type disks = disk_io_check::rates::from_counters(sample(), now, 0);
+  ASSERT_EQ(disks.size(), 2u);
+  EXPECT_EQ(disks.front().name, "disk0");
+  EXPECT_EQ(disks.back().name, "_Total");
+  EXPECT_EQ(disks.front().read_bytes_per_sec, 0);
+  EXPECT_EQ(disks.front().percent_disk_time, 0);
+  EXPECT_EQ(disks.front().percent_idle_time, 100);
+  EXPECT_EQ(disks.back().percent_idle_time, 100);
+}
+
+TEST(DiskIoRates, RatesAreTheDeltaOverTheWallTime) {
+  sample before, now;
+  before["disk0"] = make_counters(1000, 2000, 10, 20, 100, 200);
+  // Two seconds later: 4 MB read in 100 operations taking 400 ms, 1 MB
+  // written in 50 operations taking 100 ms.
+  now["disk0"] = make_counters(1000 + 4194304, 2000 + 1048576, 110, 70, 500, 300);
+  const disk_io_check::disks_type disks = disk_io_check::rates::from_counters(before, now, 2000);
+  const disk_io_check::disk_io d = row(disks, "disk0");
+  EXPECT_EQ(d.read_bytes_per_sec, 2097152);
+  EXPECT_EQ(d.write_bytes_per_sec, 524288);
+  EXPECT_EQ(d.reads_per_sec, 50);
+  EXPECT_EQ(d.writes_per_sec, 25);
+  EXPECT_DOUBLE_EQ(d.read_latency, 4.0);
+  EXPECT_DOUBLE_EQ(d.write_latency, 2.0);
+  EXPECT_DOUBLE_EQ(d.total_latency, 500.0 / 150.0);
+  // 500 ms on requests in 2000 ms of wall time.
+  EXPECT_DOUBLE_EQ(d.avg_queue_length, 0.25);
+  EXPECT_EQ(d.percent_disk_time, 25);
+  EXPECT_EQ(d.percent_idle_time, 75);
+  EXPECT_EQ(d.queue_length, 0);
+}
+
+TEST(DiskIoRates, RequestsServedSideBySideCapTheBusyShare) {
+  sample before, now;
+  before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
+  // 3 seconds of request time in one second of wall time.
+  now["disk0"] = make_counters(0, 0, 300, 0, 3000, 0);
+  const disk_io_check::disk_io d = row(disk_io_check::rates::from_counters(before, now, 1000), "disk0");
+  EXPECT_DOUBLE_EQ(d.avg_queue_length, 3.0);
+  EXPECT_EQ(d.percent_disk_time, 100);
+  EXPECT_EQ(d.percent_idle_time, 0);
+}
+
+TEST(DiskIoRates, ADiskThatAppearedOrWentBackwardsHasNoRate) {
+  sample before, now;
+  before["disk0"] = make_counters(9000, 9000, 90, 90, 900, 900);
+  // Detached and attached again: the counters restart below the old ones.
+  now["disk0"] = make_counters(100, 100, 1, 1, 10, 10);
+  // Not in the previous sample at all.
+  now["disk4"] = make_counters(5000, 5000, 50, 50, 500, 500);
+  const disk_io_check::disks_type disks = disk_io_check::rates::from_counters(before, now, 1000);
+  ASSERT_EQ(disks.size(), 3u);
+  for (const std::string name : {"disk0", "disk4", "_Total"}) {
+    const disk_io_check::disk_io d = row(disks, name);
+    EXPECT_EQ(d.read_bytes_per_sec, 0) << name;
+    EXPECT_EQ(d.reads_per_sec, 0) << name;
+    EXPECT_DOUBLE_EQ(d.total_latency, 0.0) << name;
+    EXPECT_EQ(d.percent_idle_time, 100) << name;
+  }
+}
+
+TEST(DiskIoRates, TheTotalSumsRatesAndWeighsLatencyByOperations) {
+  sample before, now;
+  before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
+  before["disk1"] = make_counters(0, 0, 0, 0, 0, 0);
+  // 90 reads at 1 ms on one disk, 10 reads at 11 ms on the other.
+  now["disk0"] = make_counters(9000, 0, 90, 0, 90, 0);
+  now["disk1"] = make_counters(1000, 0, 10, 0, 110, 0);
+  const disk_io_check::disks_type disks = disk_io_check::rates::from_counters(before, now, 1000);
+  const disk_io_check::disk_io total = row(disks, "_Total");
+  EXPECT_EQ(total.read_bytes_per_sec, 10000);
+  EXPECT_EQ(total.reads_per_sec, 100);
+  // (90 + 110) ms over 100 reads, not the mean of 1 and 11.
+  EXPECT_DOUBLE_EQ(total.read_latency, 2.0);
+  // The busiest disk, not the sum.
+  EXPECT_EQ(row(disks, "disk0").percent_disk_time, 9);
+  EXPECT_EQ(row(disks, "disk1").percent_disk_time, 11);
+  EXPECT_EQ(total.percent_disk_time, 11);
+  EXPECT_DOUBLE_EQ(total.avg_queue_length, 0.2);
+}
+
+TEST(DiskIoRates, SamplesTooCloseTogetherAreNotARate) {
+  sample before, now;
+  before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
+  // The collector's two fetches at startup: twenty half-millisecond reads in
+  // the ten milliseconds between them would read as a disk that is 100% busy
+  // at 2000 reads a second.
+  now["disk0"] = make_counters(81920, 0, 20, 0, 10, 0);
+  for (const unsigned long long wall_ms : {1ull, 10ull, disk_io_check::rates::min_wall_ms - 1}) {
+    const disk_io_check::disks_type disks = disk_io_check::rates::from_counters(before, now, wall_ms);
+    for (const std::string name : {"disk0", "_Total"}) {
+      const disk_io_check::disk_io d = row(disks, name);
+      EXPECT_EQ(d.reads_per_sec, 0) << name << " over " << wall_ms;
+      EXPECT_EQ(d.percent_disk_time, 0) << name << " over " << wall_ms;
+      EXPECT_DOUBLE_EQ(d.avg_queue_length, 0.0) << name << " over " << wall_ms;
+      EXPECT_EQ(d.percent_idle_time, 100) << name << " over " << wall_ms;
+    }
+  }
+  // At the floor it is one.
+  EXPECT_GT(row(disk_io_check::rates::from_counters(before, now, disk_io_check::rates::min_wall_ms), "disk0").reads_per_sec, 0);
+}
+
+TEST(DiskIoRates, AFastDiskUnderParallelLoadReadsBusyButNotSlow) {
+  sample before, now;
+  before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
+  // 10 000 reads of 0.1 ms in a second: a light load for an NVMe disk, and a
+  // second of request time. This is why such a source is judged on latency.
+  now["disk0"] = make_counters(40960000, 0, 10000, 0, 1000, 0);
+  const disk_io_check::disk_io d = row(disk_io_check::rates::from_counters(before, now, 1000), "disk0");
+  EXPECT_EQ(d.percent_disk_time, 100);
+  EXPECT_DOUBLE_EQ(d.total_latency, 0.1);
 }

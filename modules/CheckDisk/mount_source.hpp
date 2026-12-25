@@ -101,7 +101,8 @@ std::string canonical_device(const std::string &device);
 std::map<std::string, std::string> read_labels();
 
 // The whole physical disk under a mounted device, spelled as the disk I/O
-// reader keys its rows (`sda` for /dev/sda1 or for an LVM volume on it), so
+// reader keys its rows (`sda` for /dev/sda1 or for an LVM volume on it,
+// `disk0` for an APFS volume of a container on it), so
 // free space can be joined to the I/O of the disk it lives on. Empty when
 // there is none to name: a remote mount, a pool spanning several disks.
 // Defined beside the disk statistics reader (check_disk_io_<platform>.cpp)

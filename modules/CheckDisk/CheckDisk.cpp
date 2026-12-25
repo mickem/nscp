@@ -357,11 +357,6 @@ void CheckDisk::check_disk_io(const PB::Commands::QueryRequestMessage::Request &
     nscapi::protobuf::functions::set_response_bad(*response, "Collector not started");
     return;
   }
-  const std::string unavailable = disk_io_check::unavailable_reason();
-  if (!unavailable.empty()) {
-    nscapi::protobuf::functions::set_response_bad(*response, unavailable);
-    return;
-  }
   try {
     disk_io_check::check::check_disk_io(request, response, collector->get_disk_io());
   } catch (const std::exception &e) {
