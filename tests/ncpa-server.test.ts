@@ -494,6 +494,9 @@ describe("NCPA server", () => {
         "processor",
       ]);
       expect(system.node.toLowerCase()).toBe(os.hostname().toLowerCase());
+      // platform.machine(): AMD64 / ARM64 on Windows, uname -m elsewhere.
+      const windowsMachine: Record<string, string> = { x86_64: "AMD64", arm64: "ARM64" };
+      expect(system.machine).toBe(onWindows ? windowsMachine[os.machine()] : os.machine());
       expect(system.system).toBe(onWindows ? "Windows" : os.type());
       expect(system.uptime[1]).toBe("s");
       expect(Math.abs(system.time - Date.now() / 1000)).toBeLessThan(60);
@@ -569,6 +572,24 @@ describe("NCPA server", () => {
         expect.arrayContaining(["check_cpu"]),
       );
     });
+
+    (onWindows ? it : it.skip)(
+      "names Windows' own processes and disks as psutil does",
+      async () => {
+        const processes = (await get(`/api/processes?token=${TOKEN}`).expect(200)).body
+          .processes as { name: string; pid: number }[];
+        const named = (pid: number) => processes.find((p) => p.pid === pid)?.name;
+        expect(named(0)).toBe("System Idle Process");
+        expect(named(4)).toBe("System");
+        // A disk is named by its drive, not its volume label.
+        const disk = (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body
+          .logical as Record<string, { device_name: string[] }>;
+        for (const [name, d] of Object.entries(disk)) {
+          expect(d.device_name[0]).toMatch(/\\$/);
+          expect(d.device_name[0].replace(/[\\/]+/g, "|")).toBe(name);
+        }
+      },
+    );
 
     it("runs the disk check the XI wizard generates", async () => {
       if (onDarwin) {

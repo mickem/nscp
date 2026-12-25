@@ -611,6 +611,24 @@ TEST(ncpa_system, windows_reports_its_build_as_the_version) {
   EXPECT_EQ(system.at("version").as_string(), "10.0.20348");
   EXPECT_FALSE(system.contains("release"));
   EXPECT_EQ(system.at("system").as_string(), "Windows");
+  // platform.machine() on Windows.
+  EXPECT_EQ(system.at("machine").as_string(), "AMD64");
+}
+
+TEST(ncpa_system, machine_is_spelled_as_each_platform_spells_it) {
+  const auto machine = [](const std::string &family, const std::string &arch) {
+    fake_agent agent;
+    agent.os = ncpa::os_facts{family, "1", arch};
+    int status = 0;
+    std::string error;
+    return json::parse(walk(ncpa::build_section("system", agent.sources(), nullptr, status, error))).at("system").at("machine").as_string();
+  };
+  EXPECT_EQ(machine("windows", "x86_64"), "AMD64");
+  EXPECT_EQ(machine("windows", "arm64"), "ARM64");
+  EXPECT_EQ(machine("windows", "x86"), "x86");
+  EXPECT_EQ(machine("linux", "x86_64"), "x86_64");
+  EXPECT_EQ(machine("linux", "arm64"), "aarch64");
+  EXPECT_EQ(machine("darwin", "arm64"), "arm64");
 }
 
 TEST(ncpa_system, without_os_facts_only_what_the_agent_knows_is_reported) {
@@ -1073,9 +1091,10 @@ fake_agent windows_agent() {
   agent.os_platform = platform::windows;
   // One row: Windows' free physical memory is what psutil calls available.
   agent.messages["check_memory"] = bytes(16 * kGiB) + "|" + bytes(4 * kGiB) + "|" + bytes(12 * kGiB);
+  // drive, file system, size, used, free
   agent.messages["check_drivesize"] =
       "1:C:\\\x1f"
-      "System\x1fNTFS\x1f"
+      "NTFS\x1f"
       "1000B\x1f"
       "600B\x1f"
       "400B";
@@ -1129,7 +1148,7 @@ TEST(ncpa_windows, walks_what_the_windows_checks_list) {
     EXPECT_EQ(error, "");
     return walk(out);
   };
-  EXPECT_EQ(section("disk"), R"({"disk":{"mount":{},"logical":{"C:|":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["System"],)"
+  EXPECT_EQ(section("disk"), R"({"disk":{"mount":{},"logical":{"C:|":{"used_percent":[6E1,"%"],"used":[600,"B"],"free":[400,"B"],"device_name":["C:\\"],)"
                              R"("fstype":"NTFS","total":[1000,"B"]}},"physical":{}}})");
   EXPECT_EQ(section("interface"), R"({"interface":{"Ethernet":{"packets_sent":[40,"packets"],"bytes_recv":[2048,"B"],"packets_recv":[12,"packets"],)"
                                   R"("errin":[3,"errors"],"bytes_sent":[61440,"B"],"errout":[0,"errors"],"status":0},)"
@@ -1141,6 +1160,17 @@ TEST(ncpa_windows, walks_what_the_windows_checks_list) {
   EXPECT_EQ(section("processes"), R"({"processes":[{"exe":"C:\\nscp\\nscp.exe","name":"nscp.exe","pid":110}]})");
   // An option the Windows check_process does not have.
   EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "<none>");
+  // psutil lists the System Idle Process, so check_process is asked to.
+  EXPECT_EQ(arg(last_query(agent), "scan-idle="), "true");
+}
+
+TEST(ncpa_windows, a_disk_is_named_by_its_drive) {
+  fake_agent agent = windows_agent();
+  int status = 0;
+  std::string error;
+  ncpa::build_section("disk", agent.sources(), nullptr, status, error);
+  // The volume label (check_drivesize's name) is not asked for.
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax="), "%(drive)\x1f%(filesystem)\x1f%(size)\x1f%(used)\x1f%(user_free)");
 }
 
 TEST(ncpa_windows, thresholds_use_the_windows_keywords) {

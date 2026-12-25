@@ -280,6 +280,38 @@ std::map<DWORD, std::string> snapshot_process_names() {
   CloseHandle(snap);
   return names;
 }
+
+// Gives every process the walk could not name the name the snapshot holds.
+// A process with no image file (System, Registry, Memory Compression) has no
+// path to read, whatever the agent's rights.
+void name_from_snapshot(win_list_processes::process_list &list) {
+  std::map<DWORD, std::string> names;
+  bool taken = false;
+  for (win_list_processes::process_info &p : list) {
+    if (!p.exe.get().empty()) continue;
+    if (!taken) {
+      names = snapshot_process_names();
+      taken = true;
+    }
+    const auto it = names.find(static_cast<DWORD>(p.pid.get()));
+    if (it != names.end()) p.exe = it->second;
+  }
+}
+
+// pid 0, which EnumProcesses lists but no handle opens. It has no counters
+// to read, so they are unknown. Named as Task Manager and psutil name it.
+win_list_processes::process_info idle_process() {
+  win_list_processes::process_info idle("System Idle Process");
+  idle.pid = 0;
+  idle.started = true;
+  idle.hung = false;
+  idle.unreadable = false;
+  idle.mark_counters_unread();
+  return idle;
+}
+
+// The row idle_process() makes: the walk itself never lists pid 0.
+bool is_idle_process(const win_list_processes::process_info &p) { return p.pid.get() == 0 && p.started; }
 }  // namespace
 
 void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const cpu_delta_map &cpu_deltas,
@@ -334,6 +366,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   bool delta_scan = false;
   bool total = false;
   bool resolve_owner = false;
+  bool idle_scan = false;
 
   NSC_error err;
   filter_type filter;
@@ -356,6 +389,8 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
     ("scan-16bit", po::value<bool>(&vdm_scan), "If 16bit processes should be included")
     ("delta", po::value<bool>(&delta_scan)->implicit_value(true)->default_value(false), "Report CPU usage as a percentage of total CPU instead of cumulative seconds.\nWith delta=true the 'time' (and 'kernel'/'user') fields report the process CPU usage over a one second window as a whole percentage of total CPU. The reading is taken from the CheckSystem background collector (no per-check sleep), so it requires 'process cpu = true' under [/settings/system/windows]; without that the check returns UNKNOWN telling you to enable it.")
     ("scan-unreadable", po::value<bool>(&unreadable_scan), "If unreadable processes should be included (will not have information)")
+    ("scan-idle", po::value<bool>(&idle_scan)->implicit_value(true)->default_value(false),
+        "Include the System Idle Process (pid 0), as Task Manager and psutil list it. It has no counters to read.")
     ("total", po::value<bool>(&total)->implicit_value(true)->default_value(false), "Include the total of all matching files")
     ("resolve-owner", po::value<bool>(&resolve_owner)->implicit_value(true)->default_value(false),
         "Populate the username/uid keywords with the process owner. Off by default: resolving the owner name can block for seconds on domain / Azure-AD accounts.")
@@ -422,13 +457,17 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   std::vector<std::string> matched;
   win_list_processes::process_list list =
       win_list_processes::enumerate_processes(!unreadable_scan, vdm_scan, deep_scan, &err, DEFAULT_BUFFER_SIZE, resolve_owner);
+  name_from_snapshot(list);
+  if (idle_scan) list.push_front(idle_process());
   for (const win_list_processes::process_info &info : list) {
     bool wanted = procs.count(info.exe);
     if (all || wanted) {
       std::shared_ptr<win_list_processes::process_info> record(new win_list_processes::process_info(info));
       apply_cpu_delta(*record);
       modern_filter::match_result ret = filter.match(record);
-      if (total_obj && ret.matched_filter) total_obj->operator+=(*record);
+      // The idle row has no counters and never will: summing it would make
+      // every counter of the total unknown (operator+= ANDs what was read).
+      if (total_obj && ret.matched_filter && !is_idle_process(*record)) total_obj->operator+=(*record);
     }
     if (wanted) {
       matched.push_back(info.exe);

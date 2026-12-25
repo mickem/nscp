@@ -473,8 +473,10 @@ query source_query(const std::string &source, const bound_check *check, const st
     q.arguments.push_back("filter=mounted = 1" + (select.empty() ? std::string() : " and " + select));
     thresholds();
     // free is the space left to users, as psutil's disk_usage() reports it.
+    // psutil names a Windows disk by its drive ("C:\\"), which is what
+    // device_name shows there; check_drivesize's name is the volume label.
     if (os == platform::windows) {
-      records({"drive", "name", "filesystem", "size", "used", "user_free"});
+      records({"drive", "filesystem", "size", "used", "user_free"});
     } else {
       records({"drive", "name", "filesystem", "size", "used", "user_free", "inodes_total", "inodes_used", "inodes_free"});
     }
@@ -504,6 +506,9 @@ query source_query(const std::string &source, const bound_check *check, const st
     q.arguments.push_back(filter);
     thresholds();
     if (os == platform::windows) {
+      // psutil lists the System Idle Process (pid 0), which check_process
+      // leaves out unless asked.
+      q.arguments.push_back("scan-idle=true");
       records({"exe", "pid", "filename"});
     } else {
       // The owner's name is looked up only when asked for, as the lookup can
@@ -649,19 +654,22 @@ bool excluded_filesystem(const std::string &filesystem) {
 }
 
 bool parse_disks(const std::string &message, std::vector<disk_row> &rows, const platform os) {
-  const std::size_t fields = os == platform::windows ? 6 : 9;
+  const bool windows = os == platform::windows;
+  const std::size_t fields = windows ? 5 : 9;
   std::vector<std::vector<std::string> > records;
   if (!split_records(message, fields, records)) return false;
   rows.clear();
   for (const auto &f : records) {
+    // Windows has no device name apart from the drive.
+    const std::size_t at = windows ? 1 : 2;
     disk_row r;
     r.drive = f[0];
-    r.device = f[1];
-    r.filesystem = f[2];
-    if (!parse_number(f[3], r.size, 'B') || !parse_number(f[4], r.used, 'B') || !parse_number(f[5], r.free, 'B')) continue;
+    r.device = windows ? f[0] : f[1];
+    r.filesystem = f[at];
+    if (!parse_number(f[at + 1], r.size, 'B') || !parse_number(f[at + 2], r.used, 'B') || !parse_number(f[at + 3], r.free, 'B')) continue;
     // Not every file system counts inodes sensibly (a 9p share reports a
     // negative number used): such a disk is listed without its inode values.
-    if (fields == 9 && (!parse_number(f[6], r.inodes) || !parse_number(f[7], r.inodes_used) || !parse_number(f[8], r.inodes_free))) {
+    if (!windows && (!parse_number(f[6], r.inodes) || !parse_number(f[7], r.inodes_used) || !parse_number(f[8], r.inodes_free))) {
       r.inodes = r.inodes_used = r.inodes_free = -1;
     }
     rows.push_back(r);
@@ -996,6 +1004,23 @@ node_ptr build_processes(const std::vector<process_row> &rows, const request_par
   return std::make_shared<processes_node>(rows, params, os, count < 0 ? static_cast<long long>(rows.size()) : count);
 }
 
+namespace {
+// What Python's platform.machine() answers, from the arch fact, which spells
+// every platform's names one way: AMD64 and ARM64 on Windows, aarch64 on
+// Linux. macOS says arm64, as the fact does.
+std::string machine_name(const os_facts &os) {
+  if (os.family == "windows") {
+    if (os.arch == "x86_64") return "AMD64";
+    if (os.arch == "arm64") return "ARM64";
+    if (os.arch == "arm") return "ARM";
+    if (os.arch == "ia64") return "IA64";
+    return os.arch;
+  }
+  if (os.family == "linux" && os.arch == "arm64") return "aarch64";
+  return os.arch;
+}
+}  // namespace
+
 node_ptr build_system(const os_facts &os, const std::string &host_name, const tree_options &options, const double now, const double *uptime) {
   const auto system = std::make_shared<parent_node>("system");
   // NCPA's order. A value no source holds is left out rather than invented:
@@ -1006,7 +1031,7 @@ node_ptr build_system(const os_facts &os, const std::string &host_name, const tr
   };
   const bool windows = os.family == "windows";
   text("node", host_name);
-  text("machine", os.arch);
+  text("machine", machine_name(os));
   if (uptime != nullptr) system->add(leaf("uptime", values_type{value::from_double(std::floor(*uptime))}, "s"));
   // platform.version() is the build number on Windows ("10.0.20348") and the
   // kernel build string elsewhere; platform.release() the other way round.
