@@ -363,8 +363,9 @@ TEST_F(AclTest, AnEntryThatMayBeTheServicesIsLeftWhileItsAccountIsNotKnown) {
   std::list<std::string> errors;
   protected_ = true;
   ASSERT_TRUE(wa::protect_directory_for(dir_.string(), sa::identity::local_system(), errors)) << first(errors);
-  // Read only, and it stays that.
-  ASSERT_TRUE(grant(dir_, std::string("*") + network_service + ":(OI)(CI)R"));
+  // Read only, and it stays that. RX rather than R: reading a folder takes
+  // the right to traverse it, which icacls leaves out of R.
+  ASSERT_TRUE(grant(dir_, std::string("*") + network_service + ":(OI)(CI)RX"));
   const std::string expected = sa::kept_entry_warning(unknown, network_service, dir_.string());
 
   std::string warning;
