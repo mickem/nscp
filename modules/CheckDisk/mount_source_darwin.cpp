@@ -4,7 +4,7 @@
 // The macOS mount reader: the mount table and the room on a volume through
 // getfsstat(2) / statfs(2), volume names through getattrlist(2). Nothing here
 // needs a framework. backing_disk() is in check_disk_io_darwin.cpp, beside the
-// disk statistics reader whose keys it has to produce.
+// IOKit disk statistics reader whose keys it has to produce.
 //
 // statfs rather than the statvfs(3) the Linux reader uses: macOS keeps
 // statvfs's block counts in 32 bits, which a large volume overflows.

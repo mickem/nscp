@@ -47,10 +47,9 @@ blocks a double-click install. Install from the command line
 
 One module is not built for macOS, because its data source is a Linux kernel
 interface: `CheckLogFile` (`inotify`), so there are no log-file checks on
-macOS yet. `CheckDisk` is built, with its drive, mount, file and write checks
-and the storage facts; it has no disk statistics or SMART reader there yet, so
-`check_disk_io` and `check_smart` answer UNKNOWN saying so and
-`check_disk_health` reports space only. `CheckSystem` is built, with its CPU,
+macOS yet. `CheckDisk` is built, with its drive, mount, file, write and disk
+I/O checks and the storage facts; it has no SMART reader there yet, so
+`check_smart` answers UNKNOWN saying so. `CheckSystem` is built, with its CPU,
 memory, process, uptime, launchd service, network, package and battery checks
 and the host, network and software facts; a few values Darwin does not have
 are reported as unknown rather than 0. Two network checks are reduced:

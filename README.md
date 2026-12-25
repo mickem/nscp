@@ -139,7 +139,7 @@ for the full picture.
   modules are Windows-only (event log, PDH, WMI, service control).
 - **macOS** (experimental): Apple silicon only, as a `.pkg` that registers a launchd
   daemon. `CheckLogFile` is not in the macOS build yet, and `CheckDisk` has no
-  disk I/O or SMART reader there. See
+  SMART reader there. See
   [supported platforms](https://docs.nsclient.org/setup/supported-platforms/#macos).
 
 ### Which package to download

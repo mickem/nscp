@@ -109,21 +109,31 @@ else()
         largest_files_source_unix.cpp
         smb_client_source_unix.cpp
         mount_source.hpp
+        # Rates from cumulative byte, operation and time counters. Only the
+        # macOS reader has such counters, but the arithmetic asks no kernel
+        # and is tested on Linux too.
+        disk_io_rates.cpp
+        disk_io_rates.hpp
     )
     # The per-kernel readers, and the tests of the seams only they have. The
     # two lists define the same functions: mounts (mntent(3) on Linux,
-    # getfsstat(2) on macOS), disk statistics (/proc/diskstats; none on macOS
-    # yet), the places that fill a disk, and SMART (SG_IO and the NVMe admin
-    # ioctl; none on macOS yet).
+    # getfsstat(2) on macOS), disk statistics (/proc/diskstats; the IOKit
+    # block storage drivers), the places that fill a disk, and SMART (SG_IO
+    # and the NVMe admin ioctl; none on macOS yet).
     if(APPLE)
         set(CHECKDISK_PLATFORM_SRCS
             mount_source_darwin.cpp
             mount_source_darwin.hpp
             check_disk_io_darwin.cpp
+            check_disk_io_darwin.hpp
             growth_spots_darwin.cpp
             smart_source_darwin.cpp
         )
         set(CHECKDISK_PLATFORM_TEST_SRCS check_disk_darwin_test.cpp)
+        # The disk statistics and the walk from a volume to its disk.
+        find_library(CORE_FOUNDATION_FRAMEWORK CoreFoundation)
+        find_library(IOKIT_FRAMEWORK IOKit)
+        set(CHECKDISK_PLATFORM_LIBS ${CORE_FOUNDATION_FRAMEWORK} ${IOKIT_FRAMEWORK})
     else()
         set(CHECKDISK_PLATFORM_SRCS
             mount_source_linux.cpp
@@ -141,7 +151,7 @@ add_definitions(${NSCP_GLOBAL_DEFINES})
 add_library(${TARGET} MODULE ${SRCS})
 NSCP_DEBUG_SYMBOLS(${TARGET})
 
-set(EXTRA_LIBS)
+set(EXTRA_LIBS ${CHECKDISK_PLATFORM_LIBS})
 if(WIN32)
     set(EXTRA_LIBS version.lib Wbemuuid.lib)
 endif()
@@ -271,6 +281,7 @@ else()
             ${CHECKDISK_PLATFORM_SRCS}
             ${CHECKDISK_PLATFORM_TEST_SRCS}
             check_disk_io_unix.cpp
+            disk_io_rates.cpp
             check_drive_unix.cpp
             # The module class itself: its settings parsing and dispatch
             # wrappers are ordinary C++ that only needs a stubbed core, and
@@ -353,6 +364,7 @@ else()
             ${Boost_DATE_TIME_LIBRARY}
             ${Boost_PROGRAM_OPTIONS_LIBRARY}
             ${Boost_REGEX_LIBRARY}
+            ${CHECKDISK_PLATFORM_LIBS}
         INCLUDES
             ${NSCP_INCLUDEDIR}
             ${CMAKE_CURRENT_SOURCE_DIR}

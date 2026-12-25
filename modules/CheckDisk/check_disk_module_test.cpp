@@ -218,14 +218,6 @@ TEST_F(CheckDiskModule, CheckDiskIoWithIdleCollectorRuns) {
   module_.check_disk_io(make_request("check_disk_io", {"empty-state=ok"}), &response);
 
   EXPECT_EQ(join_lines(response).find("Collector not started"), std::string::npos);
-  // A platform without a disk statistics reader says so instead of taking the
-  // empty state: there, an empty set is not a host with no disks.
-  const std::string unavailable = disk_io_check::unavailable_reason();
-  if (!unavailable.empty()) {
-    EXPECT_EQ(response.result(), PB::Common::ResultCode::UNKNOWN) << join_lines(response);
-    EXPECT_NE(join_lines(response).find(unavailable), std::string::npos) << join_lines(response);
-    return;
-  }
   EXPECT_EQ(response.result(), PB::Common::ResultCode::OK) << join_lines(response);
 }
 

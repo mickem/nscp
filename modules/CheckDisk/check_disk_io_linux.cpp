@@ -214,8 +214,6 @@ bool disk_io_data::fetch(const threads::stop_signal *) {
 
 }  // namespace disk_io_check
 
-std::string disk_io_check::unavailable_reason() { return ""; }
-
 namespace disk_device_check {
 // Physical-disk device state is a Windows Storage-namespace (MSFT_PhysicalDisk)
 // concept; there is no portable Unix equivalent here, so report no device rows.

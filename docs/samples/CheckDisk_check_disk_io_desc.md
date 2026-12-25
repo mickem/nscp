@@ -1,10 +1,7 @@
 `check_disk_io` reports disk I/O activity per logical disk (Windows) or per
-physical block device (Linux), plus a `_Total` row aggregating all disks. The
+physical block device (Linux, macOS), plus a `_Total` row aggregating all disks. The
 data comes from a background collector that samples every 10 seconds (the
 `collection interval` setting), so each check reads the most recent interval.
-
-macOS has no disk statistics reader yet: the check answers `UNKNOWN` saying so
-there, rather than reporting no disks.
 
 The keywords fall into two groups:
 
@@ -27,8 +24,9 @@ collection interval and read `0` when no I/O of that kind occurred (and on the
 first sample after startup).
 
 On Windows latency is computed from the raw `Avg. Disk sec/Read|Write|Transfer`
-performance counters; on Linux from `/proc/diskstats` (time spent
-reading/writing divided by operations completed).
+performance counters; on Linux from `/proc/diskstats` and on macOS from the
+IOKit block storage driver statistics (time spent reading/writing divided by
+operations completed).
 
 One accuracy caveat: the underlying counters are 32-bit and accrue time per
 *in-flight* operation, so on a disk under sustained very heavy load (high queue
@@ -80,3 +78,22 @@ for, so a graph template can rely on it. Override the pieces per keyword with
 ```
 check_disk_io "perf-config=percent_disk_time(suffix:_busy)"
 ```
+
+#### macOS
+
+The rows are the whole disks IOKit keeps statistics for, by their BSD name
+(`disk0`, `disk4`), the same set `iostat` lists. Partitions and APFS volumes have no row of their own;
+`check_disk_health` shows a disk's I/O on the volumes that live on it.
+
+macOS counts bytes, operations and the time spent on requests, but not how
+long the disk had anything outstanding, so three keywords are derived
+differently there:
+
+| Keyword | On macOS |
+|---------|----------|
+| `avg_queue_length` | Time spent on requests over the interval: the average number in service. |
+| `percent_disk_time` | That same share as a percentage, capped at 100. Requests served side by side add up, so a fast disk under parallel load reads busier than Linux would report it. |
+| `queue_length` | Always 0: there is no count of requests outstanding at the moment of the sample. |
+
+`split_io_per_sec` is 0, as on Linux. Latency and the byte and operation
+rates mean what they mean elsewhere.

@@ -27,10 +27,8 @@ import {
   perfOf,
   pollQuery,
   setupQueryNscp,
-  onDarwin,
   onWindows,
   describeWithModules,
-  itIf,
   itOnDarwin,
 } from "@fixtures/index";
 
@@ -205,30 +203,57 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
 
   // --- check_disk_io ----------------------------------------------------------
 
-  // macOS has no disk statistics reader yet (the counters are in IOKit), so
-  // the check says so there instead of reporting an empty set of disks, which
-  // its empty-state would turn into a CRITICAL. The cases that read rates run
-  // everywhere else.
-  const itWithDiskIo = itIf(!onDarwin);
-
-  itOnDarwin("check_disk_io says it has no reader on this platform", async () => {
-    const q = await executeQuery(key, "check_disk_io", { warning: "none", critical: "none" });
-    expect(q.result).toBe(UNKNOWN);
-    expect(messageOf(q)).toMatch(/no disk statistics reader on macOS/);
-  });
-
-  itOnDarwin("check_disk_health reports space without the I/O it cannot read", async () => {
+  itOnDarwin("check_disk_io names whole disks, not partitions or volumes", async () => {
+    // The statistics are kept per block storage driver, which is the whole
+    // disk: disk0, never disk0s2 or the APFS volume disk3s1.
     const q = await pollQuery(
       key,
-      "check_disk_health",
-      { filter: "has_space = 1", warning: "free_pct < 0", critical: "free_pct < 0", "detail-syntax": "${name}=${free_pct}" },
+      "check_disk_io",
+      {
+        filter: "name != '_Total'",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "<${name}>",
+      },
       (r) => r.result === OK,
     );
     expect(q.result).toBe(OK);
-    expect(messageOf(q)).toMatch(/\/=\d+/);
+    const names = messageOf(q).match(/<[^>]*>/g) ?? [];
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toMatch(/^<disk\d+>$/);
   });
 
-  itWithDiskIo("check_disk_io reports per-device IO rates after collector warm-up", async () => {
+  itOnDarwin("check_disk_health joins a mounted volume to the disk under it", async () => {
+    // / is a snapshot of a volume of an APFS container on a partition of the
+    // physical disk. When the walk from the volume to that disk works, the
+    // disk's I/O is on the volume's row and the disk is not an I/O-only row
+    // of its own - so some disk check_disk_io lists is missing from them.
+    const names = async (command: string, filter: string, some: boolean): Promise<string[]> => {
+      const q = await pollQuery(
+        key,
+        command,
+        {
+          filter,
+          warning: "none",
+          critical: "none",
+          "empty-state": "ok",
+          "top-syntax": "${list}",
+          "detail-syntax": "<${name}>",
+        },
+        // The collector's first sample may not be in yet.
+        (r) => r.result === OK && (!some || messageOf(r).includes("<")),
+      );
+      expect(q.result).toBe(OK);
+      return messageOf(q).match(/<[^>]*>/g) ?? [];
+    };
+    const disks = await names("check_disk_io", "name != '_Total'", true);
+    const ioOnly = await names("check_disk_health", "has_space = 0 and name != '_Total'", false);
+    expect(disks.length).toBeGreaterThan(0);
+    expect(disks.filter((d) => !ioOnly.includes(d)).length).toBeGreaterThan(0);
+  });
+
+  it("check_disk_io reports per-device IO rates after collector warm-up", async () => {
     const args = {
       warning: "total_bytes_per_sec > 999999999999",
       critical: "total_bytes_per_sec > 999999999999",
@@ -238,7 +263,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(Object.keys(perfOf(q)).length).toBeGreaterThan(0);
   });
 
-  itWithDiskIo("check_disk_io exposes average I/O latency in milliseconds", async () => {
+  it("check_disk_io exposes average I/O latency in milliseconds", async () => {
     // Latency needs two collector samples (it is a delta over the interval);
     // thresholds reference the fields so they are emitted as perf data.
     const args = {
@@ -253,7 +278,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(perfKeys.some((k) => /total_latency/.test(k))).toBe(true);
   });
 
-  itWithDiskIo("check_disk_io gives every secondary keyword its own perf label", async () => {
+  it("check_disk_io gives every secondary keyword its own perf label", async () => {
     // Both generators used to be registered without a suffix, so queue_length
     // and percent_disk_time were emitted under the bare ${name} alias and a
     // store that keys by label kept only one of the two. percent_disk_time is
@@ -275,7 +300,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(new Set(perfKeys).size).toBe(perfKeys.length);
   });
 
-  itWithDiskIo("check_disk_io formats byte rates through format_bytes", async () => {
+  it("check_disk_io formats byte rates through format_bytes", async () => {
     // The filter language has no arithmetic, so without these functions a
     // template can only print the raw byte count.
     const q = await pollQuery(
@@ -293,7 +318,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(messageOf(q)).toMatch(/=[0-9.]+KB/);
   });
 
-  itWithDiskIo("check_disk_io compares byte rates in a chosen unit", async () => {
+  it("check_disk_io compares byte rates in a chosen unit", async () => {
     // convert_bytes returns a number, so the comparison must be numeric: a
     // string comparison would order any two-digit value above 999999.
     const q = await pollQuery(
@@ -310,7 +335,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
 
   // --- check_disk_health -------------------------------------------------------
 
-  itWithDiskIo("check_disk_health gives space and load keywords distinct perf labels", async () => {
+  it("check_disk_health gives space and load keywords distinct perf labels", async () => {
     // The default thresholds reference free_pct and percent_disk_time, so the
     // plain command emitted two entries under one label on every row. free_pct
     // is the primary metric and keeps the bare drive name.
@@ -334,8 +359,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
   it("check_disk_health reports no space rather than 0% on IO-only rows", async () => {
     // Rows with no filesystem behind them used to render "0% free" and record
     // a flat 0% free_pct series. Hosts where every device maps to a filesystem
-    // (or, on macOS, where there are no I/O rows at all) select zero rows,
-    // which is also a pass.
+    // select zero rows, which is also a pass.
     const q = await pollQuery(
       key,
       "check_disk_health",
@@ -792,7 +816,7 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     expect(messageOf(q)).toMatch(/No drives found/i);
   });
 
-  itWithDiskIo("check_disk_io with a filter that matches nothing takes the empty state", async () => {
+  it("check_disk_io with a filter that matches nothing takes the empty state", async () => {
     // The default empty-state is critical: a device list that comes back empty
     // is an alert, not a quiet OK. The option still relaxes it.
     const args = { filter: "name = 'nosuchdevice-1499'" };

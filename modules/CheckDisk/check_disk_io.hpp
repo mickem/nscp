@@ -49,7 +49,7 @@ struct disk_io {
   double total_latency;
   // Average number of requests outstanding over the collection interval (the
   // `Avg. Disk Queue Length` counter on Windows, the weighted I/O time on
-  // Linux); 0 on the very first sample. queue_length is the instantaneous
+  // Linux, the time spent on requests on macOS); 0 on the very first sample. queue_length is the instantaneous
   // count, which a 1-second sample mostly catches at 0 on a busy-but-coping
   // disk.
   double avg_queue_length;
@@ -104,13 +104,6 @@ typedef std::list<disk_io> disks_type;
 // passed.
 double average_queue_length(unsigned long long busy_delta, unsigned long long wall_delta);
 
-// Why this platform has no disk I/O reader, or empty when it has one (which
-// is every platform but macOS today). The collector then does not sample disk
-// I/O at all, and check_disk_io says so instead of reporting an empty - and by
-// its empty-state critical - set of disks. Defined beside the reader, in
-// check_disk_io_<platform>.cpp.
-std::string unavailable_reason();
-
 class disk_io_data {
   boost::shared_mutex mutex_;
   bool fetch_disk_io_;
@@ -132,7 +125,8 @@ class disk_io_data {
   // queries watch it and, once it fires, abandon the query, store nothing
   // and throw threads::stop_requested (which the collector treats as a
   // shutdown, not a failure). Null runs the classic blocking queries. The
-  // Unix source is a /proc read that cannot stall, so it ignores the signal.
+  // Unix sources (a /proc read, an IOKit registry read) cannot stall, so they
+  // ignore the signal.
   bool fetch(const threads::stop_signal *stop = nullptr);
   // True when the last fetch() stored a set of disks, even if it then failed.
   // A latency failure is deliberately partial - the rates are stored before
@@ -163,8 +157,9 @@ class disk_io_data {
   disks_type query_perf(HANDLE abort_event);
   void apply_latency(disks_type &disks, HANDLE abort_event);
 #else
-  // Previous raw /proc/diskstats counters (per device) + timestamp, used to
-  // compute per-second rates from the cumulative counters (Unix).
+  // Previous raw cumulative counters (per device) + timestamp, used to
+  // compute per-second rates from them: /proc/diskstats on Linux, the IOKit
+  // block storage driver statistics on macOS.
   std::map<std::string, std::vector<unsigned long long> > prev_raw_;
   long long prev_time_ms_ = 0;
 #endif

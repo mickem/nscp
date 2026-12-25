@@ -9,3 +9,9 @@ linux:
   provides: per block device throughput, IOPS, queue length, busy time, latency
   privilege: none
   without: Returns "Collector not started" when the module's collector is not running.
+macos:
+- source: IOKit registry - the `Statistics` of every `IOBlockStorageDriver`, sampled by the CheckDisk background collector
+  provides: per whole disk throughput, IOPS, latency, average queue length, busy share
+  privilege: none
+  note: The same counters `iostat` reads. There is no instantaneous queue length; `percent_disk_time` is the time spent on requests as a share of the interval.
+  without: Returns "Collector not started" when the module's collector is not running.

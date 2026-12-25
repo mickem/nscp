@@ -970,9 +970,8 @@ a file that does not exist for darwin.
 `CheckLogFile` (`inotify`) reads a Linux kernel interface and is skipped with a
 reason at configure time. Its check, filters and output builders are
 platform-neutral; it is the fetch that needs a Darwin implementation (kqueue).
-`CheckDisk` is built, but two of its readers are still placeholders that say
-so: disk statistics (`check_disk_io_darwin.cpp`) and SMART
-(`smart_source_darwin.cpp`), both of which are behind IOKit.
+`CheckDisk` is built, but its SMART reader is still a placeholder that says so
+(`smart_source_darwin.cpp`): SMART is behind IOKit plug-ins.
 
 The source split is three-way. A file named `_win.cpp` is Windows, `_unix.cpp`
 is POSIX and compiles on both Linux and macOS (`file_finder_unix.cpp`,
@@ -989,9 +988,12 @@ CheckDisk's mount table is the same shape one level down
 (`mount_source.hpp`): `check_drivesize`, `check_mount`, `check_uncpath` and
 the free-space collector all read it there, from `mount_source_linux.cpp`
 (`mntent`, `statvfs`) or `mount_source_darwin.cpp` (`getfsstat(2)`, `statfs`).
-A reader a platform does not have yet answers with a reason instead of an
-empty set - `disk_io_check::unavailable_reason()`, or an exception from
-`smart_check::read_drives()` - so the check is UNKNOWN rather than a quiet OK.
+Its disk statistics are `check_disk_io_linux.cpp` (`/proc/diskstats`) and
+`check_disk_io_darwin.cpp` (the IOKit block storage drivers), each beside the
+`backing_disk()` that names the disk under a mounted device in that reader's
+own keys. A reader a platform does not have yet answers with a reason instead
+of an empty set - an exception from `smart_check::read_drives()` - so the
+check is UNKNOWN rather than a quiet OK.
 
 ### Running the integration tests on a Mac
 

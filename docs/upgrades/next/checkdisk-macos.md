@@ -14,8 +14,8 @@ check_mount mount=/Volumes/Backup fstype=apfs
 
 `check_drivesize`, `check_mount`, `check_files`, `check_single_file`,
 `check_largest_files`, `check_disk_write`, `check_uncpath` (for a share that is
-already mounted), the storage facts and the `disk.growth_spots` diagnostics
-table work. The mount table comes from `getfsstat(2)` and the sizes from
+already mounted), `check_disk_io`, `check_disk_health`, the storage facts and
+the `disk.growth_spots` diagnostics table work. The mount table comes from `getfsstat(2)` and the sizes from
 `statfs`. A few things read differently than on Linux:
 
 - **Volumes of one APFS container share its space.** The volumes macOS itself
@@ -33,8 +33,15 @@ table work. The mount table comes from `getfsstat(2)` and the sizes from
   volumes from a process without Full Disk Access, root included; the file
   checks report such a folder as unreadable.
 
-Two readers are not there yet, because the data is behind IOKit:
-`check_disk_io` and `check_smart` answer `UNKNOWN` saying they have no reader
-on macOS, never an empty and healthy-looking result, and `check_disk_health`
-reports free space without I/O load. `CheckLogFile` is still not built on
-macOS.
+- **Disk I/O is per whole disk.** `check_disk_io` reads the IOKit block
+  storage drivers, as `iostat` does, so its rows are whole disks (`disk0`, `disk4`, ...)
+  and `_Total`. `check_disk_health` puts a disk's
+  I/O on the rows of the volumes that live on it, through the APFS container.
+  macOS counts the time spent on requests, not the time the disk was busy:
+  `percent_disk_time` is that time as a share of the interval, capped at 100,
+  so a disk serving requests in parallel reads busier than it would on Linux.
+  `queue_length` is always 0 - use `avg_queue_length`.
+
+One reader is not there yet: `check_smart` answers `UNKNOWN` saying it has no
+reader on macOS, never an empty and healthy-looking result. `CheckLogFile` is
+still not built on macOS.

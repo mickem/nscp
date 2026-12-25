@@ -361,12 +361,12 @@ sudo /usr/local/sbin/uninstall-nsclient --purge    # remove them, and the accoun
 ### What is not in the macOS build yet
 
 One module is not built for macOS, because its data source is a Linux kernel
-interface rather than portable code, and one is built without two of its
+interface rather than portable code, and one is built without one of its
 readers:
 
 | Module            | Why                                                                     | Checks affected                                     |
 |-------------------|-------------------------------------------------------------------------|-----------------------------------------------------|
-| `CheckDisk`       | Built, but disk statistics and SMART are behind IOKit and have no reader yet | `check_disk_io` and `check_smart` answer UNKNOWN saying so; `check_disk_health` reports space without I/O. `check_drivesize`, `check_mount`, `check_files`, `check_single_file`, `check_largest_files`, `check_disk_write` and the storage facts work |
+| `CheckDisk`       | Built, but SMART is behind IOKit plug-ins and has no reader yet           | `check_smart` answers UNKNOWN saying so. Every other check of the module that is not Windows-only works |
 | `CheckLogFile`    | Its real-time mode watches files with `inotify`                          | `check_logfile` (itself portable, but in the same module) and the real-time log filters |
 
 `CheckSystem` is built and carries all 23 of its Linux commands, the host,

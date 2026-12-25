@@ -151,8 +151,6 @@ bool disk_io_data::fetch(const threads::stop_signal *stop) {
 
 }  // namespace disk_io_check
 
-std::string disk_io_check::unavailable_reason() { return ""; }
-
 namespace disk_device_check {
 
 // Best-effort physical-disk device state. MSFT_PhysicalDisk carries
