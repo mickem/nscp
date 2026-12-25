@@ -797,10 +797,17 @@ TEST(ncpa_disk, walks_like_the_real_agent) {
             R"("device_name":["/dev/sda1"],"inodes_free":[464288,"inodes"],"inodes":[524288,"inodes"],"fstype":"ext4","total":[8350298112,"B"],)"
             R"("inodes_used_percent":[12,"%"]}})");
   EXPECT_TRUE(logical.contains("|boot|efi"));
-  // The list query asks check_drivesize for every drive, in bytes.
+  // The list query asks check_drivesize for every mount, in bytes, less the
+  // types NCPA leaves out, which check_drivesize then never looks into.
   const ncpa::query &q = last_query(agent);
   EXPECT_EQ(q.command, "check_drivesize");
-  EXPECT_EQ(arg(q, "drive="), "*");
+  EXPECT_EQ(arg(q, "drive="), "all-mounts");
+  std::vector<std::string> types;
+  for (const std::string &a : q.arguments) {
+    if (a.rfind("exclude-type=", 0) == 0) types.push_back(a.substr(13));
+  }
+  EXPECT_EQ(types, ncpa::excluded_filesystems());
+  EXPECT_NE(std::find(types.begin(), types.end(), "autofs"), types.end());
   // check_drivesize's own default, kept: an empty DVD drive is not a disk.
   EXPECT_EQ(arg(q, "filter="), "mounted = 1");
   EXPECT_EQ(arg(q, "byte-unit="), "B");
@@ -1171,6 +1178,9 @@ TEST(ncpa_windows, a_disk_is_named_by_its_drive) {
   ncpa::build_section("disk", agent.sources(), nullptr, status, error);
   // The volume label (check_drivesize's name) is not asked for.
   EXPECT_EQ(arg(last_query(agent), "detail-syntax="), "%(drive)\x1f%(filesystem)\x1f%(size)\x1f%(used)\x1f%(user_free)");
+  // check_drivesize on Windows has neither all-mounts nor exclude-type.
+  EXPECT_EQ(arg(last_query(agent), "drive="), "*");
+  EXPECT_EQ(arg(last_query(agent), "exclude-type="), "<none>");
 }
 
 TEST(ncpa_windows, thresholds_use_the_windows_keywords) {

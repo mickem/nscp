@@ -26,6 +26,7 @@ import {
   executeQuery,
   iniValue,
   isStoredHash,
+  onDarwin,
   onWindows,
   pbkdf2StoredForm,
   setupQueryNscp,
@@ -587,6 +588,17 @@ describe("NCPA server", () => {
         }
       },
     );
+
+    // NCPA lists every mount; drive=* would hide the APFS volumes, among them
+    // the one the user's files are on.
+    (onDarwin ? it : it.skip)("lists the macOS data volume, as NCPA does", async () => {
+      const disk = (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body.logical;
+      expect(Object.keys(disk)).toEqual(expect.arrayContaining(["|", "|System|Volumes|Data"]));
+      const res = await get(
+        `/api/disk/logical/%7CSystem%7CVolumes%7CData?token=${TOKEN}&check=1&warning=101&critical=102`,
+      ).expect(200);
+      expect(res.body.returncode).toBe(0);
+    });
 
     it("runs the disk check the XI wizard generates", async () => {
       const disk = (await get(`/api/disk/logical?token=${TOKEN}`).expect(200)).body.logical;
