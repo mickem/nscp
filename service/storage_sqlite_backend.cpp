@@ -466,7 +466,7 @@ void storage_sqlite_backend::hand_to_directory_owner(const std::string &file) {
       std::string error;
       if (socket_helpers::adopt_file_owner(target, reference, error) == socket_helpers::owner_handoff::failed) {
         LOG_ERROR_CORE("Storage: " + error + ". The service may not be able to write its store; fix it with: " +
-                       socket_helpers::chown_repair_hint(target, reference, false));
+                       socket_helpers::service_repair_hint(target, reference, false));
       }
     }
   } catch (const std::exception &e) {

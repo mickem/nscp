@@ -284,6 +284,9 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/settings/helper.cpp
         acl_test.cpp
         ${NSCP_INCLUDEDIR}/win/acl.cpp
+        # Which account that is about, and the warnings: rules without Windows.
+        service_account_test.cpp
+        ${NSCP_INCLUDEDIR}/nscp/service_account.hpp
         # What is done with those ACL calls when the shared folder is prepared.
         # Windows only, like acl_test: both compile to nothing elsewhere.
         shared_folder_test.cpp

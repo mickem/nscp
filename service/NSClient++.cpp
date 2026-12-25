@@ -1080,6 +1080,8 @@ void NSClientT::handle_startup(std::string service_name) {
   service_name_ = service_name;
 #ifdef WIN32
   ExceptionManager::instance()->setup_service_name(service_name);
+  // Before the configuration: opening it is what creates the shared folder.
+  nsclient::service_account::set_running_as_service();
 #endif
   load_configuration_1();
   load_configuration_2();

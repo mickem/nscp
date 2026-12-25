@@ -13,6 +13,7 @@
 #include "../libs/settings_manager/settings_manager_impl.h"
 #ifdef WIN32
 #include <win/acl.hpp>
+#include <win/service_account.hpp>
 #endif
 #include <list>
 
@@ -112,6 +113,26 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     core_->get_path()->set_layout(current_layout);
 
     if (from == to) {
+#ifdef WIN32
+      // The way back in for a service that was given an account of its own
+      // after its folder was restricted: that account is on no list yet. The
+      // legacy layout restricts none.
+      if (!dry_run) {
+        const nsclient::service_account::identity service = nsclient::service_account::resolve();
+        std::vector<std::string> folders;
+        if (target_layout == nscp::paths::layout::modern) folders.insert(folders.begin(), to);
+        for (const std::string &folder : folders) {
+          std::string repair_error;
+          const auto result = nsclient::windows_acl::repair_service_access(folder, service, repair_error);
+          if (result == nsclient::service_account::grant_result::granted) {
+            std::cout << "Gave the account the service runs as (" << service.name << ") access to " << folder << "." << std::endl;
+          } else if (result == nsclient::service_account::grant_result::failed) {
+            error_msg(__FILE__, __LINE__, "Could not give the account the service runs as (" + service.name + ") access to " + folder + ": " + repair_error);
+            return -1;
+          }
+        }
+      }
+#endif
       std::cout << "Already using the " << nscp::paths::layout_name(target_layout) << " layout (" << from << "); nothing to do." << std::endl;
       return 1;
     }
@@ -174,7 +195,7 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
         std::ofstream(probe.string().c_str());
       }
       if (!boost::filesystem::exists(probe, probe_ec)) {
-        error_msg(__FILE__, __LINE__, "Cannot write to " + to + " after restricting it to SYSTEM and Administrators.");
+        error_msg(__FILE__, __LINE__, "Cannot write to " + to + " after restricting it to SYSTEM, Administrators and the service's account.");
         error_msg(__FILE__, __LINE__, "Run this from an elevated prompt (\"Run as administrator\"); nothing has been moved.");
         return -1;
       }
@@ -188,6 +209,13 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
       error_msg(__FILE__, __LINE__, "Migration failed; the configuration has NOT been switched to the new layout.");
       return -1;
     }
+
+#ifdef WIN32
+    if (target_layout == nscp::paths::layout::modern) {
+      const std::string warning = nsclient::service_account::access_warning(nsclient::service_account::resolve(), {to});
+      if (!warning.empty()) error_msg(__FILE__, __LINE__, "WARNING: " + warning);
+    }
+#endif
 
     // Only now: the switch is what makes the agent look in the new place, so
     // it must not be written until the files are actually there.

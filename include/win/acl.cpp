@@ -11,9 +11,11 @@
 #include <aclapi.h>
 #include <sddl.h>
 
+#include <functional>
 #include <memory>
 #include <str/utf8.hpp>
 #include <vector>
+#include <win/service_account.hpp>
 
 namespace nsclient {
 namespace windows_acl {
@@ -104,6 +106,21 @@ unique_handle open_no_follow(const std::wstring &wide, const DWORD access, std::
   return handle;
 }
 
+// A PSID out of its text form, or none for an empty text. False, with why,
+// when there is a text that is not a SID.
+bool parse_sid(const std::string &text, service_account::detail::local_ptr &sid, std::list<std::string> &errors) {
+  if (text.empty()) return true;
+  std::string error;
+  if (service_account::detail::string_to_sid(text, sid, error)) return true;
+  errors.emplace_back(error);
+  return false;
+}
+
+// Replaces the access list of `path`: SYSTEM and Administrators with full
+// control, `service_sid` (when there is one) with what the service needs, and
+// nothing inherited. `take_ownership` gives it to Administrators as well.
+bool restrict_entry(const std::string &path, const PSID service_sid, const DWORD inheritance, const bool take_ownership, std::list<std::string> &errors);
+
 }  // namespace
 
 bool is_reparse_point(const std::string &path, std::list<std::string> &errors) {
@@ -120,27 +137,63 @@ bool is_reparse_point(const std::string &path, std::list<std::string> &errors) {
 }
 
 bool protect_directory(const std::string &path, std::list<std::string> &errors) {
+  const service_account::identity service = service_account::resolve();
+  // The service itself, under an account with few rights: it cannot give the
+  // folder to Administrators, and need not report that as a failure.
+  if (!service_account::extra_entry(service).empty() && !service_account::detail::token_has(WinBuiltinAdministratorsSid) &&
+      service_account::detail::current_user() == service.sid) {
+    return protect_own_directory(path, service, errors);
+  }
+  return protect_directory_for(path, service, errors);
+}
+
+bool protect_directory_for(const std::string &path, const service_account::identity &service, std::list<std::string> &errors) {
+  service_account::detail::local_ptr service_sid;
+  if (!parse_sid(service_account::extra_entry(service), service_sid, errors)) return false;
+  // Inherited by everything created underneath - the subfolders (security\,
+  // fleet\, log\) must not need separate treatment.
+  return restrict_entry(path, service_sid.get(), CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE, true, errors);
+}
+
+bool protect_own_directory(const std::string &path, const service_account::identity &service, std::list<std::string> &errors) {
+  const std::string sid = service_account::extra_entry(service);
+  if (sid.empty() || service_account::detail::current_user() != sid) {
+    errors.emplace_back("not restricting " + path + ": this process does not run as the service's account");
+    return false;
+  }
+  service_account::detail::local_ptr service_sid;
+  if (!parse_sid(sid, service_sid, errors)) return false;
+  return restrict_entry(path, service_sid.get(), CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE, false, errors);
+}
+
+bool restrict_to_administrators(const std::string &file, std::list<std::string> &errors) { return restrict_entry(file, nullptr, NO_INHERITANCE, true, errors); }
+
+namespace {
+bool restrict_entry(const std::string &path, const PSID service_sid, const DWORD inheritance, const bool take_ownership, std::list<std::string> &errors) {
   std::vector<unsigned char> system_sid_bytes, admin_sid_bytes;
   PSID system_sid = nullptr;
   PSID admin_sid = nullptr;
   if (!build_sid(WinLocalSystemSid, system_sid_bytes, system_sid, errors)) return false;
   if (!build_sid(WinBuiltinAdministratorsSid, admin_sid_bytes, admin_sid, errors)) return false;
 
-  // Full control for both, inherited by everything created underneath - the
-  // subfolders (security\, fleet\, log\) must not need separate treatment.
-  EXPLICIT_ACCESS_W access[2] = {};
-  for (int i = 0; i < 2; i++) {
+  // Full control for both. The service's account gets what it needs to use its
+  // files, and not the right to change who else may.
+  EXPLICIT_ACCESS_W access[3] = {};
+  for (int i = 0; i < 3; i++) {
     access[i].grfAccessPermissions = GENERIC_ALL;
     access[i].grfAccessMode = SET_ACCESS;
-    access[i].grfInheritance = CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE;
+    access[i].grfInheritance = inheritance;
     access[i].Trustee.TrusteeForm = TRUSTEE_IS_SID;
     access[i].Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
   }
   access[0].Trustee.ptstrName = static_cast<LPWSTR>(system_sid);
   access[1].Trustee.ptstrName = static_cast<LPWSTR>(admin_sid);
+  access[2].grfAccessPermissions = service_account::service_rights;
+  access[2].Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+  access[2].Trustee.ptstrName = static_cast<LPWSTR>(service_sid);
 
   PACL raw_acl = nullptr;
-  if (::SetEntriesInAclW(2, access, nullptr, &raw_acl) != ERROR_SUCCESS) {
+  if (::SetEntriesInAclW(service_sid != nullptr ? 3 : 2, access, nullptr, &raw_acl) != ERROR_SUCCESS) {
     errors.emplace_back(last_error("SetEntriesInAcl"));
     return false;
   }
@@ -182,8 +235,8 @@ bool protect_directory(const std::string &path, std::list<std::string> &errors) 
   // just took. A combined OWNER|DACL request on one handle is atomic in the
   // wrong direction: it would need every right up front and fix nothing when
   // only the ownership change is available.
-  bool owner_ok = false;
-  {
+  bool owner_ok = !take_ownership;
+  if (take_ownership) {
     const unique_handle handle = open_no_follow(wide, WRITE_OWNER, errors);
     if (handle) {
       const DWORD result = ::SetSecurityInfo(handle.get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, admin_sid, nullptr, nullptr, nullptr);
@@ -219,7 +272,10 @@ bool protect_directory(const std::string &path, std::list<std::string> &errors) 
   return true;
 }
 
-protection inspect_protection(const std::string &path, std::list<std::string> &errors) {
+// inspect_protection(), with the service's account asked for only when an
+// entry or owner turns up that is neither SYSTEM nor Administrators: this runs
+// in the bootstrap of every process.
+protection inspect(const std::string &path, const std::function<service_account::identity()> &service, std::list<std::string> &errors) {
   PACL dacl = nullptr;
   PSID owner = nullptr;
   PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
@@ -268,16 +324,27 @@ protection inspect_protection(const std::string &path, std::list<std::string> &e
   if (!build_sid(WinBuiltinAdministratorsSid, admin_sid_bytes, admin_sid, errors)) return protection::unknown;
 
   bool clean = true;
+  bool looked_up = false;
+  service_account::detail::local_ptr service_sid;
+  const auto is_service = [&service, &looked_up, &service_sid](const PSID sid) {
+    if (!looked_up) {
+      looked_up = true;
+      std::list<std::string> ignored;
+      parse_sid(service_account::extra_entry(service()), service_sid, ignored);
+    }
+    return service_sid && ::EqualSid(sid, service_sid.get()) != 0;
+  };
 
   // The owner is as load-bearing as the ACEs: it carries implicit
   // READ_CONTROL | WRITE_DAC, so a directory owned by anyone else is one whose
   // DACL can be rewritten by that account whenever it likes. A clean-looking
   // DACL under a foreign owner is precisely the state left behind by
-  // pre-creating the folder, so it must not read as protected.
+  // pre-creating the folder, so it must not read as protected. The service's
+  // own account is let through: it is who the folder is for.
   if (owner == nullptr) {
     errors.emplace_back("the directory has no owner");
     clean = false;
-  } else if (!::EqualSid(owner, system_sid) && !::EqualSid(owner, admin_sid)) {
+  } else if (!::EqualSid(owner, system_sid) && !::EqualSid(owner, admin_sid) && !is_service(owner)) {
     errors.emplace_back("owned by " + describe_sid(owner) + ", who keeps implicit WRITE_DAC and can undo this");
     clean = false;
   }
@@ -292,15 +359,35 @@ protection inspect_protection(const std::string &path, std::list<std::string> &e
     if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) continue;
     ACCESS_ALLOWED_ACE *allowed = static_cast<ACCESS_ALLOWED_ACE *>(entry);
     const PSID sid = reinterpret_cast<PSID>(&allowed->SidStart);
-    if (::EqualSid(sid, system_sid) || ::EqualSid(sid, admin_sid)) continue;
+    if (::EqualSid(sid, system_sid) || ::EqualSid(sid, admin_sid) || is_service(sid)) continue;
 
     errors.emplace_back("unexpected grant to " + describe_sid(sid));
     clean = false;
   }
   return clean ? protection::restricted : protection::open;
 }
+}  // namespace
+
+protection inspect_protection(const std::string &path, std::list<std::string> &errors) { return inspect(path, &service_account::resolve, errors); }
+
+protection inspect_protection_for(const std::string &path, const service_account::identity &service, std::list<std::string> &errors) {
+  return inspect(path, [&service]() { return service; }, errors);
+}
 
 bool is_protected(const std::string &path, std::list<std::string> &errors) { return inspect_protection(path, errors) == protection::restricted; }
+
+bool is_administrators_only(const std::string &path, std::list<std::string> &errors) {
+  return inspect_protection_for(path, service_account::identity::local_system(), errors) == protection::restricted;
+}
+
+service_account::grant_result repair_service_access(const std::string &path, const service_account::identity &service, std::string &error) {
+  if (service_account::extra_entry(service).empty()) return service_account::grant_result::not_needed;
+  // Only the state the agent itself leaves, and one an unelevated process
+  // cannot even see: that is not a failure of this command's making.
+  std::list<std::string> ignored;
+  if (!is_administrators_only(path, ignored)) return service_account::grant_result::not_needed;
+  return service_account::grant_access(path, service, error);
+}
 
 bool reset_to_inherited(const std::string &path, std::list<std::string> &errors) {
   // An *empty* ACL, not a NULL one: NULL grants everyone everything, while an

@@ -13,10 +13,12 @@
 #include <boost/filesystem.hpp>
 #include <fstream>
 #include <list>
-#include <string>
+#include <set>
 #include <str/utf8.hpp>
+#include <string>
 #include <vector>
 #include <win/acl.hpp>
+#include <win/service_account.hpp>
 
 // The lockdown behind the modern layout's shared folder.
 //
@@ -257,6 +259,248 @@ TEST_F(AclTest, ResettingMakesARenamedTreeInheritTheDestination) {
   errors.clear();
   EXPECT_TRUE(nsclient::windows_acl::is_protected(secret.string(), errors))
       << "the file inside the renamed directory still carries its old access: " << (errors.empty() ? "" : errors.front());
+}
+
+// ----- the service's own account ---------------------------------------------
+//
+// LocalService (S-1-5-19) and NetworkService (S-1-5-20) stand in for it: they
+// exist on every Windows, so nothing here needs a service to be installed.
+
+namespace {
+namespace sa = nsclient::service_account;
+namespace wa = nsclient::windows_acl;
+
+sa::identity service_as(const std::string &sid) {
+  sa::identity ret;
+  ret.type = sa::identity::kind::account;
+  ret.name = "the test's service";
+  ret.sid = sid;
+  return ret;
+}
+
+struct ace {
+  std::string sid;
+  DWORD mask;
+  BYTE flags;
+};
+
+// The allow entries of a file or folder, and whether it is cut off from its
+// parent's.
+std::vector<ace> entries_of(const boost::filesystem::path &path, bool *cut_off = nullptr) {
+  std::vector<ace> ret;
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
+  const std::wstring wide = utf8::cvt<std::wstring>(path.string());
+  const DWORD result =
+      ::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &raw_descriptor);
+  EXPECT_EQ(result, static_cast<DWORD>(ERROR_SUCCESS)) << path.string();
+  if (result != ERROR_SUCCESS) return ret;
+  const sa::detail::local_ptr descriptor(raw_descriptor);
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  if (cut_off != nullptr && ::GetSecurityDescriptorControl(raw_descriptor, &control, &revision)) *cut_off = (control & SE_DACL_PROTECTED) != 0;
+  for (DWORD i = 0; dacl != nullptr && i < dacl->AceCount; i++) {
+    void *entry = nullptr;
+    if (!::GetAce(dacl, i, &entry)) continue;
+    const ACE_HEADER *header = static_cast<const ACE_HEADER *>(entry);
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) continue;
+    ACCESS_ALLOWED_ACE *allowed = static_cast<ACCESS_ALLOWED_ACE *>(entry);
+    ret.push_back(ace{sa::detail::sid_to_string(reinterpret_cast<PSID>(&allowed->SidStart)), allowed->Mask, header->AceFlags});
+  }
+  return ret;
+}
+
+// Who is let in. Compared rather than the number of entries: Windows may keep
+// one grant of full control as two, for the folder and for what is in it.
+std::set<std::string> trustees_of(const boost::filesystem::path &path) {
+  std::set<std::string> ret;
+  for (const ace &entry : entries_of(path)) ret.insert(entry.sid);
+  return ret;
+}
+typedef std::set<std::string> sids;
+const char *const system_sid = "S-1-5-18";
+const char *const admin_sid = "S-1-5-32-544";
+
+std::vector<ace> entries_for(const std::vector<ace> &all, const std::string &sid) {
+  std::vector<ace> ret;
+  for (const ace &entry : all) {
+    if (entry.sid == sid) ret.push_back(entry);
+  }
+  return ret;
+}
+
+std::string first(const std::list<std::string> &errors) { return errors.empty() ? std::string() : errors.front(); }
+const BYTE inherit_all = CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE;
+const char *const local_service = "S-1-5-19";
+const char *const network_service = "S-1-5-20";
+}  // namespace
+
+TEST_F(AclTest, TheServicesAccountIsLetInAndSoAreItsFiles) {
+  std::list<std::string> errors;
+  protected_ = true;
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), service_as(network_service), errors)) << first(errors);
+
+  bool cut_off = false;
+  const std::vector<ace> all = entries_of(dir_, &cut_off);
+  EXPECT_TRUE(cut_off);
+  EXPECT_EQ(trustees_of(dir_), sids({system_sid, admin_sid, network_service}));
+  const std::vector<ace> service = entries_for(all, network_service);
+  ASSERT_EQ(service.size(), 1u);
+  EXPECT_EQ(service.front().mask, sa::service_rights);
+  EXPECT_EQ(service.front().flags & inherit_all, inherit_all);
+  // It may use its files, not decide who else may.
+  EXPECT_EQ(service.front().mask & (WRITE_DAC | WRITE_OWNER), 0u);
+
+  // What is made in the folder is the service's to use as well.
+  const boost::filesystem::path file = dir_ / "nsclient.sqlite3";
+  std::ofstream(file.string().c_str()) << "x";
+  const std::vector<ace> inherited = entries_for(entries_of(file), network_service);
+  ASSERT_EQ(inherited.size(), 1u);
+  EXPECT_EQ(inherited.front().mask, sa::service_rights);
+}
+
+TEST_F(AclTest, NobodyIsLetInForLocalSystemOrAnUnknownAccount) {
+  std::list<std::string> errors;
+  protected_ = true;
+  for (const sa::identity &who :
+       {sa::identity::local_system(), sa::identity::unknown("not installed"), service_as("S-1-5-32-545"), service_as("S-1-1-0"), service_as("S-1-5-11")}) {
+    ASSERT_TRUE(wa::protect_directory_for(dir_.string(), who, errors)) << first(errors);
+    EXPECT_EQ(trustees_of(dir_), sids({system_sid, admin_sid})) << who.sid;
+    errors.clear();
+    EXPECT_TRUE(wa::is_administrators_only(dir_.string(), errors)) << who.sid << ": " << first(errors);
+  }
+}
+
+TEST_F(AclTest, TheServicesAccountIsExpectedAndAnotherOneIsNot) {
+  std::list<std::string> errors;
+  protected_ = true;
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), service_as(network_service), errors)) << first(errors);
+  errors.clear();
+  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), service_as(network_service), errors), wa::protection::restricted) << first(errors);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), service_as(local_service), errors), wa::protection::open);
+  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), sa::identity::unknown("why"), errors), wa::protection::open);
+  // What is adopted on the word of its access list has to be stricter.
+  EXPECT_FALSE(wa::is_administrators_only(dir_.string(), errors));
+}
+
+TEST_F(AclTest, ALockedOutServiceIsLetBackIn) {
+  std::list<std::string> errors;
+  protected_ = true;
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), sa::identity::local_system(), errors)) << first(errors);
+  // There before the repair, as the database is.
+  const boost::filesystem::path file = dir_ / "nsclient.sqlite3";
+  std::ofstream(file.string().c_str()) << "x";
+  ASSERT_TRUE(entries_for(entries_of(file), local_service).empty());
+
+  std::string error;
+  EXPECT_EQ(wa::repair_service_access(dir_.string(), service_as(local_service), error), sa::grant_result::granted) << error;
+  bool cut_off = false;
+  const std::vector<ace> all = entries_of(dir_, &cut_off);
+  EXPECT_TRUE(cut_off) << "adding an entry must not bring the parent's back";
+  EXPECT_EQ(trustees_of(dir_), sids({system_sid, admin_sid, local_service}));
+  ASSERT_EQ(entries_for(all, local_service).size(), 1u);
+  EXPECT_EQ(entries_for(all, local_service).front().mask, sa::service_rights);
+  EXPECT_EQ(entries_for(entries_of(file), local_service).size(), 1u) << "what was in the folder is still out of reach";
+
+  // Nothing left to do the second time.
+  EXPECT_EQ(wa::repair_service_access(dir_.string(), service_as(local_service), error), sa::grant_result::not_needed) << error;
+  EXPECT_EQ(entries_for(entries_of(dir_), local_service).size(), 1u);
+}
+
+TEST_F(AclTest, AFolderAnOperatorSecuredIsNotRepaired) {
+  std::list<std::string> errors;
+  std::string error;
+  // Whatever it inherits: not the agent's doing.
+  const std::size_t before = entries_of(dir_).size();
+  EXPECT_EQ(wa::repair_service_access(dir_.string(), service_as(local_service), error), sa::grant_result::not_needed);
+  EXPECT_EQ(entries_of(dir_).size(), before);
+
+  // Locked down, with one more account an operator let in.
+  protected_ = true;
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), service_as(network_service), errors)) << first(errors);
+  EXPECT_EQ(wa::repair_service_access(dir_.string(), service_as(local_service), error), sa::grant_result::not_needed);
+  EXPECT_TRUE(entries_for(entries_of(dir_), local_service).empty());
+}
+
+TEST_F(AclTest, AFileIsHandedOverWithOneEntryAndNoGroupIs) {
+  const boost::filesystem::path file = dir_ / "certificate.pem";
+  std::ofstream(file.string().c_str()) << "x";
+  const std::size_t before = entries_of(file).size();
+  std::string error;
+  EXPECT_EQ(sa::grant_access(file.string(), sa::identity::local_system(), error), sa::grant_result::not_needed);
+  EXPECT_EQ(sa::grant_access(file.string(), service_as("S-1-1-0"), error), sa::grant_result::not_needed);
+  EXPECT_EQ(entries_of(file).size(), before);
+  EXPECT_EQ(sa::grant_access(file.string(), service_as(network_service), error), sa::grant_result::granted) << error;
+  EXPECT_EQ(entries_for(entries_of(file), network_service).size(), 1u);
+  EXPECT_EQ(sa::grant_access(file.string(), service_as(network_service), error), sa::grant_result::not_needed) << error;
+
+  EXPECT_EQ(sa::grant_access((dir_ / "missing").string(), service_as(network_service), error), sa::grant_result::failed);
+  EXPECT_FALSE(error.empty());
+}
+
+TEST_F(AclTest, AFileTheServiceNeverReadsIsKeptFromIt) {
+  std::list<std::string> errors;
+  protected_ = true;
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), service_as(network_service), errors)) << first(errors);
+  const boost::filesystem::path key = dir_ / "ca-key.pem";
+  std::ofstream(key.string().c_str()) << "x";
+  ASSERT_EQ(entries_for(entries_of(key), network_service).size(), 1u);
+
+  ASSERT_TRUE(wa::restrict_to_administrators(key.string(), errors)) << first(errors);
+  EXPECT_EQ(trustees_of(key), sids({system_sid, admin_sid}));
+  errors.clear();
+  EXPECT_TRUE(wa::is_administrators_only(key.string(), errors)) << first(errors);
+}
+
+TEST_F(AclTest, AServiceThatIsNotAnAdministratorKeepsItsOwnFolder) {
+  const std::string me = sa::detail::current_user();
+  ASSERT_FALSE(me.empty());
+  std::list<std::string> errors;
+  // Not for anybody else: it would shut this process out of what it made.
+  const std::size_t before = entries_of(dir_).size();
+  EXPECT_FALSE(wa::protect_own_directory(dir_.string(), service_as(me == network_service ? local_service : network_service), errors));
+  EXPECT_FALSE(errors.empty());
+  EXPECT_EQ(entries_of(dir_).size(), before);
+  // SYSTEM is on the list already and is never this service.
+  if (!sa::is_service_sid(me)) {
+    EXPECT_FALSE(wa::protect_own_directory(dir_.string(), service_as(me), errors));
+    return;
+  }
+
+  errors.clear();
+  PSECURITY_DESCRIPTOR raw_before = nullptr;
+  const PSID owner_before = owner_of(raw_before);
+  const std::string owner_text = owner_before == nullptr ? std::string() : sa::detail::sid_to_string(owner_before);
+  if (raw_before != nullptr) ::LocalFree(raw_before);
+  protected_ = true;
+  ASSERT_TRUE(wa::protect_own_directory(dir_.string(), service_as(me), errors)) << first(errors);
+  EXPECT_EQ(trustees_of(dir_), sids({system_sid, admin_sid, me}));
+  errors.clear();
+  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), service_as(me), errors), wa::protection::restricted) << first(errors);
+  // Still in, and nothing was taken from it.
+  std::ofstream((dir_ / "mine").string().c_str()) << "x";
+  EXPECT_TRUE(boost::filesystem::exists(dir_ / "mine"));
+  PSECURITY_DESCRIPTOR raw_after = nullptr;
+  const PSID owner_after = owner_of(raw_after);
+  EXPECT_EQ(owner_after == nullptr ? std::string() : sa::detail::sid_to_string(owner_after), owner_text);
+  if (raw_after != nullptr) ::LocalFree(raw_after);
+}
+
+TEST_F(AclTest, WhatWindowsIsAskedAboutTheServiceComesBackAsAnAnswer) {
+  // Installed or not is the machine's business. Either way there is an answer,
+  // and an account that is let in is one of its own.
+  const sa::identity who = sa::resolve();
+  if (who.type == sa::identity::kind::unknown) {
+    EXPECT_FALSE(who.problem.empty());
+    EXPECT_EQ(sa::extra_entry(who), "");
+  } else {
+    EXPECT_FALSE(who.sid.empty());
+  }
+  std::string sid, error;
+  EXPECT_FALSE(sa::detail::lookup_sid("no-such-account-as-this-one", sid, error));
+  EXPECT_FALSE(error.empty());
+  EXPECT_FALSE(sa::detail::computer_name().empty());
 }
 
 TEST_F(AclTest, ReportsRatherThanThrowsForAMissingDirectory) {

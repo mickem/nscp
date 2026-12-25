@@ -113,8 +113,9 @@ migration_report apply_migration(const std::string &from, const std::string &to,
 // Windows and a permissive no-op elsewhere, where the folder's permissions are
 // the package's business.
 struct destination_acl {
-  // Owned by SYSTEM or Administrators, no grant to anyone else, and not a
-  // junction or link. Asked of the folder and of every entry in it.
+  // Owned by SYSTEM or Administrators, no grant to anyone else (the service's
+  // account included), and not a junction or link. Asked of the folder and of
+  // every entry in it.
   std::function<bool(const std::string &, std::list<std::string> &)> is_protected;
   std::function<bool(const std::string &, std::list<std::string> &)> protect_directory;
   std::function<bool(const std::string &, std::list<std::string> &)> reset_to_inherited;

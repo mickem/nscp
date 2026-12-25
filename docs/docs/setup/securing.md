@@ -181,6 +181,7 @@ A quick breakdown of the options:
   one file) when it does not exist yet. `--https` is still accepted and means the same as leaving it out. On Linux,
   where the command runs under `sudo` and the packaged service runs as `nsclient`, a generated certificate is handed to
   the service account (the owner of `${data-path}`) so the service can load it; an existing certificate is left as is.
+  On Windows the account the service runs as is given access to it, when that is not LocalSystem.
 * `--insecure`: Serve cleartext HTTP instead — sets `allow insecure = true`, writes no certificate and moves the
   port from `8443` to `8080` when it is the default. Session keys and passwords then travel in clear, so only for
   loopback or behind a TLS-terminating proxy.
@@ -365,6 +366,13 @@ By default, NSClient++ is running as `local system` which is a easy as it is alw
 A more secure approach is to use a dedicated user account.
 This user account should be a local user account with only relevant admin right given the things you check.
 
+On Windows, set the account on the service first, then create certificates or the modern layout: `nscp`
+reads the account from the installed service and gives it access to what it creates, next to SYSTEM and Administrators.
+After changing the account of an existing installation, run `nscp settings --migrate-layout modern`
+(if it uses that layout already) from an elevated prompt to let the new account into the folder the agent restricted.
+In the legacy layout the account needs *Modify* on the parts of the install folder the agent writes (`security`,
+`log`, `fleet`, `cache`), which you grant yourself.
+
 > TODO: Add example of creating a user account and setting up NSClient++ to use it.
 > TODO: Add example of permissions needed for various checks.
 
@@ -387,16 +395,19 @@ users, but it *is* readable by them — and it holds:
 Any logged-in account can read all of it.
 
 **Modern (opt-in)** moves that writable half to `C:\ProgramData\NSClient++\`
-and restricts it to `SYSTEM` and `Administrators`, with inheritance broken so
+and restricts it to `SYSTEM`, `Administrators` and, when the service runs under
+an account of its own, that account, with inheritance broken so
 `%ProgramData%`'s default `Users: Read & Execute` does not apply. The program
 itself stays in Program Files. The practical effect:
 
 | | Legacy | Modern |
 |---|---|---|
-| `nsclient.ini` (passwords) | readable by any user | SYSTEM + Administrators |
-| TLS private key, fleet identity | readable by any user | SYSTEM + Administrators |
-| Log file | readable by any user | SYSTEM + Administrators |
-| Who can *modify* configuration and scripts | administrators | administrators |
+| `nsclient.ini` (passwords) | readable by any user | SYSTEM + Administrators ¹ |
+| TLS private key, fleet identity | readable by any user | SYSTEM + Administrators ¹ |
+| Log file | readable by any user | SYSTEM + Administrators ¹ |
+| Who can *modify* configuration and scripts | administrators | administrators ¹ |
+
+¹ And the account the service runs as, when it is not LocalSystem.
 
 It also stops the agent needing write access to its own install directory: a
 non-administrator running `nscp client ...` no longer tries to open a log file

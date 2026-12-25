@@ -70,6 +70,7 @@ class SharedFolderTest : public ::testing::Test {
   protection state_ = protection::open;
   bool protect_succeeds_ = true;
   bool protected_after_ = true;
+  std::string warning_;
   std::vector<std::string> calls_;
 
   void SetUp() override {
@@ -114,6 +115,8 @@ class SharedFolderTest : public ::testing::Test {
       if (!protected_after_) errors.push_back("BUILTIN\\Users still has access");
       return protected_after_;
     };
+    // The real one looks for the service, which a test machine does not have.
+    acl.access_warning = [this](const std::string &) { return warning_; };
     return acl;
   }
 
@@ -222,6 +225,19 @@ TEST_F(SharedFolderTest, AMissingFolderIsCreatedThenLockedDown) {
   EXPECT_TRUE(log_->visible.empty());
 }
 
+TEST_F(SharedFolderTest, AServiceAccountThatCouldNotBeLetInIsWarnedAbout) {
+  warning_ = "nobody knows who the service is";
+  EXPECT_EQ(prepare(), sf::outcome::restricted);
+  EXPECT_EQ(log_->visible, std::vector<std::string>({warning_}));
+  EXPECT_TRUE(log_->errors.empty());
+
+  // Once, when the folder is made: not from every process after that.
+  log_->visible.clear();
+  state_ = protection::restricted;
+  EXPECT_EQ(prepare(), sf::outcome::already_restricted);
+  EXPECT_TRUE(log_->visible.empty());
+}
+
 TEST_F(SharedFolderTest, AFolderThatCannotBeCreatedIsReportedAndNotSecured) {
   // A file where the parent should be.
   std::ofstream(shared_.string().c_str()) << "in the way";
@@ -250,7 +266,7 @@ TEST_F(SharedFolderTest, ALockdownThatDidNotTakeIsNotTakenAtItsWord) {
   protected_after_ = false;
   EXPECT_EQ(prepare(), sf::outcome::still_open);
   EXPECT_TRUE(mentions(log_->errors, "acl: BUILTIN\\Users still has access"));
-  EXPECT_TRUE(mentions(log_->errors, "is wider than SYSTEM and Administrators after locking it down"));
+  EXPECT_TRUE(mentions(log_->errors, "is wider than SYSTEM, Administrators and the service's account after locking it down"));
 }
 
 TEST_F(SharedFolderTest, AnExceptionFromTheAclLayerIsReportedNotRaised) {
@@ -269,7 +285,10 @@ TEST_F(SharedFolderTest, TheRealLockdownAgreesWithWhatItReports) {
   // Whatever privileges the test has: elevated, the folder ends up restricted;
   // unelevated, the lockdown is refused and that is said out loud. Either way
   // the answer has to match the folder.
-  const sf::outcome result = sf::prepare(*paths_, log_);
+  // Whether the service is installed on the test machine is not the question.
+  sf::acl_functions real;
+  real.access_warning = [](const std::string &) { return std::string(); };
+  const sf::outcome result = sf::prepare(*paths_, log_, real);
   ASSERT_TRUE(boost::filesystem::is_directory(shared_));
   std::list<std::string> errors;
   const bool is_protected = nsclient::windows_acl::is_protected(shared_.string(), errors);

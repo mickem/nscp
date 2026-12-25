@@ -457,10 +457,10 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
         std::string error;
         switch (socket_helpers::adopt_file_owner(cert, owner_reference, error)) {
           case socket_helpers::owner_handoff::handed_over:
-            kept_note = cert + " already exists, kept and handed to the owner of " + owner_reference + ".";
+            kept_note = cert + " already exists, kept and handed to " + socket_helpers::service_account_name(owner_reference) + ".";
             break;
           case socket_helpers::owner_handoff::failed: {
-            const std::string hint = socket_helpers::chown_repair_hint(cert, owner_reference, false);
+            const std::string hint = socket_helpers::service_repair_hint(cert, owner_reference, false);
             nscapi::protobuf::functions::set_response_bad(*response,
                                                           cert + " already exists, but could not be handed over: " + error + ". Fix it with: " + hint);
             return true;
@@ -527,14 +527,16 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
     // the Linux packages' install scripts) the key is written readable by root
     // only, while the packaged service runs as `nsclient` and could not load
     // it. Hand it to the owner of the state directory, the service account.
-    // A no-op on Windows and when not running as root.
+    // On Windows the key names the service's account as it is written, and
+    // when not running as root there is nothing to hand over with: the warning
+    // below is what is left.
     std::string error;
     switch (socket_helpers::adopt_file_owner(cert, owner_reference, error)) {
       case socket_helpers::owner_handoff::handed_over:
-        message += " and handed to the owner of " + owner_reference + ".";
+        message += " and handed to " + socket_helpers::service_account_name(owner_reference) + ".";
         break;
       case socket_helpers::owner_handoff::failed: {
-        const std::string hint = socket_helpers::chown_repair_hint(cert, owner_reference, false);
+        const std::string hint = socket_helpers::service_repair_hint(cert, owner_reference, false);
         nscapi::protobuf::functions::set_response_bad(*response, message + ", but not handed over: " + error + ". Fix it with: " + hint);
         return true;
       }
@@ -542,6 +544,8 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
         message += ".";
         break;
     }
+    const std::string service_warning = socket_helpers::service_access_warning({cert}, owner_reference);
+    if (!service_warning.empty()) message += " WARNING: " + service_warning + ".";
     if (!renew) {
       nscapi::protobuf::functions::set_response_good(*response, message);
       return true;

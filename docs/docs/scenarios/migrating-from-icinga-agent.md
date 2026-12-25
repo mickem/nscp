@@ -229,7 +229,9 @@ NSClient++ connects to both, because each master runs its own share of the host'
 that sent them: a permission policy rule for `IcingaAgent` alone covers both, one for `IcingaAgent:<endpoint>` only
 that master.
 
-The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout. The account that ran the
+The key is stored readable by `SYSTEM`, `Administrators` and, when the service runs under an account of its own, that
+account, on either file layout. If the service's account cannot be determined, the import warns and names the `icacls`
+command that lets it in. The account that ran the
 import keeps an entry of its own on the files it wrote (`icacls` lists it beside the two groups); it is an
 administrator already, so this gives no one access they did not have.
 

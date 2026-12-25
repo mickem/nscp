@@ -84,6 +84,25 @@ std::string reset_acl_after_rename(const fs::path &moved) {
 #endif
 }
 
+// The private key of a CA the agent generated (socket_helpers::ca_key_path of
+// the default ca.pem). It mints client certificates and nothing in the service
+// reads it, so it is written for SYSTEM and Administrators alone; inheriting
+// from the destination would let the service's account in as well.
+bool is_ca_key(const std::string &name) { return name == "ca-key.pem"; }
+
+std::string restrict_ca_key(const fs::path &file) {
+#ifdef WIN32
+  std::list<std::string> errors;
+  if (nsclient::windows_acl::restrict_to_administrators(file.string(), errors)) return "";
+  std::string joined;
+  for (const std::string &e : errors) joined += (joined.empty() ? "" : "; ") + e;
+  return "could not be restricted to SYSTEM and administrators (" + joined + ")";
+#else
+  static_cast<void>(file);
+  return "";
+#endif
+}
+
 migration_step make(const std::string &name, const migration_action action, const std::string &detail = "", const bool essential = true) {
   migration_step step;
   step.name = name;
@@ -233,7 +252,12 @@ void migrate_security(const fs::path &from, const fs::path &to, const bool dry_r
       report.steps.push_back(make(name, migration_action::dropped, "re-exported from the Windows ROOT store at every start"));
       continue;
     }
-    report.steps.push_back(move_file(entry, to / "security" / file, name, dry_run));
+    migration_step step = move_file(entry, to / "security" / file, name, dry_run);
+    if (is_ca_key(file) && !dry_run && step.action == migration_action::moved) {
+      const std::string warning = restrict_ca_key(to / "security" / file);
+      if (!warning.empty()) step.detail += (step.detail.empty() ? "" : "; ") + warning;
+    }
+    report.steps.push_back(step);
   }
 }
 
@@ -445,7 +469,9 @@ migration_report apply_migration(const std::string &from, const std::string &to,
 destination_acl destination_acl::platform() {
   destination_acl acl;
 #ifdef WIN32
-  acl.is_protected = &nsclient::windows_acl::is_protected;
+  // The strict one: content is adopted because only an administrator can have
+  // written it, and the service's account is not one.
+  acl.is_protected = &nsclient::windows_acl::is_administrators_only;
   acl.protect_directory = &nsclient::windows_acl::protect_directory;
   acl.reset_to_inherited = &nsclient::windows_acl::reset_to_inherited;
 #else

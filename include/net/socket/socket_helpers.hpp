@@ -9,6 +9,7 @@
 #include <memory>
 #include <net/dll_defines.hpp>
 #include <net/socket/allowed_hosts.hpp>
+#include <nscp/service_account.hpp>
 #include <str/xtos.hpp>
 #ifdef USE_SSL
 #include <boost/asio/ssl.hpp>
@@ -18,6 +19,7 @@
 #include <list>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace socket_helpers {
 
@@ -111,19 +113,25 @@ NSCP_NET_EXPORT generated_certificate generate_self_signed(const std::string& co
 // owner-only DACL on Windows, applied before a byte of the key is written.
 // Goes through a temporary file renamed into place, so a failure part-way
 // never leaves a truncated file behind. Throws socket_exception.
-NSCP_NET_EXPORT void write_private_file(const std::string& path, const std::string& content);
+//
+// On Windows the account the service runs as can read it too, since whoever
+// runs this is usually somebody else; `service_reads` is false for a key that
+// is not the service's to read. On Unix adopt_file_owner() is what hands the
+// file over.
+NSCP_NET_EXPORT void write_private_file(const std::string& path, const std::string& content, bool service_reads = true);
 
 // Write `content` - a certificate, nothing secret - with the default mode.
 // Throws socket_exception.
 NSCP_NET_EXPORT void write_public_file(const std::string& path, const std::string& content);
 
 #ifdef WIN32
-// Lock a file down to LOCAL SYSTEM and the local Administrators group,
+// Lock a file down to LOCAL SYSTEM, the local Administrators group, the
+// account running this and `service` (when that is an account of its own),
 // breaking inheritance so a permissive parent (Program Files grants
 // `Users: Read & Execute`) cannot leave a private key world-readable.
 // Mirrors nsclient::windows_acl::protect_directory, which is not linked into
 // the modules that generate certificates.
-NSCP_NET_EXPORT bool restrict_to_owner(const std::string& path, std::list<std::string>& errors);
+NSCP_NET_EXPORT bool restrict_to_owner(const std::string& path, const nsclient::service_account::identity& service, std::list<std::string>& errors);
 #endif
 // Extract the peer certificate's Subject DN from an established SSL
 // session and format it as an RFC 2253 string (e.g.
@@ -207,8 +215,12 @@ enum class owner_handoff { not_needed, handed_over, failed };
 // the directory holding a generated certificate can be one the service account
 // writes to, and root chowning by path is how a planted symlink hands it
 // /etc/shadow. A path that already has the reference's owner is not_needed.
-// No-op on Windows, where the service runs as LocalSystem and the material is
-// readable as written.
+//
+// On Windows there is no owner to change: the account the service is
+// configured to run as is given an entry of its own on the path instead
+// (inherited by what is in it, for a directory), whatever `reference` is as
+// long as there is one. Nothing is needed for LocalSystem, which can read
+// what an administrator writes.
 //
 // This is the single-path counterpart of onboarding::adopt_owner, which hands
 // over a tree by descending from the reference and therefore refuses a target
@@ -223,12 +235,28 @@ NSCP_NET_EXPORT owner_handoff adopt_file_owner(const std::string& path, const st
 // key looks like before adopt_file_owner() has handed it over. Lets a caller
 // tell a key an earlier root run left behind from a certificate the operator
 // installed readable, which is not this process's to give away. Never follows
-// a symlink. Always false on Windows.
+// a symlink. Always false on Windows, where a generated key names the
+// service's account from the start.
 NSCP_NET_EXPORT bool is_private_to_caller(const std::string& path);
 
+// Who adopt_file_owner() hands a file to, for a message: the owner of
+// `reference`, or on Windows the account the service runs as.
+NSCP_NET_EXPORT std::string service_account_name(const std::string& reference);
+
+// The warning that ends a command which created something the service will not
+// be able to use, or nothing. Asked after adopt_file_owner(), which fixes what
+// it can: what is left is a caller who may not give a file away (neither root
+// nor the service), a state directory that says root while the file's own
+// folder belongs to somebody, and on Windows a service whose account is not
+// known. Silent when who the service is cannot be told from the disk: a
+// from-source install has nobody to hand anything to. `write`: reading it is
+// not enough. Every command uses this one sentence (nscp/service_account.hpp).
+NSCP_NET_EXPORT std::string service_access_warning(const std::vector<std::string>& paths, const std::string& reference, bool write = false);
+
 // The command that repairs a failed handoff, for the message that reports it:
-// `chown [-R] --reference=<reference> <target>`. Shared with `nscp enroll`.
-NSCP_NET_EXPORT std::string chown_repair_hint(const std::string& target, const std::string& reference, bool recursive);
+// `chown [-R] --reference=<reference> <target>`, or the icacls that gives the
+// service's account access on Windows. Shared with `nscp enroll`.
+NSCP_NET_EXPORT std::string service_repair_hint(const std::string& target, const std::string& reference, bool recursive);
 
 // validate_certificate(), and when the certificate had to be generated, hand
 // it to the owner of `owner_reference` as adopt_file_owner() does, along with

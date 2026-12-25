@@ -13,6 +13,7 @@
 #include <settings/settings_interface.hpp>
 #include <string>
 #include <win/acl.hpp>
+#include <win/service_account.hpp>
 
 #include "path_manager.hpp"
 
@@ -43,13 +44,18 @@ struct acl_functions {
   std::function<windows_acl::protection(const std::string &, std::list<std::string> &)> inspect_protection = &windows_acl::inspect_protection;
   std::function<bool(const std::string &, std::list<std::string> &)> protect_directory = &windows_acl::protect_directory;
   std::function<bool(const std::string &, std::list<std::string> &)> is_protected = &windows_acl::is_protected;
+  // What to say when the service's account could not be let in, or nothing.
+  std::function<std::string(const std::string &)> access_warning = [](const std::string &path) {
+    return service_account::access_warning(service_account::resolve(), {path});
+  };
 };
 
 enum class outcome {
   // Not the modern layout, or no shared folder to speak of: nothing was looked
   // at and nothing was touched.
   not_applicable,
-  // Already restricted to SYSTEM and Administrators. Left alone.
+  // Already restricted to SYSTEM, Administrators and the service's account.
+  // Left alone.
   already_restricted,
   // The permissions could not be read. Left to the service, quietly.
   cannot_inspect,
@@ -108,7 +114,7 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
       std::list<std::string> state_errors;
       switch (acl.inspect_protection(shared, state_errors)) {
         case windows_acl::protection::restricted:
-          LOG_DEBUG_CORE(shared + " is already restricted to SYSTEM and Administrators");
+          LOG_DEBUG_CORE(shared + " is already restricted to SYSTEM, Administrators and the service's account");
           return outcome::already_restricted;
         case windows_acl::protection::unknown:
           // Reading the security descriptor needs READ_CONTROL, which the
@@ -145,10 +151,12 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
       // Setting the DACL and the DACL actually excluding everyone else are
       // different claims; check the second one rather than assume it.
       for (const std::string &e : errors) LOG_ERROR_CORE("acl: " + e);
-      LOG_ERROR_CORE("Access to " + shared + " is wider than SYSTEM and Administrators after locking it down.");
+      LOG_ERROR_CORE("Access to " + shared + " is wider than SYSTEM, Administrators and the service's account after locking it down.");
       return outcome::still_open;
     }
-    LOG_DEBUG_CORE("Restricted " + shared + " to SYSTEM and Administrators");
+    LOG_DEBUG_CORE("Restricted " + shared + " to SYSTEM, Administrators and the service's account");
+    const std::string warning = acl.access_warning(shared);
+    if (!warning.empty()) LOG_WARN_CORE(warning);
     return outcome::restricted;
   } catch (const std::exception &e) {
     LOG_ERROR_CORE(std::string("Failed to prepare the shared folder: ") + e.what());

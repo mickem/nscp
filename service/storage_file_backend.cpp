@@ -374,8 +374,8 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
     const std::string reference = boost::filesystem::path(file).parent_path().string();
     std::string error;
     if (socket_helpers::adopt_file_owner(file, reference, error) == socket_helpers::owner_handoff::failed) {
-      return admin_result::make(
-          admin_code::ok, error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(file, reference, false));
+      return admin_result::make(admin_code::ok, error + ". The service may not be able to read its store; fix it with: " +
+                                                    socket_helpers::service_repair_hint(file, reference, false));
     }
   } catch (const std::exception &e) {
     return admin_result::make(admin_code::ok, "could not hand " + get_filename() + " to the service account: " + utf8::utf8_from_native(e.what()));
