@@ -65,11 +65,14 @@ for application use.
 from the `message_syntax` setting (`message template` on the command line),
 default `%message%`.
 
-**`%message%` is the only substitution either template performs.** `%source%`
-and the other placeholders used elsewhere in NSClient++ are passed through
-literally here, so a template of `%source%: %message%` emits the text
-`%source%: ` followed by the check output. Put the check identity in the tag, or
-in the check's own message, rather than in the template.
+Both templates take placeholders, written `${name}`, `%(name)` or the older
+`%name%`: `alias` (the name the result was submitted under — the schedule's
+name, or the command), `command`, `host`, `status` (`OK`, `WARNING`, `CRITICAL`,
+`UNKNOWN`), `output` (the check's text without performance data), `perfdata`,
+and `message` (both, as the Nagios plugin string). So a template of
+`${alias}: ${output}` puts the check's identity in the record. A placeholder
+that names no field is left as written, and what the check printed is never
+read as a template.
 
 Keep the tag short and stable — many syslog daemons and downstream parsers key
 on it. Note that the default tag is `NSCA`, which is misleading in a log that
@@ -171,11 +174,11 @@ Note that the record separator is `|` by default, not a comma. A malformed batch
 is not rejected — `batch=check_a|OK|first,check_b|CRITICAL|second` is read as one
 record whose message is `first,check_b`, and the rest is silently dropped.
 
-**`%message%` is the only substitution in the message template:**
+**Name the check in the record:**
 
 ```
-submit_syslog ... "message template=%source%: %message%" facility=local0
-<132>Sep  4 13:01:44 vm nscp %source%: /var is 91% full
+submit_syslog ... "message template=${alias} is ${status}: ${output}" facility=local0
+<132>Sep  4 13:01:44 vm nscp check_drivesize is WARNING: /var is 91% full
 ```
 
 **"Sent successfully" is not delivery:**
@@ -403,12 +406,12 @@ This is a section of objects. This means that you will create objects below this
 | critical severity   | critical      | TODO                |
 | facility            | kernel        | TODO                |
 | host                |               | TARGET HOST         |
-| message_syntax      | %message%     | TODO                |
+| message_syntax      | %message%     | MESSAGE TEMPLATE    |
 | ok severity         | informational | TODO                |
 | port                |               | TARGET PORT         |
 | retries             | 3             | RETRIES             |
 | severity            | error         | TODO                |
-| tag_syntax          | NSCA          | TODO                |
+| tag_syntax          | NSCA          | TAG TEMPLATE        |
 | timeout             | 30            | TIMEOUT             |
 | unknown severity    | emergency     | TODO                |
 | warning severity    | warning       | TODO                |

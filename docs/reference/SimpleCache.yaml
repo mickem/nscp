@@ -126,5 +126,6 @@ common:
 module: SimpleCache
 namespace: generic
 platforms:
+- darwin
 - unix
 - windows

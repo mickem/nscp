@@ -374,5 +374,6 @@ common:
 module: CheckNSCP
 namespace: check
 platforms:
+- darwin
 - unix
 - windows

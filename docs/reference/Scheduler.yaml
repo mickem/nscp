@@ -165,5 +165,6 @@ common:
 module: Scheduler
 namespace: generic
 platforms:
+- darwin
 - unix
 - windows

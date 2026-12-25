@@ -459,5 +459,6 @@ common:
 module: NSCANgClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows
