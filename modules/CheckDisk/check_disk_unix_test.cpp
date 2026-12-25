@@ -173,3 +173,35 @@ TEST(DiskIoRates, TheTotalSumsRatesAndWeighsLatencyByOperations) {
   EXPECT_EQ(total.percent_disk_time, 11);
   EXPECT_DOUBLE_EQ(total.avg_queue_length, 0.2);
 }
+
+TEST(DiskIoRates, SamplesTooCloseTogetherAreNotARate) {
+  sample before, now;
+  before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
+  // The collector's two fetches at startup: twenty half-millisecond reads in
+  // the ten milliseconds between them would read as a disk that is 100% busy
+  // at 2000 reads a second.
+  now["disk0"] = make_counters(81920, 0, 20, 0, 10, 0);
+  for (const unsigned long long wall_ms : {1ull, 10ull, disk_io_check::rates::min_wall_ms - 1}) {
+    const disk_io_check::disks_type disks = disk_io_check::rates::from_counters(before, now, wall_ms);
+    for (const std::string name : {"disk0", "_Total"}) {
+      const disk_io_check::disk_io d = row(disks, name);
+      EXPECT_EQ(d.reads_per_sec, 0) << name << " over " << wall_ms;
+      EXPECT_EQ(d.percent_disk_time, 0) << name << " over " << wall_ms;
+      EXPECT_DOUBLE_EQ(d.avg_queue_length, 0.0) << name << " over " << wall_ms;
+      EXPECT_EQ(d.percent_idle_time, 100) << name << " over " << wall_ms;
+    }
+  }
+  // At the floor it is one.
+  EXPECT_GT(row(disk_io_check::rates::from_counters(before, now, disk_io_check::rates::min_wall_ms), "disk0").reads_per_sec, 0);
+}
+
+TEST(DiskIoRates, AFastDiskUnderParallelLoadReadsBusyButNotSlow) {
+  sample before, now;
+  before["disk0"] = make_counters(0, 0, 0, 0, 0, 0);
+  // 10 000 reads of 0.1 ms in a second: a light load for an NVMe disk, and a
+  // second of request time. This is why such a source is judged on latency.
+  now["disk0"] = make_counters(40960000, 0, 10000, 0, 1000, 0);
+  const disk_io_check::disk_io d = row(disk_io_check::rates::from_counters(before, now, 1000), "disk0");
+  EXPECT_EQ(d.percent_disk_time, 100);
+  EXPECT_DOUBLE_EQ(d.total_latency, 0.1);
+}

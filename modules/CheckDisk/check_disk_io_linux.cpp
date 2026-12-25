@@ -229,3 +229,6 @@ std::string checkdisk_unix_mount_source_to_disk(const std::string &fsname, const
                                                 const std::function<std::vector<std::string>(const std::string &)> &slaves) {
   return mount_source_to_disk(fsname, canonicalize, slaves);
 }
+
+// Busy time is measured here, and is what says a disk is saturated.
+disk_io_check::load_thresholds disk_io_check::default_load_thresholds() { return {"percent_disk_time > 80", "percent_disk_time > 95"}; }

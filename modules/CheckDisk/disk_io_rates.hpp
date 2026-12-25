@@ -30,9 +30,14 @@ struct counters {
 // The counters of every disk, by the name the rows are reported under.
 typedef std::map<std::string, counters> sample;
 
+// The shortest wall time a rate is taken over. Two samples closer than this
+// (the collector's two fetches at startup are milliseconds apart) say nothing
+// about the disk: a handful of requests fill the whole "interval".
+constexpr unsigned long long min_wall_ms = 500;
+
 // One row per disk in `current`, then `_Total`. A disk that `previous` does
-// not hold, or a wall time of 0 (the first sample), gives a row of zeros
-// that is idle: there is nothing to take a rate over yet. A counter that
+// not hold, or a wall time below min_wall_ms (the first sample has 0), gives
+// a row of zeros that is idle: there is nothing to take a rate over yet. A counter that
 // went backwards (the disk was detached and came back) counts as no change.
 //
 // The time counters are all such a source has to say how busy the disk was,
@@ -40,8 +45,11 @@ typedef std::map<std::string, counters> sample;
 // requests over the wall time: the average number in service. And
 // percent_disk_time is that same share, capped at 100 - what Windows' own
 // "% Disk Time" is - so a disk that serves requests in parallel reads busier
-// than a strict "time with anything outstanding" would. queue_length, the
-// number outstanding at the instant of the sample, has no source and stays 0.
+// than a strict "time with anything outstanding" would, up to 100% on a fast
+// disk that is coping easily. It is a figure to graph, not one to alert on,
+// which is why such a source's default thresholds are on latency (see
+// default_load_thresholds()). queue_length, the number outstanding at the
+// instant of the sample, has no source and stays 0.
 disks_type from_counters(const sample &previous, const sample &current, unsigned long long wall_ms);
 
 }  // namespace rates

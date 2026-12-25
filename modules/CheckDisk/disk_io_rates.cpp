@@ -28,7 +28,7 @@ disks_type from_counters(const sample &previous, const sample &current, const un
     d.name = entry.first;
     d.percent_idle_time = 100;
     const sample::const_iterator before = previous.find(entry.first);
-    if (wall_ms > 0 && before != previous.end()) {
+    if (wall_ms >= min_wall_ms && before != previous.end()) {
       const counters &now = entry.second;
       const counters &old = before->second;
       const unsigned long long reads = delta(now.reads, old.reads);

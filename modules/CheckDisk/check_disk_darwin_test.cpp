@@ -8,8 +8,10 @@
 #include <gtest/gtest.h>
 #include <sys/mount.h>
 
+#include <chrono>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "check_disk_io.hpp"
@@ -137,17 +139,41 @@ TEST(CheckDiskDarwinDiskIo, WhatIsNotADeviceHasNoBackingDisk) {
   EXPECT_EQ(mount_source::backing_disk("/dev/fd/0"), "");
 }
 
-TEST(CheckDiskDarwinDiskIo, TheSecondFetchHasRowsAndATotal) {
+TEST(CheckDiskDarwinDiskIo, AFetchRightAfterAnotherKeepsTheIdleRows) {
   disk_io_check::disk_io_data data;
   ASSERT_TRUE(data.fetch());
   EXPECT_TRUE(data.stored_data());
+  // What the collector does when it starts: the second fetch is milliseconds
+  // after the first, which is no interval to take a rate over.
   ASSERT_TRUE(data.fetch());
+  EXPECT_TRUE(data.stored_data());
   const disk_io_check::disks_type disks = data.get();
   ASSERT_GE(disks.size(), 2u);
   EXPECT_EQ(disks.back().name, "_Total");
   for (const disk_io_check::disk_io &d : disks) {
-    EXPECT_GE(d.percent_disk_time, 0);
-    EXPECT_LE(d.percent_disk_time, 100);
-    EXPECT_EQ(d.percent_disk_time + d.percent_idle_time, 100);
+    EXPECT_EQ(d.percent_disk_time, 0) << d.name;
+    EXPECT_EQ(d.percent_idle_time, 100) << d.name;
+    EXPECT_EQ(d.reads_per_sec, 0) << d.name;
+    EXPECT_DOUBLE_EQ(d.avg_queue_length, 0.0) << d.name;
   }
+}
+
+TEST(CheckDiskDarwinDiskIo, AFetchAfterTheFloorHasRates) {
+  disk_io_check::disk_io_data data;
+  ASSERT_TRUE(data.fetch());
+  std::this_thread::sleep_for(std::chrono::milliseconds(disk_io_check::rates::min_wall_ms + 200));
+  ASSERT_TRUE(data.fetch());
+  for (const disk_io_check::disk_io &d : data.get()) {
+    EXPECT_GE(d.percent_disk_time, 0) << d.name;
+    EXPECT_LE(d.percent_disk_time, 100) << d.name;
+    EXPECT_EQ(d.percent_disk_time + d.percent_idle_time, 100) << d.name;
+  }
+}
+
+TEST(CheckDiskDarwinDiskIo, TheDefaultLoadThresholdsAreOnLatency) {
+  // percent_disk_time is request time here and reads 100% on a fast disk
+  // under parallel load (DiskIoRates.AFastDiskUnderParallelLoadReadsBusyButNotSlow).
+  const disk_io_check::load_thresholds load = disk_io_check::default_load_thresholds();
+  EXPECT_EQ(load.warning, "total_latency > 20");
+  EXPECT_EQ(load.critical, "total_latency > 50");
 }

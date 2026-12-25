@@ -115,12 +115,30 @@ bool darwin_source::read_counters(rates::sample &out) {
   return true;
 }
 
+// percent_disk_time is request time here, not busy time: a disk serving
+// requests side by side reads 100% while it copes easily, so the default
+// asks how long a request takes instead. 20 and 50 ms are where storage is
+// struggling and where it has a real problem, whatever the medium.
+load_thresholds default_load_thresholds() { return {"total_latency > 20", "total_latency > 50"}; }
+
 // A registry read cannot stall the way a WMI query can, so the stop signal is
 // not watched.
 bool disk_io_data::fetch(const threads::stop_signal *) {
-  stored_data_ = false;
   rates::sample current;
-  if (!darwin_source::read_counters(current)) return false;
+  if (!darwin_source::read_counters(current)) {
+    stored_data_ = false;
+    return false;
+  }
+  const long long t = now_ms();
+  // The collector fetches twice in a row when it starts, and a rate over the
+  // few milliseconds between the two is noise that would stand for a whole
+  // interval. Too soon after the last sample, keep that sample as the
+  // baseline and the rows it gave.
+  if (prev_time_ms_ > 0 && t >= prev_time_ms_ && static_cast<unsigned long long>(t - prev_time_ms_) < rates::min_wall_ms) {
+    stored_data_ = true;
+    return true;
+  }
+  stored_data_ = false;
 
   rates::sample previous;
   for (const std::map<std::string, std::vector<unsigned long long> >::value_type &p : prev_raw_) {
@@ -134,7 +152,6 @@ bool disk_io_data::fetch(const threads::stop_signal *) {
     c.write_ns = p.second[5];
     previous[p.first] = c;
   }
-  const long long t = now_ms();
   const unsigned long long wall_ms = prev_time_ms_ > 0 && t > prev_time_ms_ ? static_cast<unsigned long long>(t - prev_time_ms_) : 0ull;
   const disks_type disks = rates::from_counters(previous, current, wall_ms);
 

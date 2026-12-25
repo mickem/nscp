@@ -27,6 +27,7 @@ import {
   perfOf,
   pollQuery,
   setupQueryNscp,
+  onDarwin,
   onWindows,
   describeWithModules,
   itOnDarwin,
@@ -251,6 +252,22 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
     const ioOnly = await names("check_disk_health", "has_space = 0 and name != '_Total'", false);
     expect(disks.length).toBeGreaterThan(0);
     expect(disks.filter((d) => !ioOnly.includes(d)).length).toBeGreaterThan(0);
+  });
+
+  it("the default load thresholds are the platform's own measure of a slow disk", async () => {
+    // Busy time where it is measured. macOS only has the time spent on
+    // requests, which reads 100% on a fast disk under parallel load, so the
+    // defaults are on latency there - for both checks.
+    const load = onDarwin
+      ? ["total_latency > 20", "total_latency > 50"]
+      : ["percent_disk_time > 80", "percent_disk_time > 95"];
+    for (const command of ["check_disk_io", "check_disk_health"]) {
+      const q = await executeQuery(key, command, { "show-default": "true" });
+      const line = messageOf(q);
+      expect(line).toContain(load[0]);
+      expect(line).toContain(load[1]);
+      if (onDarwin) expect(line).not.toContain("percent_disk_time");
+    }
   });
 
   it("check_disk_io reports per-device IO rates after collector warm-up", async () => {

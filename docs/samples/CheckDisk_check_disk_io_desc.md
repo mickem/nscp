@@ -97,3 +97,13 @@ differently there:
 
 `split_io_per_sec` is 0, as on Linux. Latency and the byte and operation
 rates mean what they mean elsewhere.
+
+Because `percent_disk_time` reads 100% on a fast disk that is serving many
+requests at once and coping easily, it is a figure to graph on macOS, not one
+to alert on. The default thresholds are therefore on latency there:
+`warning=total_latency > 20` and `critical=total_latency > 50` (milliseconds),
+where the other platforms default to `percent_disk_time > 80` and `> 95`.
+`-w` and `-c` still bound `percent_disk_time`, as everywhere.
+
+A rate needs two samples at least half a second apart. Until the collector
+has them - the first interval after the agent starts - every disk reads idle.

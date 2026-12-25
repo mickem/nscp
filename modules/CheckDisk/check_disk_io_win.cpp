@@ -232,3 +232,6 @@ bool disk_free_data::fetch() {
 }
 
 }  // namespace disk_free_check
+
+// Busy time is measured here, and is what says a disk is saturated.
+disk_io_check::load_thresholds disk_io_check::default_load_thresholds() { return {"percent_disk_time > 80", "percent_disk_time > 95"}; }

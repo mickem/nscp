@@ -39,8 +39,14 @@ the `disk.growth_spots` diagnostics table work. The mount table comes from `getf
   I/O on the rows of the volumes that live on it, through the APFS container.
   macOS counts the time spent on requests, not the time the disk was busy:
   `percent_disk_time` is that time as a share of the interval, capped at 100,
-  so a disk serving requests in parallel reads busier than it would on Linux.
-  `queue_length` is always 0 - use `avg_queue_length`.
+  so a disk serving requests in parallel reads busier than it would on Linux -
+  100% on a fast SSD that is coping easily. Graph it, but do not alert on it:
+  the default thresholds of `check_disk_io` and the load clause of
+  `check_disk_health` are on latency on macOS (`total_latency > 20` warning,
+  `> 50` critical, in milliseconds) where the other platforms use
+  `percent_disk_time > 80` / `> 95`. A command line that sets its own
+  `percent_disk_time` threshold for every host wants a latency one for the
+  Macs. `queue_length` is always 0 - use `avg_queue_length`.
 
 One reader is not there yet: `check_smart` answers `UNKNOWN` saying it has no
 reader on macOS, never an empty and healthy-looking result. `CheckLogFile` is

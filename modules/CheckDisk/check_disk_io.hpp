@@ -104,6 +104,20 @@ typedef std::list<disk_io> disks_type;
 // passed.
 double average_queue_length(unsigned long long busy_delta, unsigned long long wall_delta);
 
+// The default thresholds on how loaded a disk is, as check_disk_io applies
+// them and check_disk_health folds them into its own. They name the keyword
+// that says "this disk is not keeping up" on the platform, which is not the
+// same one everywhere: Windows and Linux measure the share of time the disk
+// was busy, macOS only the time spent on requests - which adds up across
+// requests served side by side, so a fast disk coping easily reads 100% - and
+// is judged on latency instead. Defined beside the reader, in
+// check_disk_io_<platform>.cpp.
+struct load_thresholds {
+  std::string warning;
+  std::string critical;
+};
+load_thresholds default_load_thresholds();
+
 class disk_io_data {
   boost::shared_mutex mutex_;
   bool fetch_disk_io_;
