@@ -72,7 +72,9 @@ std::string all_messages(const PB::Commands::QueryResponseMessage::Response &r) 
 
 TEST(CheckDiskIo, SecondaryKeywordsCarryTheirOwnPerfLabel) {
   PB::Commands::QueryResponseMessage::Response response;
-  run_io_check({"filter=none", "perf-config=extra(queue_length)"}, response);
+  // The thresholds are spelled out: which keyword the defaults are on is the
+  // platform's choice (default_load_thresholds()), and this is about labels.
+  run_io_check({"filter=none", "warning=percent_disk_time > 80", "critical=percent_disk_time > 95", "perf-config=extra(queue_length)"}, response);
 
   // percent_disk_time is the primary metric and keeps the bare drive name;
   // queue_length adds its own rather than landing on the same label.
@@ -82,7 +84,7 @@ TEST(CheckDiskIo, SecondaryKeywordsCarryTheirOwnPerfLabel) {
 
 TEST(CheckDiskIo, CoReferencedKeywordsGetDistinctLabels) {
   PB::Commands::QueryResponseMessage::Response response;
-  run_io_check({"filter=none", "warning=queue_length > 100 or percent_disk_time > 100 or iops > 10000"}, response);
+  run_io_check({"filter=none", "warning=queue_length > 100 or percent_disk_time > 100 or iops > 10000", "critical=none"}, response);
 
   const std::vector<std::string> aliases = perf_aliases(response);
   ASSERT_EQ(aliases.size(), 3u) << all_messages(response);
@@ -93,7 +95,8 @@ TEST(CheckDiskIo, CoReferencedKeywordsGetDistinctLabels) {
 TEST(CheckDiskIo, PerfConfigOverridesTheLabel) {
   // Both halves of the name stay configurable per keyword.
   PB::Commands::QueryResponseMessage::Response response;
-  run_io_check({"filter=none", "perf-config=percent_disk_time(suffix:_busy)"}, response);
+  run_io_check({"filter=none", "warning=percent_disk_time > 80", "critical=percent_disk_time > 95", "perf-config=percent_disk_time(suffix:_busy)"},
+               response);
 
   EXPECT_TRUE(has_perf(response, "C:_busy")) << all_messages(response);
   EXPECT_FALSE(has_perf(response, "C:"));
