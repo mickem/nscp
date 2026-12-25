@@ -89,9 +89,12 @@ common:
           message_syntax:
             advanced: false
             default_value: '%message%'
-            description: ''
+            description: 'The text of the record. ${name} (or %(name), or the older %name%) is replaced
+              with a field of the result: host, alias (the schedule''s name, or the command), command,
+              status (OK, WARNING, CRITICAL, UNKNOWN), output (the check''s text without performance data),
+              perfdata, and message (both, as the Nagios plugin string).'
             sample: true
-            title: TODO
+            title: MESSAGE TEMPLATE
           ok severity:
             advanced: false
             default_value: informational
@@ -119,9 +122,10 @@ common:
           tag_syntax:
             advanced: false
             default_value: NSCA
-            description: ''
+            description: The TAG field of the record, normally a fixed program name. Takes the same ${name}
+              placeholders as `message_syntax`.
             sample: true
-            title: TODO
+            title: TAG TEMPLATE
           timeout:
             advanced: false
             default_value: '30'

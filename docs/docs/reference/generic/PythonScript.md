@@ -14,11 +14,12 @@ PythonScript = enabled
 
 ## Configuration
 
-| Path / Section                              | Description    |
-|---------------------------------------------|----------------|
-| [/settings/default](#default-values)        | Default values |
-| [/settings/python](#/settings/python)       |                |
-| [/settings/python/scripts](#python-scripts) | Python scripts |
+| Path / Section                                        | Description    |
+|-------------------------------------------------------|----------------|
+| [/settings/default](#default-values)                  | Default values |
+| [/settings/python](#/settings/python)                 |                |
+| [/settings/python/metrics](#/settings/python/metrics) |                |
+| [/settings/python/scripts](#python-scripts)           | Python scripts |
 
 
 ### Default values <a id="/settings/default"></a>
@@ -173,49 +174,25 @@ Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) whe
 password=
 ```
 
-=== "Windows"
+#### Script root <a id="/settings/default/script root"></a>
 
-    #### Script root <a id="/settings/default/script root"></a>
-
-    The folder this module's scripts live in: ${scripts} by default (empty, or \`default\`). \`fleet\` is ${fleet-folder}/scripts, where the fleet sync stages a bundle's \`scripts/\` entries - a bundle that ships scripts sets this to \`fleet\` and refers to them as \`scripts\\<name>\`. \`shared\` is ${shared-path}/scripts; any other value is a folder (${...} tokens expanded). Python and Lua scripts live in its \`python\` and \`lua\` sub-folders. An external script is started in the folder *above* it, with a relative command such as \`scripts\\check.bat\` resolved against that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default] to apply to every script module at once. SECURITY: whoever can write to this folder can change what the service runs. It is also what ext-scr show/delete are confined to and where ext-scr add --import copies to; ext-scr add --script <path> is not bounded by it (an administrator-only action, equivalent to editing the configuration directly).
+The folder this module's scripts live in: ${scripts} by default (empty, or \`default\`). \`fleet\` is ${fleet-folder}/scripts, where the fleet sync stages a bundle's \`scripts/\` entries - a bundle that ships scripts sets this to \`fleet\` and refers to them as \`scripts\\<name>\`. \`shared\` is ${shared-path}/scripts; any other value is a folder (${...} tokens expanded). Python and Lua scripts live in its \`python\` and \`lua\` sub-folders. An external script is started in the folder *above* it, with a relative command such as \`scripts\\check.bat\` resolved against that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default] to apply to every script module at once. SECURITY: whoever can write to this folder can change what the service runs. It is also what ext-scr show/delete are confined to and where ext-scr add --import copies to; ext-scr add --script <path> is not bounded by it (an administrator-only action, equivalent to editing the configuration directly).
 
 
-    | Key            | Description                             |
-    |----------------|-----------------------------------------|
-    | Path:          | [/settings/default](#/settings/default) |
-    | Key:           | script root                             |
-    | Default value: | _N/A_                                   |
+| Key            | Description                             |
+|----------------|-----------------------------------------|
+| Path:          | [/settings/default](#/settings/default) |
+| Key:           | script root                             |
+| Default value: | _N/A_                                   |
 
 
-    **Sample:**
+**Sample:**
 
-    ```
-    [/settings/default]
-    # Script root
-    script root=
-    ```
-
-=== "Linux"
-
-    #### Script root <a id="/settings/default/script root"></a>
-
-    The folder this module's scripts live in: ${scripts} by default (empty, or \`default\`). \`fleet\` is ${fleet-folder}/scripts, where the fleet sync stages a bundle's \`scripts/\` entries - a bundle that ships scripts sets this to \`fleet\` and refers to them as \`scripts\\<name>\`. \`shared\` is ${shared-path}/scripts; any other value is a folder (${...} tokens expanded). Python and Lua scripts live in its \`python\` and \`lua\` sub-folders. An external script is started in the folder *above* it, with a relative command such as \`scripts\\check.bat\` resolved against that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default] to apply to every script module at once. SECURITY: whoever can write to this folder can change what the service runs.
-
-
-    | Key            | Description                             |
-    |----------------|-----------------------------------------|
-    | Path:          | [/settings/default](#/settings/default) |
-    | Key:           | script root                             |
-    | Default value: | _N/A_                                   |
-
-
-    **Sample:**
-
-    ```
-    [/settings/default]
-    # Script root
-    script root=
-    ```
+```
+[/settings/default]
+# Script root
+script root=
+```
 
 #### LISTEN QUEUE <a id="/settings/default/socket queue size"></a>
 
@@ -376,6 +353,41 @@ The folder this module's scripts live in: ${scripts} by default (empty, or \`def
 [/settings/python]
 # Script root
 script root=
+```
+
+### /settings/python/metrics <a id="/settings/python/metrics"></a>
+
+
+
+| Key                       | Default Value | Description   |
+|---------------------------|---------------|---------------|
+| [default](#metrics-level) | full          | Metrics level |
+
+
+```ini
+# 
+[/settings/python/metrics]
+default=full
+```
+
+#### Metrics level <a id="/settings/python/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything and off publishes nothing. Applies to every metric the loaded scripts return from their fetch_metrics callbacks, together. A script can label a metric (the \`labels\` of the dict form); summary keeps the metrics that carry no label and those whose every label value is \`total\` or \`_Total\`, and drops every other labelled one. A script that labels nothing publishes the same at summary as at full, and one that wants a total kept at summary publishes it labelled \`total\`. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data.
+
+
+| Key            | Description                                           |
+|----------------|-------------------------------------------------------|
+| Path:          | [/settings/python/metrics](#/settings/python/metrics) |
+| Key:           | default                                               |
+| Default value: | `full`                                                |
+
+
+**Sample:**
+
+```
+[/settings/python/metrics]
+# Metrics level
+default=full
 ```
 
 ### Python scripts <a id="/settings/python/scripts"></a>

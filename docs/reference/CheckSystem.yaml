@@ -1,4 +1,100 @@
 common:
+  paths:
+    /settings/default:
+      info:
+        advanced: false
+        description: Default values used in other config sections.
+        subkey: false
+        title: Default values
+      keys:
+        allowed hosts:
+          advanced: false
+          default_value: 127.0.0.1
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
+          sample: false
+          title: Allowed hosts
+        bind to:
+          advanced: false
+          default_value: ''
+          description: Allows you to bind server to a specific local address. This has to be a dotted
+            ip address not a host name. Leaving this blank will bind to all available IP addresses.
+          sample: false
+          title: BIND TO ADDRESS
+        cache allowed hosts:
+          advanced: false
+          default_value: 'true'
+          description: If host names (DNS entries) should be cached, improves speed and security somewhat
+            but won't allow you to have dynamic IPs for your Nagios server.
+          sample: false
+          title: Cache list of allowed hosts
+        encoding:
+          advanced: true
+          default_value: ''
+          description: ''
+          sample: false
+          title: NRPE PAYLOAD ENCODING
+        inbox:
+          advanced: false
+          default_value: inbox
+          description: The default channel to post incoming messages on
+          sample: false
+          title: INBOX
+        password:
+          advanced: false
+          default_value: ''
+          description: 'Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) when
+            written by `nscp web install` or `nscp web password --set`; a clear-text value written by
+            hand is still accepted, and is hashed in place when re-set. This is a password to verify against,
+            not key material: NSCA encrypts with its shared secret instead of verifying it, so it keeps
+            its own key under /settings/NSCA/server (or the NSCAClient default target) and never reads
+            this one.'
+          sample: false
+          title: Password
+        script root:
+          advanced: false
+          default_value: ''
+          description: 'The folder this module''s scripts live in: ${scripts} by default (empty, or `default`).
+            `fleet` is ${fleet-folder}/scripts, where the fleet sync stages a bundle''s `scripts/` entries
+            - a bundle that ships scripts sets this to `fleet` and refers to them as `scripts\<name>`.
+            `shared` is ${shared-path}/scripts; any other value is a folder (${...} tokens expanded).
+            Python and Lua scripts live in its `python` and `lua` sub-folders. An external script is started
+            in the folder *above* it, with a relative command such as `scripts\check.bat` resolved against
+            that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere
+            runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default]
+            to apply to every script module at once. SECURITY: whoever can write to this folder can change
+            what the service runs. It is also what ext-scr show/delete are confined to and where ext-scr
+            add --import copies to; ext-scr add --script <path> is not bounded by it (an administrator-only
+            action, equivalent to editing the configuration directly).'
+          sample: false
+          title: Script root
+        socket queue size:
+          advanced: true
+          default_value: '0'
+          description: Number of sockets to queue before starting to refuse new incoming connections.
+            This can be used to tweak the amount of simultaneous sockets that the server accepts.
+          sample: false
+          title: LISTEN QUEUE
+        thread pool:
+          advanced: true
+          default_value: '10'
+          description: ''
+          sample: false
+          title: THREAD POOL
+        timeout:
+          advanced: false
+          default_value: '30'
+          description: Timeout (in seconds) when reading packets on incoming sockets. If the data has
+            not arrived within this time we will bail out.
+          sample: false
+          title: TIMEOUT
+        timezone:
+          advanced: true
+          default_value: local
+          description: Timezone used to render dates such as boot time. Accepts 'local' (default), 'utc',
+            or any POSIX TZ string parseable by Boost.Date_time (e.g. 'MST-07' or 'EST-05EDT,M3.2.0,M11.1.0').
+          sample: false
+          title: Timezone
   queries:
     check_uptime:
       common_fields:
@@ -98,7 +194,7 @@ common:
         short_description: 'Short form of critical: -c N is the same as critical="uptime < N" and replaces
           the default critical.'
 module: CheckSystem
-namespace: check
+namespace: misc
 platforms:
 - unix
 - windows
@@ -107,99 +203,6 @@ unix:
     description: Various system related checks, such as CPU load, process state and memory.
     title: CheckSystem
   paths:
-    /settings/default:
-      info:
-        advanced: false
-        description: Default values used in other config sections.
-        subkey: false
-        title: Default values
-      keys:
-        allowed hosts:
-          advanced: false
-          default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
-            or * (10.0.0.*) to create ranges.
-          sample: false
-          title: Allowed hosts
-        bind to:
-          advanced: false
-          default_value: ''
-          description: Allows you to bind server to a specific local address. This has to be a dotted
-            ip address not a host name. Leaving this blank will bind to all available IP addresses.
-          sample: false
-          title: BIND TO ADDRESS
-        cache allowed hosts:
-          advanced: false
-          default_value: 'true'
-          description: If host names (DNS entries) should be cached, improves speed and security somewhat
-            but won't allow you to have dynamic IPs for your Nagios server.
-          sample: false
-          title: Cache list of allowed hosts
-        encoding:
-          advanced: true
-          default_value: ''
-          description: ''
-          sample: false
-          title: NRPE PAYLOAD ENCODING
-        inbox:
-          advanced: false
-          default_value: inbox
-          description: The default channel to post incoming messages on
-          sample: false
-          title: INBOX
-        password:
-          advanced: false
-          default_value: ''
-          description: 'Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) when
-            written by `nscp web install` or `nscp web password --set`; a clear-text value written by
-            hand is still accepted, and is hashed in place when re-set. This is a password to verify against,
-            not key material: NSCA encrypts with its shared secret instead of verifying it, so it keeps
-            its own key under /settings/NSCA/server (or the NSCAClient default target) and never reads
-            this one.'
-          sample: false
-          title: Password
-        script root:
-          advanced: false
-          default_value: ''
-          description: 'The folder this module''s scripts live in: ${scripts} by default (empty, or `default`).
-            `fleet` is ${fleet-folder}/scripts, where the fleet sync stages a bundle''s `scripts/` entries
-            - a bundle that ships scripts sets this to `fleet` and refers to them as `scripts\<name>`.
-            `shared` is ${shared-path}/scripts; any other value is a folder (${...} tokens expanded).
-            Python and Lua scripts live in its `python` and `lua` sub-folders. An external script is started
-            in the folder *above* it, with a relative command such as `scripts\check.bat` resolved against
-            that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere
-            runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default]
-            to apply to every script module at once. SECURITY: whoever can write to this folder can change
-            what the service runs.'
-          sample: false
-          title: Script root
-        socket queue size:
-          advanced: true
-          default_value: '0'
-          description: Number of sockets to queue before starting to refuse new incoming connections.
-            This can be used to tweak the amount of simultaneous sockets that the server accepts.
-          sample: false
-          title: LISTEN QUEUE
-        thread pool:
-          advanced: true
-          default_value: '10'
-          description: ''
-          sample: false
-          title: THREAD POOL
-        timeout:
-          advanced: false
-          default_value: '30'
-          description: Timeout (in seconds) when reading packets on incoming sockets. If the data has
-            not arrived within this time we will bail out.
-          sample: false
-          title: TIMEOUT
-        timezone:
-          advanced: true
-          default_value: local
-          description: Timezone used to render dates such as boot time. Accepts 'local' (default), 'utc',
-            or any POSIX TZ string parseable by Boost.Date_time (e.g. 'MST-07' or 'EST-05EDT,M3.2.0,M11.1.0').
-          sample: false
-          title: Timezone
     /settings/system/unix:
       info:
         advanced: false
@@ -1291,6 +1294,71 @@ unix:
         short_description: 'Short form of critical: -c N is the same as critical="load > N" and replaces
           the default critical.'
     check_cpu_frequency:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${current_mhz}MHz (${frequency_pct}%)'
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: name != 'total'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): CPU frequency is ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Current frequency in MHz
+        name: current_mhz
+        short_description: ''
+      - generic: false
+        long_description: Current frequency as percent of max
+        name: frequency_pct
+        short_description: ''
+      - generic: false
+        long_description: Maximum frequency in MHz
+        name: max_mhz
+        short_description: ''
+      - generic: false
+        long_description: Minimum frequency in MHz
+        name: min_mhz
+        short_description: ''
+      - generic: false
+        long_description: CPU core name
+        name: name
+        short_description: ''
       info:
         description: Check the CPU clock frequency (current vs max) per core.
     check_cpu_utilization:
@@ -2059,11 +2127,17 @@ unix:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default: physical, cached and swap.'
+        long_description: 'The type of memory to check: physical (RAM, with the page cache counted as
+          used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the
+          kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default:
+          physical, cached and swap.'
         name: type
         repeatable: false
         required: false
-        short_description: 'The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default: physical, cached and swap.'
+        short_description: 'The type of memory to check: physical (RAM, with the page cache counted as
+          used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the
+          kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default:
+          physical, cached and swap.'
       - content_type: 2
         default_value: '20'
         is_simple: false
@@ -3161,6 +3235,130 @@ unix:
         required: false
         short_description: Time window to check for new processes (e.g., 5m, 1h, 30s). Processes first
           seen within this window are considered new.
+    check_sensors:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: fault = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${value} ${unit}'
+        empty-state: unknown
+        empty-syntax: '%(status): No sensors match the filter.'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) sensor(s) seem ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: 1 when the chip itself flags the reading as outside its configured limits (always
+          0 on Windows)
+        name: alarm
+        short_description: ''
+      - generic: false
+        long_description: The chip or device the sensor sits on, e.g. nct6798 or Nuvoton NCT6798D
+        name: chip
+        short_description: ''
+      - generic: false
+        long_description: Clock frequency in MHz; has no value on a sensor that is not a clock, or has
+          no reading
+        name: clock
+        short_description: ''
+      - generic: false
+        long_description: 1 when the chip reports the sensor as failed or disconnected (always 0 on Windows)
+        name: fault
+        short_description: ''
+      - generic: false
+        long_description: The upper limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: high_limit
+        short_description: ''
+      - generic: false
+        long_description: The identifier the data source gives the sensor, e.g. hwmon2/fan1 or /lpc/nct6798d/fan/0
+        name: id
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s label on its chip, e.g. fan1, Vcore or CPU Core #1'
+        name: label
+        short_description: ''
+      - generic: false
+        long_description: 'The reading against the chip''s limits: low (below low_limit), high (above
+          high_limit), ok (within them, or the chip has none) or unknown (no reading)'
+        name: limit_state
+        short_description: ''
+      - generic: false
+        long_description: The lower limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: low_limit
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s name: the chip and the sensor''s label on it, unique on the host'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Fan speed in revolutions per minute; has no value on a sensor that is not a
+          fan, or has no reading
+        name: rpm
+        short_description: ''
+      - generic: false
+        long_description: 'Where the reading comes from: hwmon, LibreHardwareMonitor or OpenHardwareMonitor'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'What the sensor measures: fan, voltage or clock'
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: 'The unit of the reading: RPM for a fan, V for a voltage, MHz for a clock'
+        name: unit
+        short_description: ''
+      - generic: false
+        long_description: The reading, in the sensor's own unit (see unit); unknown when the chip has
+          none to give. Compare it together with type, or use rpm, voltage or clock
+        name: value
+        short_description: ''
+      - generic: false
+        long_description: Voltage in volts; has no value on a sensor that is not a voltage, or has no
+          reading
+        name: voltage
+        short_description: ''
+      info:
+        description: 'Check the motherboard''s hardware sensors: fan speeds, voltages and clocks (hwmon;
+          none on macOS).'
+        experimental: true
     check_service:
       common_fields:
       - count
@@ -3492,101 +3690,6 @@ windows:
       usage and PDH counters.
     title: CheckSystem
   paths:
-    /settings/default:
-      info:
-        advanced: false
-        description: Default values used in other config sections.
-        subkey: false
-        title: Default values
-      keys:
-        allowed hosts:
-          advanced: false
-          default_value: 127.0.0.1
-          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
-            or * (10.0.0.*) to create ranges.
-          sample: false
-          title: Allowed hosts
-        bind to:
-          advanced: false
-          default_value: ''
-          description: Allows you to bind server to a specific local address. This has to be a dotted
-            ip address not a host name. Leaving this blank will bind to all available IP addresses.
-          sample: false
-          title: BIND TO ADDRESS
-        cache allowed hosts:
-          advanced: false
-          default_value: 'true'
-          description: If host names (DNS entries) should be cached, improves speed and security somewhat
-            but won't allow you to have dynamic IPs for your Nagios server.
-          sample: false
-          title: Cache list of allowed hosts
-        encoding:
-          advanced: true
-          default_value: ''
-          description: ''
-          sample: false
-          title: NRPE PAYLOAD ENCODING
-        inbox:
-          advanced: false
-          default_value: inbox
-          description: The default channel to post incoming messages on
-          sample: false
-          title: INBOX
-        password:
-          advanced: false
-          default_value: ''
-          description: 'Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) when
-            written by `nscp web install` or `nscp web password --set`; a clear-text value written by
-            hand is still accepted, and is hashed in place when re-set. This is a password to verify against,
-            not key material: NSCA encrypts with its shared secret instead of verifying it, so it keeps
-            its own key under /settings/NSCA/server (or the NSCAClient default target) and never reads
-            this one.'
-          sample: false
-          title: Password
-        script root:
-          advanced: false
-          default_value: ''
-          description: 'The folder this module''s scripts live in: ${scripts} by default (empty, or `default`).
-            `fleet` is ${fleet-folder}/scripts, where the fleet sync stages a bundle''s `scripts/` entries
-            - a bundle that ships scripts sets this to `fleet` and refers to them as `scripts\<name>`.
-            `shared` is ${shared-path}/scripts; any other value is a folder (${...} tokens expanded).
-            Python and Lua scripts live in its `python` and `lua` sub-folders. An external script is started
-            in the folder *above* it, with a relative command such as `scripts\check.bat` resolved against
-            that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere
-            runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default]
-            to apply to every script module at once. SECURITY: whoever can write to this folder can change
-            what the service runs. It is also what ext-scr show/delete are confined to and where ext-scr
-            add --import copies to; ext-scr add --script <path> is not bounded by it (an administrator-only
-            action, equivalent to editing the configuration directly).'
-          sample: false
-          title: Script root
-        socket queue size:
-          advanced: true
-          default_value: '0'
-          description: Number of sockets to queue before starting to refuse new incoming connections.
-            This can be used to tweak the amount of simultaneous sockets that the server accepts.
-          sample: false
-          title: LISTEN QUEUE
-        thread pool:
-          advanced: true
-          default_value: '10'
-          description: ''
-          sample: false
-          title: THREAD POOL
-        timeout:
-          advanced: false
-          default_value: '30'
-          description: Timeout (in seconds) when reading packets on incoming sockets. If the data has
-            not arrived within this time we will bail out.
-          sample: false
-          title: TIMEOUT
-        timezone:
-          advanced: true
-          default_value: local
-          description: Timezone used to render dates such as boot time. Accepts 'local' (default), 'utc',
-            or any POSIX TZ string parseable by Boost.Date_time (e.g. 'MST-07' or 'EST-05EDT,M3.2.0,M11.1.0').
-          sample: false
-          title: Timezone
     /settings/system/windows:
       info:
         advanced: false
@@ -3703,9 +3806,10 @@ windows:
           advanced: true
           default_value: 'false'
           description: Read CPU load from the PDH counters (Processor Information) instead of the native
-            reader. PDH figures are closer to Task Manager, but a counter can be missing or broken on some
-            hosts, and warmup-state is not supported. On a host with more than 64 logical CPUs (more than one
-            processor group) PDH is used whatever this key says, because the native reader only sees one group.
+            reader. PDH figures are closer to Task Manager, but a counter can be missing or broken on
+            some hosts, and warmup-state is not supported. On a host with more than 64 logical CPUs (more
+            than one processor group) PDH is used whatever this key says, because the native reader only
+            sees one group.
           sample: false
           title: Use PDH to fetch CPU load
     /settings/system/windows/counters:
@@ -7703,13 +7807,13 @@ windows:
       - content_type: 4
         default_value: 'false'
         is_simple: false
-        long_description: Include the System Idle Process (pid 0), as Task Manager and psutil list
-          it. It has no counters to read.
+        long_description: Include the System Idle Process (pid 0), as Task Manager and psutil list it.
+          It has no counters to read.
         name: scan-idle
         repeatable: false
         required: false
-        short_description: Include the System Idle Process (pid 0), as Task Manager and psutil list
-          it. It has no counters to read.
+        short_description: Include the System Idle Process (pid 0), as Task Manager and psutil list it.
+          It has no counters to read.
       - content_type: 4
         default_value: 'false'
         is_simple: false
@@ -8236,6 +8340,130 @@ windows:
         repeatable: false
         required: false
         short_description: Maximum recursion depth for --recursive (-1 = unlimited)
+    check_sensors:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: fault = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${value} ${unit}'
+        empty-state: unknown
+        empty-syntax: '%(status): No sensors match the filter.'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) sensor(s) seem ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: 1 when the chip itself flags the reading as outside its configured limits (always
+          0 on Windows)
+        name: alarm
+        short_description: ''
+      - generic: false
+        long_description: The chip or device the sensor sits on, e.g. nct6798 or Nuvoton NCT6798D
+        name: chip
+        short_description: ''
+      - generic: false
+        long_description: Clock frequency in MHz; has no value on a sensor that is not a clock, or has
+          no reading
+        name: clock
+        short_description: ''
+      - generic: false
+        long_description: 1 when the chip reports the sensor as failed or disconnected (always 0 on Windows)
+        name: fault
+        short_description: ''
+      - generic: false
+        long_description: The upper limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: high_limit
+        short_description: ''
+      - generic: false
+        long_description: The identifier the data source gives the sensor, e.g. hwmon2/fan1 or /lpc/nct6798d/fan/0
+        name: id
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s label on its chip, e.g. fan1, Vcore or CPU Core #1'
+        name: label
+        short_description: ''
+      - generic: false
+        long_description: 'The reading against the chip''s limits: low (below low_limit), high (above
+          high_limit), ok (within them, or the chip has none) or unknown (no reading)'
+        name: limit_state
+        short_description: ''
+      - generic: false
+        long_description: The lower limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: low_limit
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s name: the chip and the sensor''s label on it, unique on the host'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Fan speed in revolutions per minute; has no value on a sensor that is not a
+          fan, or has no reading
+        name: rpm
+        short_description: ''
+      - generic: false
+        long_description: 'Where the reading comes from: hwmon, LibreHardwareMonitor or OpenHardwareMonitor'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'What the sensor measures: fan, voltage or clock'
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: 'The unit of the reading: RPM for a fan, V for a voltage, MHz for a clock'
+        name: unit
+        short_description: ''
+      - generic: false
+        long_description: The reading, in the sensor's own unit (see unit); unknown when the chip has
+          none to give. Compare it together with type, or use rpm, voltage or clock
+        name: value
+        short_description: ''
+      - generic: false
+        long_description: Voltage in volts; has no value on a sensor that is not a voltage, or has no
+          reading
+        name: voltage
+        short_description: ''
+      info:
+        description: 'Check the motherboard''s hardware sensors: fan speeds, voltages and clocks, as published
+          by LibreHardwareMonitor or OpenHardwareMonitor.'
+        experimental: true
     check_service:
       common_fields:
       - count
@@ -8604,6 +8832,175 @@ windows:
         required: false
         short_description: 'Short form of critical: -c N is the same as critical="temperature > N" and
           replaces the default critical.'
+    check_vmware_guest:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: memory_swapped > 0 or cpu_stolen_pct > 10
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: 'VMware guest: CPU stolen ${cpu_stolen_pct}%, ballooned ${memory_ballooned}, swapped
+          ${memory_swapped}, host info ${host_info}'
+        empty-state: unknown
+        empty-syntax: 'No VMware guest counters found (VM Processor, VM Memory): not a VMware guest, VMware
+          Tools is not installed, or its counters cannot be read'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: host_info != 'available' or memory_ballooned > 0 or cpu_stolen_pct > 5
+      fields:
+      - generic: false
+        long_description: Effective speed of the VM's vCPUs in MHz (counter 'Effective VM Speed in MHz')
+        name: cpu_effective_mhz
+        short_description: ''
+      - generic: false
+        long_description: Clock speed of the host's processors in MHz (counter 'Host processor speed in
+          MHz'); 0 when the host withholds it
+        name: cpu_host_mhz
+        short_description: ''
+      - generic: false
+        long_description: CPU limit the host applies to the VM in MHz; -1 when there is none (unlimited)
+        name: cpu_limit
+        short_description: ''
+      - generic: false
+        long_description: Load of the VM's vCPUs in percent as the host measures it (counter '% Processor
+          Time' of 'VM Processor(_Total)')
+        name: cpu_load
+        short_description: ''
+      - generic: false
+        long_description: CPU reservation of the VM in MHz
+        name: cpu_reservation
+        short_description: ''
+      - generic: false
+        long_description: CPU shares of the VM
+        name: cpu_shares
+        short_description: ''
+      - generic: false
+        long_description: CPU stolen time accumulated since VMware Tools started counting, in milliseconds
+          (counter 'CPU stolen time')
+        name: cpu_stolen_ms
+        short_description: ''
+      - generic: false
+        long_description: 'CPU stolen time in percent of the vCPU time that passed: how long the vCPUs
+          were ready to run but the host did not schedule them, sampled over one second and divided by
+          vcpus (the guest-side view of CPU ready). 0 when the counter could not be read twice'
+        name: cpu_stolen_pct
+        short_description: ''
+      - generic: false
+        long_description: CPU stolen time in milliseconds per second of wall clock, over all vCPUs (not
+          normalised)
+        name: cpu_stolen_rate
+        short_description: ''
+      - generic: false
+        long_description: 'Whether the figures can be trusted: available; hidden (the counter sets exist
+          but the host withholds its figures - host processor speed, effective speed and mapped memory
+          all read 0, as with tools.guestlib.enableHostInfo = FALSE - so a 0 elsewhere proves nothing);
+          partial (a counter set, or a counter the default thresholds need, did not resolve)'
+        name: host_info
+        short_description: ''
+      - generic: false
+        long_description: Memory the host estimates the guest is actively using, in bytes (supports size
+          units, e.g. 'memory_active > 4G')
+        name: memory_active
+        short_description: ''
+      - generic: false
+        long_description: 'Memory the balloon driver has reclaimed from the guest for the host, in bytes:
+          above 0 means the host is short of memory'
+        name: memory_ballooned
+        short_description: ''
+      - generic: false
+        long_description: Memory limit the host applies to the VM, in bytes; -1 when there is none (unlimited)
+        name: memory_limit
+        short_description: ''
+      - generic: false
+        long_description: Guest memory backed by host memory, in bytes
+        name: memory_mapped
+        short_description: ''
+      - generic: false
+        long_description: Host memory spent on virtualisation overhead for the VM, in bytes
+        name: memory_overhead
+        short_description: ''
+      - generic: false
+        long_description: Memory reservation of the VM, in bytes
+        name: memory_reservation
+        short_description: ''
+      - generic: false
+        long_description: Guest memory shared with other VMs through transparent page sharing, in bytes
+        name: memory_shared
+        short_description: ''
+      - generic: false
+        long_description: Host memory saved by page sharing, in bytes
+        name: memory_shared_saved
+        short_description: ''
+      - generic: false
+        long_description: Memory shares of the VM (a share count, not a size)
+        name: memory_shares
+        short_description: ''
+      - generic: false
+        long_description: 'Guest memory the host has swapped to disk, in bytes: above 0 means guest memory
+          accesses can wait on the host''s disk'
+        name: memory_swapped
+        short_description: ''
+      - generic: false
+        long_description: Memory the host would like the VM to have (its balloon target), in bytes (counter
+          'Memory Target Size')
+        name: memory_target
+        short_description: ''
+      - generic: false
+        long_description: Memory the host has granted the VM and the guest is using, in bytes (counter
+          'Memory Used in MB')
+        name: memory_used
+        short_description: ''
+      - generic: false
+        long_description: The counters that did not resolve, as 'VM Processor\<counter>' / 'VM Memory\<counter>',
+          comma separated; empty when all did
+        name: missing_counters
+        short_description: ''
+      - generic: false
+        long_description: 'Always ''vmware'': the guest is reported as one row'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Logical processors the guest sees (its vCPUs); cpu_stolen_pct is normalised
+          by this
+        name: vcpus
+        short_description: ''
+      info:
+        description: 'Check host contention as a VMware guest sees it: CPU stolen time, ballooned and
+          host-swapped memory, and the limits, reservations and shares the host applies (the VM Processor
+          / VM Memory counters VMware Tools installs).'
+        experimental: true
     check_w32time:
       common_fields:
       - count

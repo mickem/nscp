@@ -71,30 +71,242 @@ common:
               prefer configuring it as a separate target and selecting it with `target=`.'
             sample: true
             title: ALLOW HOST OVERRIDE
+          allow recipient override:
+            advanced: false
+            default_value: 'false'
+            description: 'Let a request choose `recipient=` and `sender=` while this target''s configured
+              AUTH credentials are used. Off by default: the agent holds the mailbox credentials, so a
+              caller able to run submit_smtp would otherwise be able to send mail of their choosing through
+              the operator''s authenticated account. Only consulted when the target carries a password:
+              a request that supplies its own credentials, and one that keeps the configured addresses,
+              are unaffected. `allow host override = true` implies this.'
+            sample: true
+            title: ALLOW RECIPIENT OVERRIDE
+          ca:
+            advanced: false
+            default_value: ${ca-path}
+            description: 'Certificate authority bundle used to verify the submission server''s certificate.
+              Defaults to the agent''s trusted bundle: the distribution''s CA store on unix, and the exported
+              Windows ROOT store on Windows. Set to `none` to fall back to OpenSSL''s built-in default
+              paths, which on Windows do not include the system certificate store.'
+            sample: true
+            title: CA
+          confirm:
+            advanced: false
+            default_value: '1'
+            description: 'With `notify = changes`: how many results in a row a status takes before it
+              counts (default 1). A check that changes status more often than this sends nothing. The
+              first results after a restart are not counted when they are UNKNOWN.'
+            sample: true
+            title: CONFIRM
+          ehlo-hostname:
+            advanced: false
+            default_value: ''
+            description: Hostname to advertise in EHLO. Defaults to the agent's hostname; some submission
+              services require a real FQDN here.
+            sample: true
+            title: EHLO HOSTNAME
+          forget after:
+            advanced: false
+            default_value: 48h
+            description: 'With `notify = changes`: how long a check may go without a result before it
+              counts as removed and is forgotten, e.g. 48h (default) or 8d. Set it longer than the longest
+              interval of the checks the target is sent, or a check that runs less often is forgotten
+              between its runs. 0 never forgets. Time the agent was not running does not count.'
+            sample: true
+            title: FORGET AFTER
+          format:
+            advanced: false
+            default_value: html
+            description: '`html` (default) sends an HTML body with a plain-text alternative, when the
+              template is an HTML one: the built-in mail, or an .html `template file`. `text` sends the
+              plain text alone.'
+            sample: true
+            title: FORMAT
+          heartbeat:
+            advanced: false
+            default_value: '0'
+            description: 'With `notify = changes`: how often to mail a summary of the target even when
+              nothing changed, e.g. 24h, so that a mail that does not arrive says the agent is not running
+              or cannot reach the server. Kind `heartbeat`: how many checks are tracked and the incidents
+              open. Counted from the last heartbeat, or from when the target started; none is sent at
+              start-up. 0 (default) sends none. Ignored, with an error in the log, on a target with `notify
+              = all`.'
+            sample: true
+            title: HEARTBEAT
+          heartbeat subject:
+            advanced: false
+            default_value: '[${kind_title}] NSClient++ on ${host}: ${summary}'
+            description: Subject template of a heartbeat mail, one line, with the syntax of `subject`.
+              Its fields are host, time, status (OK, or the worst problem open), kind_title, summary ("12
+              checks, 1 problem"), checks, problems and every. Empty sends the built-in subject.
+            sample: true
+            title: HEARTBEAT SUBJECT
+          heartbeat template file:
+            advanced: false
+            default_value: ''
+            description: 'A Mustache template file for the body of a heartbeat mail, as `template file`
+              is for an alert: an .html or .htm file is an HTML body with a plain-text alternative, any
+              other file plain text. Besides the fields of `heartbeat subject` it has has_open, open (alias,
+              status, since, duration for each open problem) and more. Empty (the default) sends the built-in
+              heartbeat mail.'
+            sample: true
+            title: HEARTBEAT TEMPLATE FILE
+          heartbeat text template file:
+            advanced: false
+            default_value: ''
+            description: A Mustache template file for the plain-text alternative of an HTML heartbeat
+              body. Without it the text is the HTML with its tags removed (or the built-in heartbeat text,
+              beside the built-in heartbeat HTML).
+            sample: true
+            title: HEARTBEAT TEXT TEMPLATE FILE
           host:
             advanced: true
             default_value: ''
             description: The target server to report results to.
             sample: true
             title: TARGET HOST
+          insecure-skip-verify:
+            advanced: false
+            default_value: 'false'
+            description: When true, skip certificate validation on the server. Only safe for self-signed
+              test environments; never set this on a production submission service.
+            sample: true
+            title: SKIP TLS CERT VERIFY
+          minimum status:
+            advanced: false
+            default_value: warning
+            description: 'With `notify = changes`: the least a problem has to be to be mailed: `warning`
+              (default, any problem), `unknown` (UNKNOWN or CRITICAL) or `critical`. A problem below it
+              opens no incident, so its recovery is not mailed either.'
+            sample: true
+            title: MINIMUM STATUS
+          notify:
+            advanced: false
+            default_value: all
+            description: 'Which results become mail. `all` (default) sends every result that reaches the
+              channel, as it arrives. `changes` sends one mail when a check goes into a problem status
+              (kind `problem`), one when it moves to another problem status (`change`, e.g. WARNING to
+              CRITICAL), one when it is OK again (`recovery`), a `reminder` while it stays the same if
+              `remind every` is set, and with `notify removed` one when it stops reporting (`removed`).
+              Mails are then sent from a queue, retried until the server takes them, and threaded per
+              incident. Only results on the channel are tracked: submit_smtp and `nscp smtp test` always
+              send at once.'
+            sample: true
+            title: NOTIFY
+          notify removed:
+            advanced: false
+            default_value: 'false'
+            description: 'With `notify = changes`: mail every tracked check that stops reporting (see
+              `forget after`) once more before it is forgotten, as kind `removed` with status UNKNOWN
+              - in its incident''s thread when one is open, as a mail of its own otherwise. Removing many
+              schedules at once sends one mail per check. Off (default) only logs a warning for a check
+              with an incident open.'
+            sample: true
+            title: NOTIFY REMOVED
+          password:
+            advanced: false
+            default_value: ''
+            description: SMTP AUTH password. Stored sensitive. Credentials are only sent over a TLS /
+              STARTTLS-secured connection; a submission with a password configured and security=none fails
+              instead of sending them in clear.
+            sample: true
+            title: AUTH PASSWORD
           port:
             advanced: true
             default_value: ''
             description: The target server port
             sample: true
             title: TARGET PORT
+          recipient:
+            advanced: false
+            default_value: nscp@localhost
+            description: 'Who the mail goes to: one address, or several separated by commas. Every address
+              gets the same mail and is listed in its To: header. If the server refuses one of them the
+              mail is not sent to any.'
+            sample: true
+            title: RECIPIENT
+          remind every:
+            advanced: false
+            default_value: '0'
+            description: 'With `notify = changes`: how long a problem may last before it is mailed again
+              as a reminder, e.g. 4h or 30m. 0 (default) never reminds.'
+            sample: true
+            title: REMIND EVERY
           retries:
             advanced: false
             default_value: '3'
             description: Number of times to retry sending.
             sample: true
             title: RETRIES
+          security:
+            advanced: false
+            default_value: starttls
+            description: Connection security. `starttls` (default, port 587) connects in clear and upgrades
+              to TLS before AUTH; `tls` (alias `ssl`) connects with TLS immediately (port 465); `none`
+              is plain SMTP and is only safe for trusted internal relays.
+            sample: true
+            title: TRANSPORT SECURITY
+          sender:
+            advanced: false
+            default_value: nscp@localhost
+            description: 'Envelope sender / From: header. Use a real address (e.g. alerts@example.com)
+              - public providers like Gmail and Microsoft 365 reject submissions where From: differs from
+              the authenticated mailbox.'
+            sample: true
+            title: SENDER
+          subject:
+            advanced: false
+            default_value: '[${kind_title}] ${alias} on ${host} is ${status}'
+            description: 'Subject template, one line. ${name} (or %(name), or the older %name%) is replaced
+              with a field of the result: host, time, alias (the schedule''s name, or the command), command,
+              status (OK, WARNING, CRITICAL, UNKNOWN), output (the check''s text without performance data),
+              perfdata, and message (both, as the Nagios plugin string). %source% is the same as ${alias}.'
+            sample: true
+            title: SUBJECT
+          template:
+            advanced: false
+            default_value: ''
+            description: 'A one-line body template, sent as plain text. The same fields and syntax as
+              `subject`; write \n for a line break. Empty (the default) sends the built-in mail: the check,
+              its status, its output and a table of its performance data, as HTML with a plain-text alternative.
+              Ignored when `template file` is set.'
+            sample: true
+            title: TEMPLATE
+          template file:
+            advanced: false
+            default_value: ''
+            description: 'A Mustache template file for the body, for when one line is not enough: {{name}}
+              prints a field, {{#name}}...{{/name}} repeats for each item of a list (lines, and perf inside
+              a line) or prints when the field is set, {{^name}}...{{/name}} prints when it is not. The
+              fields are those of `subject`, plus is_ok, is_warning, is_critical, is_unknown, is_problem,
+              has_perf and lines. A file named .html or .htm is an HTML body: its values are escaped,
+              and it is sent with a plain-text alternative beside it. Any other file is sent as plain
+              text. When set it replaces `template`.'
+            sample: true
+            title: TEMPLATE FILE
+          text template file:
+            advanced: false
+            default_value: ''
+            description: A Mustache template file for the plain-text alternative of an HTML body. Without
+              it the text is the HTML with its tags removed (or the built-in text, beside the built-in
+              HTML).
+            sample: true
+            title: TEXT TEMPLATE FILE
           timeout:
             advanced: false
             default_value: '30'
             description: Timeout (in seconds) when reading/writing packets to/from sockets.
             sample: true
             title: TIMEOUT
+          username:
+            advanced: false
+            default_value: ''
+            description: SMTP AUTH username. Empty disables auth (only valid for unauthenticated relays).
+              For Gmail use the full Google account address; for Microsoft 365 use the UPN. App passwords
+              work for both.
+            sample: true
+            title: AUTH USERNAME
   queries:
     submit_smtp:
       common_options:
@@ -240,27 +452,39 @@ common:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: Recipient address (one per submission).
+        long_description: Recipient address, or several separated by commas.
         name: recipient
         repeatable: false
         required: false
-        short_description: Recipient address (one per submission).
+        short_description: Recipient address, or several separated by commas.
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: Subject template; %source% / %message% are substituted.
+        long_description: Subject template; ${name} placeholders such as ${alias}, ${status} and ${output}
+          are substituted.
         name: subject
         repeatable: false
         required: false
-        short_description: Subject template; %source% / %message% are substituted.
+        short_description: Subject template; ${name} placeholders such as ${alias}, ${status} and ${output}
+          are substituted.
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: Body template; %source% / %message% are substituted.
+        long_description: Body template; the same placeholders as the subject, and \n for a line break.
         name: template
         repeatable: false
         required: false
-        short_description: Body template; %source% / %message% are substituted.
+        short_description: Body template; the same placeholders as the subject, and \n for a line break.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'html (default) or text: whether an HTML body is sent, or its plain-text alternative
+          alone.'
+        name: format
+        repeatable: false
+        required: false
+        short_description: 'html (default) or text: whether an HTML body is sent, or its plain-text alternative
+          alone.'
       - content_type: 2
         default_value: ''
         is_simple: true

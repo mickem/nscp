@@ -386,7 +386,7 @@ Native Icinga 2 agent: connect to an Icinga 2 parent over the cluster protocol a
 | [allowed ciphers](#allowed-ciphers)                           |                            | ALLOWED CIPHERS              |
 | [certificate directory](#certificate-directory)               | ${certificate-path}/icinga | CERTIFICATE DIRECTORY        |
 | [certificate request interval](#certificate-request-interval) | 86400                      | CERTIFICATE REQUEST INTERVAL |
-| [endpoint name](#endpoint-name)                               | mime-desktop               | ENDPOINT NAME                |
+| [endpoint name](#endpoint-name)                               | runnervm4wwbs              | ENDPOINT NAME                |
 | [parent endpoint](#parent-endpoint)                           |                            | PARENT ENDPOINT              |
 | [parent fingerprint](#parent-fingerprint)                     |                            | PARENT FINGERPRINT           |
 | [parent host](#parent-host)                                   |                            | PARENT HOST                  |
@@ -408,7 +408,7 @@ Native Icinga 2 agent: connect to an Icinga 2 parent over the cluster protocol a
 allow arguments=true
 certificate directory=${certificate-path}/icinga
 certificate request interval=86400
-endpoint name=mime-desktop
+endpoint name=runnervm4wwbs
 parent port=5665
 second parent port=5665
 threads=4
@@ -497,25 +497,49 @@ Seconds between requests for a renewed certificate on an open connection; one is
 certificate request interval=86400
 ```
 
-#### ENDPOINT NAME <a id="/settings/Icinga/agent/endpoint name"></a>
+=== "Windows"
 
-This agent's endpoint name, the CN of its certificate. Must match the Endpoint object on the master. Defaults to the lower-cased host name.
+    #### ENDPOINT NAME <a id="/settings/Icinga/agent/endpoint name"></a>
 
-
-| Key            | Description                                       |
-|----------------|---------------------------------------------------|
-| Path:          | [/settings/Icinga/agent](#/settings/Icinga/agent) |
-| Key:           | endpoint name                                     |
-| Default value: | `mime-desktop`                                    |
+    This agent's endpoint name, the CN of its certificate. Must match the Endpoint object on the master. Defaults to the lower-cased host name.
 
 
-**Sample:**
+    | Key            | Description                                       |
+    |----------------|---------------------------------------------------|
+    | Path:          | [/settings/Icinga/agent](#/settings/Icinga/agent) |
+    | Key:           | endpoint name                                     |
+    | Default value: | `runnervm4wwbs`                                   |
 
-```
-[/settings/Icinga/agent]
-# ENDPOINT NAME
-endpoint name=mime-desktop
-```
+
+    **Sample:**
+
+    ```
+    [/settings/Icinga/agent]
+    # ENDPOINT NAME
+    endpoint name=runnervm4wwbs
+    ```
+
+=== "Linux"
+
+    #### ENDPOINT NAME <a id="/settings/Icinga/agent/endpoint name"></a>
+
+    This agent's endpoint name, the CN of its certificate. Must match the Endpoint object on the master. Defaults to the lower-cased host name.
+
+
+    | Key            | Description                                       |
+    |----------------|---------------------------------------------------|
+    | Path:          | [/settings/Icinga/agent](#/settings/Icinga/agent) |
+    | Key:           | endpoint name                                     |
+    | Default value: | `e04aa131de1d`                                    |
+
+
+    **Sample:**
+
+    ```
+    [/settings/Icinga/agent]
+    # ENDPOINT NAME
+    endpoint name=e04aa131de1d
+    ```
 
 #### PARENT ENDPOINT <a id="/settings/Icinga/agent/parent endpoint"></a>
 

@@ -2763,8 +2763,8 @@ unix:
 
           Multiple options can be used to check more than one mount or wildcards can be used to indicate
           multiple drives to check. Examples: drive=/, drive=/home, drive=*, drive=all-drives. drive=*
-          leaves out pseudo filesystems (proc, tmpfs, the volumes macOS hides, ...); drive=all-mounts lists
-          every mount whose mount point is a directory, those included.'
+          leaves out pseudo filesystems (proc, tmpfs, the volumes macOS hides, ...); drive=all-mounts
+          lists every mount whose mount point is a directory, those included.'
         name: drive
         repeatable: false
         required: false
@@ -2779,10 +2779,10 @@ unix:
         short_description: A list of drives (mount points) not to check
       - content_type: 2
         default_value: ''
-        is_simple: false
-        long_description: Filesystem types drive=* and drive=all-mounts leave out, by name or by the
-          part before the first dot (fuse covers fuse.sshfs). Such a mount is never looked into, so an
-          automounter's (autofs) is not triggered.
+        is_simple: true
+        long_description: Filesystem types drive=* and drive=all-mounts leave out, by name or by the part
+          before the first dot (fuse covers fuse.sshfs). Such a mount is never looked into, so an automounter's
+          (autofs) is not triggered.
         name: exclude-type
         repeatable: false
         required: false
