@@ -47,7 +47,7 @@ Because NSClient++ serves the same API, a host can change agent without its serv
 2. Older NCPA releases remain in its archive: 2.4.1 was the last for 32-bit Windows, 1.8.1 the last for XP.
 3. A legacy build that is installed by hand.
 4. The README lists x86-64 builds only.
-5. NSClient++: Apple silicon only, experimental, without the disk and log-file checks. NCPA: macOS 13 and later.
+5. NSClient++: Apple silicon only, experimental, without the log-file checks and disk I/O. NCPA: macOS 13 and later.
 6. NCPA is Python, packaged together with its interpreter, so the host needs no Python of its own.
 
 See [Supported platforms](../setup/supported-platforms.md) and [Installing](../setup/installing.md).
@@ -123,7 +123,8 @@ check's verdict on the value it measured.
 2. Percentages of the last sample; NCPA reports milliseconds of CPU time since boot.
 3. Without `swapped_in` and `swapped_out`.
 4. Without `opts`, `max_file_length` and `max_path_length`, and without the pseudo file systems NCPA lists with a
-   size of 0 (`cgroup2`, `/run/credentials/*`). Empty on macOS.
+   size of 0 (`cgroup2`, `/run/credentials/*`). On macOS the volumes the system hides (`/System/Volumes/Data`,
+   `Preboot`, `VM`, `Update`) are left out too, so only `/` and the volumes the Finder shows are listed.
 5. Without `dropin` and `dropout`. The values are per-second rates, not counters since boot, so without `delta`
    they differ from NCPA's. The Windows loopback interface is not listed.
 6. Without `timezone` and `os_release`, and with one of `release` and `version` depending on the platform.

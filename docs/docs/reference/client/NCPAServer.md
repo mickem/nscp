@@ -197,12 +197,12 @@ check's own message as UNKNOWN.
     `check_drivesize` judges; NCPA's is used over used plus the space left to users, so on a file system with
     reserved blocks it is a little higher.
 *   The pseudo file systems NCPA lists with a size of 0 - `cgroup2` (`/sys/fs/cgroup`) and systemd's
-    `/run/credentials/*` mounts - are left out, as `check_drivesize drive=*` leaves them out.
+    `/run/credentials/*` mounts - are left out, as `check_drivesize drive=*` leaves them out. On macOS that includes
+    the volumes the system hides (`/System/Volumes/Data`, `Preboot`, `VM`, `Update`), which NCPA lists: only `/`
+    and the volumes the Finder shows are listed.
 *   On Windows the loopback (`Loopback Pseudo-Interface 1`) is not listed under `interface`: `check_network` lists
     network adapters, and it is not one. Interfaces may also be listed in another order than NCPA's.
 *   A walk of the root fills `cpu/percent` and `services`, which NCPA leaves empty there.
-*   `disk` is empty on macOS, where the `CheckDisk` module is not built (so `nscp ncpa install` does not enable it
-    there); a check on it answers UNKNOWN.
 *   `disk/mount`, `disk/physical`, a disk's `opts`, `max_file_length` and `max_path_length`, an interface's `dropin`
     and `dropout`, and a process's CPU and memory values have no source and are left out. A process check therefore
     has no "Processes Matched" list below its line and no `cpu` or `memory` perfdata, and the processes filters
