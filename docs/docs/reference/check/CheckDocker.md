@@ -206,7 +206,7 @@ Failed to connect to docker daemon at '/var/run/missing.sock': Failed to connect
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     <a id="check_docker_container"></a>
 
@@ -444,7 +444,7 @@ OK: build cache 13752766549 (reclaimable 13752766549)|'docker build cache'=13752
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
 
 
@@ -661,7 +661,7 @@ Failed to connect to docker daemon at '/var/run/missing.sock': Failed to connect
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
 
 
@@ -903,7 +903,7 @@ OK: app-backend: 0 restarts, up 236s, exit=0 oom=0|'app-backend restarts'=0;0;0
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     <a id="check_docker_restarts_container"></a>
 
@@ -1162,7 +1162,7 @@ OK: web-frontend: cpu 1%, memory 12.4MB of 15.35GB (0%), app-backend: cpu 2%, me
 
     This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
 
-=== "Linux"
+=== "Linux / macOS"
 
     <a id="check_docker_stats_container"></a>
 
@@ -1304,7 +1304,7 @@ timeout=10
     endpoint=\\.\pipe\docker_engine
     ```
 
-=== "Linux"
+=== "Linux / macOS"
 
     #### DOCKER ENDPOINT <a id="/settings/docker/endpoint"></a>
 

@@ -1,5 +1,7 @@
 # CheckMSSQL
 
+*Available on Windows, Linux only.*
+
 !!! warning "Experimental"
 
     This module is experimental: it works, but its options, filter keywords
@@ -3073,11 +3075,12 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ## Configuration
 
-| Path / Section                                  | Description        |
-|-------------------------------------------------|--------------------|
-| [/settings/mssql](#/settings/mssql)             |                    |
-| [/settings/mssql/facts](#/settings/mssql/facts) |                    |
-| [/settings/mssql/targets](#sql-server-targets)  | SQL SERVER TARGETS |
+| Path / Section                                      | Description        |
+|-----------------------------------------------------|--------------------|
+| [/settings/mssql](#/settings/mssql)                 |                    |
+| [/settings/mssql/facts](#/settings/mssql/facts)     |                    |
+| [/settings/mssql/metrics](#/settings/mssql/metrics) |                    |
+| [/settings/mssql/targets](#sql-server-targets)      | SQL SERVER TARGETS |
 
 
 ### /settings/mssql <a id="/settings/mssql"></a>
@@ -3412,6 +3415,62 @@ Collect the \`mssql.databases\` fact set: one record per database the login may 
 [/settings/mssql/facts]
 # MSSQL DATABASES FACTS
 mssql.databases=false
+```
+
+### /settings/mssql/metrics <a id="/settings/mssql/metrics"></a>
+
+
+
+| Key                                 | Default Value | Description            |
+|-------------------------------------|---------------|------------------------|
+| [counters](#engine-counter-metrics) |               | ENGINE COUNTER METRICS |
+| [default](#metrics-level)           | full          | Metrics level          |
+
+
+```ini
+# 
+[/settings/mssql/metrics]
+default=full
+```
+
+#### ENGINE COUNTER METRICS <a id="/settings/mssql/metrics/counters"></a>
+
+Level for mssql.counters: the engine counters of the configured server (hit ratio, page life expectancy, batch, compilation, lazy write, deadlock and lock wait rates, latch wait). They describe the server as a whole and have no per-instance samples, so summary publishes the same as full. Empty (the default) inherits 'default'.
+
+
+| Key            | Description                                         |
+|----------------|-----------------------------------------------------|
+| Path:          | [/settings/mssql/metrics](#/settings/mssql/metrics) |
+| Key:           | counters                                            |
+| Default value: | _N/A_                                               |
+
+
+**Sample:**
+
+```
+[/settings/mssql/metrics]
+# ENGINE COUNTER METRICS
+counters=
+```
+
+#### Metrics level <a id="/settings/mssql/metrics/default"></a>
+
+How much of this module's metrics to publish (on /api/v2/metrics, /api/v2/openmetrics, the web UI dashboard and every metrics consumer): full (the default) publishes everything; summary keeps each section's totals and drops its per-instance samples (none here: the engine counters describe the server as a whole, so summary publishes the same as full), and is a strict subset of full - no key moves; off publishes nothing. The other keys in this section override it for one section, and an empty one inherits it. Also accepted: true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors keep running and checks see the same data. Applies while \`metrics\` under [/settings/mssql] is on; the server is read at every level, off included, so to stop the reads turn \`metrics\` off.
+
+
+| Key            | Description                                         |
+|----------------|-----------------------------------------------------|
+| Path:          | [/settings/mssql/metrics](#/settings/mssql/metrics) |
+| Key:           | default                                             |
+| Default value: | `full`                                              |
+
+
+**Sample:**
+
+```
+[/settings/mssql/metrics]
+# Metrics level
+default=full
 ```
 
 ### SQL SERVER TARGETS <a id="/settings/mssql/targets"></a>

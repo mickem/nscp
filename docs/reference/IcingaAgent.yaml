@@ -5,6 +5,20 @@ common:
     experimental: true
     title: IcingaAgent
   paths:
+    /settings/Icinga/agent/commands:
+      info:
+        advanced: false
+        description: 'Icinga check commands this agent answers as an NSClient++ query: `<Icinga command>
+          = <query> <argument>...`. An argument may use the macros the master sends with the check, as
+          the command''s own arguments do on the master (`disk-windows = check_drivesize drive=$disk_win_path$`):
+          an argument whose macro has no value is left out, and one that is a single list macro becomes
+          one argument per element. An alias here takes precedence over the built-in translation of the
+          same command (see `translate commands`). Commands that import `ifw-api` name their own query
+          and are not looked up here.'
+        subkey: true
+        title: Icinga command aliases
+darwin:
+  paths:
     /settings/Icinga/agent:
       info:
         advanced: false
@@ -48,7 +62,7 @@ common:
           title: CERTIFICATE REQUEST INTERVAL
         endpoint name:
           advanced: false
-          default_value: mime-desktop
+          default_value: sjc22-bm213-45a36c6f-3e28-4eeb-bd14-e76a1b4dcbc7-deed64fb19e2.local
           description: This agent's endpoint name, the CN of its certificate. Must match the Endpoint
             object on the master. Defaults to the lower-cased host name.
           sample: false
@@ -167,20 +181,337 @@ common:
             the CA or the pin up front.'
           sample: false
           title: TRUST ON FIRST USE
-    /settings/Icinga/agent/commands:
-      info:
-        advanced: false
-        description: 'Icinga check commands this agent answers as an NSClient++ query: `<Icinga command>
-          = <query> <argument>...`. An argument may use the macros the master sends with the check, as
-          the command''s own arguments do on the master (`disk-windows = check_drivesize drive=$disk_win_path$`):
-          an argument whose macro has no value is left out, and one that is a single list macro becomes
-          one argument per element. An alias here takes precedence over the built-in translation of the
-          same command (see `translate commands`). Commands that import `ifw-api` name their own query
-          and are not looked up here.'
-        subkey: true
-        title: Icinga command aliases
 module: IcingaAgent
 namespace: client
 platforms:
+- darwin
 - unix
 - windows
+unix:
+  paths:
+    /settings/Icinga/agent:
+      info:
+        advanced: false
+        description: 'Native Icinga 2 agent: connect to an Icinga 2 parent over the cluster protocol and
+          run the checks it schedules.'
+        subkey: false
+        title: Icinga agent
+      keys:
+        allow arguments:
+          advanced: false
+          default_value: 'true'
+          description: Whether the parent may pass arguments to the checks it runs. True (the default)
+            because Icinga CheckCommands carry their thresholds as arguments; false runs only argument-less
+            queries and aliases defined on the agent. Which queries the parent may run at all is the permission
+            policy's job (/settings/permissions).
+          sample: false
+          title: ALLOW ARGUMENTS
+        allowed ciphers:
+          advanced: false
+          default_value: ''
+          description: OpenSSL cipher list for TLS 1.2 and earlier. Empty (the default) leaves the library's
+            own selection in place. TLS 1.3 suites are not affected by it.
+          sample: false
+          title: ALLOWED CIPHERS
+        certificate directory:
+          advanced: false
+          default_value: ${certificate-path}/icinga
+          description: Where the agent keeps <endpoint name>.crt, <endpoint name>.key and ca.crt. Generated
+            on first start.
+          sample: false
+          title: CERTIFICATE DIRECTORY
+        certificate request interval:
+          advanced: false
+          default_value: '86400'
+          description: Seconds between requests for a renewed certificate on an open connection; one is
+            also sent on every connect. The parent only issues a new certificate within 30 days of the
+            current one expiring (or when its CA is newer than the agent's), so the default, a day like
+            the Icinga agent's, renews in time on a connection that stays up for months. 0 asks only on
+            connect.
+          sample: false
+          title: CERTIFICATE REQUEST INTERVAL
+        endpoint name:
+          advanced: false
+          default_value: 2e002aa3104a
+          description: This agent's endpoint name, the CN of its certificate. Must match the Endpoint
+            object on the master. Defaults to the lower-cased host name.
+          sample: false
+          title: ENDPOINT NAME
+        parent endpoint:
+          advanced: false
+          default_value: ''
+          description: 'The parent''s endpoint name, the CN of its certificate. Required: a parent presenting
+            any other certificate is refused, even one the Icinga CA signed. It is also the principal
+            checks run as, so the permission policy sees `IcingaAgent:<parent endpoint>`.'
+          sample: false
+          title: PARENT ENDPOINT
+        parent fingerprint:
+          advanced: false
+          default_value: ''
+          description: 'SHA-256 fingerprint of the parent''s certificate, as `openssl x509 -noout -fingerprint
+            -sha256 -in <cert>` prints it (colons and the `SHA256 Fingerprint=` prefix are optional).
+            Pins the parent on the first connection, before the agent has the Icinga CA - the equivalent
+            of `icinga2 node setup --trustedcert`. Once the CA is stored the parent is verified against
+            it instead, so a renewed parent certificate keeps working. Empty (the default): no pin.'
+          sample: false
+          title: PARENT FINGERPRINT
+        parent host:
+          advanced: false
+          default_value: ''
+          description: Address of the Icinga 2 master or satellite to connect to. Empty (the default)
+            leaves the agent disabled.
+          sample: false
+          title: PARENT HOST
+        parent port:
+          advanced: false
+          default_value: '5665'
+          description: The parent's cluster port.
+          sample: false
+          title: PARENT PORT
+        second parent endpoint:
+          advanced: false
+          default_value: ''
+          description: 'The second parent''s endpoint name, the CN of its certificate. Required with `second
+            parent host`, for the same reason as `parent endpoint`. Checks it schedules run as `IcingaAgent:<second
+            parent endpoint>`: a permission policy rule for `IcingaAgent` alone covers both parents, one
+            for `IcingaAgent:<parent endpoint>` only the first.'
+          sample: false
+          title: SECOND PARENT ENDPOINT
+        second parent fingerprint:
+          advanced: false
+          default_value: ''
+          description: 'SHA-256 fingerprint of the second parent''s certificate, pinning it on the first
+            connection the way `parent fingerprint` pins the first parent. Each parent has a certificate
+            of its own, so each has its own pin. Empty (the default): no pin.'
+          sample: false
+          title: SECOND PARENT FINGERPRINT
+        second parent host:
+          advanced: false
+          default_value: ''
+          description: 'Address of the other endpoint in the parent zone, when that zone has two: two
+            masters, or two satellites. The agent keeps a connection to both parents at the same time,
+            as the Icinga agent does: each of them runs the checks it is responsible for, and a check
+            scheduled by a parent the agent is not connected to fails on that parent. Empty (the default):
+            one parent.'
+          sample: false
+          title: SECOND PARENT HOST
+        second parent port:
+          advanced: false
+          default_value: '5665'
+          description: The second parent's cluster port.
+          sample: false
+          title: SECOND PARENT PORT
+        threads:
+          advanced: false
+          default_value: '4'
+          description: How many checks run at the same time.
+          sample: false
+          title: WORKER THREADS
+        ticket:
+          advanced: false
+          default_value: ''
+          description: 'A ticket from `icinga2 pki ticket --cn <endpoint name>` on the master. With it
+            the master signs the agent''s certificate right away; without it the request waits for `icinga2
+            ca sign` on the master. Treat it as a password: it does not expire, and whoever holds it can
+            have the master sign a certificate for this endpoint name. The agent sends it to the parent
+            on every connect, so on a first connection that is not verified (no `ca.crt`, no `parent fingerprint`)
+            it goes to whoever answers at `parent host` - and at `second parent host`, when there are
+            two parents.'
+          sample: false
+          title: TICKET
+        tls version:
+          advanced: false
+          default_value: 1.2+
+          description: 'Which TLS versions the agent negotiates with its parent, in the same vocabulary
+            as the other servers and clients: an exact version (1.0, 1.1, 1.2, 1.3), a trailing + for
+            that version or later, or `any`. The default, 1.2+, is what Icinga 2 accepts out of the box.'
+          sample: false
+          title: TLS VERSION
+        translate commands:
+          advanced: false
+          default_value: 'true'
+          description: 'Whether the agent answers the Windows check commands of the Icinga Template Library
+            under their Icinga names: `disk-windows`, `load-windows`, `memory-windows`, `swap-windows`,
+            `service-windows`, `procs-windows`, `uptime-windows`, `users-windows`, `network-windows`,
+            `perfmon-windows`, `update-windows`, `ping-windows` and the `nscp-local` commands. The master
+            sends such a command with the variables the service set (`disk_win_warn`, `disk_win_path`,
+            ...); the agent turns them into the matching query and its `-w` / `-c`, so a host that ran
+            the Icinga 2 agent keeps its services unchanged. True (the default); false runs only `ifw-api`
+            commands, the aliases under `commands` and queries called by their own name.'
+          sample: false
+          title: TRANSLATE ICINGA COMMANDS
+        trust on first use:
+          advanced: false
+          default_value: 'true'
+          description: 'Whether the agent may make its first connection without being able to verify the
+            parent: no `ca.crt` in the certificate directory yet and no `parent fingerprint`. Only the
+            certificate exchange happens on such a connection, never a check - but the exchange includes
+            the `ticket`, and the CA the agent trusts from then on is the one that peer sends. True (the
+            default) is how `icinga2 node setup` behaves without `--trustedcert`; set it to false to require
+            the CA or the pin up front.'
+          sample: false
+          title: TRUST ON FIRST USE
+windows:
+  paths:
+    /settings/Icinga/agent:
+      info:
+        advanced: false
+        description: 'Native Icinga 2 agent: connect to an Icinga 2 parent over the cluster protocol and
+          run the checks it schedules.'
+        subkey: false
+        title: Icinga agent
+      keys:
+        allow arguments:
+          advanced: false
+          default_value: 'true'
+          description: Whether the parent may pass arguments to the checks it runs. True (the default)
+            because Icinga CheckCommands carry their thresholds as arguments; false runs only argument-less
+            queries and aliases defined on the agent. Which queries the parent may run at all is the permission
+            policy's job (/settings/permissions).
+          sample: false
+          title: ALLOW ARGUMENTS
+        allowed ciphers:
+          advanced: false
+          default_value: ''
+          description: OpenSSL cipher list for TLS 1.2 and earlier. Empty (the default) leaves the library's
+            own selection in place. TLS 1.3 suites are not affected by it.
+          sample: false
+          title: ALLOWED CIPHERS
+        certificate directory:
+          advanced: false
+          default_value: ${certificate-path}/icinga
+          description: Where the agent keeps <endpoint name>.crt, <endpoint name>.key and ca.crt. Generated
+            on first start.
+          sample: false
+          title: CERTIFICATE DIRECTORY
+        certificate request interval:
+          advanced: false
+          default_value: '86400'
+          description: Seconds between requests for a renewed certificate on an open connection; one is
+            also sent on every connect. The parent only issues a new certificate within 30 days of the
+            current one expiring (or when its CA is newer than the agent's), so the default, a day like
+            the Icinga agent's, renews in time on a connection that stays up for months. 0 asks only on
+            connect.
+          sample: false
+          title: CERTIFICATE REQUEST INTERVAL
+        endpoint name:
+          advanced: false
+          default_value: runnervm4wwbs
+          description: This agent's endpoint name, the CN of its certificate. Must match the Endpoint
+            object on the master. Defaults to the lower-cased host name.
+          sample: false
+          title: ENDPOINT NAME
+        parent endpoint:
+          advanced: false
+          default_value: ''
+          description: 'The parent''s endpoint name, the CN of its certificate. Required: a parent presenting
+            any other certificate is refused, even one the Icinga CA signed. It is also the principal
+            checks run as, so the permission policy sees `IcingaAgent:<parent endpoint>`.'
+          sample: false
+          title: PARENT ENDPOINT
+        parent fingerprint:
+          advanced: false
+          default_value: ''
+          description: 'SHA-256 fingerprint of the parent''s certificate, as `openssl x509 -noout -fingerprint
+            -sha256 -in <cert>` prints it (colons and the `SHA256 Fingerprint=` prefix are optional).
+            Pins the parent on the first connection, before the agent has the Icinga CA - the equivalent
+            of `icinga2 node setup --trustedcert`. Once the CA is stored the parent is verified against
+            it instead, so a renewed parent certificate keeps working. Empty (the default): no pin.'
+          sample: false
+          title: PARENT FINGERPRINT
+        parent host:
+          advanced: false
+          default_value: ''
+          description: Address of the Icinga 2 master or satellite to connect to. Empty (the default)
+            leaves the agent disabled.
+          sample: false
+          title: PARENT HOST
+        parent port:
+          advanced: false
+          default_value: '5665'
+          description: The parent's cluster port.
+          sample: false
+          title: PARENT PORT
+        second parent endpoint:
+          advanced: false
+          default_value: ''
+          description: 'The second parent''s endpoint name, the CN of its certificate. Required with `second
+            parent host`, for the same reason as `parent endpoint`. Checks it schedules run as `IcingaAgent:<second
+            parent endpoint>`: a permission policy rule for `IcingaAgent` alone covers both parents, one
+            for `IcingaAgent:<parent endpoint>` only the first.'
+          sample: false
+          title: SECOND PARENT ENDPOINT
+        second parent fingerprint:
+          advanced: false
+          default_value: ''
+          description: 'SHA-256 fingerprint of the second parent''s certificate, pinning it on the first
+            connection the way `parent fingerprint` pins the first parent. Each parent has a certificate
+            of its own, so each has its own pin. Empty (the default): no pin.'
+          sample: false
+          title: SECOND PARENT FINGERPRINT
+        second parent host:
+          advanced: false
+          default_value: ''
+          description: 'Address of the other endpoint in the parent zone, when that zone has two: two
+            masters, or two satellites. The agent keeps a connection to both parents at the same time,
+            as the Icinga agent does: each of them runs the checks it is responsible for, and a check
+            scheduled by a parent the agent is not connected to fails on that parent. Empty (the default):
+            one parent.'
+          sample: false
+          title: SECOND PARENT HOST
+        second parent port:
+          advanced: false
+          default_value: '5665'
+          description: The second parent's cluster port.
+          sample: false
+          title: SECOND PARENT PORT
+        threads:
+          advanced: false
+          default_value: '4'
+          description: How many checks run at the same time.
+          sample: false
+          title: WORKER THREADS
+        ticket:
+          advanced: false
+          default_value: ''
+          description: 'A ticket from `icinga2 pki ticket --cn <endpoint name>` on the master. With it
+            the master signs the agent''s certificate right away; without it the request waits for `icinga2
+            ca sign` on the master. Treat it as a password: it does not expire, and whoever holds it can
+            have the master sign a certificate for this endpoint name. The agent sends it to the parent
+            on every connect, so on a first connection that is not verified (no `ca.crt`, no `parent fingerprint`)
+            it goes to whoever answers at `parent host` - and at `second parent host`, when there are
+            two parents.'
+          sample: false
+          title: TICKET
+        tls version:
+          advanced: false
+          default_value: 1.2+
+          description: 'Which TLS versions the agent negotiates with its parent, in the same vocabulary
+            as the other servers and clients: an exact version (1.0, 1.1, 1.2, 1.3), a trailing + for
+            that version or later, or `any`. The default, 1.2+, is what Icinga 2 accepts out of the box.'
+          sample: false
+          title: TLS VERSION
+        translate commands:
+          advanced: false
+          default_value: 'true'
+          description: 'Whether the agent answers the Windows check commands of the Icinga Template Library
+            under their Icinga names: `disk-windows`, `load-windows`, `memory-windows`, `swap-windows`,
+            `service-windows`, `procs-windows`, `uptime-windows`, `users-windows`, `network-windows`,
+            `perfmon-windows`, `update-windows`, `ping-windows` and the `nscp-local` commands. The master
+            sends such a command with the variables the service set (`disk_win_warn`, `disk_win_path`,
+            ...); the agent turns them into the matching query and its `-w` / `-c`, so a host that ran
+            the Icinga 2 agent keeps its services unchanged. True (the default); false runs only `ifw-api`
+            commands, the aliases under `commands` and queries called by their own name.'
+          sample: false
+          title: TRANSLATE ICINGA COMMANDS
+        trust on first use:
+          advanced: false
+          default_value: 'true'
+          description: 'Whether the agent may make its first connection without being able to verify the
+            parent: no `ca.crt` in the certificate directory yet and no `parent fingerprint`. Only the
+            certificate exchange happens on such a connection, never a check - but the exchange includes
+            the `ticket`, and the CA the agent trusts from then on is the one that peer sends. True (the
+            default) is how `icinga2 node setup` behaves without `--trustedcert`; set it to false to require
+            the CA or the pin up front.'
+          sample: false
+          title: TRUST ON FIRST USE

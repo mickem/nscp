@@ -43,6 +43,7 @@ A list of all available queries (check commands)
 | [check_nps_auth](#check_nps_auth) *(experimental)*                         | Check NPS authentication outcomes, rejection percentages and reason codes over a time window.                                 |
 | [check_nps_counters](#check_nps_counters) *(experimental)*                 | Check the installed NPS/RADIUS performance counters using two samples.                                                        |
 | [check_rds_broker](#check_rds_broker) *(experimental)*                     | Check the Remote Desktop Connection Broker counterset (failed/pending connections).                                           |
+| [check_rds_experience](#check_rds_experience) *(experimental)*             | Check per-session RDP experience quality (round-trip time, bandwidth, frame quality, skipped frames).                         |
 | [check_rds_licenses](#check_rds_licenses) *(experimental)*                 | Check Remote Desktop licensing (CAL key packs: issued versus available licenses).                                             |
 | [check_rds_session_load](#check_rds_session_load) *(experimental)*         | Check per-session resource usage (CPU, working set, protocol bytes).                                                          |
 | [check_rds_sessions](#check_rds_sessions) *(experimental)*                 | Check session counts on a session host (active, inactive, total).                                                             |
@@ -2224,6 +2225,216 @@ This command also accepts the standard [help options](../common-options.md#stand
 | instance | Counter instance (empty for the single-instance counters)                                              |
 | label    | Counter name suffixed with the instance name when the counterset is multi-instance (unique per record) |
 | value    | Value of the counter                                                                                   |
+
+This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
+
+### check_rds_experience
+
+Check per-session RDP experience quality (round-trip time, bandwidth, frame quality, skipped frames).
+
+#### About `check_rds_experience`
+
+`check_rds_experience` reports what a Remote Desktop session feels like to the
+person using it: one record per connected RDP session with the transport's
+round-trip time and detected bandwidth, and the graphics pipeline's frame
+quality, encoding time and skipped frames. `check_rds_session_load` tells you
+which session is eating the host; this check tells you which session is slow,
+and whether the client, the network or the server is to blame.
+
+The data comes from two performance counter sets that Windows still calls
+`RemoteFX Network` and `RemoteFX Graphics`. The name is historical: the
+RemoteFX vGPU feature was disabled and removed in 2020 (KB4570006), but the
+counter sets stayed and are what the RDP transport and graphics pipeline
+publish on current Windows. Nothing needs to be enabled for them.
+
+RDP prefers UDP and falls back to TCP, and it keeps the TCP connection open
+under a UDP session, so both transports can show figures at once. `rtt`,
+`base_rtt` and `bandwidth` are read from one transport, never a mix: UDP when
+the session has UDP figures, TCP otherwise. The `transport` keyword says which
+(`udp` or `tcp`), and `tcp_rtt`, `udp_rtt` and so on are there when you want a
+specific one. Round trips are in milliseconds and bandwidth in kbit/s, as
+Windows reports them.
+
+The two sets are joined on the session's instance name (`RDP-Tcp <n>`). A
+session that only one set knows still gets a record; `has_network` and
+`has_graphics` say which half was measured. If the graphics counter set cannot
+be read at all the check still reports the transport keywords, with
+`has_graphics` false on every record (the reason is in the agent's debug
+log); if the network set cannot be read the check is UNKNOWN.
+
+A keyword whose half was not measured reads 0, which matters wherever low is
+bad. Guard such thresholds with the matching flag: `frame_quality < 50 and
+has_graphics = 1` rather than `frame_quality < 50`, and `bandwidth < 1000 and
+has_network = 1` rather than `bandwidth < 1000` - otherwise a session without
+graphics counters reads as quality 0, and one without transport counters as
+0 kbit/s, and both alert.
+
+The frame rates and the three `frames_skipped_*` keywords are per-second rates
+and need two samples: pass `averages=true`, which makes the check take about
+two seconds (one per counter set). Without it they read 0; the round-trip
+times, bandwidth, frame quality and encoding time do not need it.
+
+There are no default thresholds, and no connected remote session is OK ("No
+remote sessions found"), since that is the normal state of most hosts most of
+the time. Only `rtt` is emitted as perfdata by default; any keyword used in a
+threshold adds its own. Instances are named after the connection, not the
+user - correlate the `RDP-Tcp <n>` number with `quser`/`qwinsta`.
+
+**Jump to section:**
+
+* [Sample Commands](#check_rds_experience_samples)
+* [Data sources and privileges](#check_rds_experience_sources)
+* [Command-line Arguments](#check_rds_experience_options)
+* [Filter keywords](#check_rds_experience_filter_keys)
+
+
+<a id="check_rds_experience_samples"></a>
+#### Sample Commands
+
+**Show the experience quality of every connected RDP session:**
+
+```
+check_rds_experience
+OK: RDP-Tcp 3: rtt 42ms, 18400kbit/s, frame quality 90%, RDP-Tcp 7: rtt 187ms, 940kbit/s, frame quality 65%|'RDP-Tcp 3_rtt'=42ms;0;0 'RDP-Tcp 7_rtt'=187ms;0;0
+```
+
+**Alert on round-trip time:**
+
+```
+check_rds_experience "warning=rtt > 150" "critical=rtt > 300"
+WARNING: RDP-Tcp 7: rtt 187ms, 940kbit/s, frame quality 65%|'RDP-Tcp 3_rtt'=42ms;150;300 'RDP-Tcp 7_rtt'=187ms;150;300
+```
+
+**Alert on skipped frames and say who is to blame (per-second rates need `averages=true`):**
+
+```
+check_rds_experience averages=true "warning=frames_skipped > 5" "detail-syntax=${session}: skipped ${frames_skipped_client}/s client, ${frames_skipped_network}/s network, ${frames_skipped_server}/s server"
+WARNING: RDP-Tcp 7: skipped 0/s client, 9/s network, 0/s server|'RDP-Tcp 3_frames_skipped'=0;5;0 'RDP-Tcp 7_frames_skipped'=9;5;0 ...
+```
+
+**Alert on poor frame quality, only where it was measured:**
+
+```
+check_rds_experience "warning=frame_quality < 70 and has_graphics = 1" "critical=frame_quality < 40 and has_graphics = 1"
+WARNING: RDP-Tcp 7: rtt 187ms, 940kbit/s, frame quality 65%|...
+```
+
+**With nobody connected over RDP the check is OK:**
+
+```
+check_rds_experience
+OK: No remote sessions found
+```
+
+**On a host without the counter sets the check reports UNKNOWN with a clear message:**
+
+```
+check_rds_experience
+Remote Desktop Services counters (RemoteFX Network) not available - is the role installed on this host? (...)
+```
+
+
+
+<a id="check_rds_experience_sources"></a>
+#### Data sources and privileges
+
+| Platform | Source                                                                                                                                                                                                       | Provides                                                                                                                                                                                                   | Privilege        | Notes  |
+|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------|--------|
+| Windows  | PDH counters `RemoteFX Network` (Current/Base TCP and UDP RTT, Current TCP/UDP Bandwidth, Loss rate, Retransmission rate, FEC rate, Total Sent/Received Bytes)                                               | one row per connected RDP session (RDP-Tcp &lt;n&gt;): transport, rtt, base_rtt, bandwidth and their tcp_/udp_ variants, loss_rate, retransmission_rate, fec_rate, sent_bytes, received_bytes, has_network | *not determined* | note 1 |
+| Windows  | PDH counters `RemoteFX Graphics` (Average Encoding Time, Frame Quality, Frames Skipped/Second - Insufficient Client/Network/Server Resources, Input/Output/Source Frames/Second, Graphics Compression ratio) | frame_quality, encoding_time, frames_skipped and its _client/_network/_server parts, input_fps, output_fps, source_fps, compression_ratio, has_graphics                                                    | *not determined* | note 2 |
+
+1. The set kept the RemoteFX name after the RemoteFX vGPU was removed (KB4570006); it is the RDP transport counter set. A counter the host lacks is skipped as long as one counter of the object resolves. *Without it:* A missing counter set returns UNKNOWN "Remote Desktop Services counters (RemoteFX Network) not available - is the role installed on this host? (...)", whether or not the graphics set answers
+2. The per-second counters need a second sample, taken one second later only with averages=true; otherwise they read 0. *Without it:* A missing counter set is logged at debug and leaves has_graphics false and the graphics keywords at 0 on every session; so does a session without an instance in the set, without the log line
+
+*Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
+
+
+<a id="check_rds_experience_options"></a>
+#### Command-line Arguments
+
+        
+| Option                                     | Default Value | Description                                                                                                                                 |
+|--------------------------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| [averages](#check_rds_experience_averages) | false         | Collect a second sample after one second so the per-second keywords (frames_skipped*, input_fps, output_fps, source_fps) carry real values. |
+
+
+
+<h5 id="check_rds_experience_averages">averages:</h5>
+
+Collect a second sample after one second so the per-second keywords (frames_skipped*, input_fps, output_fps, source_fps) carry real values.
+
+*Default Value:* `false`
+
+
+**Common options:**
+
+These options are shared by all filter based commands and are described on the [common options](../common-options.md#common-options) page; the default values below are specific to this command.
+
+
+| Option                                                                                                               | Default Value                                                                 |
+|----------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------|
+| <a id="check_rds_experience_filter"></a>[filter](../common-options.md#filter)                                        |                                                                               |
+| <a id="check_rds_experience_warning"></a>[warning](../common-options.md#warning)                                     |                                                                               |
+| <a id="check_rds_experience_warn"></a>[warn](../common-options.md#warn)                                              |                                                                               |
+| <a id="check_rds_experience_critical"></a>[critical](../common-options.md#critical)                                  |                                                                               |
+| <a id="check_rds_experience_crit"></a>[crit](../common-options.md#crit)                                              |                                                                               |
+| <a id="check_rds_experience_ok"></a>[ok](../common-options.md#ok)                                                    |                                                                               |
+| <a id="check_rds_experience_debug"></a>[debug](../common-options.md#debug)                                           | false                                                                         |
+| <a id="check_rds_experience_show-all"></a>[show-all](../common-options.md#show-all)                                  | false                                                                         |
+| <a id="check_rds_experience_empty-state"></a>[empty-state](../common-options.md#empty-state)                         | ok                                                                            |
+| <a id="check_rds_experience_perf-config"></a>[perf-config](../common-options.md#perf-config)                         |                                                                               |
+| <a id="check_rds_experience_escape-html"></a>[escape-html](../common-options.md#escape-html)                         | false                                                                         |
+| <a id="check_rds_experience_list-separator"></a>[list-separator](../common-options.md#list-separator)                | ,                                                                             |
+| <a id="check_rds_experience_top-syntax"></a>[top-syntax](../common-options.md#top-syntax)                            | ${status}: ${list}                                                            |
+| <a id="check_rds_experience_ok-syntax"></a>[ok-syntax](../common-options.md#ok-syntax)                               |                                                                               |
+| <a id="check_rds_experience_empty-syntax"></a>[empty-syntax](../common-options.md#empty-syntax)                      | No remote sessions found                                                      |
+| <a id="check_rds_experience_detail-syntax"></a>[detail-syntax](../common-options.md#detail-syntax)                   | ${session}: rtt ${rtt}ms, ${bandwidth}kbit/s, frame quality ${frame_quality}% |
+| <a id="check_rds_experience_perf-syntax"></a>[perf-syntax](../common-options.md#perf-syntax)                         | ${session}                                                                    |
+| <a id="check_rds_experience_show-query"></a>[show-query](../common-options.md#show-query)                            | false                                                                         |
+| <a id="check_rds_experience_byte-unit"></a>[byte-unit](../common-options.md#byte-unit)                               |                                                                               |
+| <a id="check_rds_experience_c"></a>[c](../common-options.md#c)                                                       |                                                                               |
+| <a id="check_rds_experience_decimal-separator"></a>[decimal-separator](../common-options.md#decimal-separator)       |                                                                               |
+| <a id="check_rds_experience_decimals"></a>[decimals](../common-options.md#decimals)                                  | -1                                                                            |
+| <a id="check_rds_experience_thousands-separator"></a>[thousands-separator](../common-options.md#thousands-separator) |                                                                               |
+| <a id="check_rds_experience_w"></a>[w](../common-options.md#w)                                                       |                                                                               |
+
+
+This command also accepts the standard [help options](../common-options.md#standard-options): help, help-pb, show-default, help-short.
+
+
+<a id="check_rds_experience_filter_keys"></a>
+#### Filter keywords
+
+| Option                 | Description                                                                                                                                              |
+|------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| bandwidth              | Bandwidth the transport currently detects, in kbit/s (udp_bandwidth or tcp_bandwidth, see transport; 0 when has_network is false)                        |
+| base_rtt               | Base (best observed) round-trip time in milliseconds (base_udp_rtt or base_tcp_rtt, see transport)                                                       |
+| base_tcp_rtt           | Base TCP round-trip time in milliseconds                                                                                                                 |
+| base_udp_rtt           | Base UDP round-trip time in milliseconds                                                                                                                 |
+| compression_ratio      | Compression ratio of the graphics stream                                                                                                                 |
+| encoding_time          | Average time to encode a frame, in milliseconds                                                                                                          |
+| fec_rate               | Forward error correction rate in percent                                                                                                                 |
+| frame_quality          | Quality of the output frames as a percentage of the source frame quality (0 when has_graphics is false)                                                  |
+| frames_skipped         | Frames skipped per second for any reason: client, network and server together (needs averages=true, otherwise 0)                                         |
+| frames_skipped_client  | Frames skipped per second because the client could not keep up (needs averages=true, otherwise 0)                                                        |
+| frames_skipped_network | Frames skipped per second because the network could not keep up (needs averages=true, otherwise 0)                                                       |
+| frames_skipped_server  | Frames skipped per second because the server could not keep up (needs averages=true, otherwise 0)                                                        |
+| has_graphics           | Whether the session has graphics counters (frame_quality, encoding_time, frames_skipped); false means those keywords read 0 without having been measured |
+| has_network            | Whether the session has transport counters (rtt, bandwidth, loss); false means those keywords read 0 without having been measured                        |
+| input_fps              | Frames per second handed to the encoder (needs averages=true, otherwise 0)                                                                               |
+| loss_rate              | Packet loss rate in percent                                                                                                                              |
+| output_fps             | Frames per second sent to the client (needs averages=true, otherwise 0)                                                                                  |
+| received_bytes         | Bytes received from the client since the session connected                                                                                               |
+| retransmission_rate    | Packet retransmission rate in percent                                                                                                                    |
+| rtt                    | Current round-trip time in milliseconds on the transport the session uses (udp_rtt or tcp_rtt, see transport; 0 when has_network is false)               |
+| sent_bytes             | Bytes sent to the client since the session connected                                                                                                     |
+| session                | Counter instance name of the remote session (RDP-Tcp <n>)                                                                                                |
+| source_fps             | Frames per second the session produced (needs averages=true, otherwise 0)                                                                                |
+| tcp_bandwidth          | Bandwidth detected on the TCP transport, in kbit/s                                                                                                       |
+| tcp_rtt                | Current TCP round-trip time in milliseconds                                                                                                              |
+| transport              | Transport that rtt, base_rtt and bandwidth are read from: udp when the session has UDP figures, otherwise tcp                                            |
+| udp_bandwidth          | Bandwidth detected on the UDP transport, in kbit/s                                                                                                       |
+| udp_rtt                | Current UDP round-trip time in milliseconds                                                                                                              |
 
 This command also supports the [common filter keywords](../common-options.md#common-filter-keywords): count, total, ok_count, warn_count, crit_count, problem_count, list, ok_list, warn_list, crit_list, problem_list, detail_list, sep, status.
 

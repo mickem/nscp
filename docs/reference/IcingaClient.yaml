@@ -390,5 +390,6 @@ common:
 module: IcingaClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows

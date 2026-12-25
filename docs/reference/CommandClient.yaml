@@ -37,5 +37,6 @@ common:
 module: CommandClient
 namespace: generic
 platforms:
+- darwin
 - unix
 - windows

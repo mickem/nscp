@@ -1605,5 +1605,6 @@ common:
 module: CheckSecurity
 namespace: check
 platforms:
+- darwin
 - unix
 - windows

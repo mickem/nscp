@@ -385,172 +385,6 @@ common:
         short_description: ''
       info:
         description: Combined per-drive health check (free space + I/O metrics).
-    check_disk_io:
-      common_fields:
-      - count
-      - crit_count
-      - crit_list
-      - detail_list
-      - list
-      - ok_count
-      - ok_list
-      - problem_count
-      - problem_list
-      - sep
-      - status
-      - total
-      - warn_count
-      - warn_list
-      common_options:
-        byte-unit: ''
-        crit: ''
-        critical: percent_disk_time > 95
-        debug: 'false'
-        decimal-separator: ''
-        decimals: '-1'
-        detail-syntax: '${name}: ${percent_disk_time}% busy, read=${read_bytes_per_sec}B/s write=${write_bytes_per_sec}B/s
-          q=${queue_length}'
-        empty-state: critical
-        empty-syntax: ''
-        escape-html: 'false'
-        filter: name != '_Total'
-        help: ''
-        help-pb: ''
-        help-short: ''
-        list-separator: ', '
-        ok: ''
-        ok-syntax: '%(status): All disk I/O seems ok.'
-        perf-config: ''
-        perf-syntax: ${name}
-        show-all: 'false'
-        show-default: ''
-        show-query: 'false'
-        thousands-separator: ''
-        top-syntax: '${status}: ${list}'
-        warn: ''
-        warning: percent_disk_time > 80
-      fields:
-      - generic: false
-        long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
-          Useful in thresholds.
-
-          Syntax: convert_bytes(value, unit) where unit is "B", "K"/"KB", "M"/"MB", "G"/"GB", "T"/"TB".'
-        name: convert_bytes()
-        short_description: ''
-      - generic: false
-        long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
-          \ auto-scales to B/KB/MB/GB/... (1024-based) and appends the unit.\n        format_bytes(value,\
-          \ unit) formats to a fixed unit (\"B\", \"K\"/\"KB\", \"M\"/\"MB\", \"G\"/\"GB\", \"T\"/\"TB\"\
-          ) and does not append it; an empty unit renders the raw byte count.\n        format_bytes(value,\
-          \ unit, decimals) does the same with a fixed number of decimals.\nWithout an explicit decimals\
-          \ argument the decimals, byte-unit, decimal-separator and thousands-separator options apply."
-        name: format_bytes()
-        short_description: ''
-      - generic: false
-        long_description: 'Render a number with a fixed number of decimals, using the check''s decimal
-          and thousands separators.
-
-          Syntax: format_number(value) uses the decimals option; format_number(value, decimals) overrides
-          it.
-
-          Useful for percentages and other non-byte values: format_number(used_pct, 1).'
-        name: format_number()
-        short_description: ''
-      - generic: false
-        long_description: Total IOPS (reads + writes)
-        name: iops
-        short_description: ''
-      - generic: false
-        long_description: Logical disk name (e.g. C:, D:, _Total)
-        name: name
-        short_description: ''
-      - generic: false
-        long_description: Percent of time the disk is busy
-        name: percent_disk_time
-        short_description: ''
-      - generic: false
-        long_description: Percent of time the disk is idle
-        name: percent_idle_time
-        short_description: ''
-      - generic: false
-        long_description: Current disk queue length
-        name: queue_length
-        short_description: ''
-      - generic: false
-        long_description: Bytes read per second
-        name: read_bytes_per_sec
-        short_description: ''
-      - generic: false
-        long_description: Average read latency in milliseconds (over the collection interval)
-        name: read_latency
-        short_description: ''
-      - generic: false
-        long_description: Read IOPS
-        name: reads_per_sec
-        short_description: ''
-      - generic: false
-        long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
-          Mbps with scale(value, 1000000)).
-
-          Syntax: scale(value, divisor).'
-        name: scale()
-        short_description: ''
-      - generic: false
-        long_description: Split I/O operations per second
-        name: split_io_per_sec
-        short_description: ''
-      - generic: false
-        long_description: Total bytes per second (read + write)
-        name: total_bytes_per_sec
-        short_description: ''
-      - generic: false
-        long_description: Average latency per I/O (read + write) in milliseconds (over the collection
-          interval)
-        name: total_latency
-        short_description: ''
-      - generic: false
-        long_description: Bytes written per second
-        name: write_bytes_per_sec
-        short_description: ''
-      - generic: false
-        long_description: Average write latency in milliseconds (over the collection interval)
-        name: write_latency
-        short_description: ''
-      - generic: false
-        long_description: Write IOPS
-        name: writes_per_sec
-        short_description: ''
-      info:
-        description: Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
-      params:
-      - content_type: 2
-        default_value: '80'
-        is_simple: false
-        long_description: 'Short form of warning: -w N is the same as warning="percent_disk_time > N"
-          and replaces the default warning.
-
-          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
-          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
-          as it is.'
-        name: w
-        repeatable: false
-        required: false
-        short_description: 'Short form of warning: -w N is the same as warning="percent_disk_time > N"
-          and replaces the default warning.'
-      - content_type: 2
-        default_value: '95'
-        is_simple: false
-        long_description: 'Short form of critical: -c N is the same as critical="percent_disk_time > N"
-          and replaces the default critical.
-
-          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
-          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
-          as it is.'
-        name: c
-        repeatable: false
-        required: false
-        short_description: 'Short form of critical: -c N is the same as critical="percent_disk_time >
-          N" and replaces the default critical.'
     check_disk_write:
       common_fields:
       - count
@@ -2492,13 +2326,11 @@ common:
         required: false
         short_description: 'Short form of critical: -c N is the same as critical="free_pct < N" and replaces
           the default critical.'
-module: CheckDisk
-namespace: check
-platforms:
-- unix
-- windows
-unix:
+darwin:
   queries:
+    check_disk_io:
+      info:
+        description: Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
     check_drivesize:
       common_fields:
       - count
@@ -2763,8 +2595,8 @@ unix:
 
           Multiple options can be used to check more than one mount or wildcards can be used to indicate
           multiple drives to check. Examples: drive=/, drive=/home, drive=*, drive=all-drives. drive=*
-          leaves out pseudo filesystems (proc, tmpfs, the volumes macOS hides, ...); drive=all-mounts lists
-          every mount whose mount point is a directory, those included.'
+          leaves out pseudo filesystems (proc, tmpfs, the volumes macOS hides, ...); drive=all-mounts
+          lists every mount whose mount point is a directory, those included.'
         name: drive
         repeatable: false
         required: false
@@ -2779,10 +2611,636 @@ unix:
         short_description: A list of drives (mount points) not to check
       - content_type: 2
         default_value: ''
-        is_simple: false
-        long_description: Filesystem types drive=* and drive=all-mounts leave out, by name or by the
+        is_simple: true
+        long_description: Filesystem types drive=* and drive=all-mounts leave out, by name or by the part
+          before the first dot (fuse covers fuse.sshfs). Such a mount is never looked into, so an automounter's
+          (autofs) is not triggered.
+        name: exclude-type
+        repeatable: false
+        required: false
+        short_description: Filesystem types drive=* and drive=all-mounts leave out, by name or by the
           part before the first dot (fuse covers fuse.sshfs). Such a mount is never looked into, so an
           automounter's (autofs) is not triggered.
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: Include the total of all matching drives
+        name: total
+        repeatable: false
+        required: false
+        short_description: Include the total of all matching drives
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: Silently skip drives named with drive= that do not exist, instead of failing
+          the whole check. Intended for optional mounts. Implies empty-state=ok, so a check whose drives
+          are all missing reports OK rather than UNKNOWN (pass empty-state= to choose a different one).
+        name: ignore-missing
+        repeatable: false
+        required: false
+        short_description: Silently skip drives named with drive= that do not exist, instead of failing
+          the whole check. Intended for optional mounts. Implies empty-state=ok, so a check whose drives
+          are all missing reports OK rather than UNKNOWN (pass empty-state= to choose a different one).
+      - content_type: 2
+        default_value: 24h
+        is_simple: false
+        long_description: Lookback window for the full_in/rate trend keywords (e.g. 2h, 24h, 7d). A long
+          window measures the net growth across cleanup cycles; a short one catches something filling
+          the disk right now. Bounded by the collector's trend retention (default 7d).
+        name: trend-window
+        repeatable: false
+        required: false
+        short_description: Lookback window for the full_in/rate trend keywords (e.g. 2h, 24h, 7d). A long
+          window measures the net growth across cleanup cycles; a short one catches something filling
+          the disk right now. Bounded by the collector's trend retention (default 7d).
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
+    check_mount:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: issues like 'not mounted'
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: mount ${mount} ${issues}
+        empty-state: unknown
+        empty-syntax: check_mount found nothing matching this filter
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): mounts are as expected'
+        perf-config: ''
+        perf-syntax: ${mount}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: has_issues = 1
+      fields:
+      - generic: false
+        long_description: Device backing this mount
+        name: device
+        short_description: ''
+      - generic: false
+        long_description: Filesystem type of this mount
+        name: fstype
+        short_description: ''
+      - generic: false
+        long_description: 1 when any issue was found, else 0
+        name: has_issues
+        short_description: ''
+      - generic: false
+        long_description: Issues found (empty when the mount is as expected)
+        name: issues
+        short_description: ''
+      - generic: false
+        long_description: Path of the mounted folder
+        name: mount
+        short_description: ''
+      - generic: false
+        long_description: Mount options
+        name: options
+        short_description: ''
+      info:
+        description: Check that a filesystem is mounted with the expected fstype and options.
+        experimental: true
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: The mount point to check (omit to check all real mounts)
+        name: mount
+        repeatable: false
+        required: false
+        short_description: The mount point to check (omit to check all real mounts)
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: The mount options to expect (comma separated)
+        name: options
+        repeatable: false
+        required: false
+        short_description: The mount options to expect (comma separated)
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: The filesystem type to expect
+        name: fstype
+        repeatable: false
+        required: false
+        short_description: The filesystem type to expect
+module: CheckDisk
+namespace: check
+platforms:
+- darwin
+- unix
+- windows
+unix:
+  queries:
+    check_disk_io:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: percent_disk_time > 95
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${percent_disk_time}% busy, read=${read_bytes_per_sec}B/s write=${write_bytes_per_sec}B/s
+          q=${queue_length}'
+        empty-state: critical
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: name != '_Total'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All disk I/O seems ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: percent_disk_time > 80
+      fields:
+      - generic: false
+        long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
+          Useful in thresholds.
+
+          Syntax: convert_bytes(value, unit) where unit is "B", "K"/"KB", "M"/"MB", "G"/"GB", "T"/"TB".'
+        name: convert_bytes()
+        short_description: ''
+      - generic: false
+        long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
+          \ auto-scales to B/KB/MB/GB/... (1024-based) and appends the unit.\n        format_bytes(value,\
+          \ unit) formats to a fixed unit (\"B\", \"K\"/\"KB\", \"M\"/\"MB\", \"G\"/\"GB\", \"T\"/\"TB\"\
+          ) and does not append it; an empty unit renders the raw byte count.\n        format_bytes(value,\
+          \ unit, decimals) does the same with a fixed number of decimals.\nWithout an explicit decimals\
+          \ argument the decimals, byte-unit, decimal-separator and thousands-separator options apply."
+        name: format_bytes()
+        short_description: ''
+      - generic: false
+        long_description: 'Render a number with a fixed number of decimals, using the check''s decimal
+          and thousands separators.
+
+          Syntax: format_number(value) uses the decimals option; format_number(value, decimals) overrides
+          it.
+
+          Useful for percentages and other non-byte values: format_number(used_pct, 1).'
+        name: format_number()
+        short_description: ''
+      - generic: false
+        long_description: Total IOPS (reads + writes)
+        name: iops
+        short_description: ''
+      - generic: false
+        long_description: Logical disk name (e.g. C:, D:, _Total)
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Percent of time the disk is busy
+        name: percent_disk_time
+        short_description: ''
+      - generic: false
+        long_description: Percent of time the disk is idle
+        name: percent_idle_time
+        short_description: ''
+      - generic: false
+        long_description: Current disk queue length
+        name: queue_length
+        short_description: ''
+      - generic: false
+        long_description: Bytes read per second
+        name: read_bytes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Average read latency in milliseconds (over the collection interval)
+        name: read_latency
+        short_description: ''
+      - generic: false
+        long_description: Read IOPS
+        name: reads_per_sec
+        short_description: ''
+      - generic: false
+        long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
+          Mbps with scale(value, 1000000)).
+
+          Syntax: scale(value, divisor).'
+        name: scale()
+        short_description: ''
+      - generic: false
+        long_description: Split I/O operations per second
+        name: split_io_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Total bytes per second (read + write)
+        name: total_bytes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Average latency per I/O (read + write) in milliseconds (over the collection
+          interval)
+        name: total_latency
+        short_description: ''
+      - generic: false
+        long_description: Bytes written per second
+        name: write_bytes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Average write latency in milliseconds (over the collection interval)
+        name: write_latency
+        short_description: ''
+      - generic: false
+        long_description: Write IOPS
+        name: writes_per_sec
+        short_description: ''
+      info:
+        description: Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
+      params:
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="percent_disk_time > N"
+          and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="percent_disk_time > N"
+          and replaces the default warning.'
+      - content_type: 2
+        default_value: '95'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="percent_disk_time > N"
+          and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="percent_disk_time >
+          N" and replaces the default critical.'
+    check_drivesize:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: used > 90%
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${drive_or_name}: ${used}/${size} used'
+        empty-state: unknown
+        empty-syntax: '%(status): No drives found'
+        escape-html: 'false'
+        filter: mounted = 1
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status) All %(count) drive(s) are ok'
+        perf-config: ''
+        perf-syntax: ${drive_or_id}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: ${status} ${problem_list}
+        warn: ''
+        warning: used > 80%
+      fields:
+      - generic: false
+        long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
+          Useful in thresholds.
+
+          Syntax: convert_bytes(value, unit) where unit is "B", "K"/"KB", "M"/"MB", "G"/"GB", "T"/"TB".'
+        name: convert_bytes()
+        short_description: ''
+      - generic: false
+        long_description: Technical name of drive (mount point)
+        name: drive
+        short_description: ''
+      - generic: false
+        long_description: Mount point if present if not use device
+        name: drive_or_id
+        short_description: ''
+      - generic: false
+        long_description: Mount point if present if not use device
+        name: drive_or_name
+        short_description: ''
+      - generic: false
+        long_description: 1 (true) if drive is erasable
+        name: erasable
+        short_description: ''
+      - generic: false
+        long_description: Filesystem type as reported by the OS (e.g. ext4, xfs, btrfs, nfs)
+        name: filesystem
+        short_description: ''
+      - generic: false
+        long_description: String representation of flags
+        name: flags
+        short_description: ''
+      - generic: false
+        long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
+          \ auto-scales to B/KB/MB/GB/... (1024-based) and appends the unit.\n        format_bytes(value,\
+          \ unit) formats to a fixed unit (\"B\", \"K\"/\"KB\", \"M\"/\"MB\", \"G\"/\"GB\", \"T\"/\"TB\"\
+          ) and does not append it; an empty unit renders the raw byte count.\n        format_bytes(value,\
+          \ unit, decimals) does the same with a fixed number of decimals.\nWithout an explicit decimals\
+          \ argument the decimals, byte-unit, decimal-separator and thousands-separator options apply."
+        name: format_bytes()
+        short_description: ''
+      - generic: false
+        long_description: 'Render a number with a fixed number of decimals, using the check''s decimal
+          and thousands separators.
+
+          Syntax: format_number(value) uses the decimals option; format_number(value, decimals) overrides
+          it.
+
+          Useful for percentages and other non-byte values: format_number(used_pct, 1).'
+        name: format_number()
+        short_description: ''
+      - generic: false
+        long_description: Shorthand for total_free (Number of free bytes)
+        name: free
+        short_description: ''
+      - generic: false
+        long_description: Shorthand for total_free_pct (% free space)
+        name: free_pct
+        short_description: ''
+      - generic: false
+        long_description: Shorthand alias for filesystem
+        name: fs
+        short_description: ''
+      - generic: false
+        long_description: Estimated seconds until the drive is full at the current growth rate, projected
+          from the current free space. Thresholds take durations (full_in < 12h, full_in < 5d); renders
+          as a duration ('3d 04:00'), or 'never' (and no threshold fires) while the drive is shrinking
+          or no trend exists yet. Window set by trend-window (default 24h)
+        name: full_in
+        short_description: ''
+      - generic: false
+        long_description: 1 (true) if drive is hotplugable
+        name: hotplug
+        short_description: ''
+      - generic: false
+        long_description: Drive or id of drive (device)
+        name: id
+        short_description: ''
+      - generic: false
+        long_description: Number of free inodes
+        name: inodes_free
+        short_description: ''
+      - generic: false
+        long_description: '% free inodes'
+        name: inodes_free_pct
+        short_description: ''
+      - generic: false
+        long_description: Total number of inodes on the filesystem
+        name: inodes_total
+        short_description: ''
+      - generic: false
+        long_description: Number of used inodes
+        name: inodes_used
+        short_description: ''
+      - generic: false
+        long_description: '% used inodes'
+        name: inodes_used_pct
+        short_description: ''
+      - generic: false
+        long_description: Letter the drive is mounted on (always empty on Unix)
+        name: letter
+        short_description: ''
+      - generic: false
+        long_description: Get the media type
+        name: media_type
+        short_description: ''
+      - generic: false
+        long_description: Check if a drive is mounted
+        name: mounted
+        short_description: ''
+      - generic: false
+        long_description: Descriptive name of drive (device)
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Growth of used space in bytes/day over the trend window, signed (negative =
+          emptying); renders auto-scaled ('12.3MB/day'), or 'unknown' until enough history exists
+        name: rate
+        short_description: ''
+      - generic: false
+        long_description: 1 (true) if drive is readable
+        name: readable
+        short_description: ''
+      - generic: false
+        long_description: 1 (true) if drive is removable
+        name: removable
+        short_description: ''
+      - generic: false
+        long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
+          Mbps with scale(value, 1000000)).
+
+          Syntax: scale(value, divisor).'
+        name: scale()
+        short_description: ''
+      - generic: false
+        long_description: Total size of drive
+        name: size
+        short_description: ''
+      - generic: false
+        long_description: Number of free bytes
+        name: total_free
+        short_description: ''
+      - generic: false
+        long_description: '% free space'
+        name: total_free_pct
+        short_description: ''
+      - generic: false
+        long_description: Number of used bytes
+        name: total_used
+        short_description: ''
+      - generic: false
+        long_description: '% used space'
+        name: total_used_pct
+        short_description: ''
+      - generic: false
+        long_description: Number of samples behind the trend estimate
+        name: trend_samples
+        short_description: ''
+      - generic: false
+        long_description: Seconds of history behind the trend estimate (0 = no data); use e.g. warn=trend_span
+          < 1h to assert data sufficiency
+        name: trend_span
+        short_description: ''
+      - generic: false
+        long_description: Type of drive
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: Number of used bytes
+        name: used
+        short_description: ''
+      - generic: false
+        long_description: 'Change in used bytes over the last hour, signed (negative = space was freed),
+          as of the collector''s last sample: the latest reading minus the newest one at least an hour
+          old (so it covers 60 to 70 minutes). Renders auto-scaled with a sign (''+1.5GB''), or ''unknown''
+          - and no threshold fires - until the collector has a sample an hour old (an hour after the agent
+          started, or the drive appeared or changed size); always unknown without the collector. Thresholds
+          take size units: used_change_1h > 1G'
+        name: used_change_1h
+        short_description: ''
+      - generic: false
+        long_description: 'Change in used bytes over the last 24 hours, signed (negative = space was freed):
+          the latest reading minus the newest one at least a day old (so it covers 24 to 26 hours). ''unknown''
+          - and no threshold fires - until the collector has a sample a day old. Thresholds take size
+          units: used_change_24h > 10G'
+        name: used_change_24h
+        short_description: ''
+      - generic: false
+        long_description: Shorthand for total_used_pct (% used space)
+        name: used_pct
+        short_description: ''
+      - generic: false
+        long_description: Free space available to user (which runs NSClient++)
+        name: user_free
+        short_description: ''
+      - generic: false
+        long_description: '% free space available to user'
+        name: user_free_pct
+        short_description: ''
+      - generic: false
+        long_description: Number of used bytes (related to user)
+        name: user_used
+        short_description: ''
+      - generic: false
+        long_description: '% used space available to user'
+        name: user_used_pct
+        short_description: ''
+      - generic: false
+        long_description: 1 (true) if drive is writable
+        name: writable
+        short_description: ''
+      info:
+        description: Check the size (free-space) of a drive or volume.
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'The drives to check.
+
+          Multiple options can be used to check more than one mount or wildcards can be used to indicate
+          multiple drives to check. Examples: drive=/, drive=/home, drive=*, drive=all-drives. drive=*
+          leaves out pseudo filesystems (proc, tmpfs, the volumes macOS hides, ...); drive=all-mounts
+          lists every mount whose mount point is a directory, those included.'
+        name: drive
+        repeatable: false
+        required: false
+        short_description: The drives to check.
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: A list of drives (mount points) not to check
+        name: exclude
+        repeatable: false
+        required: false
+        short_description: A list of drives (mount points) not to check
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Filesystem types drive=* and drive=all-mounts leave out, by name or by the part
+          before the first dot (fuse covers fuse.sshfs). Such a mount is never looked into, so an automounter's
+          (autofs) is not triggered.
         name: exclude-type
         repeatable: false
         required: false
@@ -2953,6 +3411,172 @@ unix:
         short_description: The filesystem type to expect
 windows:
   queries:
+    check_disk_io:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: percent_disk_time > 95
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${percent_disk_time}% busy, read=${read_bytes_per_sec}B/s write=${write_bytes_per_sec}B/s
+          q=${queue_length}'
+        empty-state: critical
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: name != '_Total'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All disk I/O seems ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: percent_disk_time > 80
+      fields:
+      - generic: false
+        long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
+          Useful in thresholds.
+
+          Syntax: convert_bytes(value, unit) where unit is "B", "K"/"KB", "M"/"MB", "G"/"GB", "T"/"TB".'
+        name: convert_bytes()
+        short_description: ''
+      - generic: false
+        long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
+          \ auto-scales to B/KB/MB/GB/... (1024-based) and appends the unit.\n        format_bytes(value,\
+          \ unit) formats to a fixed unit (\"B\", \"K\"/\"KB\", \"M\"/\"MB\", \"G\"/\"GB\", \"T\"/\"TB\"\
+          ) and does not append it; an empty unit renders the raw byte count.\n        format_bytes(value,\
+          \ unit, decimals) does the same with a fixed number of decimals.\nWithout an explicit decimals\
+          \ argument the decimals, byte-unit, decimal-separator and thousands-separator options apply."
+        name: format_bytes()
+        short_description: ''
+      - generic: false
+        long_description: 'Render a number with a fixed number of decimals, using the check''s decimal
+          and thousands separators.
+
+          Syntax: format_number(value) uses the decimals option; format_number(value, decimals) overrides
+          it.
+
+          Useful for percentages and other non-byte values: format_number(used_pct, 1).'
+        name: format_number()
+        short_description: ''
+      - generic: false
+        long_description: Total IOPS (reads + writes)
+        name: iops
+        short_description: ''
+      - generic: false
+        long_description: Logical disk name (e.g. C:, D:, _Total)
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Percent of time the disk is busy
+        name: percent_disk_time
+        short_description: ''
+      - generic: false
+        long_description: Percent of time the disk is idle
+        name: percent_idle_time
+        short_description: ''
+      - generic: false
+        long_description: Current disk queue length
+        name: queue_length
+        short_description: ''
+      - generic: false
+        long_description: Bytes read per second
+        name: read_bytes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Average read latency in milliseconds (over the collection interval)
+        name: read_latency
+        short_description: ''
+      - generic: false
+        long_description: Read IOPS
+        name: reads_per_sec
+        short_description: ''
+      - generic: false
+        long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
+          Mbps with scale(value, 1000000)).
+
+          Syntax: scale(value, divisor).'
+        name: scale()
+        short_description: ''
+      - generic: false
+        long_description: Split I/O operations per second
+        name: split_io_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Total bytes per second (read + write)
+        name: total_bytes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Average latency per I/O (read + write) in milliseconds (over the collection
+          interval)
+        name: total_latency
+        short_description: ''
+      - generic: false
+        long_description: Bytes written per second
+        name: write_bytes_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Average write latency in milliseconds (over the collection interval)
+        name: write_latency
+        short_description: ''
+      - generic: false
+        long_description: Write IOPS
+        name: writes_per_sec
+        short_description: ''
+      info:
+        description: Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
+      params:
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="percent_disk_time > N"
+          and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="percent_disk_time > N"
+          and replaces the default warning.'
+      - content_type: 2
+        default_value: '95'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="percent_disk_time > N"
+          and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="percent_disk_time >
+          N" and replaces the default critical.'
     check_drivesize:
       common_fields:
       - count

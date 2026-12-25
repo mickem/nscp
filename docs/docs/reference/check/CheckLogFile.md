@@ -1,5 +1,7 @@
 # CheckLogFile
 
+*Available on Windows, Linux only.*
+
 File for checking log files and various other forms of updating text files
 
 ## Enable module

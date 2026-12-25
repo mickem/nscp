@@ -543,5 +543,6 @@ common:
 module: NSCPClient
 namespace: client
 platforms:
+- darwin
 - unix
 - windows
