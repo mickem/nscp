@@ -212,7 +212,9 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
 
 #ifdef WIN32
     if (target_layout == nscp::paths::layout::modern) {
-      const std::string warning = nsclient::service_account::access_warning(nsclient::service_account::resolve(), {to});
+      // An account that kept its entry is not one that needs to be let in.
+      const std::string warning =
+          !prepared.access_note.empty() ? prepared.access_note : nsclient::service_account::access_warning(nsclient::service_account::resolve(), {to});
       if (!warning.empty()) error_msg(__FILE__, __LINE__, "WARNING: " + warning);
     }
 #endif

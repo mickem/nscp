@@ -379,9 +379,129 @@ TEST_F(AclTest, TheServicesAccountIsExpectedAndAnotherOneIsNot) {
   EXPECT_EQ(wa::inspect_protection_for(dir_.string(), service_as(network_service), errors), wa::protection::restricted) << first(errors);
   EXPECT_TRUE(errors.empty());
   EXPECT_EQ(wa::inspect_protection_for(dir_.string(), service_as(local_service), errors), wa::protection::open);
-  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), sa::identity::unknown("why"), errors), wa::protection::open);
+  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), sa::identity::local_system(), errors), wa::protection::open);
   // What is adopted on the word of its access list has to be stricter.
   EXPECT_FALSE(wa::is_administrators_only(dir_.string(), errors));
+}
+
+TEST_F(AclTest, AnAccountThatWasLetInStaysWhileTheServicesIsNotKnown) {
+  const sa::identity unknown = sa::identity::unknown("no domain controller");
+  std::list<std::string> errors;
+  protected_ = true;
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), service_as(network_service), errors)) << first(errors);
+  EXPECT_TRUE(errors.empty()) << first(errors);
+  const std::string warning = sa::kept_entry_warning(unknown, network_service, dir_.string());
+
+  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), unknown, errors), wa::protection::restricted) << first(errors);
+  EXPECT_EQ(errors, std::list<std::string>({warning}));
+  errors.clear();
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), unknown, errors)) << first(errors);
+  EXPECT_EQ(errors, std::list<std::string>({warning}));
+  EXPECT_EQ(trustees_of(dir_), sids({system_sid, admin_sid, network_service}));
+  const std::vector<ace> service = entries_for(entries_of(dir_), network_service);
+  ASSERT_EQ(service.size(), 1u);
+  EXPECT_EQ(service.front().mask, sa::service_rights);
+  // Not good enough to adopt what is in there.
+  EXPECT_FALSE(wa::is_administrators_only(dir_.string(), errors));
+
+  // A service that is known not to be that account.
+  errors.clear();
+  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), sa::identity::local_system(), errors), wa::protection::open);
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), sa::identity::local_system(), errors)) << first(errors);
+  EXPECT_EQ(trustees_of(dir_), sids({system_sid, admin_sid}));
+}
+
+TEST_F(AclTest, NoOtherEntryStaysWhileTheServicesAccountIsNotKnown) {
+  const sa::identity unknown = sa::identity::unknown("no domain controller");
+  std::list<std::string> errors;
+  protected_ = true;
+  // By SID, so that any locale works. Two accounts; then a group.
+  for (const std::string &grants : {std::string("*S-1-5-20:(OI)(CI)M *S-1-5-19:(OI)(CI)M"), std::string("*S-1-5-32-545:(OI)(CI)M")}) {
+    ASSERT_TRUE(wa::protect_directory_for(dir_.string(), sa::identity::local_system(), errors)) << first(errors);
+    const std::string command = "icacls \"" + dir_.string() + "\" /grant " + grants + " /q > nul 2>&1";
+    ASSERT_EQ(std::system(command.c_str()), 0) << grants;
+    EXPECT_EQ(wa::inspect_protection_for(dir_.string(), unknown, errors), wa::protection::open) << grants;
+    errors.clear();
+    ASSERT_TRUE(wa::protect_directory_for(dir_.string(), unknown, errors)) << first(errors);
+    EXPECT_TRUE(errors.empty()) << first(errors);
+    EXPECT_EQ(trustees_of(dir_), sids({system_sid, admin_sid})) << grants;
+  }
+
+  // The right entries in a folder somebody else owns.
+  if (current_user_is_a_trusted_owner()) return;
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), service_as(network_service), errors)) << first(errors);
+  ASSERT_TRUE(give_ownership_to_current_user());
+  EXPECT_EQ(wa::inspect_protection_for(dir_.string(), unknown, errors), wa::protection::open);
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), unknown, errors)) << first(errors);
+  EXPECT_EQ(trustees_of(dir_), sids({system_sid, admin_sid}));
+}
+
+TEST_F(AclTest, AKeyThatWasMigratedEarlierDoesNotFollowTheFolder) {
+  // security\ as a released version's migration left it: everything in it
+  // inherits, the private key of the generated CA included.
+  const boost::filesystem::path key = dir_ / "security" / "ca-key.pem";
+  const boost::filesystem::path other = dir_ / "security" / "other.pem";
+  const auto expect_only_the_key_is_cut_off = [&key, &other](const std::string &when) {
+    std::list<std::string> why;
+    bool cut_off = false;
+    entries_of(key, &cut_off);
+    EXPECT_TRUE(cut_off) << when;
+    EXPECT_EQ(trustees_of(key), sids({system_sid, admin_sid})) << when;
+    EXPECT_TRUE(wa::is_administrators_only(key.string(), why)) << when << ": " << first(why);
+    EXPECT_EQ(entries_for(entries_of(other), network_service).size(), 1u) << when;
+  };
+  std::list<std::string> errors;
+  protected_ = true;
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), sa::identity::local_system(), errors)) << first(errors);
+  boost::filesystem::create_directories(dir_ / "security");
+  std::ofstream(key.string().c_str()) << "x";
+  std::ofstream(other.string().c_str()) << "x";
+  bool cut_off = true;
+  entries_of(key, &cut_off);
+  ASSERT_FALSE(cut_off) << "the key does not inherit, so this would prove nothing";
+
+  std::string error;
+  EXPECT_EQ(wa::repair_service_access(dir_.string(), service_as(network_service), error), sa::grant_result::granted) << error;
+  expect_only_the_key_is_cut_off("repaired");
+
+  // One that the service can read already, in a folder that is restricted anew.
+  ASSERT_TRUE(boost::filesystem::remove(key));
+  std::ofstream(key.string().c_str()) << "x";
+  ASSERT_EQ(entries_for(entries_of(key), network_service).size(), 1u);
+  errors.clear();
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), service_as(network_service), errors)) << first(errors);
+  EXPECT_TRUE(errors.empty()) << first(errors);
+  expect_only_the_key_is_cut_off("restricted again");
+
+  // And while the account is not known, because the entry stays then too.
+  ASSERT_TRUE(boost::filesystem::remove(key));
+  std::ofstream(key.string().c_str()) << "x";
+  ASSERT_TRUE(wa::protect_directory_for(dir_.string(), sa::identity::unknown("why"), errors)) << first(errors);
+  expect_only_the_key_is_cut_off("restricted with the entry kept");
+}
+
+TEST_F(AclTest, ALinkInPlaceOfTheSecurityFolderIsNotFollowedToAKey) {
+  const boost::filesystem::path outside = dir_ / "outside";
+  const boost::filesystem::path folder = dir_ / "shared";
+  boost::filesystem::create_directories(outside);
+  boost::filesystem::create_directories(folder);
+  const boost::filesystem::path key = outside / "ca-key.pem";
+  std::ofstream(key.string().c_str()) << "x";
+  const boost::filesystem::path link = folder / "security";
+  const std::string make = "mklink /J \"" + link.string() + "\" \"" + outside.string() + "\" > nul 2>&1";
+  ASSERT_EQ(std::system(make.c_str()), 0) << "could not create a junction to test with";
+
+  std::list<std::string> errors;
+  protected_ = true;
+  EXPECT_TRUE(wa::protect_directory_for(folder.string(), service_as(network_service), errors)) << first(errors);
+  bool cut_off = true;
+  entries_of(key, &cut_off);
+  EXPECT_FALSE(cut_off) << "a file outside the folder was changed";
+
+  // The link itself, so that the fixture's cleanup cannot follow it.
+  const std::string unlink = "rmdir \"" + link.string() + "\" > nul 2>&1";
+  const int ignored = std::system(unlink.c_str());
+  static_cast<void>(ignored);
 }
 
 TEST_F(AclTest, ALockedOutServiceIsLetBackIn) {

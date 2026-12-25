@@ -146,6 +146,9 @@ struct prepared_destination {
   // True when existing content was accepted under adoption::if_restricted.
   bool adopted_leftover = false;
   std::string error;
+  // What an operator should be told about the access to a destination that was
+  // restricted all the same; usually nothing.
+  std::string access_note;
   // Detail for an installer log or a CLI: ACL errors, what was adopted.
   std::vector<std::string> log;
 };

@@ -6,6 +6,7 @@
 #include <boost/filesystem.hpp>
 #include <nscp/layout_migration.hpp>
 #include <nscp/path_defaults.hpp>
+#include <nscp/service_account.hpp>
 #include <win/acl.hpp>
 
 namespace fs = boost::filesystem;
@@ -88,7 +89,7 @@ std::string reset_acl_after_rename(const fs::path &moved) {
 // the default ca.pem). It mints client certificates and nothing in the service
 // reads it, so it is written for SYSTEM and Administrators alone; inheriting
 // from the destination would let the service's account in as well.
-bool is_ca_key(const std::string &name) { return name == "ca-key.pem"; }
+bool is_ca_key(const std::string &name) { return name == nsclient::service_account::generated_ca_key; }
 
 std::string restrict_ca_key(const fs::path &file) {
 #ifdef WIN32
@@ -548,6 +549,7 @@ prepared_destination prepare_destination(const std::string &to_path, const adopt
     result.error = "failed to restrict " + to_path + " to SYSTEM and administrators";
     return result;
   }
+  result.access_note = join(acl_errors);
   result.ok = true;
   return result;
 }

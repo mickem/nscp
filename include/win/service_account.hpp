@@ -224,18 +224,13 @@ inline identity resolve() {
   if (error != ERROR_SUCCESS && error != ERROR_SERVICE_DOES_NOT_EXIST) {
     return identity::unknown("the service " + service_name + " could not be queried, error=" + std::to_string(error));
   }
-  // The default name can belong to another installation, or to none: a service
-  // that runs this very program is the one that uses its files. The installer
-  // is not such a program, and gets the default one.
+  const bool exists = error == ERROR_SUCCESS;
   const std::string own = detail::own_program();
-  if (error == ERROR_SERVICE_DOES_NOT_EXIST || to_lower(executable_of(config.command_line)) != own) {
-    detail::service_config other;
-    if (detail::find_own_service(own, other)) {
-      config = other;
-    } else if (error == ERROR_SERVICE_DOES_NOT_EXIST) {
-      return identity::unknown("the service " + service_name + " is not installed");
-    }
+  service_choice choice = choose_service(exists, config.command_line, own);
+  if (choice == service_choice::by_own_program && !detail::find_own_service(own, config)) {
+    choice = exists ? service_choice::by_default_name : service_choice::not_installed;
   }
+  if (choice == service_choice::not_installed) return identity::unknown("the service " + service_name + " is not installed");
   return from_start_name(config.start_name, detail::computer_name(), &detail::lookup_sid);
 }
 

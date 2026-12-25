@@ -114,6 +114,7 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
       std::list<std::string> state_errors;
       switch (acl.inspect_protection(shared, state_errors)) {
         case windows_acl::protection::restricted:
+          for (const std::string &e : state_errors) LOG_WARN_CORE(e);
           LOG_DEBUG_CORE(shared + " is already restricted to SYSTEM, Administrators and the service's account");
           return outcome::already_restricted;
         case windows_acl::protection::unknown:
@@ -146,6 +147,7 @@ inline outcome prepare(path_manager &paths, const logging::log_client_accessor &
                      " - it is readable by every user on this machine, including the configuration and the fleet identity.");
       return outcome::protect_failed;
     }
+    for (const std::string &e : errors) LOG_WARN_CORE(e);
     errors.clear();
     if (!acl.is_protected(shared, errors)) {
       // Setting the DACL and the DACL actually excluding everyone else are

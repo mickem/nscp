@@ -190,6 +190,30 @@ TEST_F(SharedFolderTest, AFolderThatIsAlreadyRestrictedIsNotTouched) {
   EXPECT_TRUE(log_->visible.empty());
 }
 
+TEST_F(SharedFolderTest, WhatIsToBeSaidAboutARestrictedFolderIsAWarning) {
+  // The service's account is not known, and the entry of the one that was let
+  // in earlier stays.
+  boost::filesystem::create_directories(shared_);
+  sf::acl_functions acl = scripted();
+  acl.inspect_protection = [](const std::string &, std::list<std::string> &errors) {
+    errors.push_back("left the entry");
+    return protection::restricted;
+  };
+  EXPECT_EQ(sf::prepare(*paths_, log_, acl), sf::outcome::already_restricted);
+  EXPECT_EQ(log_->visible, std::vector<std::string>({"left the entry"}));
+
+  // Likewise when it had to be restricted first.
+  log_->visible.clear();
+  acl = scripted();
+  acl.protect_directory = [](const std::string &, std::list<std::string> &errors) {
+    errors.push_back("the key is still readable");
+    return true;
+  };
+  EXPECT_EQ(sf::prepare(*paths_, log_, acl), sf::outcome::restricted);
+  EXPECT_EQ(log_->visible, std::vector<std::string>({"the key is still readable"}));
+  EXPECT_TRUE(log_->errors.empty());
+}
+
 TEST_F(SharedFolderTest, AFolderThatCannotBeInspectedIsLeftToTheServiceQuietly) {
   // What a correctly locked-down folder looks like to an unelevated
   // `nscp client ...`: it has no READ_CONTROL, so it cannot look. Trying the

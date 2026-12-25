@@ -102,6 +102,53 @@ TEST(ServiceAccount, TheProgramOfAService) {
   EXPECT_EQ(sa::executable_of("  "), "");
 }
 
+TEST(ServiceAccount, OnlyTheAgentLooksForAServiceThatRunsItsOwnProgram) {
+  using choice = sa::service_choice;
+  const std::string nscp = "\"C:\\Program Files\\NSClient++\\nscp.exe\" service --run --name NSCP";
+  // The installer's custom actions: msiexec.exe is also the program of the
+  // Windows Installer service, which is not the one asked about.
+  for (const char *host :
+       {"C:\\Windows\\System32\\msiexec.exe", "c:\\windows\\syswow64\\msiexec.exe", "C:\\tests\\plugins_test.exe", "C:\\x\\my-nscp.exe", ""}) {
+    EXPECT_EQ(sa::choose_service(true, nscp, host), choice::by_default_name) << host;
+    EXPECT_EQ(sa::choose_service(false, "", host), choice::not_installed) << host;
+  }
+  // The agent's own service, however its command line is written.
+  for (const char *own : {"C:\\Program Files\\NSClient++\\nscp.exe", "c:\\program files\\nsclient++\\NSCP.EXE"}) {
+    EXPECT_EQ(sa::choose_service(true, nscp, own), choice::by_default_name) << own;
+    EXPECT_EQ(sa::choose_service(true, "c:\\PROGRAM FILES\\NSClient++\\nscp.exe service --run", own), choice::by_default_name) << own;
+  }
+  // The default name is another installation's, or nobody's.
+  EXPECT_EQ(sa::choose_service(true, nscp, "D:\\second\\nscp.exe"), choice::by_own_program);
+  EXPECT_EQ(sa::choose_service(false, "", "D:\\second\\NSCP.exe"), choice::by_own_program);
+
+  EXPECT_TRUE(sa::is_agent_program("nscp.exe"));
+  EXPECT_TRUE(sa::is_agent_program("C:/nscp/Nscp.Exe"));
+  EXPECT_FALSE(sa::is_agent_program("C:\\nscp.exe\\msiexec.exe"));
+}
+
+TEST(ServiceAccount, TheOneAccountAnAdministratorLetInKeepsItsEntry) {
+  EXPECT_EQ(sa::entry_to_keep(true, false, {user_sid}), user_sid);
+  // One account may have more than one entry.
+  EXPECT_EQ(sa::entry_to_keep(true, false, {"S-1-5-20", "S-1-5-20"}), "S-1-5-20");
+
+  EXPECT_EQ(sa::entry_to_keep(true, false, {}), "");
+  EXPECT_EQ(sa::entry_to_keep(false, false, {user_sid}), "") << "somebody else's folder";
+  EXPECT_EQ(sa::entry_to_keep(true, true, {user_sid}), "") << "an entry that may come from the parent";
+  EXPECT_EQ(sa::entry_to_keep(true, false, {user_sid, "S-1-5-20"}), "") << "two accounts";
+  EXPECT_EQ(sa::entry_to_keep(true, false, {user_sid, "S-1-5-32-545"}), "") << "an account and a group";
+  for (const char *group : {"S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-3-0", "S-1-5-80-0", "<unknown sid>", ""}) {
+    EXPECT_EQ(sa::entry_to_keep(true, false, {group}), "") << group;
+  }
+}
+
+TEST(ServiceAccount, WhatIsSaidAboutAKeptEntryAndAnExposedKey) {
+  EXPECT_EQ(sa::kept_entry_warning(sa::identity::unknown("no domain controller"), user_sid, "C:\\data"),
+            "Could not tell which account the service runs as (no domain controller); left the entry for S-1-5-21-1-2-3-1001 on C:\\data in place");
+  const std::string text = sa::ca_key_warning("C:\\data\\security\\ca-key.pem");
+  EXPECT_NE(text.find("Could not restrict C:\\data\\security\\ca-key.pem,"), std::string::npos) << text;
+  EXPECT_NE(text.find("icacls \"C:\\data\\security\\ca-key.pem\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F"), std::string::npos) << text;
+}
+
 TEST(ServiceAccount, TheWarningNamesThePathsTheReasonAndTheCommand) {
   const std::vector<sa::created_path> made{{"C:\\data\\storage", true}, {"C:\\data\\cert.pem", false}};
   EXPECT_EQ(sa::unknown_account_warning(sa::identity::unknown("the service NSCP is not installed"), made),

@@ -122,6 +122,50 @@ inline std::string executable_of(const std::string &command_line) {
   return exe == std::string::npos ? command_line.substr(start) : command_line.substr(start, exe + 4 - start);
 }
 
+// Whether a program is the agent itself. Other programs run this code too: the
+// installer's custom actions are msiexec.exe, which is also the program of the
+// Windows Installer service, and that one always runs as LocalSystem.
+inline bool is_agent_program(const std::string &program) {
+  const std::string::size_type slash = program.find_last_of("\\/");
+  return to_lower(slash == std::string::npos ? program : program.substr(slash + 1)) == "nscp.exe";
+}
+
+// Which service's account it is that matters to this process.
+enum class service_choice {
+  by_default_name,  // the one with the default name
+  by_own_program,   // the one that runs this program; failing that, as if this process were not the agent
+  not_installed,
+};
+
+// The default name can belong to another installation, or to none: for the
+// agent, a service that runs this very program is the one that uses its files.
+// Any other program has no service of its own to look for.
+inline service_choice choose_service(const bool default_exists, const std::string &default_command_line, const std::string &own_program) {
+  const bool runs_own_program = default_exists && to_lower(executable_of(default_command_line)) == to_lower(own_program);
+  if (!runs_own_program && is_agent_program(own_program)) return service_choice::by_own_program;
+  return default_exists ? service_choice::by_default_name : service_choice::not_installed;
+}
+
+// The account whose entry stays on a folder while the service's account is not
+// known; empty when none does. That is the state the agent, or an
+// administrator, leaves for such a service: SYSTEM or Administrators owns the
+// folder, it inherits nothing, and one account of its own is let in besides
+// them. Only an administrator can have brought it about. A folder somebody
+// else made keeps its owner, and one that inherits says nothing about who was
+// let in on purpose. `extra` is everybody else the list lets in, as SIDs.
+inline std::string entry_to_keep(const bool owner_trusted, const bool inherits, const std::vector<std::string> &extra) {
+  if (!owner_trusted || inherits || extra.empty() || !is_service_sid(extra.front())) return std::string();
+  for (const std::string &sid : extra) {
+    if (sid != extra.front()) return std::string();
+  }
+  return extra.front();
+}
+
+// The private key of the CA the agent generates, in the security folder beside
+// ca.pem (socket_helpers::ca_key_path). It mints client certificates and the
+// service never reads it, so the service's account is kept out of it.
+constexpr const char *generated_ca_key = "ca-key.pem";
+
 // ----- what is said when it cannot be fixed ----------------------------------
 
 struct created_path {
@@ -154,6 +198,19 @@ inline std::string unknown_account_warning(const identity &service, const std::v
   const std::string text = no_access_warning("Could not tell which account the service runs as (" + service.problem + "). Unless it is LocalSystem, it", paths,
                                              [](const created_path &p) { return icacls_hint(p, "ACCOUNT"); });
   return text.empty() ? text : text + " (where ACCOUNT is the service's)";
+}
+
+// For a folder that is left with the entry it had (entry_to_keep).
+inline std::string kept_entry_warning(const identity &service, const std::string &sid, const std::string &folder) {
+  return "Could not tell which account the service runs as (" + service.problem + "); left the entry for " + sid + " on " + folder + " in place";
+}
+
+// For the key of a generated CA that is not out of the service's reach.
+inline std::string ca_key_warning(const std::string &key) {
+  return "Could not restrict " + key +
+         ", the private key of a generated CA, to SYSTEM and Administrators. The account the service runs as must not be able to read it. Fix it with: "
+         "icacls \"" +
+         key + "\" /setowner *S-1-5-32-544 && icacls \"" + key + "\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F";
 }
 
 // For a folder made on Windows by somebody who is neither an administrator nor

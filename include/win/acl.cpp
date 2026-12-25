@@ -121,6 +121,62 @@ bool parse_sid(const std::string &text, service_account::detail::local_ptr &sid,
 // nothing inherited. `take_ownership` gives it to Administrators as well.
 bool restrict_entry(const std::string &path, const PSID service_sid, const DWORD inheritance, const bool take_ownership, std::list<std::string> &errors);
 
+// inspect_protection() for whoever `service` answers. `kept` is set to the
+// account whose entry is let through because the service's is not known.
+protection inspect(const std::string &path, const std::function<service_account::identity()> &service, std::list<std::string> &errors,
+                   std::string *kept = nullptr);
+
+std::string ca_key_in(const std::string &folder) { return folder + "\\security\\" + service_account::generated_ca_key; }
+
+// The attributes of the entry itself, not of what a link points to. By handle,
+// so that an administrator with SeBackupPrivilege enabled gets an answer
+// whatever the access lists on the way say.
+DWORD read_attributes(const std::string &path, DWORD &attributes) {
+  const std::wstring wide = utf8::cvt<std::wstring>(path);
+  const unique_handle handle(::CreateFileW(wide.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (handle.get() == INVALID_HANDLE_VALUE) return ::GetLastError();
+  BY_HANDLE_FILE_INFORMATION info = {};
+  if (!::GetFileInformationByHandle(handle.get(), &info)) return ::GetLastError();
+  attributes = info.dwFileAttributes;
+  return ERROR_SUCCESS;
+}
+
+// To be called before a folder is given an entry for the service's account.
+// That entry is inherited by what is in the folder already, and a migration by
+// an earlier version left the key of a generated CA inheriting. False, with
+// why and what to do, when there is such a key and it could not be cut off.
+bool keep_ca_key_from_service(const std::string &folder, std::list<std::string> &errors) {
+  enable_privilege(L"SeBackupPrivilege");
+  const std::string key = ca_key_in(folder);
+  DWORD attributes = 0;
+  for (const std::string &path : {folder, folder + "\\security", key}) {
+    const DWORD error = read_attributes(path, attributes);
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return true;
+    if (error != ERROR_SUCCESS) {
+      errors.emplace_back(path + ": could not be looked at: error=" + std::to_string(error));
+      errors.emplace_back(service_account::ca_key_warning(key));
+      return false;
+    }
+    // Nothing is inherited through a link, and what is behind one is not ours.
+    if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return true;
+  }
+  if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return true;
+  // Whatever its list says now: one that only names administrators because it
+  // inherits that is the very one that would change with the folder.
+  if (restrict_to_administrators(key, errors)) return true;
+  errors.emplace_back(service_account::ca_key_warning(key));
+  return false;
+}
+
+// Whether this process is denied even a look at who has access to `path`.
+bool is_denied(const std::string &path) {
+  const std::wstring wide = utf8::cvt<std::wstring>(path);
+  const unique_handle handle(::CreateFileW(wide.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  return handle.get() == INVALID_HANDLE_VALUE && ::GetLastError() == ERROR_ACCESS_DENIED;
+}
+
 }  // namespace
 
 bool is_reparse_point(const std::string &path, std::list<std::string> &errors) {
@@ -148,11 +204,23 @@ bool protect_directory(const std::string &path, std::list<std::string> &errors) 
 }
 
 bool protect_directory_for(const std::string &path, const service_account::identity &service, std::list<std::string> &errors) {
+  std::string sid = service_account::extra_entry(service);
+  const bool unknown = service.type == service_account::identity::kind::unknown;
+  if (unknown) {
+    // Not knowing the account is no reason to take away the access it has.
+    std::list<std::string> ignored;
+    inspect(path, [&service]() { return service; }, ignored, &sid);
+  }
   service_account::detail::local_ptr service_sid;
-  if (!parse_sid(service_account::extra_entry(service), service_sid, errors)) return false;
+  if (!parse_sid(sid, service_sid, errors)) return false;
+  // First, so that there is no moment at which the service can read the key;
+  // and with nothing changed when it cannot be done.
+  if (service_sid && !keep_ca_key_from_service(path, errors)) return false;
   // Inherited by everything created underneath - the subfolders (security\,
   // fleet\, log\) must not need separate treatment.
-  return restrict_entry(path, service_sid.get(), CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE, true, errors);
+  if (!restrict_entry(path, service_sid.get(), CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE, true, errors)) return false;
+  if (unknown && service_sid) errors.emplace_back(service_account::kept_entry_warning(service, sid, path));
+  return true;
 }
 
 bool protect_own_directory(const std::string &path, const service_account::identity &service, std::list<std::string> &errors) {
@@ -163,6 +231,10 @@ bool protect_own_directory(const std::string &path, const service_account::ident
   }
   service_account::detail::local_ptr service_sid;
   if (!parse_sid(sid, service_sid, errors)) return false;
+  // This process is the account to keep out, so a key it is denied is out of
+  // reach already. One it can read but not hand to Administrators is reported,
+  // and the folder is restricted all the same: left open, everybody reads it.
+  if (!is_denied(ca_key_in(path))) keep_ca_key_from_service(path, errors);
   return restrict_entry(path, service_sid.get(), CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE, false, errors);
 }
 
@@ -275,7 +347,7 @@ bool restrict_entry(const std::string &path, const PSID service_sid, const DWORD
 // inspect_protection(), with the service's account asked for only when an
 // entry or owner turns up that is neither SYSTEM nor Administrators: this runs
 // in the bootstrap of every process.
-protection inspect(const std::string &path, const std::function<service_account::identity()> &service, std::list<std::string> &errors) {
+protection inspect(const std::string &path, const std::function<service_account::identity()> &service, std::list<std::string> &errors, std::string *kept) {
   PACL dacl = nullptr;
   PSID owner = nullptr;
   PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
@@ -325,12 +397,14 @@ protection inspect(const std::string &path, const std::function<service_account:
 
   bool clean = true;
   bool looked_up = false;
+  service_account::identity who;
   service_account::detail::local_ptr service_sid;
-  const auto is_service = [&service, &looked_up, &service_sid](const PSID sid) {
+  const auto is_service = [&service, &looked_up, &who, &service_sid](const PSID sid) {
     if (!looked_up) {
       looked_up = true;
+      who = service();
       std::list<std::string> ignored;
-      parse_sid(service_account::extra_entry(service()), service_sid, ignored);
+      parse_sid(service_account::extra_entry(who), service_sid, ignored);
     }
     return service_sid && ::EqualSid(sid, service_sid.get()) != 0;
   };
@@ -341,11 +415,14 @@ protection inspect(const std::string &path, const std::function<service_account:
   // DACL under a foreign owner is precisely the state left behind by
   // pre-creating the folder, so it must not read as protected. The service's
   // own account is let through: it is who the folder is for.
+  std::list<std::string> found;
+  std::vector<std::string> extra;
+  const bool owner_trusted = owner != nullptr && (::EqualSid(owner, system_sid) || ::EqualSid(owner, admin_sid));
   if (owner == nullptr) {
-    errors.emplace_back("the directory has no owner");
+    found.emplace_back("the directory has no owner");
     clean = false;
-  } else if (!::EqualSid(owner, system_sid) && !::EqualSid(owner, admin_sid) && !is_service(owner)) {
-    errors.emplace_back("owned by " + describe_sid(owner) + ", who keeps implicit WRITE_DAC and can undo this");
+  } else if (!owner_trusted && !is_service(owner)) {
+    found.emplace_back("owned by " + describe_sid(owner) + ", who keeps implicit WRITE_DAC and can undo this");
     clean = false;
   }
   for (DWORD i = 0; i < dacl->AceCount; i++) {
@@ -361,10 +438,24 @@ protection inspect(const std::string &path, const std::function<service_account:
     const PSID sid = reinterpret_cast<PSID>(&allowed->SidStart);
     if (::EqualSid(sid, system_sid) || ::EqualSid(sid, admin_sid) || is_service(sid)) continue;
 
-    errors.emplace_back("unexpected grant to " + describe_sid(sid));
+    extra.push_back(describe_sid(sid));
+    found.emplace_back("unexpected grant to " + extra.back());
     clean = false;
   }
-  return clean ? protection::restricted : protection::open;
+  if (clean) return protection::restricted;
+  if (who.type == service_account::identity::kind::unknown) {
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    const bool inherits = !::GetSecurityDescriptorControl(raw_descriptor, &control, &revision) || (control & SE_DACL_PROTECTED) == 0;
+    const std::string sid = service_account::entry_to_keep(owner_trusted, inherits, extra);
+    if (!sid.empty()) {
+      if (kept != nullptr) *kept = sid;
+      errors.emplace_back(service_account::kept_entry_warning(who, sid, path));
+      return protection::restricted;
+    }
+  }
+  errors.splice(errors.end(), found);
+  return protection::open;
 }
 }  // namespace
 
@@ -386,6 +477,11 @@ service_account::grant_result repair_service_access(const std::string &path, con
   // cannot even see: that is not a failure of this command's making.
   std::list<std::string> ignored;
   if (!is_administrators_only(path, ignored)) return service_account::grant_result::not_needed;
+  std::list<std::string> key_errors;
+  if (!keep_ca_key_from_service(path, key_errors)) {
+    for (const std::string &e : key_errors) error += (error.empty() ? "" : "; ") + e;
+    return service_account::grant_result::failed;
+  }
   return service_account::grant_access(path, service, error);
 }
 
