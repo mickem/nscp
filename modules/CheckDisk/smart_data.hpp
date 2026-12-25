@@ -136,6 +136,9 @@ void apply_nvme_health_log(smart_drive &drive, const std::vector<unsigned char> 
 // Drives the platform found, in device order. Every drive the OS has is
 // returned, including the ones whose state is `unsupported`; the per-OS file
 // decides which devices count as drives at all.
+// A platform without a reader throws std::runtime_error saying so, which
+// check_smart reports as UNKNOWN - rather than returning no drives, which
+// would read as a host that was looked at and found healthy.
 std::vector<smart_drive> read_drives();
 
 namespace detail {

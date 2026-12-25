@@ -104,6 +104,13 @@ typedef std::list<disk_io> disks_type;
 // passed.
 double average_queue_length(unsigned long long busy_delta, unsigned long long wall_delta);
 
+// Why this platform has no disk I/O reader, or empty when it has one (which
+// is every platform but macOS today). The collector then does not sample disk
+// I/O at all, and check_disk_io says so instead of reporting an empty - and by
+// its empty-state critical - set of disks. Defined beside the reader, in
+// check_disk_io_<platform>.cpp.
+std::string unavailable_reason();
+
 class disk_io_data {
   boost::shared_mutex mutex_;
   bool fetch_disk_io_;

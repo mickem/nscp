@@ -104,7 +104,7 @@ jobs:
 
       # The runner has no docker daemon, so the docker-backed scenarios skip
       # themselves through NSCP_SKIP_DOCKER, as they do on the Linux package
-      # jobs. The suites that load CheckDisk, CheckLogFile or PythonScript skip
+      # jobs. The suites that load CheckLogFile or PythonScript skip
       # on Darwin through tests/src/gates.ts until those modules are in this
       # package; everything else, CheckSystem included, runs as it does on
       # Linux.

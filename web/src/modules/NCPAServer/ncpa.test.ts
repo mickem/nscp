@@ -70,7 +70,7 @@ describe("treeSources", () => {
   it("reports a missing CheckDisk", () => {
     expect(treeSources([key("os", "true")]).diskMissing).toBe(true);
     expect(treeSources(loaded("true")).diskMissing).toBe(false);
-    // A build without CheckDisk (macOS): loading it is no remedy, so no notice.
+    // A build without CheckDisk: loading it is no remedy, so no notice.
     expect(treeSources([key("os", "true")], ["CheckSystem", "CheckSecurity"]).diskMissing).toBe(false);
     expect(treeSources([key("os", "true")], ["CheckSystem", "CheckDisk"]).diskMissing).toBe(true);
   });

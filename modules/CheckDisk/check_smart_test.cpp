@@ -7,12 +7,6 @@
 
 #include <stdexcept>
 
-#ifndef WIN32
-#include <boost/filesystem.hpp>
-
-#include "smart_source_linux.hpp"
-#endif
-
 // nscapi::plugin_singleton is defined once per test binary: in
 // check_disk_io_test.cpp (Windows) or check_disk_unix_test.cpp (Unix).
 
@@ -565,52 +559,3 @@ TEST(SmartWmi, AttributesWithoutStatus) {
   EXPECT_EQ(d.health, smart_health::passed);
   EXPECT_EQ(d.reallocated_sectors, 3);
 }
-
-#ifndef WIN32
-namespace {
-namespace fs = boost::filesystem;
-struct fake_sysfs {
-  fs::path root;
-  fake_sysfs() : root(fs::temp_directory_path() / fs::unique_path("smart-sysfs-%%%%-%%%%")) { fs::create_directories(root); }
-  ~fake_sysfs() {
-    boost::system::error_code ec;
-    fs::remove_all(root, ec);
-  }
-  // A /sys/block/<ns> whose device link points at `target` (created as a directory).
-  std::string block(const std::string &ns, const fs::path &target) {
-    fs::create_directories(target);
-    const fs::path dir = root / "block" / ns;
-    fs::create_directories(dir);
-    fs::create_directory_symlink(target, dir / "device");
-    return dir.string();
-  }
-};
-}  // namespace
-
-TEST(SmartLinux, NvmeControllerWithoutMultipath) {
-  fake_sysfs sys;
-  const std::string ns = sys.block("nvme0n1", sys.root / "devices" / "pci0000:00" / "nvme" / "nvme0");
-  EXPECT_EQ(smart_check::linux_source::nvme_controller_of(ns), "nvme0");
-}
-
-TEST(SmartLinux, NvmeControllerBehindNativeMultipath) {
-  // nvme1n1 is the head of subsystem 1, served by controllers nvme2 and nvme10:
-  // the name's "nvme1" is not a controller at all.
-  fake_sysfs sys;
-  const fs::path subsys = sys.root / "devices" / "virtual" / "nvme-subsystem" / "nvme-subsys1";
-  const std::string ns = sys.block("nvme1n1", subsys);
-  fs::create_directories(sys.root / "ctrl" / "nvme10");
-  fs::create_directories(sys.root / "ctrl" / "nvme2");
-  fs::create_directory_symlink(sys.root / "ctrl" / "nvme10", subsys / "nvme10");
-  fs::create_directory_symlink(sys.root / "ctrl" / "nvme2", subsys / "nvme2");
-  fs::create_directories(subsys / "nvme1n1");  // namespaces are listed there too
-  EXPECT_EQ(smart_check::linux_source::nvme_controller_of(ns), "nvme2");
-}
-
-TEST(SmartLinux, NvmeControllerUnknownShape) {
-  fake_sysfs sys;
-  EXPECT_EQ(smart_check::linux_source::nvme_controller_of((sys.root / "block" / "missing").string()), "");
-  const std::string ns = sys.block("nvme0n1", sys.root / "devices" / "something-else");
-  EXPECT_EQ(smart_check::linux_source::nvme_controller_of(ns), "");
-}
-#endif

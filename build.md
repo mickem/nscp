@@ -967,10 +967,12 @@ a file that does not exist for darwin.
 
 ### Modules that are not built on macOS
 
-`CheckDisk` (`mntent`, `/proc/diskstats`) and `CheckLogFile` (`inotify`) read
-Linux kernel interfaces and are skipped with a reason at configure time. The
-checks, filters and output builders in those modules are platform-neutral; it
-is the fetch that needs a Darwin implementation (`getfsstat(2)`, IOKit, kqueue).
+`CheckLogFile` (`inotify`) reads a Linux kernel interface and is skipped with a
+reason at configure time. Its check, filters and output builders are
+platform-neutral; it is the fetch that needs a Darwin implementation (kqueue).
+`CheckDisk` is built, but two of its readers are still placeholders that say
+so: disk statistics (`check_disk_io_darwin.cpp`) and SMART
+(`smart_source_darwin.cpp`), both of which are behind IOKit.
 
 The source split is three-way. A file named `_win.cpp` is Windows, `_unix.cpp`
 is POSIX and compiles on both Linux and macOS (`file_finder_unix.cpp`,
@@ -983,9 +985,13 @@ already implements, selecting it in an `elseif(APPLE)` branch of the module's
 the fetch are not touched. CheckSystemUnix is the worked example: each
 `*_source_linux.cpp` there has a `*_source_darwin.cpp` twin defining the same
 functions, and the pure halves both call are unit-tested on every platform.
-CheckDisk's mount table is already behind such a header (`mount_source.hpp`):
-`check_drivesize`, `check_mount` and the free-space collector all read it
-there, so the port starts with a `mount_source_darwin.cpp`.
+CheckDisk's mount table is the same shape one level down
+(`mount_source.hpp`): `check_drivesize`, `check_mount`, `check_uncpath` and
+the free-space collector all read it there, from `mount_source_linux.cpp`
+(`mntent`, `statvfs`) or `mount_source_darwin.cpp` (`getfsstat(2)`, `statfs`).
+A reader a platform does not have yet answers with a reason instead of an
+empty set - `disk_io_check::unavailable_reason()`, or an exception from
+`smart_check::read_drives()` - so the check is UNKNOWN rather than a quiet OK.
 
 ### Running the integration tests on a Mac
 

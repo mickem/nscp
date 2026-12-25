@@ -9,7 +9,7 @@ import { treeSources } from "./ncpa.ts";
 
 export default function TreeSourcesNotice() {
   const { data: descriptions } = useGetSettingsDescriptionsQuery();
-  // Which modules the build has: CheckDisk is not built on macOS.
+  // Which modules the build has: a build may leave CheckDisk out.
   const { data: modules } = useGetModulesQuery({ all: true });
   const [updateSettings] = useUpdateSettingsMutation();
   const [busy, setBusy] = useState(false);

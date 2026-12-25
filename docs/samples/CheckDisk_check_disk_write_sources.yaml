@@ -10,3 +10,9 @@ linux:
   privilege: conditional
   note: Needs create, write and delete permission in the target directory for the agent's account. Paths are also held against `file access` in `[/settings/disk]`.
   without: 'The failing step is recorded in `issues` (e.g. "failed to create file: ..."), which is CRITICAL by default.'
+macos:
+- source: 'Test file at `file=`: exclusive create (`fopen` mode `wbx`), write, `fflush` + `fsync`, read back, `remove`'
+  provides: write_time, total_time, size, issues, has_issues
+  privilege: conditional
+  note: Needs create, write and delete permission in the target directory for the agent's account. Paths are also held against `file access` in `[/settings/disk]`.
+  without: 'The failing step is recorded in `issues` (e.g. "failed to create file: ..."), which is CRITICAL by default.'

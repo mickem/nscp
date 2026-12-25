@@ -9,21 +9,18 @@
  * conversation and the argument handling; smtp-send.test.ts covers TLS and
  * AUTH against a real server.
  */
-import { FakeSmtpServer, NscpInstance, onDarwin, onWindows, parseMail } from "@fixtures/index";
+import { FakeSmtpServer, NscpInstance, onWindows, parseMail } from "@fixtures/index";
 
 jest.setTimeout(180_000);
 
 const HOST = "alert-host.example.com";
 const RECIPIENTS = ["ops@example.com", "oncall@example.com"];
 // The failing check, with a threshold that is always crossed whatever the
-// machine holds: a drive where the agent can read them. The macOS build has
-// no CheckDisk, so there it is how long the machine has been up.
-const DISK_MODULE = onDarwin ? "CheckSystem" : "CheckDisk";
-const DISK_CHECK = onDarwin ? "check_uptime" : "check_drivesize";
-const DISK_COMMAND = onDarwin
-  ? 'check_uptime "crit=uptime > 0"'
-  : `check_drivesize drive=${onWindows ? "C:" : "/"} "crit=used >= 0"`;
-const DISK_METRIC = onDarwin ? "uptime" : "used";
+// machine holds: a drive.
+const DISK_MODULE = "CheckDisk";
+const DISK_CHECK = "check_drivesize";
+const DISK_COMMAND = `check_drivesize drive=${onWindows ? "C:" : "/"} "crit=used >= 0"`;
+const DISK_METRIC = "used";
 
 describe("stand-alone e-mail alerts", () => {
   let nscp: NscpInstance;

@@ -3,6 +3,9 @@ physical block device (Linux), plus a `_Total` row aggregating all disks. The
 data comes from a background collector that samples every 10 seconds (the
 `collection interval` setting), so each check reads the most recent interval.
 
+macOS has no disk statistics reader yet: the check answers `UNKNOWN` saying so
+there, rather than reporting no disks.
+
 The keywords fall into two groups:
 
 * **Load** — `reads_per_sec`, `writes_per_sec`, `iops`, `read_bytes_per_sec`,
