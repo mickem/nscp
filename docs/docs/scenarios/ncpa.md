@@ -1,0 +1,372 @@
+# Nagios NCPA (check_ncpa.py and the Nagios XI Wizard)
+
+**Goal:** Let Nagios Core or Nagios XI poll NSClient++ exactly as it polls a Nagios Cross-Platform Agent (NCPA): with the stock `check_ncpa.py` plugin, the service definitions you already have, and the Nagios XI NCPA wizard, changing nothing on the Nagios side but the host address and the token.
+
+<!-- @formatter:off -->
+!!! warning "Experimental"
+    The `NCPAServer` module is experimental: it works, but its options and output may still change. The `plugins/`
+    node has been there since 0.26.0; the built-in nodes described here come with the releases after 0.29.0.
+
+!!! tip
+    Pick this scenario when the Nagios side already speaks NCPA, or when you want Nagios XI's wizard to set a host
+    up for you. If you are starting from nothing on Nagios Core, [NRPE](nrpe.md) is the more common choice; both can
+    run side by side, since they are separate listeners.
+<!-- @formatter:on -->
+
+---
+
+## How NCPA Works
+
+NCPA is **active, pull-style** HTTP: the monitoring server sends an HTTPS request to the agent on port `5693`, naming a *node* in a tree (`cpu/percent`, `memory/virtual`, `disk/logical/|`), and the agent answers with JSON. With thresholds on the request the agent judges the value itself and returns a Nagios status line.
+
+```mermaid
+flowchart LR
+    M[Nagios Core / XI] -->|check_ncpa.py<br/>HTTPS/5693, token| A[NSClient++<br/>NCPAServer]
+    A -->|runs its own check| C[check_cpu, check_memory,<br/>check_drivesize, ...]
+    C --> A
+    A -->|"{returncode, stdout}"| M
+```
+
+NSClient++ serves that API from what it already has. Each NCPA node is answered by one of the agent's own checks, and the request's `-w` and `-c` are handed to that check:
+
+| NCPA node                | Answered by                                   |
+|--------------------------|-----------------------------------------------|
+| `cpu`                    | `check_cpu`                                   |
+| `memory/virtual`, `memory/swap` | `check_memory`, `check_pagefile`       |
+| `disk/logical/<mount>`   | `check_drivesize`                             |
+| `interface/<name>`       | `check_network`                               |
+| `services`               | `check_service`                               |
+| `processes`              | `check_process`                               |
+| `system`                 | `check_uptime` and the system module's `os` facts |
+| `user`                   | `check_users`                                 |
+| `plugins/<name>`         | any NSClient++ check, alias or external script |
+
+The first eight are what a standard NCPA host is monitored with. `plugins/` is the way to everything else NSClient++ can check.
+
+---
+
+## Quick Setup with `nscp ncpa install`
+
+One command enables the server and the modules its nodes are answered by, switches on the facts the `system` node shows, stores the token and sets who may connect. Run it on the monitored host, in an elevated prompt on Windows (or with `sudo` on Linux), then restart NSClient++:
+
+```commandline
+$ nscp ncpa install --token s3cr3t-ncpa-token --allowed-hosts 127.0.0.1,10.0.0.5
+Enabled NCPAServer.
+Enabled CheckSystem, CheckDisk and CheckSecurity, and the 'os' facts under /settings/system/unix/facts: the NCPA cpu, memory, disk, interface, services, processes, system and user nodes are answered from them.
+Token set (stored hashed).
+Allowed hosts: 127.0.0.1,10.0.0.5
+Restart NSClient++ for the change to take effect.
+```
+
+Replace `10.0.0.5` with the address of your Nagios server and the token with a long random string of your own. On Windows, restart with `net stop nscp && net start nscp`; on Linux, `sudo systemctl restart nsclient`.
+
+### Options
+
+| Option | What it does |
+|---|---|
+| `--token <token>` | The NCPA token, what `check_ncpa.py` passes as `-t` and NCPA calls `community_string`. Stored hashed. Left as it is when not given; until one is set every request is refused. |
+| `--allowed-hosts <list>` | Which hosts may connect: a comma separated list of addresses, host names or networks (`10.0.0.0/24`). Written to `[/settings/default]`, as `nscp web install` does, so it also applies to the other servers that inherit it. Left as it is when not given. |
+| `--port <port>` | The TCP port to listen on. Left as it is when not given: `5693`, which is what Nagios expects. |
+| `--default-units <prefix>` | The unit prefix a byte value is scaled to when the request names none: `k`, `Ki`, `M`, `Mi`, `G`, `Gi`, `T` or `Ti`. Left as it is when not given: `Gi`, which is what a stock NCPA agent ships with. |
+| `--help` | List the options. |
+
+`install` starts from what is already configured, so a later run only changes what you pass, and running it again is safe. It does not open the firewall: allow TCP `5693` from the Nagios server.
+
+### What it writes
+
+```ini
+[/modules]
+NCPAServer = enabled
+CheckSystem = enabled
+CheckDisk = enabled
+CheckSecurity = enabled
+
+[/settings/default]
+allowed hosts = 127.0.0.1,10.0.0.5
+
+[/settings/NCPA/server]
+token = pbkdf2-sha256$100000$ed8f976c...$3a8ee9db...
+
+; /settings/system/windows/facts on Windows
+[/settings/system/unix/facts]
+os = true
+```
+
+The token is stored as a hash, so it cannot be read back out of the configuration. The agent checks the clear text `check_ncpa.py` sends against it.
+
+`CheckDisk` is not built on macOS, so `install` does not enable it there and the `disk` node stays empty.
+
+### Rotating the token
+
+A second token is accepted beside the first, so the Nagios side can be moved over without a window where checks fail:
+
+```commandline
+$ nscp ncpa token --set second-token --backup
+The backup token under /settings/NCPA/server has been updated (stored hashed).
+Reload the NCPA server or restart NSClient++ for the change to take effect.
+```
+
+Switch the service definitions to the new token, then make it the main one with `nscp ncpa token --set second-token`.
+
+---
+
+## Step 1: Verify the Listener
+
+From the Nagios server, ask the agent the question the XI wizard asks first. `-k` is there because the agent's generated certificate is self-signed:
+
+```commandline
+$ curl -k "https://agent.example.com:5693/testconnect/?token=s3cr3t-ncpa-token"
+{"value":"Success."}
+```
+
+A wrong token answers `{"error":"Bad token."}`. No answer at all means the port is closed or the Nagios server is not in `allowed hosts`; see [Troubleshooting](#troubleshooting).
+
+Then list the tree with the plugin. `check_ncpa.py` ships with NCPA and with Nagios XI; on Nagios Core, copy it from the [NCPA repository](https://github.com/NagiosEnterprises/ncpa/tree/master/client) into your plugin directory.
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M disk/logical -l
+```
+
+That prints one entry per mounted file system. A mount point is written NCPA's way, with every `/` (or `\`) as `|`: `|` is `/`, `|var|lib` is `/var/lib` and `C:|` is `C:\`.
+
+---
+
+## Step 2: The Standard Checks
+
+These are the checks the Nagios XI wizard generates and most NCPA service definitions use. The output shown is what an NSClient++ agent on Linux answers to `check_ncpa.py` 3.1.2.
+
+**CPU.** `aggregate=avg` makes the per-core list one value:
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M cpu/percent -w 20 -c 40 -q 'aggregate=avg'
+OK: Percent was 1.00 % | 'percent'=1.00%;20;40;
+```
+
+**Memory and swap:**
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M memory/virtual -w 80 -c 90
+OK: Memory usage was 2.90 % (Available: 15.26 GiB, Total: 15.71 GiB, Free: 15.26 GiB, Used: 0.45 GiB) | 'available'=15.26GiB;;; 'total'=15.71GiB;;; 'percent'=2.90%;80;90; 'free'=15.26GiB;;; 'used'=0.45GiB;;;
+
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M memory/swap/percent -w 50 -c 80
+OK: Percent was 0.00 % | 'percent'=0.00%;50;80;
+```
+
+**Disk.** Quote the node so the shell leaves the `|` alone:
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M 'disk/logical/|' -w 70 -c 90
+OK: Used disk space was 4.80 % (Used: 12.19 GiB, Free: 56.55 GiB, Total: 251.97 GiB) | 'used'=12.19GiB;;; 'free'=56.55GiB;;; 'total'=251.97GiB;;;
+```
+
+On Windows the node is `'disk/logical/C:|'`.
+
+**Network bandwidth.** `-d` asks for a rate and `-u M` for megabytes:
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M interface/eth0/bytes_sent -d -u M -w 10 -c 100
+OK: Bytes_sent was 0.01 MB/s | 'bytes_sent'=0.01;10;100;
+```
+
+On Windows an interface is named by its connection (`Ethernet`), as NCPA names it, not by the adapter.
+
+**Services.** CRITICAL unless the service is in the state named:
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M services -q 'service=ssh,status=running'
+OK: ssh is running
+```
+
+A service that does not exist answers `UNKNOWN: No services found for service names: ssh`.
+
+**Processes.** A count, of everything or of the processes with a name. `-c 1:` is CRITICAL below one:
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M processes -w 150 -c 250
+OK: Process count was 85 | 'process_count'=85;150;250;
+
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M processes -q 'name=nscp' -c 1:
+OK: Process count for processes named nscp was 1 | 'process_count'=1;;1:;
+```
+
+**Uptime and users:**
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M system/uptime
+OK: Uptime was 8 minutes 15 seconds | 'uptime'=495.00s;;;
+
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M user/count -w 5 -c 10
+OK: Count was 0 users | 'count'=0;5;10;
+```
+
+`-w` and `-c` take Nagios ranges (`80`, `10:`, `@10:20`). The exit code follows the status line, so a value over `-w` exits 1 and Nagios shows WARNING.
+
+---
+
+## Step 3: Run NSClient++ Checks through `plugins/`
+
+Everything else NSClient++ can check is behind the `plugins/` node: every check, alias and external script, by name.
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M plugins/check_cpu
+OK: CPU load is ok.|'total 5s'=1%;80;90 'total 1m'=0%;80;90 'total 5m'=0%;80;90
+```
+
+The answer is the check's own output, unchanged. `check_ncpa.py -M plugins -l` lists the names.
+
+Arguments are refused by default, as on the NRPE server, so a caller can run the checks the agent defines but cannot shape what they do:
+
+```commandline
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M plugins/check_cpu -a 'warning=load>80'
+UNKNOWN: Arguments are not allowed (set 'allow arguments = true' under /settings/NCPA/server).
+```
+
+There are two ways on from there:
+
+- **Define an alias** on the agent with the arguments fixed, and poll the alias. This is the safer one.
+
+    ```ini
+    [/modules]
+    CheckHelpers = enabled
+
+    [/settings/external scripts/alias]
+    alias_cpu_strict = check_cpu "warning=load > 60" "critical=load > 80"
+    ```
+
+    ```commandline
+    $ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M plugins/alias_cpu_strict
+    ```
+
+- **Allow arguments** with `allow arguments = true` under `[/settings/NCPA/server]`. Every holder of the token can then run every exposed check with arguments of its choosing, so narrow what is exposed with `plugins` (a comma separated list of names, or `scripts` for external scripts only).
+
+The `-w`, `-c` and `-u` options of `check_ncpa.py` do not apply to `plugins/`: thresholds belong in the check's own arguments.
+
+---
+
+## Step 4: Nagios Core Configuration
+
+The definitions are the ones the NCPA documentation gives, and existing ones keep working: only the host address and the token change.
+
+```
+define command {
+    command_name    check_ncpa
+    command_line    $USER1$/check_ncpa.py -H $HOSTADDRESS$ $ARG1$
+}
+
+define host {
+    use             generic-host
+    host_name       agent01
+    address         agent.example.com
+}
+
+define service {
+    use                   generic-service
+    host_name             agent01
+    service_description   CPU Usage
+    check_command         check_ncpa!-t 's3cr3t-ncpa-token' -P 5693 -M cpu/percent -w 20 -c 40 -q 'aggregate=avg'
+}
+
+define service {
+    use                   generic-service
+    host_name             agent01
+    service_description   Memory Usage
+    check_command         check_ncpa!-t 's3cr3t-ncpa-token' -P 5693 -M memory/virtual -w 80 -c 90
+}
+
+define service {
+    use                   generic-service
+    host_name             agent01
+    service_description   Disk Usage on /
+    check_command         check_ncpa!-t 's3cr3t-ncpa-token' -P 5693 -M 'disk/logical/|' -w 70 -c 90
+}
+
+define service {
+    use                   generic-service
+    host_name             agent01
+    service_description   SSH Service
+    check_command         check_ncpa!-t 's3cr3t-ncpa-token' -P 5693 -M services -q 'service=ssh,status=running'
+}
+```
+
+Keep the token out of world-readable files: put it in `resource.cfg` as a `$USERn$` macro and write `-t '$USER10$'`.
+
+---
+
+## Step 5: The Nagios XI Wizard
+
+In Nagios XI, run **Configure → Configuration Wizards → NCPA** and give it the agent's address, port `5693` and the token. The wizard works in two steps, and NSClient++ answers both:
+
+1. It tests the connection with `/testconnect/`, the request from [Step 1](#step-1-verify-the-listener).
+2. It reads the `cpu`, `memory`, `disk`, `interface`, `services` and `processes` nodes to offer you the disks, interfaces, services and processes found on the host, and writes the checks from [Step 2](#step-2-the-standard-checks) for the ones you tick.
+
+If the wizard stops at the first step, work through [Troubleshooting](#troubleshooting) with the `curl` command from Step 1, run from the XI server.
+
+---
+
+## Replacing an NCPA Agent on a Host
+
+Because the port, the token and the node names are the same, a host can be moved from NCPA to NSClient++ without touching Nagios:
+
+1. Stop and disable the NCPA service on the host, so port `5693` is free.
+2. Run `nscp ncpa install` with the token from NCPA's `ncpa.cfg` (`community_string` under `[api]`) and the Nagios server in `--allowed-hosts`.
+3. Restart NSClient++ and run a few of the host's existing checks by hand.
+
+Check these before relying on it, since they are where the answers differ from a real agent:
+
+| What | Difference |
+|---|---|
+| `windowscounters/`, `logs/`, `disk/mount`, `disk/physical` | Not served. Use `plugins/` with `check_pdh`, `check_eventlog` or `check_disk_io`. |
+| `cpu/user`, `cpu/system`, `cpu/idle` | Percentages here; NCPA reports milliseconds of CPU time. `cpu/percent` means the same in both. |
+| `memory/virtual` on Linux | Counts the page cache as used, so the percentage is higher than NCPA's on a host with a large cache. Recheck the thresholds. |
+| Process checks | No per-process CPU and memory, so no "Processes Matched" list, and the `username=`, `cmd=`, `cpu_percent=` and `mem_*=` filters answer UNKNOWN. |
+| Custom plugins in NCPA's `plugins/` directory | Register them as [external scripts](external-scripts.md); they are then served under the same `plugins/<name>`. |
+
+The [NCPAServer reference](../reference/client/NCPAServer.md#differences-from-a-real-ncpa-agent) has the full list.
+
+---
+
+## Securing the Endpoint
+
+- **The token is the only credential**, and it travels in the URL. Use a long random one, keep TLS on, and rotate it with the backup token. Ten wrong tokens in a row from one address block that address for a minute.
+- **`allowed hosts` decides who may connect at all.** A host outside the list is disconnected before the TLS handshake. List the Nagios servers and nothing else.
+- **A token holder can read host details** through the built-in nodes: the host name and OS, the names of logged-on users, the services, and the process list with command lines. The `plugins` setting does not restrict those nodes. See the [security notice](../security/notices.md#ncpa-server-the-built-in-nodes-report-host-details-to-token-holders).
+- **TLS.** The listener uses the WEB server's certificate and generates a self-signed one when none exists. `check_ncpa.py` only verifies it when run with `-s`; install a certificate from your own CA and add `-s` to have Nagios check who it is talking to.
+- **Leave `allow arguments` off** unless you need it, and narrow `plugins` when you turn it on.
+- Set `expose version = false` to answer `system/agent_version` with `hidden`.
+
+---
+
+## Troubleshooting
+
+### `UNKNOWN: An error occurred connecting to API. (Connection error: ... Connection refused)`
+
+Nothing is listening on the port. Check that NSClient++ was restarted after `install`, and look in the log for the listener's line (`NCPA: listening on 0.0.0.0:5693`). If the log says the server is `refusing to start` over its certificate, fix the certificate: the server will not send the token in clear text.
+
+### The connection is closed at once, or times out
+
+The Nagios server is not in `allowed hosts`, or a firewall drops TCP `5693`. The agent logs each refused address. `--allowed-hosts` replaces the list, so pass every address again.
+
+### `CRITICAL: Incorrect credentials given.`
+
+The token is wrong, or none is set. The agent's log says which: `NCPA: rejected request from 10.0.0.5: wrong token.` Set it again with `nscp ncpa token --set <token>` and restart. After ten failures in a row the address is blocked for a minute, so wait before retrying.
+
+### `UNKNOWN: The node (...) requested does not exist.`
+
+Either the node is not one NSClient++ serves (see the table under [Replacing an NCPA Agent](#replacing-an-ncpa-agent-on-a-host)), or the module that answers it is not loaded. `check_ncpa.py -M <node> -l` on the parent shows what is there. In the first seconds after a start a node can also be missing while its check's collector warms up.
+
+### `system` shows only `node`, `uptime`, `time` and `agent_version`
+
+The `os` facts are off. `nscp ncpa install` switches them on; by hand, set `os = true` under `[/settings/system/windows/facts]` or `[/settings/system/unix/facts]`. The NCPA server page of the web UI reports this and a missing module, and has a button for the facts.
+
+### `UNKNOWN: Arguments are not allowed`
+
+A `plugins/` request carried arguments. Define an alias or allow arguments, as in [Step 3](#step-3-run-nsclient-checks-through-plugins).
+
+---
+
+## Next Steps
+
+- [NCPAServer reference](../reference/client/NCPAServer.md): every setting, every node, and how thresholds are translated
+- [External Scripts](external-scripts.md): add your own scripts and serve them under `plugins/`
+- [Active Monitoring with NRPE](nrpe.md): the other way to poll NSClient++ from Nagios Core
+- [Windows Server Health](windows-server-health.md) and [Linux Server Health](linux-server-health.md): the native checks behind the NCPA nodes, with their own thresholds

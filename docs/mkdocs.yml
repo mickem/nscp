@@ -69,6 +69,7 @@ nav:
       - Host Security Posture: scenarios/security-posture.md
       - Active Directory & Identity: scenarios/active-directory.md
       - Active Monitoring with NRPE: scenarios/nrpe.md
+      - Nagios NCPA (check_ncpa.py / XI Wizard): scenarios/ncpa.md
       - Passive Monitoring (NSCA/NRDP): scenarios/passive-monitoring-nsca.md
       - Passive Monitoring (NSCA-NG): scenarios/passive-monitoring-nsca-ng.md
       - Native Icinga 2 Agent: scenarios/icinga-agent.md
