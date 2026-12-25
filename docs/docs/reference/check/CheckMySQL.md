@@ -1,5 +1,7 @@
 # CheckMySQL
 
+*Available on Windows, Linux only.*
+
 !!! warning "Experimental"
 
     This module is experimental: it works, but its options, filter keywords

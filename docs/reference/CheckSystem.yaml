@@ -97,9 +97,3374 @@ common:
         required: false
         short_description: 'Short form of critical: -c N is the same as critical="uptime < N" and replaces
           the default critical.'
+darwin:
+  info:
+    description: Various system related checks, such as CPU load, process state and memory.
+    title: CheckSystem
+  paths:
+    /settings/default:
+      info:
+        advanced: false
+        description: Default values used in other config sections.
+        subkey: false
+        title: Default values
+      keys:
+        allowed hosts:
+          advanced: false
+          default_value: 127.0.0.1
+          description: A comma separated list of allowed hosts. You can use a /N prefix length (10.0.0.0/24)
+            or * (10.0.0.*) to create ranges.
+          sample: false
+          title: Allowed hosts
+        bind to:
+          advanced: false
+          default_value: ''
+          description: Allows you to bind server to a specific local address. This has to be a dotted
+            ip address not a host name. Leaving this blank will bind to all available IP addresses.
+          sample: false
+          title: BIND TO ADDRESS
+        cache allowed hosts:
+          advanced: false
+          default_value: 'true'
+          description: If host names (DNS entries) should be cached, improves speed and security somewhat
+            but won't allow you to have dynamic IPs for your Nagios server.
+          sample: false
+          title: Cache list of allowed hosts
+        encoding:
+          advanced: true
+          default_value: ''
+          description: ''
+          sample: false
+          title: NRPE PAYLOAD ENCODING
+        inbox:
+          advanced: false
+          default_value: inbox
+          description: The default channel to post incoming messages on
+          sample: false
+          title: INBOX
+        password:
+          advanced: false
+          default_value: ''
+          description: 'Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) when
+            written by `nscp web install` or `nscp web password --set`; a clear-text value written by
+            hand is still accepted, and is hashed in place when re-set. This is a password to verify against,
+            not key material: NSCA encrypts with its shared secret instead of verifying it, so it keeps
+            its own key under /settings/NSCA/server (or the NSCAClient default target) and never reads
+            this one.'
+          sample: false
+          title: Password
+        script root:
+          advanced: false
+          default_value: ''
+          description: 'The folder this module''s scripts live in: ${scripts} by default (empty, or `default`).
+            `fleet` is ${fleet-folder}/scripts, where the fleet sync stages a bundle''s `scripts/` entries
+            - a bundle that ships scripts sets this to `fleet` and refers to them as `scripts\<name>`.
+            `shared` is ${shared-path}/scripts; any other value is a folder (${...} tokens expanded).
+            Python and Lua scripts live in its `python` and `lua` sub-folders. An external script is started
+            in the folder *above* it, with a relative command such as `scripts\check.bat` resolved against
+            that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere
+            runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default]
+            to apply to every script module at once. SECURITY: whoever can write to this folder can change
+            what the service runs.'
+          sample: false
+          title: Script root
+        socket queue size:
+          advanced: true
+          default_value: '0'
+          description: Number of sockets to queue before starting to refuse new incoming connections.
+            This can be used to tweak the amount of simultaneous sockets that the server accepts.
+          sample: false
+          title: LISTEN QUEUE
+        thread pool:
+          advanced: true
+          default_value: '10'
+          description: ''
+          sample: false
+          title: THREAD POOL
+        timeout:
+          advanced: false
+          default_value: '30'
+          description: Timeout (in seconds) when reading packets on incoming sockets. If the data has
+            not arrived within this time we will bail out.
+          sample: false
+          title: TIMEOUT
+        timezone:
+          advanced: true
+          default_value: local
+          description: Timezone used to render dates such as boot time. Accepts 'local' (default), 'utc',
+            or any POSIX TZ string parseable by Boost.Date_time (e.g. 'MST-07' or 'EST-05EDT,M3.2.0,M11.1.0').
+          sample: false
+          title: Timezone
+    /settings/system/unix:
+      info:
+        advanced: false
+        description: Section for system checks and system settings
+        subkey: false
+        title: Unix system
+      keys:
+        default buffer length:
+          advanced: false
+          default_value: 1h
+          description: Used to define the default size of range buffer checks (ie. CPU).
+          sample: false
+          title: Default buffer time
+        process history:
+          advanced: false
+          default_value: 'false'
+          description: Enable tracking of process history for use with the check_process_history and check_process_history_new
+            commands.
+          sample: false
+          title: Track process history
+        timezone:
+          advanced: true
+          default_value: local
+          description: Timezone used to render dates such as boot time. Accepts 'local' (default), 'utc',
+            or any POSIX TZ string parseable by Boost.Date_time (e.g. 'MST-07' or 'EST-05EDT,M3.2.0,M11.1.0').
+          sample: false
+          title: Timezone
+    /settings/system/unix/diagnostics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        errors:
+          advanced: false
+          default_value: 'false'
+          description: 'Produce the eventlog.errors diagnostics table: the last journal entries at priority
+            err or worse, with when, the unit that wrote them (or kernel), the syslog identifier, the
+            level and the message - which programs fill with whatever they like. Kept with a failed check
+            and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics
+            is on. Read with journalctl every 10 seconds on a thread of its own, the last 50 kept; at
+            start it is filled from the last ten minutes. The agent must be able to read the system journal
+            (root, or the adm or systemd-journal group). Needs systemd: a host without it produces no
+            table.'
+          sample: false
+          title: JOURNAL ERRORS
+        processes:
+          advanced: false
+          default_value: 'false'
+          description: 'Produce the processes.top_cpu and processes.top_memory diagnostics tables: the
+            processes using the most CPU over the last second and the ones with the largest resident memory,
+            with their name, pid, CPU share, working set and private (unshared) memory - never their command
+            line. Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed
+            checks] capture diagnostics is on. Turns on the sampling it needs: the collector reads /proc/<pid>/stat
+            and statm of every process once a second while this is on, and nothing while it is off. Linux
+            only; on macOS the tables report that they are not supported.'
+          sample: false
+          title: PROCESS TABLES
+        services:
+          advanced: false
+          default_value: 'false'
+          description: 'Produce the services.problems and services.events diagnostics tables. services.problems
+            lists the systemd services that failed, are waiting to be restarted, were restarted automatically
+            (NRestarts) or whose last run did not succeed, with their state, exit status, executable (ExecStart''s
+            path, never its arguments), user, start time and restart count; it is re-read every 30 seconds
+            with two bounded systemctl calls, which read the services that look troubled every time and
+            every running one (for its restart count) every five minutes. services.events holds the service
+            manager''s journal messages for a unit that failed, exited or is being restarted, with when,
+            the service, and the message. Kept with a failed check and served on /api/v2/diagnostics while
+            [/settings/core/failed checks] capture diagnostics is on. Run on a thread of its own, the
+            journal read every 10 seconds from where the last read stopped; at start the events are filled
+            from the last ten minutes. Needs systemd: a host without it produces neither table.'
+          sample: false
+          title: SERVICES IN TROUBLE
+    /settings/system/unix/facts:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        hardware:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `hardware` fact set: the system manufacturer and model as the firmware
+            reports them (/sys/class/dmi/id; Apple and hw.model on macOS), the number of online processors
+            and the installed memory in whole GB, and on Linux the SMBIOS system UUID (`smbios_uuid`),
+            the key that joins this host to its virtual machine record on a hypervisor. The UUID is read
+            from the SMBIOS table, which only root may read, and never inside a container, which would
+            see its host''s. A host whose kernel exposes no DMI - a container, a board without SMBIOS
+            - reports the sizes and omits the vendor, model and UUID.'
+          sample: false
+          title: HARDWARE FACTS
+        network.interfaces:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `network.interfaces` fact set: one record per network interface except
+            the loopback - its kernel name (the record id, the same value check_network calls `name`),
+            the hardware address, the link state, the negotiated speed and the IPv4 and IPv6 addresses
+            on it. No traffic counters: those are monitoring, and live in check_network. Cheap - read
+            from /sys/class/net (the kernel''s interface list on macOS) and getifaddrs, nothing forks
+            - and re-read every facts round, because addresses change with a DHCP lease.'
+          sample: false
+          title: NETWORK INTERFACES FACTS
+        os:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `os` fact set: the OS family, the distribution''s product name, the
+            kernel version, the CPU architecture, whether the host is virtualized and the DNS domain it
+            is in. Cheap - every value is read from uname, /etc/os-release and /sys/class/dmi/id (uname
+            and sysctl on macOS), and nothing is collected while this is off.'
+          sample: false
+          title: OS FACTS
+        services.installed:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect services.installed: installed systemd service units (including disabled
+            units and templates), plus loaded instances and transient services. Names match check_service,
+            without .service. Records contain name, description and native startup type, never state,
+            process metrics, accounts or command lines. Runs bounded systemctl queries every facts round
+            except startup. Failures retain the previous inventory; Linux hosts without systemd report
+            an error. Not yet supported on macOS. Limited to 2500 records with a truncation error.'
+          sample: false
+          title: INSTALLED SERVICES FACTS
+        software.installed:
+          advanced: false
+          default_value: 'false'
+          description: 'Collect the `software.installed` fact set: one record per installed package -
+            its name (the record id, the same value check_installed_software calls `name`), version, maintainer,
+            architecture, install date and size. The list comes from the host''s own package manager (dpkg,
+            rpm or pacman; on macOS the installer receipts, application bundles and Homebrew, read without
+            forking), through the same query check_installed_software runs, so it costs one forked query
+            per facts round - hourly by default. The largest set there is: a package list runs to thousands
+            of records, and it is truncated (with an error saying so) past the point where it would not
+            fit the facts document.'
+          sample: false
+          title: INSTALLED SOFTWARE FACTS
+    /settings/system/unix/metrics:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        battery:
+          advanced: false
+          default_value: ''
+          description: Level for system.battery, the state of each battery and the mains. There is no
+            aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: BATTERY METRICS
+        cpu:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu, CPU time over the last 5 minutes per core and in total. summary
+            keeps the total row (system.cpu.total.*) and drops the per-core rows. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: CPU METRICS
+        cpu_frequency:
+          advanced: false
+          default_value: ''
+          description: Level for system.cpu_frequency, the clock frequency of each core. There is no aggregate
+            to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: CPU FREQUENCY METRICS
+        default:
+          advanced: false
+          default_value: full
+          description: 'How much of this module''s metrics to publish (on /api/v2/metrics, /api/v2/openmetrics,
+            the web UI dashboard and every metrics consumer): full (the default) publishes everything;
+            summary keeps each section''s totals and drops its per-instance samples (per core, per interface,
+            per disk), and is a strict subset of full - no key moves; off publishes nothing. The other
+            keys in this section override it for one section, and an empty one inherits it. Also accepted:
+            true, on, yes, 1 (full) and false, no, 0 (off). Only what is published changes: collectors
+            keep running and checks see the same data.'
+          sample: false
+          title: Metrics level
+        mem:
+          advanced: false
+          default_value: ''
+          description: Level for system.mem, physical, cached and swap memory. It has no per-instance
+            samples, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: MEMORY METRICS
+        network:
+          advanced: false
+          default_value: ''
+          description: 'Level for system.network, traffic per interface plus system.network.total.{received,sent,total}:
+            the traffic entering and leaving the host, counted once. That is the sum over the interfaces
+            backed by a device of their own (a NIC, physical or a hypervisor''s): a bond, bridge, VLAN,
+            veth pair or tunnel carries bytes one of those has already counted, and the loopback''s never
+            leave the host. A host with no such interface (a container) sums every interface except the
+            loopback instead. The total is published at full and at summary; summary keeps only it and
+            drops the per-interface rows. It is left out when the loopback is the only interface, and
+            when an interface is itself named total. Empty (the default) inherits ''default''.'
+          sample: false
+          title: NETWORK METRICS
+        pressure:
+          advanced: false
+          default_value: ''
+          description: Level for system.pressure, pressure stall information per resource (cpu, memory,
+            io) and major page faults. The resources are different things rather than instances that add
+            up, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: PRESSURE METRICS
+        process_history:
+          advanced: false
+          default_value: ''
+          description: Level for system.process_history (published only while 'process history' is on).
+            summary keeps the count and running totals and drops the per-executable rows. Empty (the default)
+            inherits 'default'.
+          sample: false
+          title: PROCESS HISTORY METRICS
+        temperature:
+          advanced: false
+          default_value: ''
+          description: Level for system.temperature, the temperature of each thermal zone. There is no
+            aggregate to keep, so summary is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: TEMPERATURE METRICS
+        uptime:
+          advanced: false
+          default_value: ''
+          description: Level for system.uptime, time since boot. It has no per-instance samples, so summary
+            is the same as full. Empty (the default) inherits 'default'.
+          sample: false
+          title: UPTIME METRICS
+    /settings/system/unix/real-time/cpu:
+      info:
+        advanced: false
+        description: A set of filters to use in real-time mode
+        subkey: true
+        title: Realtime cpu filters
+      sample:
+        keys:
+          byte unit:
+            advanced: true
+            default_value: ''
+            description: 'Unit to render every byte value of the message in: B, KB, MB, GB, TB, PB or
+              EB. Empty (the default) scales each value on its own. Performance data is unaffected.'
+            sample: true
+            title: BYTE UNIT
+          command:
+            advanced: true
+            default_value: ''
+            description: The name of the command (think nagios service name) to report up stream (defaults
+              to alias if not set)
+            sample: true
+            title: COMMAND NAME
+          critical:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated to CRITICAL
+            sample: true
+            title: CRITICAL FILTER
+          debug:
+            advanced: true
+            default_value: ''
+            description: Enable this to display debug information for this match filter
+            sample: true
+            title: DEBUG
+          decimal separator:
+            advanced: true
+            default_value: ''
+            description: 'Character to use as the decimal separator of the message, for instance '',''
+              for the European rendering. Only the message is affected: performance data and the numbers
+              written in a filter always use ''.''.'
+            sample: true
+            title: DECIMAL SEPARATOR
+          decimals:
+            advanced: true
+            default_value: '-1'
+            description: Number of decimals to render the numbers of the message with (-1 keeps the historical
+              rendering of up to three decimals with the trailing zeros stripped). Performance data is
+              unaffected.
+            sample: true
+            title: DECIMALS
+          destination:
+            advanced: true
+            default_value: ''
+            description: The destination for intercepted messages
+            sample: true
+            title: DESTINATION
+          detail syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          empty message:
+            advanced: true
+            default_value: eventlog found no records
+            description: The message to display if nothing matches the filter (generally considered the
+              ok state).
+            sample: true
+            title: EMPTY MESSAGE
+          escape html:
+            advanced: true
+            default_value: ''
+            description: Escape HTML characters (< and >).
+            sample: true
+            title: ESCAPE HTML
+          filter:
+            advanced: false
+            default_value: ''
+            description: Scan files for matching rows for each matching rows an OK message will be submitted
+            sample: true
+            title: FILTER
+          list separator:
+            advanced: true
+            default_value: ''
+            description: String used to separate the items of %(list) and friends (default ', '). Accepts
+              the escapes \n, \r, \t and \\; set it to \n to render one item per line (most Nagios compatible
+              frontends show everything after the first line as long output). Reference it as %(sep) in
+              the top syntax to also break before the first item.
+            sample: true
+            title: LIST SEPARATOR
+          maximum age:
+            advanced: false
+            default_value: 5m
+            description: 'How long before reporting "ok".
+
+              If this is set to "false" no periodic ok messages will be reported only errors.'
+            sample: true
+            title: MAXIMUM AGE
+          ok:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated down to OK
+            sample: true
+            title: OK FILTER
+          ok syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          perf config:
+            advanced: true
+            default_value: ''
+            description: Performance data configuration
+            sample: true
+            title: PERF CONFIG
+          run on startup:
+            advanced: true
+            default_value: ''
+            description: Submit the "empty message" (with an OK status) once as soon as NSClient++ has
+              started instead of waiting for the first event or the "maximum age" timeout. Use this to
+              prime the destination (for instance the cache queried by check_cache) so checks made right
+              after a restart do not fail with "Entry not found". Inherited from the default filter unless
+              set here.
+            sample: true
+            title: RUN ON STARTUP
+          severity:
+            advanced: true
+            default_value: ''
+            description: THe severity of this message (OK, WARNING, CRITICAL, UNKNOWN)
+            sample: true
+            title: SEVERITY
+          silent period:
+            advanced: false
+            default_value: 'false'
+            description: 'How long before a new alert is reported after an alert is reported. In other
+              words whenever an alert is fired and a notification is sent the same notification will not
+              be sent again until this period has ended.
+
+              If this is set to "false" no periodic ok messages will be reported only errors.'
+            sample: true
+            title: Silent period
+          source id:
+            advanced: true
+            default_value: ''
+            description: The name of the source system, will automatically use the remote system if a
+              remote system is called. Almost most sending systems will replace this with current systems
+              hostname if not present. So use this only if you need specific source systems for specific
+              schedules and not calling remote systems.
+            sample: true
+            title: SOURCE ID
+          target:
+            advanced: false
+            default_value: ''
+            description: Same as destination
+            sample: true
+            title: DESTINATION
+          target id:
+            advanced: true
+            default_value: ''
+            description: The target to send the message to (will be resolved by the consumer)
+            sample: true
+            title: TARGET ID
+          thousands separator:
+            advanced: true
+            default_value: ''
+            description: Character to group the thousands of the message with. Empty (the default) means
+              no grouping. Only the message is affected.
+            sample: true
+            title: THOUSANDS SEPARATOR
+          time:
+            advanced: false
+            default_value: ''
+            description: The time to check
+            sample: true
+            title: TIME
+          times:
+            advanced: true
+            default_value: ''
+            description: A list of times to check (comma separated)
+            sample: true
+            title: TIMES
+          top syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          warning:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated to WARNING
+            sample: true
+            title: WARNING FILTER
+    /settings/system/unix/real-time/memory:
+      info:
+        advanced: false
+        description: A set of filters to use in real-time mode
+        subkey: true
+        title: Realtime memory filters
+      sample:
+        keys:
+          byte unit:
+            advanced: true
+            default_value: ''
+            description: 'Unit to render every byte value of the message in: B, KB, MB, GB, TB, PB or
+              EB. Empty (the default) scales each value on its own. Performance data is unaffected.'
+            sample: true
+            title: BYTE UNIT
+          command:
+            advanced: true
+            default_value: ''
+            description: The name of the command (think nagios service name) to report up stream (defaults
+              to alias if not set)
+            sample: true
+            title: COMMAND NAME
+          critical:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated to CRITICAL
+            sample: true
+            title: CRITICAL FILTER
+          debug:
+            advanced: true
+            default_value: ''
+            description: Enable this to display debug information for this match filter
+            sample: true
+            title: DEBUG
+          decimal separator:
+            advanced: true
+            default_value: ''
+            description: 'Character to use as the decimal separator of the message, for instance '',''
+              for the European rendering. Only the message is affected: performance data and the numbers
+              written in a filter always use ''.''.'
+            sample: true
+            title: DECIMAL SEPARATOR
+          decimals:
+            advanced: true
+            default_value: '-1'
+            description: Number of decimals to render the numbers of the message with (-1 keeps the historical
+              rendering of up to three decimals with the trailing zeros stripped). Performance data is
+              unaffected.
+            sample: true
+            title: DECIMALS
+          destination:
+            advanced: true
+            default_value: ''
+            description: The destination for intercepted messages
+            sample: true
+            title: DESTINATION
+          detail syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          empty message:
+            advanced: true
+            default_value: eventlog found no records
+            description: The message to display if nothing matches the filter (generally considered the
+              ok state).
+            sample: true
+            title: EMPTY MESSAGE
+          escape html:
+            advanced: true
+            default_value: ''
+            description: Escape HTML characters (< and >).
+            sample: true
+            title: ESCAPE HTML
+          filter:
+            advanced: false
+            default_value: ''
+            description: Scan files for matching rows for each matching rows an OK message will be submitted
+            sample: true
+            title: FILTER
+          list separator:
+            advanced: true
+            default_value: ''
+            description: String used to separate the items of %(list) and friends (default ', '). Accepts
+              the escapes \n, \r, \t and \\; set it to \n to render one item per line (most Nagios compatible
+              frontends show everything after the first line as long output). Reference it as %(sep) in
+              the top syntax to also break before the first item.
+            sample: true
+            title: LIST SEPARATOR
+          maximum age:
+            advanced: false
+            default_value: 5m
+            description: 'How long before reporting "ok".
+
+              If this is set to "false" no periodic ok messages will be reported only errors.'
+            sample: true
+            title: MAXIMUM AGE
+          ok:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated down to OK
+            sample: true
+            title: OK FILTER
+          ok syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          perf config:
+            advanced: true
+            default_value: ''
+            description: Performance data configuration
+            sample: true
+            title: PERF CONFIG
+          run on startup:
+            advanced: true
+            default_value: ''
+            description: Submit the "empty message" (with an OK status) once as soon as NSClient++ has
+              started instead of waiting for the first event or the "maximum age" timeout. Use this to
+              prime the destination (for instance the cache queried by check_cache) so checks made right
+              after a restart do not fail with "Entry not found". Inherited from the default filter unless
+              set here.
+            sample: true
+            title: RUN ON STARTUP
+          severity:
+            advanced: true
+            default_value: ''
+            description: THe severity of this message (OK, WARNING, CRITICAL, UNKNOWN)
+            sample: true
+            title: SEVERITY
+          silent period:
+            advanced: false
+            default_value: 'false'
+            description: 'How long before a new alert is reported after an alert is reported. In other
+              words whenever an alert is fired and a notification is sent the same notification will not
+              be sent again until this period has ended.
+
+              If this is set to "false" no periodic ok messages will be reported only errors.'
+            sample: true
+            title: Silent period
+          source id:
+            advanced: true
+            default_value: ''
+            description: The name of the source system, will automatically use the remote system if a
+              remote system is called. Almost most sending systems will replace this with current systems
+              hostname if not present. So use this only if you need specific source systems for specific
+              schedules and not calling remote systems.
+            sample: true
+            title: SOURCE ID
+          target:
+            advanced: false
+            default_value: ''
+            description: Same as destination
+            sample: true
+            title: DESTINATION
+          target id:
+            advanced: true
+            default_value: ''
+            description: The target to send the message to (will be resolved by the consumer)
+            sample: true
+            title: TARGET ID
+          thousands separator:
+            advanced: true
+            default_value: ''
+            description: Character to group the thousands of the message with. Empty (the default) means
+              no grouping. Only the message is affected.
+            sample: true
+            title: THOUSANDS SEPARATOR
+          top syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          type:
+            advanced: false
+            default_value: ''
+            description: 'The type of memory to check: physical, cached, available or swap'
+            sample: true
+            title: MEMORY TYPE
+          types:
+            advanced: true
+            default_value: ''
+            description: A list of memory types to check (comma separated)
+            sample: true
+            title: MEMORY TYPES
+          warning:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated to WARNING
+            sample: true
+            title: WARNING FILTER
+    /settings/system/unix/real-time/process:
+      info:
+        advanced: false
+        description: A set of filters to use in real-time mode
+        subkey: true
+        title: Realtime process filters
+      sample:
+        keys:
+          byte unit:
+            advanced: true
+            default_value: ''
+            description: 'Unit to render every byte value of the message in: B, KB, MB, GB, TB, PB or
+              EB. Empty (the default) scales each value on its own. Performance data is unaffected.'
+            sample: true
+            title: BYTE UNIT
+          command:
+            advanced: true
+            default_value: ''
+            description: The name of the command (think nagios service name) to report up stream (defaults
+              to alias if not set)
+            sample: true
+            title: COMMAND NAME
+          critical:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated to CRITICAL
+            sample: true
+            title: CRITICAL FILTER
+          debug:
+            advanced: true
+            default_value: ''
+            description: Enable this to display debug information for this match filter
+            sample: true
+            title: DEBUG
+          decimal separator:
+            advanced: true
+            default_value: ''
+            description: 'Character to use as the decimal separator of the message, for instance '',''
+              for the European rendering. Only the message is affected: performance data and the numbers
+              written in a filter always use ''.''.'
+            sample: true
+            title: DECIMAL SEPARATOR
+          decimals:
+            advanced: true
+            default_value: '-1'
+            description: Number of decimals to render the numbers of the message with (-1 keeps the historical
+              rendering of up to three decimals with the trailing zeros stripped). Performance data is
+              unaffected.
+            sample: true
+            title: DECIMALS
+          destination:
+            advanced: true
+            default_value: ''
+            description: The destination for intercepted messages
+            sample: true
+            title: DESTINATION
+          detail syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          empty message:
+            advanced: true
+            default_value: eventlog found no records
+            description: The message to display if nothing matches the filter (generally considered the
+              ok state).
+            sample: true
+            title: EMPTY MESSAGE
+          escape html:
+            advanced: true
+            default_value: ''
+            description: Escape HTML characters (< and >).
+            sample: true
+            title: ESCAPE HTML
+          filter:
+            advanced: false
+            default_value: ''
+            description: Scan files for matching rows for each matching rows an OK message will be submitted
+            sample: true
+            title: FILTER
+          list separator:
+            advanced: true
+            default_value: ''
+            description: String used to separate the items of %(list) and friends (default ', '). Accepts
+              the escapes \n, \r, \t and \\; set it to \n to render one item per line (most Nagios compatible
+              frontends show everything after the first line as long output). Reference it as %(sep) in
+              the top syntax to also break before the first item.
+            sample: true
+            title: LIST SEPARATOR
+          maximum age:
+            advanced: false
+            default_value: 5m
+            description: 'How long before reporting "ok".
+
+              If this is set to "false" no periodic ok messages will be reported only errors.'
+            sample: true
+            title: MAXIMUM AGE
+          ok:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated down to OK
+            sample: true
+            title: OK FILTER
+          ok syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          perf config:
+            advanced: true
+            default_value: ''
+            description: Performance data configuration
+            sample: true
+            title: PERF CONFIG
+          process:
+            advanced: false
+            default_value: ''
+            description: The process (executable name) to check
+            sample: true
+            title: PROCESS
+          processes:
+            advanced: true
+            default_value: ''
+            description: A list of processes to check (comma separated); empty means all processes
+            sample: true
+            title: PROCESSES
+          run on startup:
+            advanced: true
+            default_value: ''
+            description: Submit the "empty message" (with an OK status) once as soon as NSClient++ has
+              started instead of waiting for the first event or the "maximum age" timeout. Use this to
+              prime the destination (for instance the cache queried by check_cache) so checks made right
+              after a restart do not fail with "Entry not found". Inherited from the default filter unless
+              set here.
+            sample: true
+            title: RUN ON STARTUP
+          severity:
+            advanced: true
+            default_value: ''
+            description: THe severity of this message (OK, WARNING, CRITICAL, UNKNOWN)
+            sample: true
+            title: SEVERITY
+          silent period:
+            advanced: false
+            default_value: 'false'
+            description: 'How long before a new alert is reported after an alert is reported. In other
+              words whenever an alert is fired and a notification is sent the same notification will not
+              be sent again until this period has ended.
+
+              If this is set to "false" no periodic ok messages will be reported only errors.'
+            sample: true
+            title: Silent period
+          source id:
+            advanced: true
+            default_value: ''
+            description: The name of the source system, will automatically use the remote system if a
+              remote system is called. Almost most sending systems will replace this with current systems
+              hostname if not present. So use this only if you need specific source systems for specific
+              schedules and not calling remote systems.
+            sample: true
+            title: SOURCE ID
+          target:
+            advanced: false
+            default_value: ''
+            description: Same as destination
+            sample: true
+            title: DESTINATION
+          target id:
+            advanced: true
+            default_value: ''
+            description: The target to send the message to (will be resolved by the consumer)
+            sample: true
+            title: TARGET ID
+          thousands separator:
+            advanced: true
+            default_value: ''
+            description: Character to group the thousands of the message with. Empty (the default) means
+              no grouping. Only the message is affected.
+            sample: true
+            title: THOUSANDS SEPARATOR
+          top syntax:
+            advanced: true
+            default_value: ''
+            description: Format string for dates
+            sample: true
+            title: SYNTAX
+          warning:
+            advanced: false
+            default_value: ''
+            description: If any rows match this filter severity will escalated to WARNING
+            sample: true
+            title: WARNING FILTER
+    /settings/system/unix/service-tags:
+      info:
+        advanced: false
+        description: 'Services to surface as host tags: each key is a systemd unit name (a launchd label
+          on macOS) and each value the tag to publish. When the service exists and is active (running,
+          on macOS) the tag is published as <tag>=enabled (removed otherwise). Example: postgresql=postgres'
+        subkey: true
+        title: Service tags
+  queries:
+    check_battery:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: charge < 10
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${charge}% (${power_source}, ${battery_status})'
+        empty-state: warning
+        empty-syntax: No battery found
+        escape-html: 'false'
+        filter: battery_present = 'true'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): No battery found or all batteries ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: charge < 20
+      fields:
+      - generic: false
+        long_description: 'Whether a battery is present: ''true'' or ''false'''
+        name: battery_present
+        short_description: ''
+      - generic: false
+        long_description: Charge status
+        name: battery_status
+        short_description: ''
+      - generic: false
+        long_description: Battery charge percent
+        name: charge
+        short_description: ''
+      - generic: false
+        long_description: Current charge rate in mW (when charging)
+        name: charge_rate
+        short_description: ''
+      - generic: false
+        long_description: Design capacity in mWh
+        name: design_capacity
+        short_description: ''
+      - generic: false
+        long_description: Current discharge rate in mW (when discharging)
+        name: discharge_rate
+        short_description: ''
+      - generic: false
+        long_description: Current full charge capacity in mWh
+        name: full_capacity
+        short_description: ''
+      - generic: false
+        long_description: Battery health percent (full/design capacity)
+        name: health
+        short_description: ''
+      - generic: false
+        long_description: Battery name
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: 'Power source: ac/battery/unknown'
+        name: power_source
+        short_description: ''
+      - generic: false
+        long_description: Alias for battery_present
+        name: present
+        short_description: ''
+      - generic: false
+        long_description: Current remaining capacity in mWh
+        name: remaining_capacity
+        short_description: ''
+      - generic: false
+        long_description: Estimated time remaining in seconds (-1 if unknown or on AC)
+        name: time_remaining
+        short_description: ''
+      info:
+        description: Check battery charge level, power source and health.
+      params:
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="charge < N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="charge < N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="charge < N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="charge < N" and replaces
+          the default critical.'
+    check_cpu:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: load > 90
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${time}: ${load}%'
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: core = 'total'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): CPU load is ok.'
+        perf-config: ''
+        perf-syntax: ${core} ${time}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: load > 80
+      fields:
+      - generic: false
+        long_description: 'The core to check (total or core ##)'
+        name: core
+        short_description: ''
+      - generic: false
+        long_description: The core to check (total or core_##)
+        name: core_id
+        short_description: ''
+      - generic: false
+        long_description: The current idle load for a given core
+        name: idle
+        short_description: ''
+      - generic: false
+        long_description: deprecated (use system instead)
+        name: kernel
+        short_description: ''
+      - generic: false
+        long_description: The current load for a given core (deprecated, use usage)
+        name: load
+        short_description: ''
+      - generic: false
+        long_description: The current load used by the system (kernel)
+        name: system
+        short_description: ''
+      - generic: false
+        long_description: The time frame to check
+        name: time
+        short_description: ''
+      - generic: false
+        long_description: The current load used by user and system
+        name: usage
+        short_description: ''
+      - generic: false
+        long_description: The current load used by user applications
+        name: user
+        short_description: ''
+      info:
+        description: Check that the load of the CPU(s) are within bounds.
+      params:
+      - content_type: 2
+        default_value: unknown
+        is_simple: false
+        long_description: 'Return status to use while the background collector has not produced its first
+          sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.
+
+          The message still says that the collector is initializing, so a warm-up result is never mistaken
+          for a reading. A collector that has tried to sample and failed is not warming up: that is always
+          UNKNOWN.'
+        name: warmup-state
+        repeatable: false
+        required: false
+        short_description: 'Return status to use while the background collector has not produced its first
+          sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.'
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: The time to check
+        name: time
+        repeatable: false
+        required: false
+        short_description: The time to check
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: This will remove the filter to include the cores, if you use filter don't use
+          this as well.
+        name: cores
+        repeatable: false
+        required: false
+        short_description: This will remove the filter to include the cores, if you use filter don't use
+          this as well.
+      - content_type: 2
+        default_value: '80'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="load > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="load > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="load > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="load > N" and replaces
+          the default critical.'
+    check_cpu_frequency:
+      info:
+        description: Check the CPU clock frequency (current vs max) per core.
+    check_cpu_utilization:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: usage > 95
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: 'user: ${user}% system: ${system}% iowait: ${iowait}% steal: ${steal}% idle: ${idle}%'
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: cpu
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: usage > 90
+      fields:
+      - generic: false
+        long_description: CPU time spent running a guest under this kernel, in percent (incl. guest_nice;
+          always 0 on macOS, which does not account for it)
+        name: guest
+        short_description: ''
+      - generic: false
+        long_description: Idle CPU in percent
+        name: idle
+        short_description: ''
+      - generic: false
+        long_description: I/O-wait CPU utilization in percent (always 0 on macOS, which does not account
+          for it)
+        name: iowait
+        short_description: ''
+      - generic: false
+        long_description: Hardware-interrupt CPU utilization in percent (always 0 on macOS, which does
+          not account for it)
+        name: irq
+        short_description: ''
+      - generic: false
+        long_description: Always 'total' (single aggregate row)
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Soft-interrupt CPU utilization in percent (always 0 on macOS, which does not
+          account for it)
+        name: softirq
+        short_description: ''
+      - generic: false
+        long_description: CPU time stolen by the hypervisor in percent (VM guests; always 0 on macOS,
+          which does not account for it)
+        name: steal
+        short_description: ''
+      - generic: false
+        long_description: System/kernel CPU utilization in percent
+        name: system
+        short_description: ''
+      - generic: false
+        long_description: Non-idle CPU utilization in percent (100 - idle - iowait)
+        name: usage
+        short_description: ''
+      - generic: false
+        long_description: User (incl. nice) CPU utilization in percent
+        name: user
+        short_description: ''
+      info:
+        description: Check CPU utilization broken down by user/system/iowait/steal/guest.
+      params:
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="usage > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="usage > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '95'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="usage > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="usage > N" and replaces
+          the default critical.'
+    check_hardware:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${vendor} ${model} (${chassis}), serial=${serial}, ${modules} memory module(s),
+          ${memory}
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: hardware
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: SMBIOS asset tag (chassis_asset_tag)
+        name: asset_tag
+        short_description: ''
+      - generic: false
+        long_description: Chassis type name (Desktop, Laptop, Rack Mount Chassis, ...); empty when unknown
+        name: chassis
+        short_description: ''
+      - generic: false
+        long_description: Enclosure serial number (chassis_serial; empty unless the agent runs as root)
+        name: chassis_serial
+        short_description: ''
+      - generic: false
+        long_description: Raw SMBIOS chassis type number (0 when unknown)
+        name: chassis_type
+        short_description: ''
+      - generic: false
+        long_description: 'Why a source could not be read, ''; ''-separated (e.g. ''DMI: product_uuid,
+          product_serial, chassis_serial: permission denied (root only)'' or ''SMBIOS table: permission
+          denied (root only)''); empty when everything was readable. Explains empty uuid/serial/chassis_serial
+          and ''unknown'' modules/slots/memory_speed on an unprivileged agent'
+        name: gather_errors
+        short_description: ''
+      - generic: false
+        long_description: Total installed memory (supports size units, e.g. 'memory < 64G'); renders human-readable.
+          See memory_source for where it came from
+        name: memory
+        short_description: ''
+      - generic: false
+        long_description: 'Where memory came from: ''smbios'' (sum of the memory modules), ''sysfs'' (memory
+          the kernel manages, in memory-block granularity: the SMBIOS table needs root) or ''none'''
+        name: memory_source
+        short_description: ''
+      - generic: false
+        long_description: Slowest populated module's configured clock in MHz; 'unknown' unless the SMBIOS
+          table could be read and reports a speed
+        name: memory_speed
+        short_description: ''
+      - generic: false
+        long_description: System model / product name (product_name)
+        name: model
+        short_description: ''
+      - generic: false
+        long_description: 'Semicolon-separated per-DIMM inventory (slot: size@speed, e.g. ''DIMM_A1: 32GB@4800MHz'');
+          empty unless the SMBIOS table could be read'
+        name: module_list
+        short_description: ''
+      - generic: false
+        long_description: Number of populated memory modules; 'unknown' unless the SMBIOS table could
+          be read (root), so a threshold such as modules < 8 never fires on an unprivileged agent
+        name: modules
+        short_description: ''
+      - generic: false
+        long_description: System serial number (product_serial; empty unless the agent runs as root, and
+          often blank or placeholder on VMs and OEM boards)
+        name: serial
+        short_description: ''
+      - generic: false
+        long_description: Total memory sockets on the board; 'unknown' unless the SMBIOS table could be
+          read (root)
+        name: slots
+        short_description: ''
+      - generic: false
+        long_description: SMBIOS system UUID, upper case (product_uuid; empty unless the agent runs as
+          root)
+        name: uuid
+        short_description: ''
+      - generic: false
+        long_description: System vendor/manufacturer (sys_vendor)
+        name: vendor
+        short_description: ''
+      info:
+        description: 'Check hardware inventory (vendor, model, serial, chassis type, memory modules) from
+          DMI/SMBIOS with pinned-expectation alerting: serial changed, DIMM dropped, laptop in a server
+          fleet.'
+        experimental: true
+    check_hostname:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${hostname} (${fqdn}), domain=${domain}
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: hostname
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: DNS domain (the FQDN with the first label removed; empty when none)
+        name: domain
+        short_description: ''
+      - generic: false
+        long_description: Canonical fully qualified name from the resolver (hostname when unresolvable)
+        name: fqdn
+        short_description: ''
+      - generic: false
+        long_description: True when the FQDN equals, or starts with, the configured hostname; false flags
+          DNS drift (the resolver canonicalises this host under a different name)
+        name: fqdn_consistent
+        short_description: ''
+      - generic: false
+        long_description: Configured hostname (gethostname)
+        name: hostname
+        short_description: ''
+      info:
+        description: 'Check host identity: hostname, canonical FQDN and DNS domain, with drift detection
+          for the name mismatches that silently break auth and monitoring.'
+    check_installed_software:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${name} ${version} (${publisher})
+        empty-state: ok
+        empty-syntax: '%(status): No installed software found'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): %(count) software packages installed.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Package architecture (amd64, x86_64, noarch, ...); empty on macOS
+        name: architecture
+        short_description: ''
+      - generic: false
+        long_description: Install date (supports date expressions such as 'install_date > -30d'); unset
+          when the manager does not record one
+        name: install_date
+        short_description: ''
+      - generic: false
+        long_description: Install date as YYYY-MM-DD; empty when unknown
+        name: install_date_s
+        short_description: ''
+      - generic: false
+        long_description: Package manager the entry came from (dpkg, rpm, pacman; on macOS pkgutil, bundle
+          or homebrew)
+        name: manager
+        short_description: ''
+      - generic: false
+        long_description: Package name
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Package state; always 'installed' for listed packages
+        name: package_status
+        short_description: ''
+      - generic: false
+        long_description: Maintainer (dpkg, email stripped) / vendor (rpm); empty for pacman; the bundle
+          identifier for a macOS application bundle
+        name: publisher
+        short_description: ''
+      - generic: false
+        long_description: Installed size in bytes; 0 when not recorded
+        name: size
+        short_description: ''
+      - generic: false
+        long_description: 'Version string (rpm: version-release); comparisons are lexical, not version-aware'
+        name: version
+        short_description: ''
+      info:
+        description: 'Check installed software packages via the system package manager (dpkg/rpm/pacman;
+          installer receipts, applications and Homebrew on macOS): inventory, unwanted/EOL software policy
+          and recent-install detection.'
+    check_kernel_memory:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: wired ${wired}, compressed ${compressed}, cache ${cache}, ${major_faults_per_sec}
+          major faults/s
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: kernel
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Page-cache bytes (Cached in /proc/meminfo; file-backed pages on macOS)
+        name: cache
+        short_description: ''
+      - generic: false
+        long_description: 'macOS: bytes held by the memory compressor - growth means memory pressure the
+          host is absorbing by compressing rather than swapping. ''unknown'' on Linux'
+        name: compressed
+        short_description: ''
+      - generic: false
+        long_description: 'Major (hard) faults per second (pgmajfault in /proc/vmstat; pageins on macOS):
+          faults that had to read from disk — the fault-storm signal'
+        name: major_faults_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Total page faults per second, soft + hard (pgfault in /proc/vmstat, faults in
+          the macOS VM statistics). Dominated by cheap soft faults and routinely very large on a healthy
+          host — alert on major_faults_per_sec instead
+        name: page_faults_per_sec
+        short_description: ''
+      - generic: false
+        long_description: Total kernel slab allocator bytes (Slab in /proc/meminfo; supports size units,
+          e.g. 'slab > 2G'). 'unknown' on macOS, which has no slab allocator
+        name: slab
+        short_description: ''
+      - generic: false
+        long_description: Reclaimable slab bytes the kernel can drop under pressure, e.g. dentry/inode
+          caches (SReclaimable in /proc/meminfo). 'unknown' on macOS
+        name: slab_reclaimable
+        short_description: ''
+      - generic: false
+        long_description: Unreclaimable (pinned) slab bytes (SUnreclaim in /proc/meminfo) — steady growth
+          here is the classic kernel/driver leak signal. 'unknown' on macOS, where wired is the counterpart
+        name: slab_unreclaimable
+        short_description: ''
+      - generic: false
+        long_description: 'macOS: wired memory in bytes - pages the kernel has pinned and cannot page
+          out, its own allocations included; steady growth is the kernel/driver leak signal. ''unknown''
+          on Linux'
+        name: wired
+        short_description: ''
+      info:
+        description: 'Check kernel memory-manager health: slab bytes (reclaimable/unreclaimable), page-cache
+          bytes and page-fault rates — the kernel-leak and fault-storm signals free-RAM thresholds miss.'
+    check_kernel_stats:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: name = 'threads' and current > 10000
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${label} ${human}
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: ${status} - ${list}
+        w: ''
+        warn: ''
+        warning: name = 'threads' and current > 8000
+      fields:
+      - generic: false
+        long_description: Current raw value (cumulative counter, or thread count)
+        name: current
+        short_description: ''
+      - generic: false
+        long_description: Human-readable value
+        name: human
+        short_description: ''
+      - generic: false
+        long_description: Human-friendly metric label (Context Switches, Threads, ...)
+        name: label
+        short_description: ''
+      - generic: false
+        long_description: 'Metric name: ctxt, processes or threads'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Per-second rate (0 for the threads row)
+        name: rate
+        short_description: ''
+      info:
+        description: 'Check kernel activity: context-switch rate, fork rate and live thread count.'
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'Select metric type(s) to show: ctxt, processes or threads (repeatable; default:
+          all)'
+        name: type
+        repeatable: false
+        required: false
+        short_description: 'Select metric type(s) to show: ctxt, processes or threads (repeatable; default:
+          all)'
+    check_load:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${type} load average: ${load1}, ${load5}, ${load15}'
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${type}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: The largest of load1, load5 and load15
+        name: load
+        short_description: ''
+      - generic: false
+        long_description: Load average over the last 1 minute
+        name: load1
+        short_description: ''
+      - generic: false
+        long_description: Load average over the last 15 minutes
+        name: load15
+        short_description: ''
+      - generic: false
+        long_description: Load average over the last 5 minutes
+        name: load5
+        short_description: ''
+      - generic: false
+        long_description: Number of currently runnable kernel scheduling entities ('unknown' on macOS,
+          which keeps no such count)
+        name: procs_running
+        short_description: ''
+      - generic: false
+        long_description: Total number of kernel scheduling entities (threads)
+        name: procs_total
+        short_description: ''
+      - generic: false
+        long_description: '''total'' or (with --percpu) ''scaled'''
+        name: type
+        short_description: ''
+      info:
+        description: Check the system load average (1/5/15 minutes).
+      params:
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: Divide the load averages by the number of CPUs (reports the 'scaled' per-core
+          load)
+        name: percpu
+        repeatable: false
+        required: false
+        short_description: Divide the load averages by the number of CPUs (reports the 'scaled' per-core
+          load)
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w LOAD1,LOAD5,LOAD15 is the same as warning="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w LOAD1,LOAD5,LOAD15 is the same as warning="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c LOAD1,LOAD5,LOAD15 is the same as critical="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          Takes one value per keyword, separated by commas; one that is left out keeps its default.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c LOAD1,LOAD5,LOAD15 is the same as critical="load1
+          > LOAD1 or load5 > LOAD5 or load15 > LOAD15" and replaces the default critical.'
+    check_memory:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: used > 90%
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${type} = ${used}
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${type}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: used > 80%
+      fields:
+      - generic: false
+        long_description: Free memory in bytes (g,m,k,b) or percentages %
+        name: free
+        short_description: ''
+      - generic: false
+        long_description: Total size of memory
+        name: size
+        short_description: ''
+      - generic: false
+        long_description: The type of memory to check
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: Used memory in bytes (g,m,k,b) or percentages %
+        name: used
+        short_description: ''
+      info:
+        description: Check free/used memory on the system.
+      params:
+      - content_type: 2
+        default_value: unknown
+        is_simple: false
+        long_description: 'Return status to use while the background collector has not produced its first
+          sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.
+
+          The message still says that the collector is initializing, so a warm-up result is never mistaken
+          for a reading. A collector that has tried to sample and failed is not warming up: that is always
+          UNKNOWN.'
+        name: warmup-state
+        repeatable: false
+        required: false
+        short_description: 'Return status to use while the background collector has not produced its first
+          sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.'
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: 'The type of memory to check: physical (RAM, with the page cache counted as
+          used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the
+          kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default:
+          physical, cached and swap.'
+        name: type
+        repeatable: false
+        required: false
+        short_description: 'The type of memory to check: physical (RAM, with the page cache counted as
+          used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the
+          kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default:
+          physical, cached and swap.'
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '10'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
+    check_network:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: throughput > 100000
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${name} >${sent_human}/s <${received_human}/s
+        empty-state: critical
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): Network interfaces seem ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: throughput > 10000
+      fields:
+      - generic: false
+        long_description: The hardware (MAC) address
+        name: MAC
+        short_description: ''
+      - generic: false
+        long_description: 'Convert a byte count to a specific unit and return the numeric value (1024-based).
+          Useful in thresholds.
+
+          Syntax: convert_bytes(value, unit) where unit is "B", "K"/"KB", "M"/"MB", "G"/"GB", "T"/"TB".'
+        name: convert_bytes()
+        short_description: ''
+      - generic: false
+        long_description: True if the interface link is up
+        name: enabled
+        short_description: ''
+      - generic: false
+        long_description: "Format a number as a human-readable byte string.\nSyntax: format_bytes(value)\
+          \ auto-scales to B/KB/MB/GB/... (1024-based) and appends the unit.\n        format_bytes(value,\
+          \ unit) formats to a fixed unit (\"B\", \"K\"/\"KB\", \"M\"/\"MB\", \"G\"/\"GB\", \"T\"/\"TB\"\
+          ) and does not append it; an empty unit renders the raw byte count.\n        format_bytes(value,\
+          \ unit, decimals) does the same with a fixed number of decimals.\nWithout an explicit decimals\
+          \ argument the decimals, byte-unit, decimal-separator and thousands-separator options apply."
+        name: format_bytes()
+        short_description: ''
+      - generic: false
+        long_description: 'Render a number with a fixed number of decimals, using the check''s decimal
+          and thousands separators.
+
+          Syntax: format_number(value) uses the decimals option; format_number(value, decimals) overrides
+          it.
+
+          Useful for percentages and other non-byte values: format_number(used_pct, 1).'
+        name: format_number()
+        short_description: ''
+      - generic: false
+        long_description: 1 on the record total=true adds (the sum of the interfaces), 0 on an interface
+        name: is_total
+        short_description: ''
+      - generic: false
+        long_description: Link operational state (up/down/unknown)
+        name: link_status
+        short_description: ''
+      - generic: false
+        long_description: Network interface name
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Bytes received per second
+        name: received
+        short_description: ''
+      - generic: false
+        long_description: Bytes received per second (human readable, auto-scaled)
+        name: received_human
+        short_description: ''
+      - generic: false
+        long_description: Packets received per second
+        name: received_packets
+        short_description: ''
+      - generic: false
+        long_description: Cumulative receive errors since boot
+        name: rx_errors
+        short_description: ''
+      - generic: false
+        long_description: 'Divide a value by a divisor. Useful for arbitrary unit conversions (e.g. decimal
+          Mbps with scale(value, 1000000)).
+
+          Syntax: scale(value, divisor).'
+        name: scale()
+        short_description: ''
+      - generic: false
+        long_description: Bytes sent per second
+        name: sent
+        short_description: ''
+      - generic: false
+        long_description: Bytes sent per second (human readable, auto-scaled)
+        name: sent_human
+        short_description: ''
+      - generic: false
+        long_description: Packets sent per second
+        name: sent_packets
+        short_description: ''
+      - generic: false
+        long_description: Link speed in bits/sec (0 when unknown, e.g. virtual interfaces)
+        name: speed_bps
+        short_description: ''
+      - generic: false
+        long_description: Bytes total (received + sent) per second
+        name: throughput
+        short_description: ''
+      - generic: false
+        long_description: Bytes total per second (human readable, auto-scaled)
+        name: total_human
+        short_description: ''
+      - generic: false
+        long_description: Cumulative transmit errors since boot
+        name: tx_errors
+        short_description: ''
+      - generic: false
+        long_description: Percent of link speed used by received traffic (0 when speed unknown)
+        name: usage_in
+        short_description: ''
+      - generic: false
+        long_description: Percent of link speed used by sent traffic (0 when speed unknown)
+        name: usage_out
+        short_description: ''
+      - generic: false
+        long_description: Percent of link speed used by total traffic (0 when speed unknown)
+        name: usage_total
+        short_description: ''
+      info:
+        description: Check network interface status and throughput.
+      params:
+      - content_type: 2
+        default_value: unknown
+        is_simple: false
+        long_description: 'Return status to use while the background collector has not produced its first
+          sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.
+
+          The message still says that the collector is initializing, so a warm-up result is never mistaken
+          for a reading. A collector that has tried to sample and failed is not warming up: that is always
+          UNKNOWN.'
+        name: warmup-state
+        repeatable: false
+        required: false
+        short_description: 'Return status to use while the background collector has not produced its first
+          sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.'
+      - content_type: 2
+        default_value: 'false'
+        is_simple: false
+        long_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
+          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
+          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
+          the check then answers with its empty state.'
+        name: total
+        repeatable: false
+        required: false
+        short_description: 'Add up the interfaces the filter keeps: ''true'' reports them and one more
+          record named ''total'', ''only'' reports the total alone. Rates and error counters are sums;
+          the total has no link speed, so its usage_* are 0. A total of no interfaces is not reported:
+          the check then answers with its empty state.'
+      - content_type: 2
+        default_value: '10000'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="throughput > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="throughput > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '100000'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="throughput > N" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="throughput > N" and
+          replaces the default critical.'
+    check_os_updates:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: security > 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${updates} updates available (${security} security) via ${manager}
+        empty-state: ok
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): No updates available.'
+        perf-config: ''
+        perf-syntax: updates
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: updates > 0
+      fields:
+      - generic: false
+        long_description: 'When the update list was last refreshed from the update server (macOS: the
+          last successful background check); supports date expressions such as ''last_checked < -7d''.
+          ''unknown'' where the package manager does not record it'
+        name: last_checked
+        short_description: ''
+      - generic: false
+        long_description: Package manager used to query updates (apt, dnf, yum, zypper, pacman; softwareupdate
+          on macOS)
+        name: manager
+        short_description: ''
+      - generic: false
+        long_description: Comma separated list of available package updates
+        name: packages
+        short_description: ''
+      - generic: false
+        long_description: Number of available security updates (on macOS the updates named as security
+          responses; a macOS point release is not counted)
+        name: security
+        short_description: ''
+      - generic: false
+        long_description: Total number of available updates
+        name: updates
+        short_description: ''
+      info:
+        description: Check for available OS package updates via the system package manager (apt/dnf/yum/zypper/pacman;
+          softwareupdate on macOS).
+      params:
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: 'macOS: ask Apple''s update server with `softwareupdate --list` (10 to 60 seconds,
+          needs network access) instead of reading the list macOS cached at its last background check.
+          Ignored on Linux, where the package manager is always queried.'
+        name: live
+        repeatable: false
+        required: false
+        short_description: 'macOS: ask Apple''s update server with `softwareupdate --list` (10 to 60 seconds,
+          needs network access) instead of reading the list macOS cached at its last background check.
+          Ignored on Linux, where the package manager is always queried.'
+      - content_type: 2
+        default_value: '0'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="updates > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="updates > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="updates > N or security
+          > 0": the default critical with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="updates > N or security
+          > 0": the default critical with its bound moved, the other conditions stay.'
+    check_os_version:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${os} (kernel ${kernel_release})
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: kernel_release
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Distribution id, e.g. 'ubuntu' (from /etc/os-release ID); 'macos' on macOS
+        name: distribution
+        short_description: ''
+      - generic: false
+        long_description: Distribution name, e.g. 'Ubuntu' (from NAME); 'macOS' on macOS
+        name: distribution_name
+        short_description: ''
+      - generic: false
+        long_description: Distribution family, e.g. 'debian' (from ID_LIKE/ID); 'macos' on macOS
+        name: family
+        short_description: ''
+      - generic: false
+        long_description: Kernel name
+        name: kernel_name
+        short_description: ''
+      - generic: false
+        long_description: Kernel release
+        name: kernel_release
+        short_description: ''
+      - generic: false
+        long_description: Kernel version
+        name: kernel_version
+        short_description: ''
+      - generic: false
+        long_description: Machine hardware name
+        name: machine
+        short_description: ''
+      - generic: false
+        long_description: Network node hostname
+        name: nodename
+        short_description: ''
+      - generic: false
+        long_description: Operating system (distribution pretty name, or kernel when unknown)
+        name: os
+        short_description: ''
+      - generic: false
+        long_description: Processor / machine architecture
+        name: processor
+        short_description: ''
+      - generic: false
+        long_description: Distribution version, e.g. '22.04' (from VERSION_ID); the product version, e.g.
+          '14.5', on macOS
+        name: version
+        short_description: ''
+      info:
+        description: Check the version of the underlying OS.
+    check_pagefile:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: used > 80%
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${name} ${used} (${size})
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: used > 60%
+      fields:
+      - generic: false
+        long_description: Free memory in bytes (g,m,k,b) or percentages %
+        name: free
+        short_description: ''
+      - generic: false
+        long_description: The name of the page file (swap)
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Total size of pagefile/swap
+        name: size
+        short_description: ''
+      - generic: false
+        long_description: Used memory in bytes (g,m,k,b) or percentages %
+        name: used
+        short_description: ''
+      info:
+        description: Check the size of the system pagefile(s).
+      params:
+      - content_type: 2
+        default_value: unknown
+        is_simple: false
+        long_description: 'Return status to use while the background collector has not produced its first
+          sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.
+
+          The message still says that the collector is initializing, so a warm-up result is never mistaken
+          for a reading. A collector that has tried to sample and failed is not warming up: that is always
+          UNKNOWN.'
+        name: warmup-state
+        repeatable: false
+        required: false
+        short_description: 'Return status to use while the background collector has not produced its first
+          sample yet (shortly after the agent or module starts): ok, warning, critical or unknown.'
+      - content_type: 2
+        default_value: '40'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="free < N%" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '20'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.
+
+          A number without a unit is a percentage; a size (10G) is used as written.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="free < N%" and replaces
+          the default critical.'
+    check_pending_reboot:
+      info:
+        description: 'Check whether the system is waiting for a reboot: the distribution''s reboot marker
+          (/run/reboot-required, /run/reboot-needed) and a newer installed kernel than the running one.'
+        experimental: true
+    check_process:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: state = 'stopped', count = 0
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${exe}=${state}
+        empty-state: unknown
+        empty-syntax: 'UNKNOWN: No processes found'
+        escape-html: 'false'
+        filter: state != 'unreadable'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): all processes are ok.'
+        perf-config: ''
+        perf-syntax: ${exe}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        warn: ''
+        warning: state not in ('started')
+      fields:
+      - generic: false
+        long_description: Command line of process
+        name: command_line
+        short_description: ''
+      - generic: false
+        long_description: Creation time
+        name: creation
+        short_description: ''
+      - generic: false
+        long_description: Wall-clock seconds since the process started (0 when not known)
+        name: elapsed
+        short_description: ''
+      - generic: false
+        long_description: Any error messages associated with fetching info
+        name: error
+        short_description: ''
+      - generic: false
+        long_description: The name of the executable
+        name: exe
+        short_description: ''
+      - generic: false
+        long_description: Name of process (with path)
+        name: filename
+        short_description: ''
+      - generic: false
+        long_description: Kernel time in seconds
+        name: kernel
+        short_description: ''
+      - generic: false
+        long_description: Page fault count
+        name: page_fault
+        short_description: ''
+      - generic: false
+        long_description: Page fault count (major faults on Linux, pageins on macOS)
+        name: page_faults
+        short_description: ''
+      - generic: false
+        long_description: Peak virtual size in bytes (unknown on macOS)
+        name: peak_virtual
+        short_description: ''
+      - generic: false
+        long_description: Peak working set in bytes (unknown on macOS)
+        name: peak_working_set
+        short_description: ''
+      - generic: false
+        long_description: Process id
+        name: pid
+        short_description: ''
+      - generic: false
+        long_description: Parent process id
+        name: ppid
+        short_description: ''
+      - generic: false
+        long_description: 'Raw scheduler state (the letter ps prints in its STAT column): running, sleeping,
+          disk_sleep, zombie, stopped, tracing_stop, dead, idle, parked or unknown. macOS has running,
+          sleeping, zombie and stopped; running vs sleeping needs the process''s task info, so it is unknown
+          for other users'' processes when the agent is not root'
+        name: proc_state
+        short_description: ''
+      - generic: false
+        long_description: Resident set size in bytes; alias for working_set, matching the Windows keyword
+          set (g,m,k,b)
+        name: rss
+        short_description: ''
+      - generic: false
+        long_description: Process is started
+        name: started
+        short_description: ''
+      - generic: false
+        long_description: 'Cross-platform state verdict: started or stopped (''running'' is accepted as
+          a synonym for started in expressions; the rendered value stays ''started'')'
+        name: state
+        short_description: ''
+      - generic: false
+        long_description: Process is stopped
+        name: stopped
+        short_description: ''
+      - generic: false
+        long_description: User-kernel time in seconds
+        name: time
+        short_description: ''
+      - generic: false
+        long_description: Real uid of the process owner (/proc/<pid>/status on Linux, the BSD process
+          info on macOS); -1 when not known (the synthetic 'not found' and total rows)
+        name: uid
+        short_description: ''
+      - generic: false
+        long_description: User time in seconds
+        name: user
+        short_description: ''
+      - generic: false
+        long_description: Process owner user name (empty unless resolve-owner=true)
+        name: username
+        short_description: ''
+      - generic: false
+        long_description: Virtual size in bytes
+        name: virtual
+        short_description: ''
+      - generic: false
+        long_description: Working set (RSS) in bytes
+        name: working_set
+        short_description: ''
+      info:
+        description: Check state/metrics of one or more of the processes running on the computer.
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: The process to check, set this to * to check all processes
+        name: process
+        repeatable: false
+        required: false
+        short_description: The process to check, set this to * to check all processes
+      - content_type: 4
+        default_value: ''
+        is_simple: false
+        long_description: 'Measure CPU usage as a delta over a one second interval.
+
+          The check samples process and system CPU times, sleeps for one second, then samples again. With
+          delta=true the ''time'' (and ''kernel''/''user'') fields report the process CPU usage during
+          that second as a whole percentage of total CPU, instead of cumulative CPU seconds.'
+        name: delta
+        repeatable: false
+        required: false
+        short_description: Measure CPU usage as a delta over a one second interval.
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: Include the total of all matching processes
+        name: total
+        repeatable: false
+        required: false
+        short_description: Include the total of all matching processes
+      - content_type: 4
+        default_value: 'false'
+        is_simple: false
+        long_description: 'Populate the username keyword with the process owner''s user name. Off by default:
+          the lookup goes through NSS and can block for seconds when it is backed by a remote directory
+          (LDAP/SSSD). The numeric uid keyword is always populated and needs no flag.'
+        name: resolve-owner
+        repeatable: false
+        required: false
+        short_description: 'Populate the username keyword with the process owner''s user name. Off by
+          default: the lookup goes through NSS and can block for seconds when it is backed by a remote
+          directory (LDAP/SSSD). The numeric uid keyword is always populated and needs no flag.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="state not in (''started'')"
+          and "count > N": the default warning with its bound moved, the other conditions stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="state not in (''started'')"
+          and "count > N": the default warning with its bound moved, the other conditions stay.'
+      - content_type: 2
+        default_value: ''
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="state = ''stopped''"
+          and "count = 0" and "count > N": the default critical with its bound moved, the other conditions
+          stay.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="state = ''stopped''"
+          and "count = 0" and "count > N": the default critical with its bound moved, the other conditions
+          stay.'
+    check_process_history:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${exe} (${running})
+        empty-state: ok
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): ${count} processes in history.'
+        perf-config: ''
+        perf-syntax: ${exe}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Whether the process is currently running (1/0)
+        name: currently_running
+        short_description: ''
+      - generic: false
+        long_description: The name of the executable
+        name: exe
+        short_description: ''
+      - generic: false
+        long_description: Unix timestamp when process was first seen
+        name: first_seen
+        short_description: ''
+      - generic: false
+        long_description: Unix timestamp when process was last seen
+        name: last_seen
+        short_description: ''
+      - generic: false
+        long_description: 'Whether the process is currently running: ''true'' or ''false'''
+        name: running
+        short_description: ''
+      - generic: false
+        long_description: Number of times the process has been observed running
+        name: times_seen
+        short_description: ''
+      info:
+        description: Check the history of processes seen since NSClient++ started (requires 'process history
+          = true').
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: Filter to specific process names. Can be specified multiple times. If not specified,
+          all processes in history are shown.
+        name: process
+        repeatable: false
+        required: false
+        short_description: Filter to specific process names. Can be specified multiple times. If not specified,
+          all processes in history are shown.
+    check_process_history_new:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${exe} (first seen: ${first_seen})'
+        empty-state: ok
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): No new processes found.'
+        perf-config: ''
+        perf-syntax: ${exe}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Whether the process is currently running (1/0)
+        name: currently_running
+        short_description: ''
+      - generic: false
+        long_description: The name of the executable
+        name: exe
+        short_description: ''
+      - generic: false
+        long_description: Unix timestamp when process was first seen
+        name: first_seen
+        short_description: ''
+      - generic: false
+        long_description: Unix timestamp when process was last seen
+        name: last_seen
+        short_description: ''
+      - generic: false
+        long_description: 'Whether the process is currently running: ''true'' or ''false'''
+        name: running
+        short_description: ''
+      - generic: false
+        long_description: Number of times the process has been observed running
+        name: times_seen
+        short_description: ''
+      info:
+        description: Check for processes first seen within a recent time window (requires 'process history
+          = true').
+      params:
+      - content_type: 2
+        default_value: 5m
+        is_simple: false
+        long_description: Time window to check for new processes (e.g., 5m, 1h, 30s). Processes first
+          seen within this window are considered new.
+        name: time
+        repeatable: false
+        required: false
+        short_description: Time window to check for new processes (e.g., 5m, 1h, 30s). Processes first
+          seen within this window are considered new.
+    check_sensors:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: fault = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${value} ${unit}'
+        empty-state: unknown
+        empty-syntax: '%(status): No sensors match the filter.'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) sensor(s) seem ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: 1 when the chip itself flags the reading as outside its configured limits (always
+          0 on Windows)
+        name: alarm
+        short_description: ''
+      - generic: false
+        long_description: The chip or device the sensor sits on, e.g. nct6798 or Nuvoton NCT6798D
+        name: chip
+        short_description: ''
+      - generic: false
+        long_description: Clock frequency in MHz; has no value on a sensor that is not a clock, or has
+          no reading
+        name: clock
+        short_description: ''
+      - generic: false
+        long_description: 1 when the chip reports the sensor as failed or disconnected (always 0 on Windows)
+        name: fault
+        short_description: ''
+      - generic: false
+        long_description: The upper limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: high_limit
+        short_description: ''
+      - generic: false
+        long_description: The identifier the data source gives the sensor, e.g. hwmon2/fan1 or /lpc/nct6798d/fan/0
+        name: id
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s label on its chip, e.g. fan1, Vcore or CPU Core #1'
+        name: label
+        short_description: ''
+      - generic: false
+        long_description: 'The reading against the chip''s limits: low (below low_limit), high (above
+          high_limit), ok (within them, or the chip has none) or unknown (no reading)'
+        name: limit_state
+        short_description: ''
+      - generic: false
+        long_description: The lower limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: low_limit
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s name: the chip and the sensor''s label on it, unique on the host'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Fan speed in revolutions per minute; has no value on a sensor that is not a
+          fan, or has no reading
+        name: rpm
+        short_description: ''
+      - generic: false
+        long_description: 'Where the reading comes from: hwmon, LibreHardwareMonitor or OpenHardwareMonitor'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'What the sensor measures: fan, voltage or clock'
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: 'The unit of the reading: RPM for a fan, V for a voltage, MHz for a clock'
+        name: unit
+        short_description: ''
+      - generic: false
+        long_description: The reading, in the sensor's own unit (see unit); unknown when the chip has
+          none to give. Compare it together with type, or use rpm, voltage or clock
+        name: value
+        short_description: ''
+      - generic: false
+        long_description: Voltage in volts; has no value on a sensor that is not a voltage, or has no
+          reading
+        name: voltage
+        short_description: ''
+      info:
+        description: 'Check the motherboard''s hardware sensors: fan speeds, voltages and clocks (hwmon;
+          none on macOS).'
+        experimental: true
+    check_service:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ( state not in ('running', 'oneshot', 'static') or active = 'failed' ) and preset !=
+          'disabled'
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${name}=${state}
+        empty-state: unknown
+        empty-syntax: '%(status): No services found'
+        escape-html: 'false'
+        filter: active != 'inactive'
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) service(s) are ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${crit_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Raw systemd ActiveState (active, inactive, failed); mapped from the launchd
+          job state on macOS
+        name: active
+        short_description: ''
+      - generic: false
+        long_description: Seconds since the main process started; takes durations, e.g. age < 5m
+        name: age
+        short_description: ''
+      - generic: false
+        long_description: CPU usage of the main process in percent (lifetime average)
+        name: cpu
+        short_description: ''
+      - generic: false
+        long_description: Unix timestamp when the main process started
+        name: created
+        short_description: ''
+      - generic: false
+        long_description: Unit description
+        name: desc
+        short_description: ''
+      - generic: false
+        long_description: 'Whether rss, vms, cpu and tasks were measured: false for a service that is
+          not running, and on macOS for a job the agent may not inspect (another user''s process when
+          not running as root), where they read 0'
+        name: has_metrics
+        short_description: ''
+      - generic: false
+        long_description: Unit (service) name; the launchd label on macOS
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Main process id
+        name: pid
+        short_description: ''
+      - generic: false
+        long_description: Vendor preset (enabled, disabled); empty on macOS, where launchd has none
+        name: preset
+        short_description: ''
+      - generic: false
+        long_description: Resident memory of the main process in bytes (takes units, e.g. rss > 1G)
+        name: rss
+        short_description: ''
+      - generic: false
+        long_description: Alias for name
+        name: service
+        short_description: ''
+      - generic: false
+        long_description: The configured start type (enabled, disabled, static, masked; on macOS enabled,
+          disabled or on-demand)
+        name: start_type
+        short_description: ''
+      - generic: false
+        long_description: Service is started/active
+        name: started
+        short_description: ''
+      - generic: false
+        long_description: The mapped service state (stopped, starting, oneshot, running, static, unknown).
+          On macOS an idle job launchd starts on demand is static
+        name: state
+        short_description: ''
+      - generic: false
+        long_description: Check if the state is ok (enabled services running or starting, disabled services
+          can be any state)
+        name: state_is_ok()
+        short_description: ''
+      - generic: false
+        long_description: Check if the state is perfect (enabled services running, disabled services stopped)
+        name: state_is_perfect()
+        short_description: ''
+      - generic: false
+        long_description: Service is stopped/inactive
+        name: stopped
+        short_description: ''
+      - generic: false
+        long_description: Raw systemd SubState (running, dead, exited, ...); running, dead or failed on
+          macOS
+        name: sub_state
+        short_description: ''
+      - generic: false
+        long_description: Number of tasks (cgroup) for this service; the main process's thread count on
+          macOS
+        name: tasks
+        short_description: ''
+      - generic: false
+        long_description: Virtual memory of the main process in bytes (takes units, e.g. vms > 4G)
+        name: vms
+        short_description: ''
+      info:
+        description: Check the state of one or more of the computer services.
+      params:
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: The service to check, set this to * to check all services
+        name: service
+        repeatable: false
+        required: false
+        short_description: The service to check, set this to * to check all services
+      - content_type: 2
+        default_value: ''
+        is_simple: true
+        long_description: A list of services to ignore (mainly useful in combination with service=*)
+        name: exclude
+        repeatable: false
+        required: false
+        short_description: A list of services to ignore (mainly useful in combination with service=*)
+      - content_type: 2
+        default_value: all
+        is_simple: false
+        long_description: 'The state of services to enumerate: active, inactive, failed, or all'
+        name: state
+        repeatable: false
+        required: false
+        short_description: 'The state of services to enumerate: active, inactive, failed, or all'
+    check_swap_io:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: ''
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: ${swap_count} swap device(s) in ${swap_in} pages/s, out ${swap_out} pages/s
+        empty-state: ignored
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: io
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: Always 'swap' (single aggregate row)
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Number of active swap devices (on macOS 1 while the dynamic swap files are in
+          use, else 0)
+        name: swap_count
+        short_description: ''
+      - generic: false
+        long_description: Pages swapped in per second
+        name: swap_in
+        short_description: ''
+      - generic: false
+        long_description: Bytes swapped in per second (pages x page size)
+        name: swap_in_bytes
+        short_description: ''
+      - generic: false
+        long_description: Pages swapped out per second
+        name: swap_out
+        short_description: ''
+      - generic: false
+        long_description: Bytes swapped out per second (pages x page size)
+        name: swap_out_bytes
+        short_description: ''
+      info:
+        description: Check the swap in/out paging rate.
+    check_temperature:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        crit: ''
+        critical: temperature > 90
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${temperature}C'
+        empty-state: critical
+        empty-syntax: ''
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): Temperature is ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        warn: ''
+        warning: temperature > 70
+      fields:
+      - generic: false
+        long_description: Whether the sensor is active
+        name: active
+        short_description: ''
+      - generic: false
+        long_description: Thermal zone / sensor name
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Temperature in degrees Celsius
+        name: temperature
+        short_description: ''
+      info:
+        description: Check temperature sensors (thermal zones / hwmon; none on macOS).
+      params:
+      - content_type: 2
+        default_value: '70'
+        is_simple: false
+        long_description: 'Short form of warning: -w N is the same as warning="temperature > N" and replaces
+          the default warning.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: w
+        repeatable: false
+        required: false
+        short_description: 'Short form of warning: -w N is the same as warning="temperature > N" and replaces
+          the default warning.'
+      - content_type: 2
+        default_value: '90'
+        is_simple: false
+        long_description: 'Short form of critical: -c N is the same as critical="temperature > N" and
+          replaces the default critical.
+
+          Takes a number or a range in the format of the monitoring plugins (10: is below 10, ~:10 is
+          above 10, 10:20 is outside 10 to 20 and @10:20 is inside it); anything else is used as an expression
+          as it is.'
+        name: c
+        repeatable: false
+        required: false
+        short_description: 'Short form of critical: -c N is the same as critical="temperature > N" and
+          replaces the default critical.'
 module: CheckSystem
 namespace: check
 platforms:
+- darwin
 - unix
 - windows
 unix:
@@ -170,7 +3535,9 @@ unix:
             that folder - the rule the default layout has always followed, so a scripts folder moved elsewhere
             runs unchanged, scripts that call each other by relative path included. Set it under [/settings/default]
             to apply to every script module at once. SECURITY: whoever can write to this folder can change
-            what the service runs.'
+            what the service runs. It is also what ext-scr show/delete are confined to and where ext-scr
+            add --import copies to; ext-scr add --script <path> is not bounded by it (an administrator-only
+            action, equivalent to editing the configuration directly).'
           sample: false
           title: Script root
         socket queue size:
@@ -2059,11 +5426,17 @@ unix:
       - content_type: 2
         default_value: ''
         is_simple: true
-        long_description: 'The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default: physical, cached and swap.'
+        long_description: 'The type of memory to check: physical (RAM, with the page cache counted as
+          used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the
+          kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default:
+          physical, cached and swap.'
         name: type
         repeatable: false
         required: false
-        short_description: 'The type of memory to check: physical (RAM, with the page cache counted as used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default: physical, cached and swap.'
+        short_description: 'The type of memory to check: physical (RAM, with the page cache counted as
+          used), cached (RAM, with Buffers and Cached counted as free), available (RAM, with what the
+          kernel can hand out without swapping counted as free: Linux MemAvailable) or swap. Default:
+          physical, cached and swap.'
       - content_type: 2
         default_value: '20'
         is_simple: false
@@ -3161,6 +6534,130 @@ unix:
         required: false
         short_description: Time window to check for new processes (e.g., 5m, 1h, 30s). Processes first
           seen within this window are considered new.
+    check_sensors:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: fault = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${value} ${unit}'
+        empty-state: unknown
+        empty-syntax: '%(status): No sensors match the filter.'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) sensor(s) seem ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: 1 when the chip itself flags the reading as outside its configured limits (always
+          0 on Windows)
+        name: alarm
+        short_description: ''
+      - generic: false
+        long_description: The chip or device the sensor sits on, e.g. nct6798 or Nuvoton NCT6798D
+        name: chip
+        short_description: ''
+      - generic: false
+        long_description: Clock frequency in MHz; has no value on a sensor that is not a clock, or has
+          no reading
+        name: clock
+        short_description: ''
+      - generic: false
+        long_description: 1 when the chip reports the sensor as failed or disconnected (always 0 on Windows)
+        name: fault
+        short_description: ''
+      - generic: false
+        long_description: The upper limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: high_limit
+        short_description: ''
+      - generic: false
+        long_description: The identifier the data source gives the sensor, e.g. hwmon2/fan1 or /lpc/nct6798d/fan/0
+        name: id
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s label on its chip, e.g. fan1, Vcore or CPU Core #1'
+        name: label
+        short_description: ''
+      - generic: false
+        long_description: 'The reading against the chip''s limits: low (below low_limit), high (above
+          high_limit), ok (within them, or the chip has none) or unknown (no reading)'
+        name: limit_state
+        short_description: ''
+      - generic: false
+        long_description: The lower limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: low_limit
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s name: the chip and the sensor''s label on it, unique on the host'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Fan speed in revolutions per minute; has no value on a sensor that is not a
+          fan, or has no reading
+        name: rpm
+        short_description: ''
+      - generic: false
+        long_description: 'Where the reading comes from: hwmon, LibreHardwareMonitor or OpenHardwareMonitor'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'What the sensor measures: fan, voltage or clock'
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: 'The unit of the reading: RPM for a fan, V for a voltage, MHz for a clock'
+        name: unit
+        short_description: ''
+      - generic: false
+        long_description: The reading, in the sensor's own unit (see unit); unknown when the chip has
+          none to give. Compare it together with type, or use rpm, voltage or clock
+        name: value
+        short_description: ''
+      - generic: false
+        long_description: Voltage in volts; has no value on a sensor that is not a voltage, or has no
+          reading
+        name: voltage
+        short_description: ''
+      info:
+        description: 'Check the motherboard''s hardware sensors: fan speeds, voltages and clocks (hwmon;
+          none on macOS).'
+        experimental: true
     check_service:
       common_fields:
       - count
@@ -3703,9 +7200,10 @@ windows:
           advanced: true
           default_value: 'false'
           description: Read CPU load from the PDH counters (Processor Information) instead of the native
-            reader. PDH figures are closer to Task Manager, but a counter can be missing or broken on some
-            hosts, and warmup-state is not supported. On a host with more than 64 logical CPUs (more than one
-            processor group) PDH is used whatever this key says, because the native reader only sees one group.
+            reader. PDH figures are closer to Task Manager, but a counter can be missing or broken on
+            some hosts, and warmup-state is not supported. On a host with more than 64 logical CPUs (more
+            than one processor group) PDH is used whatever this key says, because the native reader only
+            sees one group.
           sample: false
           title: Use PDH to fetch CPU load
     /settings/system/windows/counters:
@@ -7703,13 +11201,13 @@ windows:
       - content_type: 4
         default_value: 'false'
         is_simple: false
-        long_description: Include the System Idle Process (pid 0), as Task Manager and psutil list
-          it. It has no counters to read.
+        long_description: Include the System Idle Process (pid 0), as Task Manager and psutil list it.
+          It has no counters to read.
         name: scan-idle
         repeatable: false
         required: false
-        short_description: Include the System Idle Process (pid 0), as Task Manager and psutil list
-          it. It has no counters to read.
+        short_description: Include the System Idle Process (pid 0), as Task Manager and psutil list it.
+          It has no counters to read.
       - content_type: 4
         default_value: 'false'
         is_simple: false
@@ -8236,6 +11734,130 @@ windows:
         repeatable: false
         required: false
         short_description: Maximum recursion depth for --recursive (-1 = unlimited)
+    check_sensors:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: fault = 1
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: '${name}: ${value} ${unit}'
+        empty-state: unknown
+        empty-syntax: '%(status): No sensors match the filter.'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: '%(status): All %(count) sensor(s) seem ok.'
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${problem_list}'
+        w: ''
+        warn: ''
+        warning: ''
+      fields:
+      - generic: false
+        long_description: 1 when the chip itself flags the reading as outside its configured limits (always
+          0 on Windows)
+        name: alarm
+        short_description: ''
+      - generic: false
+        long_description: The chip or device the sensor sits on, e.g. nct6798 or Nuvoton NCT6798D
+        name: chip
+        short_description: ''
+      - generic: false
+        long_description: Clock frequency in MHz; has no value on a sensor that is not a clock, or has
+          no reading
+        name: clock
+        short_description: ''
+      - generic: false
+        long_description: 1 when the chip reports the sensor as failed or disconnected (always 0 on Windows)
+        name: fault
+        short_description: ''
+      - generic: false
+        long_description: The upper limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: high_limit
+        short_description: ''
+      - generic: false
+        long_description: The identifier the data source gives the sensor, e.g. hwmon2/fan1 or /lpc/nct6798d/fan/0
+        name: id
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s label on its chip, e.g. fan1, Vcore or CPU Core #1'
+        name: label
+        short_description: ''
+      - generic: false
+        long_description: 'The reading against the chip''s limits: low (below low_limit), high (above
+          high_limit), ok (within them, or the chip has none) or unknown (no reading)'
+        name: limit_state
+        short_description: ''
+      - generic: false
+        long_description: The lower limit configured in the chip, in the sensor's unit (the warning limit,
+          or the critical one when that is all the chip has); has no value when the chip has none (always
+          on Windows)
+        name: low_limit
+        short_description: ''
+      - generic: false
+        long_description: 'The sensor''s name: the chip and the sensor''s label on it, unique on the host'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Fan speed in revolutions per minute; has no value on a sensor that is not a
+          fan, or has no reading
+        name: rpm
+        short_description: ''
+      - generic: false
+        long_description: 'Where the reading comes from: hwmon, LibreHardwareMonitor or OpenHardwareMonitor'
+        name: source
+        short_description: ''
+      - generic: false
+        long_description: 'What the sensor measures: fan, voltage or clock'
+        name: type
+        short_description: ''
+      - generic: false
+        long_description: 'The unit of the reading: RPM for a fan, V for a voltage, MHz for a clock'
+        name: unit
+        short_description: ''
+      - generic: false
+        long_description: The reading, in the sensor's own unit (see unit); unknown when the chip has
+          none to give. Compare it together with type, or use rpm, voltage or clock
+        name: value
+        short_description: ''
+      - generic: false
+        long_description: Voltage in volts; has no value on a sensor that is not a voltage, or has no
+          reading
+        name: voltage
+        short_description: ''
+      info:
+        description: 'Check the motherboard''s hardware sensors: fan speeds, voltages and clocks, as published
+          by LibreHardwareMonitor or OpenHardwareMonitor.'
+        experimental: true
     check_service:
       common_fields:
       - count
@@ -8604,6 +12226,175 @@ windows:
         required: false
         short_description: 'Short form of critical: -c N is the same as critical="temperature > N" and
           replaces the default critical.'
+    check_vmware_guest:
+      common_fields:
+      - count
+      - crit_count
+      - crit_list
+      - detail_list
+      - list
+      - ok_count
+      - ok_list
+      - problem_count
+      - problem_list
+      - sep
+      - status
+      - total
+      - warn_count
+      - warn_list
+      common_options:
+        byte-unit: ''
+        c: ''
+        crit: ''
+        critical: memory_swapped > 0 or cpu_stolen_pct > 10
+        debug: 'false'
+        decimal-separator: ''
+        decimals: '-1'
+        detail-syntax: 'VMware guest: CPU stolen ${cpu_stolen_pct}%, ballooned ${memory_ballooned}, swapped
+          ${memory_swapped}, host info ${host_info}'
+        empty-state: unknown
+        empty-syntax: 'No VMware guest counters found (VM Processor, VM Memory): not a VMware guest, VMware
+          Tools is not installed, or its counters cannot be read'
+        escape-html: 'false'
+        filter: ''
+        help: ''
+        help-pb: ''
+        help-short: ''
+        list-separator: ', '
+        ok: ''
+        ok-syntax: ''
+        perf-config: ''
+        perf-syntax: ${name}
+        show-all: 'false'
+        show-default: ''
+        show-query: 'false'
+        thousands-separator: ''
+        top-syntax: '${status}: ${list}'
+        w: ''
+        warn: ''
+        warning: host_info != 'available' or memory_ballooned > 0 or cpu_stolen_pct > 5
+      fields:
+      - generic: false
+        long_description: Effective speed of the VM's vCPUs in MHz (counter 'Effective VM Speed in MHz')
+        name: cpu_effective_mhz
+        short_description: ''
+      - generic: false
+        long_description: Clock speed of the host's processors in MHz (counter 'Host processor speed in
+          MHz'); 0 when the host withholds it
+        name: cpu_host_mhz
+        short_description: ''
+      - generic: false
+        long_description: CPU limit the host applies to the VM in MHz; -1 when there is none (unlimited)
+        name: cpu_limit
+        short_description: ''
+      - generic: false
+        long_description: Load of the VM's vCPUs in percent as the host measures it (counter '% Processor
+          Time' of 'VM Processor(_Total)')
+        name: cpu_load
+        short_description: ''
+      - generic: false
+        long_description: CPU reservation of the VM in MHz
+        name: cpu_reservation
+        short_description: ''
+      - generic: false
+        long_description: CPU shares of the VM
+        name: cpu_shares
+        short_description: ''
+      - generic: false
+        long_description: CPU stolen time accumulated since VMware Tools started counting, in milliseconds
+          (counter 'CPU stolen time')
+        name: cpu_stolen_ms
+        short_description: ''
+      - generic: false
+        long_description: 'CPU stolen time in percent of the vCPU time that passed: how long the vCPUs
+          were ready to run but the host did not schedule them, sampled over one second and divided by
+          vcpus (the guest-side view of CPU ready). 0 when the counter could not be read twice'
+        name: cpu_stolen_pct
+        short_description: ''
+      - generic: false
+        long_description: CPU stolen time in milliseconds per second of wall clock, over all vCPUs (not
+          normalised)
+        name: cpu_stolen_rate
+        short_description: ''
+      - generic: false
+        long_description: 'Whether the figures can be trusted: available; hidden (the counter sets exist
+          but the host withholds its figures - host processor speed, effective speed and mapped memory
+          all read 0, as with tools.guestlib.enableHostInfo = FALSE - so a 0 elsewhere proves nothing);
+          partial (a counter set, or a counter the default thresholds need, did not resolve)'
+        name: host_info
+        short_description: ''
+      - generic: false
+        long_description: Memory the host estimates the guest is actively using, in bytes (supports size
+          units, e.g. 'memory_active > 4G')
+        name: memory_active
+        short_description: ''
+      - generic: false
+        long_description: 'Memory the balloon driver has reclaimed from the guest for the host, in bytes:
+          above 0 means the host is short of memory'
+        name: memory_ballooned
+        short_description: ''
+      - generic: false
+        long_description: Memory limit the host applies to the VM, in bytes; -1 when there is none (unlimited)
+        name: memory_limit
+        short_description: ''
+      - generic: false
+        long_description: Guest memory backed by host memory, in bytes
+        name: memory_mapped
+        short_description: ''
+      - generic: false
+        long_description: Host memory spent on virtualisation overhead for the VM, in bytes
+        name: memory_overhead
+        short_description: ''
+      - generic: false
+        long_description: Memory reservation of the VM, in bytes
+        name: memory_reservation
+        short_description: ''
+      - generic: false
+        long_description: Guest memory shared with other VMs through transparent page sharing, in bytes
+        name: memory_shared
+        short_description: ''
+      - generic: false
+        long_description: Host memory saved by page sharing, in bytes
+        name: memory_shared_saved
+        short_description: ''
+      - generic: false
+        long_description: Memory shares of the VM (a share count, not a size)
+        name: memory_shares
+        short_description: ''
+      - generic: false
+        long_description: 'Guest memory the host has swapped to disk, in bytes: above 0 means guest memory
+          accesses can wait on the host''s disk'
+        name: memory_swapped
+        short_description: ''
+      - generic: false
+        long_description: Memory the host would like the VM to have (its balloon target), in bytes (counter
+          'Memory Target Size')
+        name: memory_target
+        short_description: ''
+      - generic: false
+        long_description: Memory the host has granted the VM and the guest is using, in bytes (counter
+          'Memory Used in MB')
+        name: memory_used
+        short_description: ''
+      - generic: false
+        long_description: The counters that did not resolve, as 'VM Processor\<counter>' / 'VM Memory\<counter>',
+          comma separated; empty when all did
+        name: missing_counters
+        short_description: ''
+      - generic: false
+        long_description: 'Always ''vmware'': the guest is reported as one row'
+        name: name
+        short_description: ''
+      - generic: false
+        long_description: Logical processors the guest sees (its vCPUs); cpu_stolen_pct is normalised
+          by this
+        name: vcpus
+        short_description: ''
+      info:
+        description: 'Check host contention as a VMware guest sees it: CPU stolen time, ballooned and
+          host-swapped memory, and the limits, reservations and shares the host applies (the VM Processor
+          / VM Memory counters VMware Tools installs).'
+        experimental: true
     check_w32time:
       common_fields:
       - count

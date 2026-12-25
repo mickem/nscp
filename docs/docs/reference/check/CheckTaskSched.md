@@ -1,5 +1,7 @@
 # CheckTaskSched
 
+*Available on Windows, Linux only.*
+
 Check status of your scheduled jobs.
 
 ## Scheduled task facts

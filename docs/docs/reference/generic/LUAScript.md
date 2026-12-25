@@ -173,7 +173,7 @@ Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) whe
 password=
 ```
 
-=== "Windows"
+=== "Windows / Linux"
 
     #### Script root <a id="/settings/default/script root"></a>
 
@@ -195,7 +195,7 @@ password=
     script root=
     ```
 
-=== "Linux"
+=== "macOS"
 
     #### Script root <a id="/settings/default/script root"></a>
 
