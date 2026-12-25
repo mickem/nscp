@@ -286,6 +286,10 @@ configuration (which holds passwords) and the fleet private key out of Program
 Files would make them readable by every account on the machine — a downgrade,
 not a fix.
 
+A service that runs under an account of its own is not let in automatically. The
+command that creates the folder prints the `icacls` command to run, and an entry
+you add for that account stays. See [User account](../setup/securing.md#user-account).
+
 That has a consequence worth knowing: **an ordinary user cannot read the
 configuration on the modern layout**, so administrative commands need an
 elevated prompt. Running checks does not — the CLI logs to the console and

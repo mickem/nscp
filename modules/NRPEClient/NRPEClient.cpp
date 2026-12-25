@@ -542,6 +542,8 @@ bool NRPEClient::make_cert(const PB::Commands::ExecuteRequestMessage::Request &r
         message += ".";
         break;
     }
+    const std::string service_warning = socket_helpers::service_access_warning({cert}, owner_reference);
+    if (!service_warning.empty()) message += " WARNING: " + service_warning + ".";
     if (!renew) {
       nscapi::protobuf::functions::set_response_good(*response, message);
       return true;

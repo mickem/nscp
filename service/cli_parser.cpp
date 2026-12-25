@@ -1170,7 +1170,11 @@ int cli_parser::parse_enroll(int argc, char *argv[]) {
     // created and owned by packaging, so whoever owns it is the service.
     const std::string owner_reference = core_->get_path()->expand_path("${data-path}");
     std::string owner_error;
-    if (!onboarding::adopt_owner(state_file, owner_reference, owner_error)) {
+    // What was handed over, or did not need to be: looked at again at the end.
+    std::vector<std::string> service_paths;
+    if (onboarding::adopt_owner(state_file, owner_reference, owner_error)) {
+      service_paths.push_back(state_file);
+    } else {
       // The identity is written and valid - this is a warning, not a failed
       // enrollment. Say exactly what to run, because the symptom otherwise is a
       // healthy-looking agent that never appears in the fleet.
@@ -1228,6 +1232,8 @@ int cli_parser::parse_enroll(int argc, char *argv[]) {
           std::cerr << "WARNING: " << fleet_error << std::endl;
           std::cerr << "The fleet sync may not be able to apply configuration. Fix it with: "
                     << socket_helpers::chown_repair_hint(fleet_dir.string(), owner_reference, true) << std::endl;
+        } else {
+          service_paths.push_back(fleet_dir.string());
         }
       }
       // Ask before adding the include, so the answer describes the host as the
@@ -1254,6 +1260,8 @@ int cli_parser::parse_enroll(int argc, char *argv[]) {
       std::cerr << "Enrolled, but failed to add the fleet.ini include to the configuration: " << utf8::utf8_from_native(e.what()) << std::endl;
       std::cerr << "Add it manually: [/includes] fleet = " << fleet_ini_token << std::endl;
     }
+    const std::string service_warning = socket_helpers::service_access_warning(service_paths, owner_reference, true);
+    if (!service_warning.empty()) std::cerr << "WARNING: " << service_warning << std::endl;
     return 0;
   } catch (const onboarding::onboarding_error &e) {
     std::cerr << "Enrollment failed: " << e.what() << std::endl;

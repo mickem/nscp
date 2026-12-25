@@ -13,6 +13,7 @@
 #include "../libs/settings_manager/settings_manager_impl.h"
 #ifdef WIN32
 #include <win/acl.hpp>
+#include <win/service_account.hpp>
 #endif
 #include <list>
 
@@ -112,6 +113,17 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     core_->get_path()->set_layout(current_layout);
 
     if (from == to) {
+#ifdef WIN32
+      // Run again after the service was given an account of its own: say so if
+      // the folder shuts it out.
+      if (target_layout == nscp::paths::layout::modern) {
+        const nsclient::service_account::identity service = nsclient::service_account::resolve();
+        if (service.type == nsclient::service_account::identity::kind::account) {
+          const std::string warning = nsclient::service_account::access_warning(service, {to}, true);
+          if (!warning.empty()) error_msg(__FILE__, __LINE__, "WARNING: " + warning);
+        }
+      }
+#endif
       std::cout << "Already using the " << nscp::paths::layout_name(target_layout) << " layout (" << from << "); nothing to do." << std::endl;
       return 1;
     }
@@ -188,6 +200,8 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
       error_msg(__FILE__, __LINE__, "Migration failed; the configuration has NOT been switched to the new layout.");
       return -1;
     }
+
+    if (!prepared.access_note.empty()) error_msg(__FILE__, __LINE__, "WARNING: " + prepared.access_note);
 
     // Only now: the switch is what makes the agent look in the new place, so
     // it must not be written until the files are actually there.

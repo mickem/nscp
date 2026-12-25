@@ -253,6 +253,10 @@ bool hand_to_service_account(nscapi::core_wrapper *core, const pki_paths &paths,
     }
   }
   if (handed_over) out << "The imported files were handed to the service account (the owner of " << reference << ")." << std::endl;
+  if (!failed) {
+    const std::string warning = socket_helpers::service_access_warning(targets, reference);
+    if (!warning.empty()) out << "WARNING: " << warning << std::endl;
+  }
   return !failed;
 }
 

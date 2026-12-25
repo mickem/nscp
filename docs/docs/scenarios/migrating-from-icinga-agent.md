@@ -231,7 +231,8 @@ that master.
 
 The key is stored readable by `SYSTEM` and `Administrators` only, on either file layout. The account that ran the
 import keeps an entry of its own on the files it wrote (`icacls` lists it beside the two groups); it is an
-administrator already, so this gives no one access they did not have.
+administrator already, so this gives no one access they did not have. When the service runs under an account of its own,
+the import prints the `icacls` command that gives that account access to the files.
 
 | The import says                                        | What to do                                                                                   |
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------|

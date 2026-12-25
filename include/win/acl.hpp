@@ -6,6 +6,7 @@
 #ifdef WIN32
 
 #include <list>
+#include <nscp/service_account.hpp>
 #include <string>
 
 namespace nsclient {
@@ -45,7 +46,17 @@ namespace windows_acl {
 // Returns true when the directory ends up owned by Administrators and with the
 // intended DACL. On failure `errors` describes what went wrong; the caller
 // decides how loud to be.
+//
+// Nobody is let in on behalf of a service that runs under an account of its
+// own. On success `errors` then holds the warning that says so, with the command
+// that gives the account access. What an administrator has already set up for
+// the service is not undone: a folder that lets in the service's account, and
+// otherwise passes inspect_protection(), is left as it is; so is one that may
+// do so while the account is not known (service_account::may_be_for_service),
+// with a warning.
 bool protect_directory(const std::string &path, std::list<std::string> &errors);
+// The same for a service that has been looked up already.
+bool protect_directory_for(const std::string &path, const service_account::identity &service, std::list<std::string> &errors);
 
 // Whether the entry at `path` is a reparse point (junction, symbolic link or
 // similar) rather than a real file or directory. Cheap and needs no access to
@@ -56,7 +67,8 @@ bool is_reparse_point(const std::string &path, std::list<std::string> &errors);
 
 // What could be determined about a directory's protection.
 enum class protection {
-  // Owned by SYSTEM or Administrators, and no ACE grants anyone else.
+  // Owned by SYSTEM or Administrators, and no ACE grants anyone else but the
+  // service's own account. That account may own what it has an entry on.
   restricted,
   // Someone else has access, or owns it (and so can grant themselves access).
   open,
@@ -65,6 +77,10 @@ enum class protection {
   // enough to read it, which is what a *correctly* locked-down folder looks
   // like from an unelevated process. Treating that as "wide open" produces a
   // frightening warning about a folder that is in fact exactly right.
+  //
+  // Also the answer when somebody else has access who may be the service, whose
+  // account is not known (service_account::may_be_for_service). The caller gets
+  // a warning for that one.
   unknown,
 };
 
@@ -72,12 +88,24 @@ enum class protection {
 // Used by the caller to verify rather than assume - "we set a DACL" and "the
 // DACL excludes everyone else" are different claims, and both traps above are
 // cases where the first is true and the second is not.
-protection inspect_protection(const std::string &path, std::list<std::string> &errors);
+//
+// The service's account is only looked up when somebody besides SYSTEM and
+// Administrators is found. `warning`, when given, is set to what an operator
+// should be told about a folder that is left alone; usually nothing.
+protection inspect_protection(const std::string &path, std::list<std::string> &errors, std::string *warning = nullptr);
+protection inspect_protection_for(const std::string &path, const service_account::identity &service, std::list<std::string> &errors,
+                                  std::string *warning = nullptr);
 
 // inspect_protection() for callers that have the access to tell the difference
 // and only care whether the directory is locked down. Anything other than
 // `restricted` is false.
 bool is_protected(const std::string &path, std::list<std::string> &errors);
+
+// The strict version: SYSTEM and Administrators only. What is adopted because
+// "only an administrator can have written it" has to pass this one, or a
+// service account with few rights could plant what a service running as SYSTEM
+// then loads.
+bool is_administrators_only(const std::string &path, std::list<std::string> &errors);
 
 // Make a file or directory inherit its security from its parent, discarding
 // whatever descriptor it carried, and propagate that through any subtree

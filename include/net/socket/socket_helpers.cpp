@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include <net/socket/socket_helpers.hpp>
+#include <nscp/service_account.hpp>
 #include <sstream>
 #include <str/format.hpp>
 #include <str/utf8.hpp>
@@ -52,6 +53,8 @@
 #include <accctrl.h>
 #include <aclapi.h>
 #include <io.h>
+//
+#include <win/service_account.hpp>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -295,6 +298,44 @@ std::string socket_helpers::chown_repair_hint(const std::string &target, const s
   return std::string("chown ") + (recursive ? "-R " : "") + "--reference=" + reference + " " + target;
 }
 
+std::string socket_helpers::service_access_warning(const std::vector<std::string> &paths, const std::string &reference, const bool write) {
+#ifdef WIN32
+  static_cast<void>(reference);
+  return nsclient::service_account::access_warning(nsclient::service_account::resolve(), paths, write);
+#else
+  // Who the service is, as far as the disk says so: the owner of the state
+  // directory, or where that is missing or root's, of the folder the file was
+  // put in.
+  struct stat owner = {};
+  std::string whose;
+  std::vector<std::string> candidates{reference};
+  for (const std::string &path : paths) {
+    struct stat st = {};
+    if (::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode)) candidates.push_back(boost::filesystem::path(path).parent_path().string());
+  }
+  for (const std::string &candidate : candidates) {
+    struct stat st = {};
+    if (candidate.empty() || ::stat(candidate.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid == 0) continue;
+    owner = st;
+    whose = candidate;
+    break;
+  }
+  if (whose.empty()) return std::string();
+  std::vector<nsclient::service_account::created_path> unusable;
+  for (const std::string &path : paths) {
+    struct stat st = {};
+    if (path.empty() || ::stat(path.c_str(), &st) != 0) continue;
+    if (!nsclient::service_account::can_use({st.st_uid, st.st_gid, static_cast<unsigned long>(st.st_mode & 0777), S_ISDIR(st.st_mode)}, owner.st_uid,
+                                            owner.st_gid, write)) {
+      unusable.push_back({path, S_ISDIR(st.st_mode)});
+    }
+  }
+  return nsclient::service_account::no_access_warning(
+      whose == reference ? "The service runs as the owner of " + whose + ", which" : whose + " belongs to another account, which", unusable,
+      [&whose](const nsclient::service_account::created_path &p) { return chown_repair_hint(p.path, whose, false); });
+#endif
+}
+
 #ifdef USE_SSL
 namespace {
 // A probe that says "not there" rather than "could not look": boost clears the
@@ -448,6 +489,12 @@ void socket_helpers::validate_certificate(const std::string &certificate, std::l
         break;
     }
   };
+  // What the service cannot use all the same, said once for what was made.
+  const auto warn_unusable = [&list, &owner_reference](const std::vector<std::string> &paths) {
+    if (owner_reference.empty()) return;
+    const std::string warning = service_access_warning(paths, owner_reference);
+    if (!warning.empty()) list.emplace_back("WARNING: " + warning);
+  };
   if (certificate.empty()) return;
   {
     // The error_code overload: a parent this process cannot even traverse
@@ -507,6 +554,7 @@ void socket_helpers::validate_certificate(const std::string &certificate, std::l
         write_certs(certificate, false);
         hand_over(certificate, "certificate");
         hand_over_created();
+        warn_unusable({certificate});
       } catch (const std::exception &e) {
         list.emplace_back(std::string("WARNING: ") + e.what() + ". No certificate was generated.");
       }
@@ -523,6 +571,7 @@ void socket_helpers::validate_certificate(const std::string &certificate, std::l
         // as does a folder created here, so the service cannot replace or
         // unlink the key beside its certificate either.
         hand_over(certificate, "CA certificate");
+        warn_unusable({certificate});
       } catch (const std::exception &e) {
         list.emplace_back(std::string("WARNING: ") + e.what() + ". No CA was generated.");
       }

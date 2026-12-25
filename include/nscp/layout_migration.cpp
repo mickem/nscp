@@ -445,7 +445,9 @@ migration_report apply_migration(const std::string &from, const std::string &to,
 destination_acl destination_acl::platform() {
   destination_acl acl;
 #ifdef WIN32
-  acl.is_protected = &nsclient::windows_acl::is_protected;
+  // The strict one: content is adopted because only an administrator can have
+  // written it, and the service's account is not one.
+  acl.is_protected = &nsclient::windows_acl::is_administrators_only;
   acl.protect_directory = &nsclient::windows_acl::protect_directory;
   acl.reset_to_inherited = &nsclient::windows_acl::reset_to_inherited;
 #else
@@ -522,6 +524,7 @@ prepared_destination prepare_destination(const std::string &to_path, const adopt
     result.error = "failed to restrict " + to_path + " to SYSTEM and administrators";
     return result;
   }
+  result.access_note = join(acl_errors);
   result.ok = true;
   return result;
 }

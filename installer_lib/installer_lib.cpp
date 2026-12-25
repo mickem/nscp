@@ -1770,6 +1770,7 @@ extern "C" UINT __stdcall ExecPrepareLayout(MSIHANDLE hInstall) {
                                                                                                : nscp::paths::adoption::if_restricted;
       const nscp::paths::prepared_destination prepared = nscp::paths::prepare_destination(shared_folder, adopt);
       for (const std::string &line : prepared.log) h.logMessage("layout: " + line);
+      if (!prepared.access_note.empty()) h.logMessage("layout: WARNING: " + prepared.access_note);
       if (!prepared.ok) {
         if (adopt == nscp::paths::adoption::never) {
           h.logMessage("layout: " + install_folder + " holds a configuration of its own, so nothing already in " + shared_folder +
