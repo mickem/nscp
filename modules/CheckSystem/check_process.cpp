@@ -309,6 +309,9 @@ win_list_processes::process_info idle_process() {
   idle.mark_counters_unread();
   return idle;
 }
+
+// The row idle_process() makes: the walk itself never lists pid 0.
+bool is_idle_process(const win_list_processes::process_info &p) { return p.pid.get() == 0 && p.started; }
 }  // namespace
 
 void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const cpu_delta_map &cpu_deltas,
@@ -462,7 +465,9 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
       std::shared_ptr<win_list_processes::process_info> record(new win_list_processes::process_info(info));
       apply_cpu_delta(*record);
       modern_filter::match_result ret = filter.match(record);
-      if (total_obj && ret.matched_filter) total_obj->operator+=(*record);
+      // The idle row has no counters and never will: summing it would make
+      // every counter of the total unknown (operator+= ANDs what was read).
+      if (total_obj && ret.matched_filter && !is_idle_process(*record)) total_obj->operator+=(*record);
     }
     if (wanted) {
       matched.push_back(info.exe);

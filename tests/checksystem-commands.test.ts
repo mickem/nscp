@@ -420,6 +420,28 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(await list({ "scan-idle": "true" })).toBe("System Idle Process:0:started");
   });
 
+  it("check_process total=true keeps its counters with scan-idle (Windows)", async () => {
+    if (!onWindows) return;
+    // The idle row has no counters to read. Summed into the total it would
+    // turn the total's own counters to "unknown" as well.
+    const total = async (extra: Record<string, string>) => {
+      const q = await executeQuery(key, "check_process", {
+        filter: `pid = 0 or exe = '${SELF_EXE}'`,
+        total: "true",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "${exe}=${handles}",
+        ...extra,
+      });
+      return messageOf(q)
+        .split(", ")
+        .find((row) => row.startsWith("total="));
+    };
+    expect(await total({})).toMatch(/^total=\d+$/);
+    expect(await total({ "scan-idle": "true" })).toMatch(/^total=\d+$/);
+  });
+
   it("check_process reads a protected process's CPU times through the limited handle (Windows)", async () => {
     if (!onWindows) return;
     // csrss.exe is a protected process: even an elevated agent can only open
