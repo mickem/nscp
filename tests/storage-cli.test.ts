@@ -114,18 +114,23 @@ describe("nscp storage", () => {
   });
 
   it("exits with an error that names the file, and creates nothing, before anything is stored", async () => {
+    // The import is handed a file, not stdin: the command is gone before it
+    // would read any, and writing to a pipe whose reader has exited fails the
+    // run itself now and then, with no exit code to look at.
+    const document = path.join(nscp.workDir, "empty-export.json");
+    fs.writeFileSync(document, EMPTY_EXPORT);
     const verbs = [
       ["list"],
       ["list", "--json"],
       ["export"],
-      ["import"],
-      ["import", "--dry-run"],
+      ["import", "--file", document],
+      ["import", "--file", document, "--dry-run"],
       ["delete", "--all"],
       ["rename", "--plugin", "A", "--to-plugin", "B"],
       ["prune"],
     ];
     for (const verb of verbs) {
-      const r = await storage(verb, EMPTY_EXPORT);
+      const r = await storage(verb);
       expect([verb.join(" "), r.exitCode]).toEqual([verb.join(" "), 5]);
       expect(r.stdout).toBe("");
       expect(r.stderr).toContain("the agent has not stored anything yet, or it is elsewhere");
@@ -144,7 +149,10 @@ describe("nscp storage", () => {
       ...(JSON.parse(EMPTY_EXPORT) as object),
       entries: [{ plugin: "WEBServer", alias: "", context: "c", key: "k", value: "v" }],
     });
-    const refused = await storage(["import", "--database", copy], doc);
+    // From a file, for the reason above: this one exits before it reads.
+    const docFile = path.join(nscp.workDir, "one-entry.json");
+    fs.writeFileSync(docFile, doc);
+    const refused = await storage(["import", "--database", copy, "--file", docFile]);
     expect(refused.exitCode).toBe(5);
     expect(refused.stderr).toContain("--create");
     expect(fs.existsSync(copy)).toBe(false);
