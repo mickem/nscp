@@ -467,6 +467,8 @@ NSCP_CREATE_TEST(
         path_manager.cpp
         ${service_test_SRCS}
         ${NSCP_INCLUDEDIR}/win/shellapi.cpp
+        # Restricts the store's folder (storage_sqlite_backend.cpp); empty elsewhere.
+        ${NSCP_INCLUDEDIR}/win/acl.cpp
     LIBRARIES
         ${Boost_JSON_LIBRARY}
         # gmock_main, not gtest_main: dll_plugin_test.cpp uses EXPECT_THAT with

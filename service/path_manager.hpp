@@ -116,6 +116,10 @@ class path_manager {
   void set_layout(nscp::paths::layout value);
   nscp::paths::layout get_layout() const { return layout_; }
 
+  // Whether the operator moved this token (--path-override, or boot.ini's
+  // [paths]) rather than leaving it at its default.
+  bool is_overridden(const std::string& key) const { return cli_overrides_.count(key) != 0 || overrides_.count(key) != 0; }
+
   // Maximum recursion depth for ${var} substitution. Caps the cycle defence
   // ("${a}" -> "${b}" -> "${a}") so a misconfiguration cannot stack-overflow
   // the service. 32 is comfortably more than any sane chain - real templates

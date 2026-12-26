@@ -23,7 +23,7 @@ typedef std::shared_ptr<plugin_interface> plugin_type;
 // script state). Entries are keyed by (owner, context, key).
 //
 // Where they are kept is the backend's business (storage_backend.hpp), chosen
-// when the core is built: SQLite (${data-path}/nsclient.sqlite3, every put
+// when the core is built: SQLite (${storage-path}/nsclient.sqlite3, every put
 // written through) in a build with NSCP_HAVE_SQLITE, the file store
 // (${data-path}/nsclient.db, written whole by save()) in one without.
 //

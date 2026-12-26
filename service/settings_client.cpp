@@ -127,6 +127,9 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
       std::cout << "Already using the " << nscp::paths::layout_name(target_layout) << " layout (" << from << "); nothing to do." << std::endl;
       return 1;
     }
+    // Starting this command opened the store, and a file that is open cannot be
+    // moved on Windows: only somebody else's use of it is to stop this.
+    core_->get_storage_manager()->close();
     std::cout << (dry_run ? "Would migrate" : "Migrating") << " from " << from << std::endl << "                to " << to << std::endl << std::endl;
 
     // Switching into the modern layout means moving the configuration and the
@@ -141,7 +144,7 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     if (dry_run) {
       const nscp::paths::migration_report plan = nscp::paths::plan_migration(from, to, policy);
       for (const std::string &line : plan.describe()) std::cout << "  " << line << std::endl;
-      std::cout << std::endl << "Nothing was changed. Re-run without --dry-run to apply, then restart the service." << std::endl;
+      std::cout << std::endl << "Nothing was changed. Stop the service, re-run without --dry-run to apply, then start it again." << std::endl;
       return plan.ok() ? 1 : -1;
     }
 
@@ -206,9 +209,11 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     // Only now: the switch is what makes the agent look in the new place, so
     // it must not be written until the files are actually there.
     settings_manager::write_boot_ini_key("layout", "mode", nscp::paths::layout_name(target_layout));
+    // What is stored while this process shuts down goes where the store is now.
+    core_->get_path()->set_layout(target_layout);
     std::cout << std::endl
               << "Switched to the " << nscp::paths::layout_name(target_layout) << " layout." << std::endl
-              << "Restart the service for it to take effect." << std::endl;
+              << "Start the service for it to take effect." << std::endl;
     return 1;
   } catch (const settings::settings_exception &e) {
     error_msg(e.file(), e.line(), "Failed to record the layout in boot.ini: " + utf8::utf8_from_native(e.what()));

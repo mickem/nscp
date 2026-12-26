@@ -72,3 +72,5 @@ macOS](installing.md#installing-on-macos-pkg) for the full picture.
 If the target machine runs Windows 7 / Server 2008 R2 or newer, use the **standard** edition — that is the only edition that receives new features.
 
 The **legacy** edition only exists so that older estates (typically Windows XP and Server 2003) can still report into a modern monitoring server. New deployments should not start on the legacy edition.
+
+The legacy edition is built without SQLite (current SQLite releases call functions Windows XP does not have), so it keeps what modules store (log and event log bookmarks, disk trends, web sessions) in the older `nsclient.db` file: written when the agent stops, with no expiry of stored entries. See [The file store](../concepts/storage.md#the-file-store).

@@ -716,20 +716,41 @@ optional | int32  | date    |
 ## Storage
 
 `Plugin.Storage` Storage Structure Disk
-
+The entries of the core's store, where modules keep state between runs. See
+[Stored state](../concepts/storage.md) for where it is kept and how long entries
+live.
 
 <a name=".Plugin.Storage.Entry"/>
 ### Entry
 
 `Plugin.Storage.Entry` 
 
-Modifier | Type        | Key          | Description
--------- | ----------- | ------------ | -----------
-optional | string      | context      |            
-optional | string      | key          |            
-optional | AnyDataType | value        |            
-optional | bool        | binary_data  |            
-optional | bool        | private_data |            
+Modifier | Type     | Key          | Description
+-------- | -------- | ------------ | -----------
+optional | string   | context      |            
+optional | string   | key          |            
+optional | string   | value        |            
+optional | bool     | binary_data  |            
+optional | bool     | private_data | Withheld by `nscp storage list` unless asked for.
+optional | Lifetime | lifetime     | Set on a put; a put that does not set it makes the entry persistent again.
+optional | int64    | ttl_seconds  | For a `TRANSIENT` put: how long the entry may go unused, in seconds. 0 (or less) is the default, 30 days.
+optional | int64    | created      | Filled in on a get, ignored on a put. Unix seconds, 0 when not known.
+optional | int64    | last_written | Filled in on a get. Unix seconds, 0 when not known.
+optional | int64    | last_read    | Filled in on a get. Unix seconds, 0 when never read.
+optional | int64    | expires      | Filled in on a get. Unix seconds, 0 for never.
+
+A build without SQLite (the file store) records none of the times and keeps
+every entry: it answers `PERSISTENT` and 0 throughout.
+
+<a name=".Plugin.Storage.Entry.Lifetime"/>
+#### Lifetime
+
+`Plugin.Storage.Entry.Lifetime` 
+
+Name       | Value | Description
+---------- | ----- | -----------
+PERSISTENT | 0     | Kept until it is overwritten (the default).
+TRANSIENT  | 1     | Removed once it has not been written or read for `ttl_seconds`: it expires at the later of `last_written` and `last_read` plus `ttl_seconds`, and is never returned after that.
 
 <a name=".Plugin.Storage.Block"/>
 ### Block
@@ -752,6 +773,8 @@ Modifier | Type  | Key     | Description
 optional | int64 | version |            
 optional | int64 | entries |            
 
+`Block` and `File` are the record format of the file store, `nsclient.db`.
+
 
 
 <a name=".Plugin.StorageRequestMessage"/>
@@ -759,6 +782,7 @@ optional | int64 | entries |
 
 `Plugin.StorageRequestMessage` Storeage Request Message
 Used to save/load data in the NSClient++ local storage
+In the SQLite store the puts of one request are one transaction: when one of them fails, none is kept. The file store takes each put on its own.
 
 Modifier | Type    | Key     | Description
 -------- | ------- | ------- | -----------
@@ -784,16 +808,18 @@ optional | Get   | get       |
 Modifier | Type  | Key   | Description
 -------- | ----- | ----- | -----------
 optional | Entry | entry |            
+optional | bool  | flush | Have the store synced to disk before the response, for state that must survive a power loss. A write is in the database as soon as it is answered either way; in the file store a flush writes the whole file.
 
 <a name=".Plugin.StorageRequestMessage.Request.Get"/>
 #### Get
 
 `Plugin.StorageRequestMessage.Request.Get` 
 
-Modifier | Type   | Key     | Description
--------- | ------ | ------- | -----------
-optional | string | context |            
-optional | string | key     |            
+Modifier | Type   | Key      | Description
+-------- | ------ | -------- | -----------
+optional | string | context  |            
+optional | string | key      | Empty: every entry of the context. Otherwise only that entry. A read keeps the transient entries it returns from expiring.
+optional | bool   | own_only | Answer only with what the asking module stored itself. Without it, a module with nothing of its own in the context takes over the pre-upgrade entries an older agent left there.
 
 
 
@@ -828,7 +854,7 @@ Modifier | Type   | Key     | Description
 -------- | ------ | ------- | -----------
 optional | string | context |            
 optional | string | key     |            
-optional | string | error   |            
+optional | string | error   | Set when the put failed: the entry was not stored, the request it was part of was rolled back (`Rolled back`), or a flush could not reach the disk (`Not written to disk`, the entry is stored).
 
 <a name=".Plugin.StorageResponseMessage.Response.Get"/>
 #### Get

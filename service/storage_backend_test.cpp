@@ -66,7 +66,7 @@ class storage_fixture {
     boost::filesystem::create_directories(dir_);
     logger_ = std::make_shared<recording_logger>();
     path_ = std::make_shared<nsclient::core::path_manager>(logger_);
-    path_->set_overrides({{"data-path", dir_.string()}});
+    path_->set_overrides({{"data-path", dir_.string()}, {"storage-path", dir_.string()}});
     plugins_ = std::make_shared<nsclient::core::plugin_manager>(path_, logger_);
     plugins_->get_plugin_list()->append_plugin(std::make_shared<storage_test_plugin>(kSystem, "CheckSystem"));
     plugins_->get_plugin_list()->append_plugin(std::make_shared<storage_test_plugin>(kWeb, "WEBServer"));
@@ -632,7 +632,7 @@ class SqliteStorageTest : public ::testing::Test, protected storage_fixture {
   }
 };
 
-TEST_F(SqliteStorageTest, the_database_is_nsclient_sqlite3_in_the_data_path) {
+TEST_F(SqliteStorageTest, the_database_is_nsclient_sqlite3_in_the_storage_path) {
   // Compared as paths: on Windows the expanded data path joins with a `/`.
   EXPECT_EQ(db_file(), boost::filesystem::path(backend_->get_filename()));
   store_->load();
@@ -914,7 +914,7 @@ TEST_F(SqliteStorageTest, without_a_usable_location_the_store_lives_in_memory) {
   // The data path is under a regular file: no directory, no database there.
   const auto blocker = dir_ / "blocker";
   { std::ofstream(blocker.string()) << "x"; }
-  path_->set_overrides({{"data-path", (blocker / "sub").string()}});
+  path_->set_overrides({{"data-path", (blocker / "sub").string()}, {"storage-path", (blocker / "sub").string()}});
   store_ = make_store();
   store_->load();
   // Nothing is opened until something is stored, so nothing has failed yet.
@@ -928,6 +928,77 @@ TEST_F(SqliteStorageTest, without_a_usable_location_the_store_lives_in_memory) {
   // ...but nothing reaches a disk, and a flush that asks for that says so.
   EXPECT_FALSE(store_->save());
   EXPECT_EQ(PB::Common::Result_StatusCodeType_STATUS_ERROR, put(kWeb, "ctx", "key", "value", true).payload(0).result().code());
+}
+
+// ${storage-path} and ${data-path} are two folders on Windows: the database is
+// in the first, what an older agent left in the second.
+TEST_F(SqliteStorageTest, an_old_file_is_imported_from_the_data_path_into_the_storage_path) {
+  const boost::filesystem::path profile = dir_ / "profile";
+  const boost::filesystem::path shared = dir_ / "shared" / "storage";
+  boost::filesystem::create_directories(profile);
+  path_->set_overrides({{"data-path", profile.string()}, {"storage-path", shared.string()}});
+  store_ = make_store();
+  storage_test::write_store_file(profile / "nsclient.db", 2, {{"WEBServer", "ctx", "key", "old"}});
+  store_->load();
+  EXPECT_EQ((kv{{"key", "old"}}), get(kWeb, "ctx"));
+  EXPECT_TRUE(boost::filesystem::exists(shared / "nsclient.sqlite3"));
+  EXPECT_FALSE(boost::filesystem::exists(profile / "nsclient.sqlite3"));
+  EXPECT_FALSE(boost::filesystem::exists(profile / "nsclient.db"));
+  EXPECT_TRUE(boost::filesystem::exists(profile / "nsclient.db.bak"));
+}
+
+// Where ${data-path} is a folder of the running account, only the service's is
+// the agent's: a command somebody else runs must not import their own old file
+// and record the import as done.
+TEST_F(SqliteStorageTest, an_old_file_is_only_taken_by_the_service_or_when_the_data_path_is_set) {
+  const boost::filesystem::path old = dir_ / "profile" / "nsclient.db";
+  boost::filesystem::create_directories(old.parent_path());
+  storage_test::write_store_file(old, 2, {{"WEBServer", "ctx", "key", "old"}});
+  bool service = false;
+  auto make = [&]() {
+    std::unique_ptr<nsclient::core::storage_sqlite_backend> b(
+        new nsclient::core::storage_sqlite_backend(path_, logger_, "${storage-path}/nsclient.sqlite3", old.string()));
+    b->set_service_check([&service]() { return service; });
+    return b;
+  };
+  const nsclient::core::storage_owner web("WEBServer", "");
+
+  path_->set_overrides({{"storage-path", dir_.string()}});
+  {
+    auto someone = make();
+    nsclient::core::record_list records;
+    const nsclient::core::storage_admin_result r = someone->admin_list(nsclient::core::storage_selection(), false, records);
+    EXPECT_EQ(nsclient::core::storage_admin_result::code_type::nothing_stored, r.code);
+    EXPECT_NE(std::string::npos, r.message.find("start it once")) << r.message;
+    ASSERT_TRUE(someone->put(web, make_entry("other", "k", "v")));
+    nsclient::core::storage_manager::entry_list entries;
+    ASSERT_TRUE(someone->try_get(web, "ctx", "", entries));
+    EXPECT_TRUE(entries.empty());
+  }
+  EXPECT_TRUE(boost::filesystem::exists(old));
+
+  service = true;
+  {
+    auto agent = make();
+    agent->load();
+    nsclient::core::storage_manager::entry_list entries;
+    ASSERT_TRUE(agent->try_get(web, "ctx", "", entries));
+    EXPECT_EQ(1u, entries.size());
+  }
+  EXPECT_FALSE(boost::filesystem::exists(old));
+
+  // Set by the operator, it is the same folder for everybody.
+  boost::filesystem::remove(db_file());
+  boost::filesystem::rename(old.string() + ".bak", old);
+  service = false;
+  path_->set_overrides({{"storage-path", dir_.string()}, {"data-path", old.parent_path().string()}});
+  {
+    auto someone = make();
+    someone->load();
+    nsclient::core::storage_manager::entry_list entries;
+    ASSERT_TRUE(someone->try_get(web, "ctx", "", entries));
+    EXPECT_EQ(1u, entries.size());
+  }
 }
 
 TEST_F(SqliteStorageTest, a_save_before_anything_was_stored_creates_nothing) {

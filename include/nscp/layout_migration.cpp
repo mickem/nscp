@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
+#ifdef WIN32
+#include <win/windows.hpp>
+#endif
+
 #include <algorithm>
 #include <list>
 #include <boost/filesystem.hpp>
@@ -27,6 +31,11 @@ namespace {
 // service into injected browser-executed code. ${web-path} is anchored to
 // ${exe-path} for the same reason.
 const char *movable_directories[] = {"fleet", "cache", "crash-dumps", "log"};
+
+// What modules store: the SQLite database, in a folder of its own
+// (${storage-path}).
+const char *const storage_directory = "storage";
+const char *const storage_database = "nsclient.sqlite3";
 
 // Old logs and a stale bundle cache are not worth failing a migration for, and
 // the log file in particular is likely to be held open by a running service.
@@ -80,6 +89,24 @@ std::string reset_acl_after_rename(const fs::path &moved) {
   return "moved, but its permissions could not be reset to the destination's (" + joined + "); it keeps the access it had at the source until the next service start";
 #else
   static_cast<void>(moved);
+  return "";
+#endif
+}
+
+// The store's folder is for SYSTEM and Administrators in either layout: the
+// folder around it is readable by every user in the legacy one. Returns a detail
+// for the step, empty when there is nothing to say; like a failed reset above, a
+// folder that could not be restricted does not fail the migration.
+std::string restrict_storage(const fs::path &folder) {
+#ifdef WIN32
+  std::list<std::string> errors;
+  const bool restricted = nsclient::windows_acl::protect_directory(folder.string(), errors);
+  std::string joined;
+  for (const std::string &e : errors) joined += (joined.empty() ? "" : "; ") + e;
+  if (!restricted) return "WARNING: could not be restricted to SYSTEM and administrators (" + joined + ")";
+  return joined.empty() ? "" : "WARNING: " + joined;
+#else
+  static_cast<void>(folder);
   return "";
 #endif
 }
@@ -182,6 +209,35 @@ bool move_tree_by_copy(const fs::path &from, const fs::path &to, std::string &er
   return true;
 }
 
+// The store the hard way. Its files are one database, so unlike the trees above
+// nothing leaves the source until everything has arrived, and a copy that fails
+// part way is taken away again.
+bool move_store_by_copy(const fs::path &from, const fs::path &to, std::string &error) {
+  boost::system::error_code ec;
+  std::vector<fs::path> entries;
+  for (fs::directory_iterator it(from, ec), end; it != end && !ec; it.increment(ec)) entries.push_back(it->path());
+  std::vector<fs::path> copied;
+  for (const fs::path &entry : entries) {
+    if (ec) break;
+    const fs::path target = to / entry.filename();
+    if (fs::exists(target, ec)) ec = make_error_code(boost::system::errc::file_exists);
+    if (ec == boost::system::errc::no_such_file_or_directory) ec.clear();
+    if (ec) break;
+    copied.push_back(target);
+    fs::copy_file(entry, target, ec);
+  }
+  boost::system::error_code ignored;
+  if (ec) {
+    error = "could not copy " + from.string() + ": " + ec.message();
+    for (const fs::path &target : copied) fs::remove(target, ignored);
+    fs::remove(to, ignored);
+    return false;
+  }
+  for (const fs::path &entry : entries) fs::remove(entry, ignored);
+  fs::remove(from, ignored);
+  return true;
+}
+
 void migrate_security(const fs::path &from, const fs::path &to, const bool dry_run, migration_report &report) {
   const fs::path source_dir = from / "security";
   boost::system::error_code ec;
@@ -238,6 +294,7 @@ void migrate_security(const fs::path &from, const fs::path &to, const bool dry_r
 }
 
 void migrate_tree(const fs::path &from, const fs::path &to, const std::string &name, const bool dry_run, migration_report &report) {
+  const bool storage = name == storage_directory;
   const fs::path source_dir = from / name;
   const bool essential = is_essential_directory(name);
   boost::system::error_code ec;
@@ -269,14 +326,29 @@ void migrate_tree(const fs::path &from, const fs::path &to, const std::string &n
     // nsclient.ini and security\ already moved. move_file() has had this
     // fallback all along; a tree needs it just as much.
     std::string copy_error;
+    std::string detail = "copied across volumes";
+    if (storage) {
+      // The copies inherit their permissions as they are written, so the
+      // folder gets its own before the first one.
+      boost::system::error_code create_ec;
+      fs::create_directories(target_dir, create_ec);
+      const std::string restriction = create_ec ? "" : restrict_storage(target_dir);
+      if (!restriction.empty()) detail += "; " + restriction;
+      if (create_ec || !move_store_by_copy(source_dir, target_dir, copy_error)) {
+        if (create_ec) copy_error = "could not create " + target_dir.string() + ": " + create_ec.message();
+        return report.steps.push_back(make(name + "/", migration_action::failed, copy_error + " (it is still in " + source_dir.string() + ")", essential));
+      }
+      return report.steps.push_back(make(name + "/", migration_action::moved, detail, essential));
+    }
     if (!move_tree_by_copy(source_dir, target_dir, copy_error)) {
       return report.steps.push_back(
           make(name + "/", migration_action::failed, ec.message() + "; copying instead: " + copy_error + " (the folder is now split between the two locations)",
                essential));
     }
-    return report.steps.push_back(make(name + "/", migration_action::moved, "copied across volumes", essential));
+    return report.steps.push_back(make(name + "/", migration_action::moved, detail, essential));
   }
-  report.steps.push_back(make(name + "/", migration_action::moved, reset_acl_after_rename(target_dir), essential));
+  const std::string detail = storage ? restrict_storage(target_dir) : reset_acl_after_rename(target_dir);
+  report.steps.push_back(make(name + "/", migration_action::moved, detail, essential));
 }
 
 // The destination must be empty for a first switch. List what is in the way, so
@@ -334,7 +406,8 @@ bool is_restricted_tree(const fs::path &entry, const destination_acl &acl, std::
   return true;
 }
 
-migration_report run(const std::string &from_path, const std::string &to_path, const bool dry_run, const destination_policy policy) {
+migration_report run(const std::string &from_path, const std::string &to_path, const bool dry_run, const destination_policy policy,
+                     const in_use_probe &in_use) {
   migration_report report;
   const fs::path from(from_path);
   const fs::path to(to_path);
@@ -388,9 +461,23 @@ migration_report run(const std::string &from_path, const std::string &to_path, c
     }
   }
 
+  const fs::path database = from / storage_directory / storage_database;
+  const bool database_in_use = fs::is_regular_file(database, ec) && in_use && in_use(database.string());
+  if (database_in_use && !dry_run) {
+    report.steps.push_back(make(std::string(storage_directory) + "/", migration_action::failed,
+                                database.string() + " is in use: stop the service (and any other nscp) and try again. Nothing was moved."));
+    return report;
+  }
+
   report.steps.push_back(move_file(from / "nsclient.ini", to / "nsclient.ini", "nsclient.ini", dry_run));
   migrate_security(from, to, dry_run, report);
   for (const char *directory : movable_directories) migrate_tree(from, to, directory, dry_run, report);
+  // Last, and only when the rest is there: the layout is not switched after a
+  // failure, and the agent would then start with an empty store in the old one.
+  if (report.ok()) {
+    migrate_tree(from, to, storage_directory, dry_run, report);
+    if (database_in_use && report.steps.back().action == migration_action::moved) report.steps.back().detail = "in use now: stop the service before migrating";
+  }
   report.steps.push_back(make("boot.ini", migration_action::kept, "stays beside the executable: it is what points at this folder"));
   return report;
 }
@@ -439,8 +526,26 @@ std::vector<std::string> migration_report::describe() const {
   return lines;
 }
 
-migration_report plan_migration(const std::string &from, const std::string &to, const destination_policy policy) { return run(from, to, true, policy); }
-migration_report apply_migration(const std::string &from, const std::string &to, const destination_policy policy) { return run(from, to, false, policy); }
+bool is_in_use(const std::string &file) {
+#ifdef WIN32
+  // Asking for the file to ourselves fails when anybody has it open, whatever
+  // they were willing to share. Closed again at once.
+  const HANDLE handle = ::CreateFileW(fs::path(file).wstring().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) return ::GetLastError() == ERROR_SHARING_VIOLATION;
+  ::CloseHandle(handle);
+  return false;
+#else
+  static_cast<void>(file);
+  return false;
+#endif
+}
+
+migration_report plan_migration(const std::string &from, const std::string &to, const destination_policy policy, const in_use_probe &in_use) {
+  return run(from, to, true, policy, in_use);
+}
+migration_report apply_migration(const std::string &from, const std::string &to, const destination_policy policy, const in_use_probe &in_use) {
+  return run(from, to, false, policy, in_use);
+}
 
 destination_acl destination_acl::platform() {
   destination_acl acl;
