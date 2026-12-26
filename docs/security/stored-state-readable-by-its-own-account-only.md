@@ -16,7 +16,8 @@ version is known to have been abused.
 - **Unix:** the database, and the `-wal` and `-shm` files that hold its most
   recent writes, are created readable by their owner only (`0600`), whatever
   the umask of the process that creates them, and wider permissions are taken
-  off when the agent opens them. `nsclient.db` had the permissions the umask
+  off when the agent opens them. In a folder of root's that a group may write
+  to, a file of root's is open to that group too (`0660`). `nsclient.db` had the permissions the umask
   left it: `0640` from the packaged systemd unit, but readable by every account
   where the agent was started another way. What remains of it after the import,
   `nsclient.db.bak`, is made `0600` too.

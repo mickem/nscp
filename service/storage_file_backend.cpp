@@ -311,6 +311,8 @@ bool nsclient::core::storage_file_backend::save() {
         LOG_ERROR_CORE("Failed to save storage: could not write " + file);
         return false;
       }
+      const storage_files::reporter warn = [this](const std::string &line) { LOG_WARN_CORE("Storage: " + line); };
+      if (standalone_) storage_files::copy_access(get_filename(), file, warn);
       const std::string handoff = hand_to_directory_owner(file);
       if (!handoff.empty()) LOG_ERROR_CORE("Storage: " + handoff);
     }
@@ -342,6 +344,7 @@ std::string nsclient::core::storage_file_backend::hand_to_directory_owner(const 
     // The name it ends up under is the one to repair.
     return error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(get_filename(), folder, false);
   }
+  storage_files::share_with_folder_group(file, [this](const std::string &line) { LOG_WARN_CORE("Storage: " + line); });
   return socket_helpers::service_access_warning({folder, file}, folder, true);
 #endif
 }

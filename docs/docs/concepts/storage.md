@@ -177,7 +177,10 @@ administrators may read it.
 
 **On Unix** the database and its `-wal` and `-shm` files are readable and
 writable by their owner only (`0600`), whatever the umask, and a file found
-with wider permissions is tightened when it is opened. On a packaged Linux
+with wider permissions is tightened when it is opened. The one exception is a
+folder you gave to root with a group that may write to it (`root:nsclient`,
+`2770`): a database root creates there is open to that group as well (`0660`),
+since that is how the service reaches it. On a packaged Linux
 install `/var/lib/nsclient` belongs to the service account, `nsclient`, and the
 service creates the database there itself. When a command run as root (the
 package's install script, `sudo nscp ...`) is the first to create it, the

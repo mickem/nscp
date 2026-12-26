@@ -47,8 +47,21 @@ void warn_unusable(const std::string &folder, const reporter &report);
 // created: whoever opens the file next does, with the folder's permissions.
 bool create_private(const std::string &file, bool &created, std::string &error);
 
+// A folder of root's that a group other than root's may write to (root:nsclient
+// 2770) is how a service gets at its files through its group, and 0600 on a file
+// of root's in it would shut the service out. Gives such a file, handed to the
+// folder's group already, 0660. Any other is left as it is. Does nothing unless
+// root runs it, and nothing on Windows.
+void share_with_folder_group(const std::string &file, const reporter &report);
+
+// Gives `file` the owner, group and mode of `original`, which it is about to
+// replace. Where the owner cannot be kept it stays private. Nothing to do when
+// there is no `original`, or on Windows.
+void copy_access(const std::string &original, const std::string &file, const reporter &report);
+
 // Takes the access of everybody else off a file that is there: a mode wider
-// than 0600 becomes 0600. Only a regular file with one link that this account
+// than 0600 becomes 0600, or 0660 at most for one share_with_folder_group()
+// is for. Only a regular file with one link that this account
 // owns (or any, as root); anything else is left as it is. Nothing to do on
 // Windows.
 void make_private(const std::string &file, const reporter &report);

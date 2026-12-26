@@ -1202,6 +1202,35 @@ TEST_F(SqliteStorageTest, a_database_others_can_read_is_made_private_when_it_is_
   }
 }
 
+// root:nsclient 2770: the service is let in by its group, so what root creates
+// there has to be open to that group, and to nobody else.
+TEST_F(SqliteStorageTest, a_folder_shared_through_its_group_keeps_the_group_in) {
+  if (::geteuid() != 0) GTEST_SKIP() << "needs a group of its own, so root";
+  const gid_t group = 65534;
+  ASSERT_EQ(0, ::chown(dir_.string().c_str(), 0, group));
+  ASSERT_EQ(0, ::chmod(dir_.string().c_str(), 02770));
+  put(kWeb, "ctx", "key", "value");
+  for (const char *suffix : {"", "-wal", "-shm"}) {
+    struct stat st = {};
+    ASSERT_EQ(0, ::stat((db_file().string() + suffix).c_str(), &st)) << suffix;
+    EXPECT_EQ(group, st.st_gid) << suffix;
+    EXPECT_EQ(0660u, static_cast<unsigned>(st.st_mode & 07777)) << suffix;
+  }
+  store_->close();
+
+  // Opened again it stays so, less what others were given.
+  ASSERT_EQ(0, ::chmod(db_file().string().c_str(), 0664));
+  store_ = make_store();
+  store_->load();
+  EXPECT_EQ(0660u, mode_of(db_file()));
+  store_->close();
+  // A group that may only read the folder is not the service.
+  ASSERT_EQ(0, ::chmod(dir_.string().c_str(), 0750));
+  store_ = make_store();
+  store_->load();
+  EXPECT_EQ(0600u, mode_of(db_file()));
+}
+
 TEST_F(SqliteStorageTest, what_is_left_of_an_imported_file_is_private_too) {
   write_old_store(path_, logger_);
   // The file store keeps its file private itself.

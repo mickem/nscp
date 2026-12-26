@@ -139,15 +139,66 @@ bool create_private(const std::string &file, bool &created, std::string &error) 
 #endif
 }
 
+#ifndef WIN32
+namespace {
+// Whether `st`, a file of root's in the folder of `file`, is reached by the
+// service through the folder's group: see share_with_folder_group().
+bool is_group_shared(const std::string &file, const struct stat &st) {
+  struct stat folder = {};
+  const std::string parent = boost::filesystem::path(file).parent_path().string();
+  if (st.st_uid != 0 || ::stat(parent.empty() ? "." : parent.c_str(), &folder) != 0) return false;
+  const mode_t use = S_IWGRP | S_IXGRP;
+  return folder.st_uid == 0 && folder.st_gid != 0 && (folder.st_mode & use) == use && st.st_gid == folder.st_gid;
+}
+}  // namespace
+#endif
+
+void share_with_folder_group(const std::string &file, const reporter &report) {
+#ifdef WIN32
+  static_cast<void>(file);
+  static_cast<void>(report);
+#else
+  if (::geteuid() != 0) return;
+  const int fd = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return;
+  struct stat st = {};
+  if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && is_group_shared(file, st)) {
+    if (::fchmod(fd, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP) != 0) {
+      report("could not let the group of its folder use " + file + ": " + std::strerror(errno));
+    }
+  }
+  ::close(fd);
+#endif
+}
+
+void copy_access(const std::string &original, const std::string &file, const reporter &report) {
+#ifdef WIN32
+  static_cast<void>(original);
+  static_cast<void>(file);
+  static_cast<void>(report);
+#else
+  struct stat from = {};
+  if (::stat(original.c_str(), &from) != 0 || !S_ISREG(from.st_mode)) return;
+  const int fd = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  struct stat st = {};
+  // The owner first: what the mode allows, it allows to them.
+  if (fd < 0 || ::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+      ((st.st_uid != from.st_uid || st.st_gid != from.st_gid) && ::fchown(fd, from.st_uid, from.st_gid) != 0) ||
+      ::fchmod(fd, from.st_mode & 0777) != 0) {
+    report("could not keep the owner and permissions of " + original + ": " + std::strerror(errno));
+  }
+  if (fd >= 0) ::close(fd);
+#endif
+}
+
 void make_private(const std::string &file, const reporter &report) {
 #ifdef WIN32
   static_cast<void>(file);
   static_cast<void>(report);
 #else
-  const mode_t others = S_IRWXG | S_IRWXO;
   // By name first, so nothing that is not a plain file is ever opened.
   struct stat st = {};
-  if (::lstat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & others) == 0) return;
+  if (::lstat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & (S_IRWXG | S_IRWXO)) == 0) return;
   const uid_t me = ::geteuid();
   if (me != 0 && st.st_uid != me) return;
   const int fd = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -157,8 +208,12 @@ void make_private(const std::string &file, const reporter &report) {
   }
   // Again on the file itself: it is in a directory the service account can
   // write, and root must not be led to change something else.
-  if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && (me == 0 || st.st_uid == me) && (st.st_mode & others) != 0) {
-    if (::fchmod(fd, S_IRUSR | S_IWUSR) != 0) report("could not take other accounts' access off " + file + ": " + std::strerror(errno));
+  if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && (me == 0 || st.st_uid == me)) {
+    const mode_t shared = is_group_shared(file, st) ? st.st_mode & (S_IRGRP | S_IWGRP) : 0;
+    const mode_t wanted = S_IRUSR | S_IWUSR | shared;
+    if ((st.st_mode & (S_IRWXG | S_IRWXO)) != shared && ::fchmod(fd, wanted) != 0) {
+      report("could not take other accounts' access off " + file + ": " + std::strerror(errno));
+    }
   }
   ::close(fd);
 #endif

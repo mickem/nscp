@@ -410,7 +410,10 @@ bool storage_sqlite_backend::prepare_file(const std::string &file, std::string &
     if (!storage_files::create_folder(folder, own_folder, service_reference, error, warn)) return false;
     bool created = false;
     if (!storage_files::create_private(file, created, error)) return false;
-    if (created && !standalone_) hand_to_directory_owner(file);
+    if (created && !standalone_) {
+      hand_to_directory_owner(file);
+      storage_files::share_with_folder_group(file, warn);
+    }
   }
   if (!standalone_) {
     for (const char *suffix : {"", "-wal", "-shm"}) storage_files::make_private(file + suffix, warn);
