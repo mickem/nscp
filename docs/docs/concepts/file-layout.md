@@ -186,7 +186,10 @@ net start nscp
 ```
 
 Stop the service first: the agent's database cannot be moved while it is open.
-If it is, the command says so and moves nothing.
+If it is, the command says so and moves nothing. The same goes when the database
+cannot be copied, or when the `storage` folder at the destination holds files
+already: move aside the one you do not want to keep, and try again. An empty
+folder there is used, with the access you gave it.
 
 Run it from an elevated prompt: it writes to the install directory and to a
 folder that ends up restricted to SYSTEM and administrators. It is safe to

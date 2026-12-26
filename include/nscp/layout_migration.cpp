@@ -191,35 +191,6 @@ bool move_tree_by_copy(const fs::path &from, const fs::path &to, std::string &er
   return true;
 }
 
-// The store the hard way. Its files are one database, so unlike the trees above
-// nothing leaves the source until everything has arrived, and a copy that fails
-// part way is taken away again.
-bool move_store_by_copy(const fs::path &from, const fs::path &to, std::string &error) {
-  boost::system::error_code ec;
-  std::vector<fs::path> entries;
-  for (fs::directory_iterator it(from, ec), end; it != end && !ec; it.increment(ec)) entries.push_back(it->path());
-  std::vector<fs::path> copied;
-  for (const fs::path &entry : entries) {
-    if (ec) break;
-    const fs::path target = to / entry.filename();
-    if (fs::exists(target, ec)) ec = make_error_code(boost::system::errc::file_exists);
-    if (ec == boost::system::errc::no_such_file_or_directory) ec.clear();
-    if (ec) break;
-    copied.push_back(target);
-    fs::copy_file(entry, target, ec);
-  }
-  boost::system::error_code ignored;
-  if (ec) {
-    error = "could not copy " + from.string() + ": " + ec.message();
-    for (const fs::path &target : copied) fs::remove(target, ignored);
-    fs::remove(to, ignored);
-    return false;
-  }
-  for (const fs::path &entry : entries) fs::remove(entry, ignored);
-  fs::remove(from, ignored);
-  return true;
-}
-
 void migrate_security(const fs::path &from, const fs::path &to, const bool dry_run, migration_report &report) {
   const fs::path source_dir = from / "security";
   boost::system::error_code ec;
@@ -275,41 +246,7 @@ void migrate_security(const fs::path &from, const fs::path &to, const bool dry_r
   }
 }
 
-// Restricts the store's folder where it is now, and returns the detail for the
-// step: empty when there is nothing to say. It could be done before the first
-// file moved (check_store_restriction), so that it cannot any more is a warning.
-std::string describe_restriction(const store_restrictor &restrict_store, const fs::path &folder) {
-  std::string detail;
-  if (restrict_store(folder.string(), detail)) return detail;
-  return "WARNING: " + detail;
-}
-
-// Whether the store's folder can be restricted at the destination, tried on an
-// empty one that is taken away again. Asked before anything moves: the store
-// itself goes last, and giving up then would leave the rest already moved.
-bool check_store_restriction(const fs::path &target_dir, const store_restrictor &restrict_store, std::string &error) {
-  boost::system::error_code ec;
-  if (fs::exists(target_dir, ec)) return true;  // kept as it is, see migrate_tree
-  ec.clear();
-  fs::create_directories(target_dir, ec);
-  if (ec) {
-    error = "could not create " + target_dir.string() + ": " + ec.message();
-    return false;
-  }
-  std::string detail;
-  const bool restricted = restrict_store(target_dir.string(), detail);
-  fs::remove(target_dir, ec);
-  if (restricted && ec) {
-    error = "could not remove " + target_dir.string() + " again: " + ec.message();
-    return false;
-  }
-  if (!restricted) error = target_dir.string() + " " + detail;
-  return restricted;
-}
-
-void migrate_tree(const fs::path &from, const fs::path &to, const std::string &name, const bool dry_run, migration_report &report,
-                  const store_restrictor &restrict_store = store_restrictor()) {
-  const bool storage = name == storage_directory && restrict_store;
+void migrate_tree(const fs::path &from, const fs::path &to, const std::string &name, const bool dry_run, migration_report &report) {
   const fs::path source_dir = from / name;
   const bool essential = is_essential_directory(name);
   boost::system::error_code ec;
@@ -341,30 +278,145 @@ void migrate_tree(const fs::path &from, const fs::path &to, const std::string &n
     // nsclient.ini and security\ already moved. move_file() has had this
     // fallback all along; a tree needs it just as much.
     std::string copy_error;
-    std::string detail = "copied across volumes";
-    if (storage) {
-      // The copies inherit their permissions as they are written, so the
-      // folder gets its own before the first one.
-      boost::system::error_code create_ec;
-      fs::create_directories(target_dir, create_ec);
-      const std::string restriction = create_ec ? "" : describe_restriction(restrict_store, target_dir);
-      if (!restriction.empty()) detail += "; " + restriction;
-      if (create_ec || !move_store_by_copy(source_dir, target_dir, copy_error)) {
-        if (create_ec) copy_error = "could not create " + target_dir.string() + ": " + create_ec.message();
-        return report.steps.push_back(make(name + "/", migration_action::failed, copy_error + " (it is still in " + source_dir.string() + ")", essential));
-      }
-      return report.steps.push_back(make(name + "/", migration_action::moved, detail, essential));
-    }
     if (!move_tree_by_copy(source_dir, target_dir, copy_error)) {
       return report.steps.push_back(
           make(name + "/", migration_action::failed, ec.message() + "; copying instead: " + copy_error + " (the folder is now split between the two locations)",
                essential));
     }
-    return report.steps.push_back(make(name + "/", migration_action::moved, detail, essential));
+    return report.steps.push_back(make(name + "/", migration_action::moved, "copied across volumes", essential));
   }
-  const std::string detail = storage ? describe_restriction(restrict_store, target_dir) : reset_acl_after_rename(target_dir);
-  report.steps.push_back(make(name + "/", migration_action::moved, detail, essential));
+  report.steps.push_back(make(name + "/", migration_action::moved, reset_acl_after_rename(target_dir), essential));
 }
+
+// What there is to do about the store (storage\), looked at before anything moves.
+struct store_state {
+  // absent, moved (there is one to move), blocked (another one is at the
+  // destination) or failed (could not tell, see `detail`).
+  migration_action action = migration_action::absent;
+  std::string detail;
+};
+
+store_state inspect_store(const fs::path &source_dir, const fs::path &target_dir) {
+  store_state state;
+  boost::system::error_code ec;
+  const fs::file_status source_status = fs::status(source_dir, ec);
+  if (unreadable(source_status)) {
+    state.action = migration_action::failed;
+    state.detail = "cannot read " + source_dir.string() + ": " + ec.message();
+    return state;
+  }
+  if (!fs::is_directory(source_status)) return state;
+  const fs::file_status target_status = fs::status(target_dir, ec);
+  if (unreadable(target_status)) {
+    state.action = migration_action::failed;
+    state.detail = "cannot read " + target_dir.string() + ": " + ec.message();
+    return state;
+  }
+  if (fs::exists(target_status)) {
+    // An empty folder is not a store: it is one somebody made, and let the
+    // service into, ahead of the migration.
+    const bool empty = fs::is_directory(target_status) && fs::directory_iterator(target_dir, ec) == fs::directory_iterator();
+    if (ec) {
+      state.action = migration_action::failed;
+      state.detail = "could not list " + target_dir.string() + ": " + ec.message();
+      return state;
+    }
+    if (!empty) {
+      state.action = migration_action::blocked;
+      state.detail = "already present at the destination; keeping it";
+      return state;
+    }
+  }
+  state.action = migration_action::moved;
+  return state;
+}
+
+// The store's files are one database and it is worth nothing without the rest
+// of the installation, nor the other way around. So it is copied before
+// anything else moves, and the original only goes once everything has arrived:
+// a copy that fails stops the migration while nothing has changed. Always a
+// copy, also within a volume, so the files inherit the folder they arrive in.
+class store_copy {
+  fs::path from_;
+  fs::path to_;
+  // What was copied and what it was copied to, the contents of a folder before
+  // the folder itself: the order to remove them in.
+  std::vector<fs::path> sources_;
+  std::vector<fs::path> targets_;
+  bool created_ = false;
+
+  bool copy_contents(const fs::path &from, const fs::path &to, std::string &error) {
+    boost::system::error_code ec;
+    std::vector<fs::path> entries;
+    for (fs::directory_iterator it(from, ec), end; it != end && !ec; it.increment(ec)) entries.push_back(it->path());
+    if (ec) {
+      error = "could not list " + from.string() + ": " + ec.message();
+      return false;
+    }
+    for (const fs::path &entry : entries) {
+      const fs::path target = to / entry.filename();
+      if (fs::is_directory(entry, ec)) {
+        if (fs::symlink_status(entry, ec).type() != fs::directory_file) {
+          error = entry.string() + " is a link to another folder: move it aside";
+          return false;
+        }
+        if (!fs::create_directory(target, ec) || ec) {
+          error = "could not create " + target.string() + (ec ? ": " + ec.message() : ": it exists");
+          return false;
+        }
+        const bool copied = copy_contents(entry, target, error);
+        targets_.push_back(target);
+        if (!copied) return false;
+      } else {
+        // Refuses a file that exists. One that is there after a failure is
+        // what it had written so far.
+        fs::copy_file(entry, target, ec);
+        if (!ec || ec != boost::system::errc::file_exists) targets_.push_back(target);
+        if (ec) {
+          error = "could not copy " + entry.string() + ": " + ec.message();
+          return false;
+        }
+      }
+      sources_.push_back(entry);
+    }
+    return true;
+  }
+
+ public:
+  store_copy(fs::path from, fs::path to) : from_(std::move(from)), to_(std::move(to)) {}
+
+  // `detail` is what there is to say about the folder's permissions. After a
+  // failure nothing of the copy is left.
+  bool copy(const store_restrictor &restrict_store, std::string &detail, std::string &error) {
+    boost::system::error_code ec;
+    created_ = fs::create_directory(to_, ec);
+    if (ec) {
+      error = "could not create " + to_.string() + ": " + ec.message();
+      return false;
+    }
+    // Before the first file: they inherit its permissions as they are written.
+    // A folder that cannot be restricted is no place for the store.
+    if (!restrict_store(to_.string(), detail)) {
+      error = to_.string() + " " + detail;
+    } else if (copy_contents(from_, to_, error)) {
+      return true;
+    }
+    discard();
+    return false;
+  }
+  void discard() {
+    boost::system::error_code ignored;
+    for (const fs::path &target : targets_) fs::remove(target, ignored);
+    if (created_) fs::remove(to_, ignored);
+  }
+  // Removes the original. False when some of it is still there.
+  bool finish() {
+    boost::system::error_code ec;
+    for (const fs::path &source : sources_) fs::remove(source, ec);
+    fs::remove(from_, ec);
+    return !fs::exists(from_, ec);
+  }
+};
 
 // The destination must be empty for a first switch. List what is in the way, so
 // the operator can see whether it is their own leftover or something else -
@@ -484,20 +536,37 @@ migration_report run(const std::string &from_path, const std::string &to_path, c
     return report;
   }
 
-  std::string restriction;
-  if (!dry_run && fs::is_directory(from / storage_directory, ec) && !check_store_restriction(to / storage_directory, restrict_store, restriction)) {
-    report.steps.push_back(make(std::string(storage_directory) + "/", migration_action::failed, restriction + ". Nothing was moved."));
+  const std::string storage = std::string(storage_directory) + "/";
+  const fs::path store_source = from / storage_directory;
+  store_state store = inspect_store(store_source, to / storage_directory);
+  store_copy copy(store_source, to / storage_directory);
+  if (!dry_run && store.action == migration_action::moved) {
+    std::string error;
+    if (!copy.copy(restrict_store, store.detail, error)) {
+      store.action = migration_action::failed;
+      store.detail = error;
+    }
+  }
+  if (store.action == migration_action::failed) {
+    report.steps.push_back(make(storage, migration_action::failed, store.detail + ". Nothing was moved."));
     return report;
   }
 
   report.steps.push_back(move_file(from / "nsclient.ini", to / "nsclient.ini", "nsclient.ini", dry_run));
   migrate_security(from, to, dry_run, report);
   for (const char *directory : movable_directories) migrate_tree(from, to, directory, dry_run, report);
-  // Last, and only when the rest is there: the layout is not switched after a
-  // failure, and the agent would then start with an empty store in the old one.
+  // The layout is not switched after a failure, so the store has to stay where
+  // the agent will still look for it.
   if (report.ok()) {
-    migrate_tree(from, to, storage_directory, dry_run, report, restrict_store);
-    if (database_in_use && report.steps.back().action == migration_action::moved) report.steps.back().detail = "in use now: stop the service before migrating";
+    if (store.action == migration_action::moved) {
+      if (database_in_use) store.detail = "in use now: stop the service before migrating";
+      if (!dry_run && !copy.finish()) {
+        store.detail += (store.detail.empty() ? "" : "; ") + ("copied, but the original could not be removed from " + store_source.string());
+      }
+    }
+    report.steps.push_back(make(storage, store.action, store.detail));
+  } else if (!dry_run && store.action == migration_action::moved) {
+    copy.discard();
   }
   report.steps.push_back(make("boot.ini", migration_action::kept, "stays beside the executable: it is what points at this folder"));
   return report;
@@ -567,6 +636,16 @@ bool restrict_storage(const std::string &folder, std::string &detail) {
   detail.clear();
   return true;
 #endif
+}
+
+std::string find_store_conflict(const std::string &from, const std::string &to) {
+  const fs::path source_dir = fs::path(from) / storage_directory;
+  const fs::path target_dir = fs::path(to) / storage_directory;
+  if (inspect_store(source_dir, target_dir).action != migration_action::blocked) return "";
+  boost::system::error_code ec;
+  if (fs::directory_iterator(source_dir, ec) == fs::directory_iterator() && !ec) return "";
+  return target_dir.string() + " already holds files, and the agent's stored state in " + source_dir.string() +
+         " would be left behind. Move aside the one that is not to be kept";
 }
 
 bool is_in_use(const std::string &file) {
