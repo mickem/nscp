@@ -94,7 +94,8 @@ os = true
 
 The token is stored as a hash, so it cannot be read back out of the configuration. The agent checks the clear text `check_ncpa.py` sends against it.
 
-`CheckDisk` is not built on macOS, so `install` does not enable it there and the `disk` node stays empty.
+On macOS `/` is the read-only system volume, whose used share stays low however full the disk is: check the volume
+the user's files are on, `'disk/logical/|System|Volumes|Data'`, to catch a full Mac.
 
 ### Rotating the token
 
@@ -317,7 +318,6 @@ Check these before relying on it, since they are where the answers differ from a
 |---|---|
 | `windowscounters/`, `logs/`, `disk/mount`, `disk/physical` | Not served. Use `plugins/` with `check_pdh`, `check_eventlog` or `check_disk_io`. |
 | `cpu/user`, `cpu/system`, `cpu/idle` | Percentages here; NCPA reports milliseconds of CPU time. `cpu/percent` means the same in both. |
-| `memory/virtual` on Linux | Counts the page cache as used, so the percentage is higher than NCPA's on a host with a large cache. Recheck the thresholds. |
 | Process checks | No per-process CPU and memory, so no "Processes Matched" list, and the `username=`, `cmd=`, `cpu_percent=` and `mem_*=` filters answer UNKNOWN. |
 | Custom plugins in NCPA's `plugins/` directory | Register them as [external scripts](external-scripts.md); they are then served under the same `plugins/<name>`. |
 
