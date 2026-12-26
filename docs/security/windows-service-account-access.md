@@ -1,6 +1,6 @@
 ---
 title: "An access entry for the service's own account is left in place"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Low"
 modules: [core, packaging]
 action: conditional

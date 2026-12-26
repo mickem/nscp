@@ -1,6 +1,6 @@
 ---
 title: "SMTP client: include context mails the machine's diagnostics to the target's recipients"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Low (opt-in; off by default)"
 modules: [SMTPClient]
 action: none
