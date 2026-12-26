@@ -38,6 +38,11 @@ How it is held to that:
   configured target before anything a request carries is applied, so a result
   submitted to the channel with `include context` in its header cannot switch
   it on, and neither can a `submit_smtp` option: there is none.
+- **Sent only where the target says.** A result on the channel can carry
+  values for the target it names - a `recipient`, an `address`, `security`.
+  A mail in which the request changed any of the target's values, or the
+  server it goes to, is sent without the context: the diagnostics reach the
+  configured recipients over the configured connection, or nobody.
 - **Bounded.** At most 10 tables of 20 rows and 12 columns, 200 bytes a cell
   and 64 KiB in all; what is cut is said in the mail. Nothing is kept in
   memory or saved with a queued mail: the tables are read when the mail is

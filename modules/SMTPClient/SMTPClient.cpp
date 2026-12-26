@@ -57,6 +57,17 @@ smtp_client::context_mode context_of(const client::destination_container &target
   std::string problems;
   return context_of(target, problems);
 }
+
+// Whether a mail to `actual` goes where, and the way, the configured target
+// says. `include context` is read from the configured target, and so must
+// the place its diagnostics are sent to be: a request can carry a host entry
+// for the target (a `recipient`, an `address`, `security = none`), and what
+// it changed there would otherwise decide who reads the process names and
+// log lines of this machine. Any key counts, not a list of the ones that
+// route today: a mail that is not the configured target's goes without.
+bool as_configured(const client::destination_container &actual, const client::destination_container &configured) {
+  return actual.address.to_string() == configured.address.to_string() && actual.data == configured.data;
+}
 }  // namespace
 
 // What the machine looked like at its latest failed check, for a mail about
@@ -334,7 +345,8 @@ std::shared_ptr<SMTPClient::notifier_type> SMTPClient::notifier_for(const std::s
         // reads it again, and gets none once the failure it belongs to is no
         // longer the newest by much.
         notification::context extra;
-        const bool has_context = with_context && smtp_client::wants_context(m.about.kind, m.payload.result.result()) && read_context(m.payload.received, extra);
+        const bool has_context = with_context && as_configured(m.payload.target, from->client.get_target(target)) &&
+                                 smtp_client::wants_context(m.about.kind, m.payload.result.result()) && read_context(m.payload.received, extra);
         return handler->send_notification(m.payload.sender, m.payload.target, m.payload.result, m.about, error, has_context ? &extra : nullptr);
       },
       [](const client::notify::log_level level, const std::string &text) {
@@ -508,7 +520,11 @@ void SMTPClient::handleNotification(const std::string &, const PB::Commands::Sub
       const std::string configured = d.configured_target.empty() ? t : d.configured_target;
       if (tracked_names.insert(configured).second) tracked.push_back(tracked_target{t, configured, rules});
     } else {
-      const bool context = context_of(d) == smtp_client::context_mode::diagnostics;
+      // Asked for by the target, and for a mail the request left the
+      // target's own: see as_configured().
+      client::destination_container sent = d;
+      sent.apply(t, header);
+      const bool context = context_of(d) == smtp_client::context_mode::diagnostics && as_configured(sent, d);
       direct.push_back(direct_target{t, context});
       direct_context = direct_context || context;
     }

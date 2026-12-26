@@ -872,6 +872,66 @@ TEST_F(SmtpModuleContext, ARequestCannotSwitchItOn) {
   EXPECT_TRUE(failures_.calls().empty());
 }
 
+TEST_F(SmtpModuleContext, ARequestThatChoosesWhereTheMailGoesGetsNoContext) {
+  // The target asks for the diagnostics, for its own recipients: a request
+  // that names another one gets the mail it asked for, and nothing more.
+  core().set_setting("recipient", "ops@example.com");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  PB::Common::KeyValue *kvp = host->add_metadata();
+  kvp->set_key("recipient");
+  kvp->set_value("someone@elsewhere.example");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  EXPECT_TRUE(has(mails[0], "To: someone@elsewhere.example")) << mails[0];
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty()) << "and the core is not asked for what would not be sent";
+}
+
+TEST_F(SmtpModuleContext, ARequestThatChoosesTheServerGetsNoContext) {
+  // The same for the server: the entry's address is the one the mail is
+  // handed to (the sink again, spelled another way, so that it arrives).
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  host->set_address("smtp://" + sink_.address());
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty());
+}
+
+TEST_F(SmtpModuleContext, AHostEntryThatChangesNothingKeepsTheContext) {
+  // An entry that repeats what the target is configured with is still the
+  // configured target's mail.
+  core().set_setting("recipient", "ops@example.com");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  PB::Common::KeyValue *kvp = host->add_metadata();
+  kvp->set_key("recipient");
+  kvp->set_value("ops@example.com");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  expect_context(mails[0]);
+}
+
 TEST_F(SmtpModuleContext, OnlyTheTargetsThatAskForItGetIt) {
   // Two targets for one result: the one with the setting, and one without.
   core().set_setting("include context", "none");
@@ -924,6 +984,29 @@ TEST_F(SmtpModuleContext, ATargetThatMailsChangesAddsItToTheProblemAndNotToTheRe
   EXPECT_TRUE(has(mails[2], "Subject: [RECOVERY] cpu on ")) << mails[2];
   expect_no_context(mails[2]);
   EXPECT_EQ(failures_.calls().size(), 4u) << "the core is not asked for a recovery";
+}
+
+TEST_F(SmtpModuleContext, ATrackedResultARequestRedirectedGetsNoContext) {
+  // The same rule on the target's own thread, where the mail is built.
+  core().set_setting("notify", "changes");
+  core().set_setting("recipient", "ops@example.com");
+  ASSERT_TRUE(load());
+  PB::Commands::SubmitRequestMessage request = channel_result("cpu", PB::Common::ResultCode::CRITICAL);
+  request.mutable_header()->set_recipient_id("default");
+  PB::Common::Host *host = request.mutable_header()->add_hosts();
+  host->set_id("default");
+  PB::Common::KeyValue *kvp = host->add_metadata();
+  kvp->set_key("recipient");
+  kvp->set_value("someone@elsewhere.example");
+  PB::Commands::SubmitResponseMessage response;
+  module_.handleNotification("SMTP", request, &response);
+
+  const std::vector<std::string> mails = sink_.mails(1);
+  ASSERT_EQ(mails.size(), 1u);
+  EXPECT_TRUE(has(mails[0], "Subject: [PROBLEM] cpu on ")) << mails[0];
+  EXPECT_TRUE(has(mails[0], "To: someone@elsewhere.example")) << mails[0];
+  expect_no_context(mails[0]);
+  EXPECT_TRUE(failures_.calls().empty());
 }
 
 TEST_F(SmtpModuleContext, ATrackedResultIsMatchedAgainstWhenItArrived) {
