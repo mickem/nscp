@@ -127,9 +127,6 @@ class storage_file_backend : public storage_backend, public storage_admin {
   // to the end is refused, since writing it back would lose the rest. No file
   // answers nothing_stored, unless `create`.
   storage_admin_result admin_load(bool write, bool create = false);
-  // Hands what a root run wrote to the owner of the folder it is in (the
-  // service's account): it is readable by its owner only. "" or what went wrong.
-  std::string hand_to_directory_owner(const std::string &file) const;
   // Writes what is held back to the file, as the service account's.
   storage_admin_result admin_save(storage_type updated);
 };

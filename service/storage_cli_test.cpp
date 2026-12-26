@@ -1128,11 +1128,6 @@ TEST_F(StorageCliRunTest, an_import_starts_a_store_only_when_told_to) {
   EXPECT_TRUE(files().empty());
   EXPECT_EQ(cli::exit_ok, run({"import", "--create"}, out, err, data)) << err;
   EXPECT_TRUE(boost::filesystem::exists(store_file()));
-#ifndef WIN32
-  struct stat st = {};
-  ASSERT_EQ(0, ::stat(store()->location().c_str(), &st));
-  EXPECT_EQ(0600u, static_cast<unsigned>(st.st_mode & 0777));
-#endif
   // Once it is there, neither needs nor minds it.
   EXPECT_EQ(cli::exit_ok, run({"import"}, out, err, data)) << err;
   EXPECT_EQ(cli::exit_ok, run({"import", "--create"}, out, err, data)) << err;

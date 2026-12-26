@@ -12,7 +12,6 @@
 #include <boost/thread/locks.hpp>
 #include <algorithm>
 #include <ctime>
-#include <fstream>
 #include <map>
 #include <str/utf8.hpp>
 #include <str/xtos.hpp>
@@ -22,7 +21,14 @@
 #include <net/socket/socket_helpers.hpp>
 
 #include "storage_file_backend.hpp"
-#include "storage_files.hpp"
+#ifdef WIN32
+#include <list>
+#include <win/acl.hpp>
+#include <win/service_account.hpp>
+#include <win/windows.hpp>
+// After windows.hpp.
+#include <shlobj.h>
+#endif
 
 // The schema. Final from the first version, so the changes planned on top of
 // it (entries that expire, last-read tracking, renaming an alias, a CLI) need
@@ -171,12 +177,15 @@ std::string sqlite_file_name(const std::string &name) {
 #endif
 }
 
-// Whether this account can open the file at all, asked once SQLite, which only
-// says "unable to open database file", could not. (Its own handle is closed by
-// then, see storage_files.)
-bool is_accessible(const std::string &name) {
-  std::ifstream in(boost::filesystem::path(name).string().c_str(), std::ios::in | std::ios::binary);
-  return in.is_open();
+// Whether this process is the service, or runs as its account: on Windows,
+// where ${data-path} is in the profile of whoever is asking, that one's is the
+// agent's. Elsewhere it is one folder for everybody.
+bool is_service_process() {
+#ifdef WIN32
+  return nsclient::service_account::caller_is_service(nsclient::service_account::resolve());
+#else
+  return true;
+#endif
 }
 
 std::string timestamp() { return boost::posix_time::to_iso_string(boost::posix_time::second_clock::universal_time()); }
@@ -233,7 +242,7 @@ storage_sqlite_backend::storage_sqlite_backend(path_instance path, logging::logg
       file_(std::move(file)),
       legacy_file_(std::move(legacy_file)),
       standalone_(false),
-      service_check_(&storage_files::is_service_process),
+      service_check_(&is_service_process),
       db_(nullptr),
       in_memory_(false),
       broken_(false),
@@ -290,7 +299,7 @@ std::string storage_sqlite_backend::pending_legacy_file() const {
 
 void storage_sqlite_backend::set_service_check(service_check check) {
   boost::unique_lock<boost::recursive_timed_mutex> lock(mutex_);
-  service_check_ = check ? std::move(check) : service_check(&storage_files::is_service_process);
+  service_check_ = check ? std::move(check) : service_check(&is_service_process);
 }
 
 void storage_sqlite_backend::set_clock(clock_type clock) {
@@ -397,33 +406,27 @@ bool storage_sqlite_backend::ensure_open() {
   return false;
 }
 
-bool storage_sqlite_backend::prepare_file(const std::string &file, std::string &error, const access how) {
-  const storage_files::reporter warn = [this](const std::string &line) { LOG_WARN_CORE("Storage: " + line); };
-  const std::string folder = boost::filesystem::path(file).parent_path().string();
-  boost::system::error_code ec;
-  if (!standalone_ && how != access::read && boost::filesystem::is_directory(folder, ec)) storage_files::warn_unusable(folder, warn);
-  if (how == access::create) {
-    // The default folder is the store's own, and restricted to those who may
-    // read it as it is made. One an operator named is the operator's.
-    const bool own_folder = !standalone_ && !path_->is_overridden("storage-path");
-    const std::string service_reference = standalone_ ? std::string() : path_->expand_path("${data-path}");
-    if (!storage_files::create_folder(folder, own_folder, service_reference, error, warn)) return false;
-    bool created = false;
-    if (!storage_files::create_private(file, created, error)) return false;
-    if (created && !standalone_) hand_to_directory_owner(file);
+void storage_sqlite_backend::create_folder(const boost::filesystem::path &folder) {
+  if (folder.empty() || boost::filesystem::is_directory(folder)) return;
+  boost::filesystem::create_directories(folder);
+#ifdef WIN32
+  // The default folder is the store's own. The legacy layout has it in the
+  // install folder, which every user can read, and what modules store used to
+  // be in LocalSystem's profile, which they cannot. A folder an operator
+  // named keeps the permissions it has.
+  if (standalone_ || path_->is_overridden("storage-path")) return;
+  // Only SYSTEM and Administrators are left with access, so a process that is
+  // neither (a service with an account of its own) would shut itself out.
+  if (!::IsUserAnAdmin()) {
+    LOG_WARN_CORE("Storage: " + folder.string() + " was created without administrator rights, so it has the permissions of the folder it is in");
+    return;
   }
-  if (!standalone_) {
-    for (const char *suffix : {"", "-wal", "-shm"}) storage_files::make_private(file + suffix, warn);
-#ifndef WIN32
-    // Made (or left) by somebody the service is not. On Windows the folder
-    // says who may use the database, and has been seen to.
-    if (how != access::read) {
-      const std::string warning = socket_helpers::service_access_warning({folder, file}, path_->expand_path("${data-path}"), true);
-      if (!warning.empty()) warn(warning);
-    }
+  std::list<std::string> errors;
+  if (!windows_acl::protect_directory(folder.string(), errors)) {
+    LOG_WARN_CORE("Storage: could not restrict " + folder.string() + " to SYSTEM and Administrators");
+  }
+  for (const std::string &e : errors) LOG_WARN_CORE("Storage: " + e);
 #endif
-  }
-  return true;
 }
 
 storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const std::string &name, std::string &error, const access how) {
@@ -431,11 +434,16 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
   const bool memory = name == ":memory:";
   if (!memory) {
     try {
-      if (!prepare_file(name, error, how)) return open_result::failed;
+      if (how == access::create) create_folder(boost::filesystem::path(name).parent_path());
     } catch (const std::exception &e) {
       error = utf8::utf8_from_native(e.what());
       return open_result::failed;
     }
+  }
+  bool created = false;
+  if (!memory && how == access::create) {
+    boost::system::error_code ec;
+    created = boost::filesystem::status(name, ec).type() == boost::filesystem::file_not_found;
   }
   const int create_flag = how == access::create ? SQLITE_OPEN_CREATE : 0;
   sqlite3 *db = nullptr;
@@ -447,6 +455,9 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
   }
   db_ = db;
   sqlite3_busy_timeout(db_, 5000);
+  // Before anything is written: SQLite, as root, gives the -wal and -shm
+  // files it creates the owner of the database file.
+  if (created && !standalone_) hand_to_directory_owner(name);
 
   // journal_mode answers with the mode it ended up in; anything but WAL (a
   // file system without shared memory, or :memory:) still works, with
@@ -500,6 +511,7 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
     error = last_error();
     return classify(rc);
   }
+  if (created && !standalone_) hand_to_directory_owner(name);
   return open_result::ok;
 }
 
@@ -510,10 +522,15 @@ void storage_sqlite_backend::hand_to_directory_owner(const std::string &file) {
   // nothing else for it to read. No-op unless root, and on Windows.
   try {
     const std::string reference = boost::filesystem::path(file).parent_path().string();
-    std::string error;
-    if (socket_helpers::adopt_file_owner(file, reference, error) == socket_helpers::owner_handoff::failed) {
-      LOG_ERROR_CORE("Storage: " + error + ". The service may not be able to write its store; fix it with: " +
-                     socket_helpers::chown_repair_hint(file, reference, false));
+    for (const char *suffix : {"", "-wal", "-shm"}) {
+      const std::string target = file + suffix;
+      boost::system::error_code ec;
+      if (!boost::filesystem::is_regular_file(target, ec)) continue;
+      std::string error;
+      if (socket_helpers::adopt_file_owner(target, reference, error) == socket_helpers::owner_handoff::failed) {
+        LOG_ERROR_CORE("Storage: " + error + ". The service may not be able to write its store; fix it with: " +
+                       socket_helpers::chown_repair_hint(target, reference, false));
+      }
     }
   } catch (const std::exception &e) {
     LOG_ERROR_CORE("Storage: could not hand " + file + " to the service account: " + utf8::utf8_from_native(e.what()));
@@ -849,8 +866,6 @@ void storage_sqlite_backend::import_legacy_file(const bool may_rename) {
   if (!may_rename) return;
   try {
     boost::filesystem::rename(legacy, legacy + ".bak");
-    // It holds what the database does.
-    storage_files::make_private(legacy + ".bak", [this](const std::string &line) { LOG_WARN_CORE("Storage: " + line); });
   } catch (const std::exception &e) {
     // Recorded as imported all the same (imported_from), so it is not read
     // again; it is only left under its old name.
@@ -1421,8 +1436,7 @@ storage_admin_result storage_sqlite_backend::admin_open(const admin_open_mode mo
     exists = boost::filesystem::exists(file) && !(boost::filesystem::is_regular_file(file) && boost::filesystem::file_size(file) == 0);
     legacy = !pending_legacy_file().empty();
   } catch (const std::exception &e) {
-    return storage_admin_result::make(admin_code::failed,
-                                      "could not look for " + file + ": " + utf8::utf8_from_native(e.what()) + storage_files::access_hint());
+    return storage_admin_result::make(admin_code::failed, "could not look for " + file + ": " + utf8::utf8_from_native(e.what()));
   }
   if (!exists && (mode == admin_open_mode::read || (mode == admin_open_mode::write_existing && !legacy))) {
     std::string message = "no database at " + file;
@@ -1463,8 +1477,7 @@ storage_admin_result storage_sqlite_backend::admin_open(const admin_open_mode mo
                                         file + " was written by a newer NSClient++ (" + error + "); use that version's nscp to work on it.");
     case open_result::failed:
     default:
-      return storage_admin_result::make(admin_code::failed,
-                                        "could not open " + file + ": " + error + (is_accessible(file) ? "" : storage_files::access_hint()));
+      return storage_admin_result::make(admin_code::failed, "could not open " + file + ": " + error);
   }
   in_memory_ = false;
   // A write goes into what the agent would see: an old file store still

@@ -26,9 +26,7 @@ which is `/var/lib/nsclient` (under `/usr/local` on macOS), and
 `${shared-path}\storage` on Windows, so there it follows the
 [layout](file-layout.md#windows) with the rest of the agent's writable state,
 and `nscp settings --migrate-layout` moves it along. That migration refuses
-while the database is in use, and fails, with the store put back where it was
-and nothing else moved, when the folder cannot be restricted to SYSTEM and
-Administrators at its new place. It is the same folder
+while the database is in use; nothing is moved then. It is the same folder
 whoever runs `nscp`, so the service and `nscp storage` find the same file. Like
 every path variable it can be moved, with `[paths] storage-path = ...` in
 `boot.ini`; a store that exists already is not moved by that, so stop the
@@ -124,7 +122,7 @@ On Windows the old file is not where the database is: `${data-path}` is the
 roaming application data folder of the account the agent runs as, for the
 service `C:\Windows\System32\config\systemprofile\AppData\Roaming`. The
 service reads it there and writes the database to `${storage-path}`. Only the
-service does (or any process running as LocalSystem): for another account
+service does (or a process running as the same account): for another account
 `${data-path}` is a folder in its own profile, and an `nsclient.db` there,
 left by a command it once ran, is not the agent's and is not imported. So on
 Windows **the state is brought over when the service first starts**, not by
@@ -173,44 +171,29 @@ as they are rather than replace them with what this run gathers.
 
 ## Permissions and ownership
 
-The store holds private values, so only the account the service runs as and
-administrators may read it.
+The store holds private values, so take care who may read it.
 
-**On Unix** the database and its `-wal` and `-shm` files are readable and
-writable by their owner only (`0600`), whatever the umask, and a file found
-with wider permissions is tightened when it is opened. On a packaged Linux
-install `/var/lib/nsclient` belongs to the service account, `nsclient`, and the
-service creates the database there itself. When a command run as root (the
-package's install script, `sudo nscp ...`) is the first to create it, the
-database is handed to the owner of the directory it is in, and a folder created
-for it to the owner of `${data-path}`, so the service can still write it. If
-that fails, or a folder that was there already is one the service cannot use,
-the message names the `chown` that repairs it. An imported `nsclient.db.bak` is
-made `0600` too.
+**On Unix** the database gets the permissions the umask leaves it, `0640` under
+the packaged systemd unit. On a packaged Linux install `/var/lib/nsclient`
+belongs to the service account, `nsclient`, and the service creates the database
+there itself. When a command run as root (the package's install script,
+`sudo nscp ...`) is the first to create it, the database is handed to the owner
+of the directory it is in, so the service can still write it. If that fails, the
+error names the `chown` that repairs it.
 
 **On Windows** the `storage` folder is restricted to SYSTEM and Administrators
-when the agent creates it, or when a layout migration moves it, in both
-layouts, and the files in it inherit that. In the modern layout the folder
-around it is restricted in the same way; in the legacy layout the install
-folder is readable by every user, and `storage` is the one part of it the agent
-closes. Three cases are yours to look after:
+when the service or an elevated command creates it, or when a layout migration
+moves it, in both layouts, and the files in it inherit that. If it could not be
+restricted, or was created without administrator rights, a warning says so, and
+it is up to you to restrict it. Two cases are yours to look after:
 
 - **A folder you chose**, with `[paths] storage-path = ...`, keeps the
   permissions you gave it, and so does a `storage` folder that was there before
   the agent.
 - **A service that runs under an account of its own** needs *Modify* on the
-  `storage` folder, and the agent never grants it by itself. A command that
-  creates or moves the folder, or writes to the store, says so when the account
-  has no access, with the `icacls` command to run, and so does the service,
-  which until then keeps its state in memory. What you grant is left in place. A folder created
-  in a modern shared folder that already lets the account in inherits that
-  entry; one that was there first needs its own. If the service creates the
-  folder itself without being an administrator, it cannot restrict it: unless
-  the folder around it is already closed to other users, a warning is logged,
-  and you should restrict the folder to SYSTEM, Administrators and that account.
-  The commands are in [User account](../setup/securing.md#user-account).
-- **`nsclient.db.bak`** stays in LocalSystem's profile folder, which only SYSTEM
-  and Administrators can open.
+  `storage` folder, and the agent never grants it by itself. Until it has that
+  the service keeps its state in memory and logs an error. The commands are in
+  [User account](../setup/securing.md#user-account).
 
 An unprivileged account that runs `nscp client` or `nscp test` cannot open the
 store: a module that stores something then keeps it in memory for that run, and
@@ -562,6 +545,5 @@ storage` needs `--database <file>` to reach the service's from another account.
 - `nscp storage` works on it, but the service must be stopped first: see
   [Beside a running agent](#beside-a-running-agent). It is as strict about a
   file that is not there.
-- On Unix the file is written readable by its owner only (`0600`).
 - Its export can be imported into an SQLite store, see
   [The export format](#the-export-format).

@@ -17,8 +17,6 @@
 #include <utility>
 #include <vector>
 
-#include "storage_files.hpp"
-
 const std::string nsclient::core::storage_backend::legacy_owner = "";
 
 namespace {
@@ -261,17 +259,6 @@ bool nsclient::core::storage_file_backend::save() {
       if (!file_helpers::checks::is_file(path)) {
         boost::filesystem::create_directories(path);
       }
-      // Readable by its owner only from the start, and so is the file it
-      // replaces. A leftover of a save that was cut short is made so.
-      {
-        bool created = false;
-        std::string error;
-        if (!storage_files::create_private(file, created, error)) {
-          LOG_ERROR_CORE("Failed to save storage: " + error);
-          return false;
-        }
-        if (!created) storage_files::make_private(file, [this](const std::string &line) { LOG_WARN_CORE("Storage: " + line); });
-      }
       std::ofstream out(file.c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
       if (!out.is_open()) {
         LOG_ERROR_CORE("Failed to save storage: could not open " + file);
@@ -311,8 +298,6 @@ bool nsclient::core::storage_file_backend::save() {
         LOG_ERROR_CORE("Failed to save storage: could not write " + file);
         return false;
       }
-      const std::string handoff = hand_to_directory_owner(file);
-      if (!handoff.empty()) LOG_ERROR_CORE("Storage: " + handoff);
     }
     boost::filesystem::rename(get_tmp_name(), get_filename());
     return true;
@@ -326,25 +311,6 @@ bool nsclient::core::storage_file_backend::save() {
 
 std::string nsclient::core::storage_file_backend::get_filename() const { return standalone_ ? file_ : path_->expand_path(file_); }
 std::string nsclient::core::storage_file_backend::get_tmp_name() const { return standalone_ ? tmp_file_ : path_->expand_path(tmp_file_); }
-
-std::string nsclient::core::storage_file_backend::hand_to_directory_owner(const std::string &file) const {
-  // Written by a root run (`sudo nscp storage ...`), the file would be root's
-  // and the service could no longer read it. Nothing on Windows: the file is
-  // in the profile of whoever runs this, never in the service's.
-  if (standalone_) return std::string();
-#ifdef WIN32
-  static_cast<void>(file);
-  return std::string();
-#else
-  const std::string folder = boost::filesystem::path(file).parent_path().string();
-  std::string error;
-  if (socket_helpers::adopt_file_owner(file, folder, error) == socket_helpers::owner_handoff::failed) {
-    // The name it ends up under is the one to repair.
-    return error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(get_filename(), folder, false);
-  }
-  return socket_helpers::service_access_warning({folder, file}, folder, true);
-#endif
-}
 
 // ----- storage_admin (`nscp storage`) ----------------------------------------
 
@@ -412,6 +378,22 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
     has_changed_ = true;
   }
   if (!save()) return admin_result::make(admin_code::failed, "could not write " + get_filename() + " (see the error above)");
+  // A file somebody named is theirs.
+  if (standalone_) return admin_result::success();
+  // Written by a root run (`sudo nscp storage ...`), the file would be root's
+  // and the service could no longer read it: hand it to the owner of its
+  // directory, as the SQLite store does with a database it creates.
+  try {
+    const std::string file = get_filename();
+    const std::string reference = boost::filesystem::path(file).parent_path().string();
+    std::string error;
+    if (socket_helpers::adopt_file_owner(file, reference, error) == socket_helpers::owner_handoff::failed) {
+      return admin_result::make(
+          admin_code::ok, error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(file, reference, false));
+    }
+  } catch (const std::exception &e) {
+    return admin_result::make(admin_code::ok, "could not hand " + get_filename() + " to the service account: " + utf8::utf8_from_native(e.what()));
+  }
   return admin_result::success();
 }
 

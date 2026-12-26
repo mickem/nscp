@@ -35,7 +35,7 @@ configuration, and the writable state.
 │   ├── applied-state.json                  what is currently applied
 │   ├── cache/                              downloaded bundles
 │   └── scripts/                            scripts staged from bundles (`script root = fleet`)
-└── nsclient.sqlite3          0600          ${storage-path} - agent storage (log file bookmarks, ...), with -wal/-shm beside it
+└── nsclient.sqlite3                        ${storage-path} - agent storage (log file bookmarks, ...), with -wal/-shm beside it
 
 /var/log/nsclient/            nsclient      ${log-path}
 └── nsclient.log                            written by `--log-backend file`; the packaged systemd unit logs to the journal

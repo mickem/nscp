@@ -25,14 +25,9 @@
 #include "path_manager.hpp"
 #include "plugins/plugin_manager.hpp"
 #include "storage_file_backend.hpp"
-#include "storage_files.hpp"
 #include "storage_manager.hpp"
 #include "storage_query_handler.hpp"
 #include "storage_test_helpers.hpp"
-#ifdef WIN32
-#include <list>
-#include <win/acl.hpp>
-#endif
 #ifdef NSCP_HAVE_SQLITE
 #include <sqlite3.h>
 #ifndef WIN32
@@ -1126,105 +1121,6 @@ TEST_F(SqliteStorageTest, a_database_created_by_root_is_handed_to_the_owner_of_i
   }
   EXPECT_TRUE(logger_->errors.empty());
 }
-
-// The folder is made here as well, and a journal needs one it can write to.
-TEST_F(SqliteStorageTest, a_storage_folder_created_by_root_is_handed_to_the_owner_of_the_data_path) {
-  if (::geteuid() != 0) GTEST_SKIP() << "only root can give a folder away";
-  const uid_t service_uid = 65534;
-  ASSERT_EQ(0, ::chown(dir_.string().c_str(), service_uid, 65534));
-  const boost::filesystem::path folder = dir_ / "a" / "b";
-  path_->add_overrides({{"storage-path", folder.string()}});
-
-  store_->load();
-  put(kWeb, "ctx", "key", "value");
-  for (const boost::filesystem::path &made : {dir_ / "a", folder, folder / "nsclient.sqlite3"}) {
-    struct stat st = {};
-    ASSERT_EQ(0, ::stat(made.string().c_str(), &st)) << made;
-    EXPECT_EQ(service_uid, st.st_uid) << made;
-  }
-  EXPECT_TRUE(logger_->errors.empty());
-  EXPECT_TRUE(logger_->warnings.empty());
-}
-
-// A folder that is there already is not taken from whoever it belongs to: the
-// command says that the service cannot use it, and how to change that.
-TEST_F(SqliteStorageTest, a_storage_folder_the_service_cannot_use_is_warned_about) {
-  if (::geteuid() != 0) GTEST_SKIP() << "needs folders of two accounts, so root";
-  ASSERT_EQ(0, ::chown(dir_.string().c_str(), 65534, 65534));
-  const boost::filesystem::path folder = dir_ / "roots";
-  boost::filesystem::create_directories(folder);
-  path_->add_overrides({{"storage-path", folder.string()}});
-
-  store_->load();
-  put(kWeb, "ctx", "key", "value");
-  struct stat st = {};
-  ASSERT_EQ(0, ::stat(folder.string().c_str(), &st));
-  EXPECT_EQ(0u, st.st_uid);
-  ASSERT_EQ(1u, logger_->warnings.size());
-  EXPECT_NE(std::string::npos, logger_->warnings.front().find("cannot use " + folder.string()));
-  EXPECT_NE(std::string::npos, logger_->warnings.front().find("chown --reference="));
-}
-#endif
-
-#ifndef WIN32
-namespace {
-unsigned mode_of(const boost::filesystem::path &file) {
-  struct stat st = {};
-  EXPECT_EQ(0, ::stat(file.string().c_str(), &st)) << file.string();
-  return static_cast<unsigned>(st.st_mode & 07777);
-}
-}  // namespace
-
-TEST_F(SqliteStorageTest, only_the_owner_can_read_the_database_and_its_journal) {
-  const mode_t old_mask = ::umask(0);
-  put(kWeb, "ctx", "key", "value");
-  ::umask(old_mask);
-  for (const char *suffix : {"", "-wal", "-shm"}) {
-    EXPECT_EQ(0600u, mode_of(db_file().string() + suffix)) << suffix;
-  }
-}
-
-TEST_F(SqliteStorageTest, a_database_others_can_read_is_made_private_when_it_is_opened) {
-  put(kWeb, "ctx", "key", "value");
-  store_->close();
-  ASSERT_EQ(0, ::chmod(db_file().string().c_str(), 0644));
-  // What a process that did not close it leaves.
-  for (const char *suffix : {"-wal", "-shm"}) {
-    const std::string file = db_file().string() + suffix;
-    { std::ofstream create(file.c_str()); }
-    ASSERT_EQ(0, ::chmod(file.c_str(), 0644));
-  }
-  store_ = make_store();
-  store_->load();
-  EXPECT_EQ((kv{{"key", "value"}}), get(kWeb, "ctx"));
-  for (const char *suffix : {"", "-wal", "-shm"}) {
-    EXPECT_EQ(0600u, mode_of(db_file().string() + suffix)) << suffix;
-  }
-}
-
-TEST_F(SqliteStorageTest, what_is_left_of_an_imported_file_is_private_too) {
-  write_old_store(path_, logger_);
-  // The file store keeps its file private itself.
-  EXPECT_EQ(0600u, mode_of(legacy_file()));
-  ASSERT_EQ(0, ::chmod(legacy_file().string().c_str(), 0644));
-  store_->load();
-  EXPECT_EQ(0600u, mode_of(dir_ / "nsclient.db.bak"));
-}
-
-TEST_F(SqliteStorageTest, a_link_in_place_of_a_journal_is_not_followed) {
-  put(kWeb, "ctx", "key", "value");
-  store_->close();
-  const boost::filesystem::path other = dir_ / "somebody-elses";
-  { std::ofstream(other.string().c_str()) << "x"; }
-  ASSERT_EQ(0, ::chmod(other.string().c_str(), 0644));
-  const std::string journal = db_file().string() + "-shm";
-  boost::system::error_code ec;
-  boost::filesystem::remove(journal, ec);
-  boost::filesystem::create_symlink(other, journal);
-  nsclient::core::storage_files::make_private(journal, [](const std::string &line) { ADD_FAILURE() << line; });
-  EXPECT_EQ(0644u, mode_of(other));
-  boost::filesystem::remove(journal);
-}
 #endif
 
 // An agent that stores nothing leaves nothing behind: the file store only ever
@@ -1652,27 +1548,3 @@ TEST_F(SqliteStorageTest, a_read_of_nothing_stored_still_creates_nothing_with_a_
 #endif  // NSCP_HAVE_SQLITE
 
 }  // namespace
-
-#ifdef WIN32
-// Whether this can be restricted depends on who runs the test. Either way
-// there is a folder, this process can still use it, and one that could not be
-// restricted is not passed off as one that was.
-TEST(StorageFiles, a_store_folder_is_restricted_or_said_not_to_be) {
-  const boost::filesystem::path parent = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-storage-folder-%%%%-%%%%");
-  const boost::filesystem::path folder = parent / "storage";
-  std::vector<std::string> lines;
-  std::string error;
-  ASSERT_TRUE(nsclient::core::storage_files::create_folder(folder.string(), true, "", error, [&lines](const std::string &line) { lines.push_back(line); }))
-      << error;
-  bool said_open = false;
-  for (const std::string &line : lines) {
-    if (line.find("without administrator rights") != std::string::npos || line.find("could not restrict") != std::string::npos) said_open = true;
-  }
-  std::list<std::string> errors;
-  EXPECT_NE(said_open, nsclient::windows_acl::is_protected(folder.string(), errors));
-  std::ofstream((folder / "probe").string().c_str()) << "x";
-  EXPECT_TRUE(boost::filesystem::exists(folder / "probe"));
-  boost::system::error_code ec;
-  boost::filesystem::remove_all(parent, ec);
-}
-#endif

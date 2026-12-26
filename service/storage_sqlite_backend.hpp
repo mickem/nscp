@@ -5,6 +5,7 @@
 
 #ifdef NSCP_HAVE_SQLITE
 
+#include <boost/filesystem/path.hpp>
 #include <boost/thread/recursive_mutex.hpp>
 #include <cstdint>
 #include <functional>
@@ -51,9 +52,6 @@ namespace core {
 // profile of the running account, so only the service looks there (see
 // pending_legacy_file).
 //
-// Nobody but the service's account and administrators may read the files:
-// see storage_files.
-//
 // Entries are PERSISTENT unless a put says TRANSIENT; a transient entry
 // expires once it has not been written or read for its TTL (see
 // storage_backend for the contract, the constants below for the timing).
@@ -89,7 +87,7 @@ class storage_sqlite_backend : public storage_backend, public storage_admin {
   void set_clock(clock_type clock);
 
   // Whether this process may take what is in ${data-path} for the service's
-  // (storage_files::is_service_process, unless a test replaces it).
+  // (the service, or its account; a test replaces it).
   typedef std::function<bool()> service_check;
   void set_service_check(service_check check);
 
@@ -213,17 +211,16 @@ class storage_sqlite_backend : public storage_backend, public storage_admin {
   };
   open_result open_database(const std::string &name, std::string &error, access how = access::create);
   open_result create_or_check_schema(std::string &error, access how);
-  // Before SQLite opens `file`: its folder, and a file only the service's
-  // account can read (storage_files).
-  bool prepare_file(const std::string &file, std::string &error, access how);
+  // Makes the folder of a new database; on Windows the default one is
+  // restricted to SYSTEM and Administrators, with a warning when it cannot be.
+  void create_folder(const boost::filesystem::path &folder);
   // What the tables must have for this build to read them (see kSchema).
   open_result check_tables(std::string &error);
   // An SQLite result code: SQLITE_OK, or why a statement was not prepared.
   int prepare_statements(std::string &error);
   // A database this process has just created is for the service: when a root
   // run made it (a CLI command, a package script), hand it to the owner of
-  // the directory it is in. Before SQLite opens it: SQLite, as root, gives
-  // the -wal and -shm files it creates the owner of the database.
+  // the directory it is in.
   void hand_to_directory_owner(const std::string &file);
   void close_database();
   bool move_aside(const std::string &file, const std::string &tag, std::string &moved_to);

@@ -37,7 +37,6 @@ set(service_SRCS
     storage_query_handler.cpp
     storage_manager.cpp
     storage_file_backend.cpp
-    storage_files.cpp
     # Empty unless NSCP_HAVE_SQLITE (linking nscp_sqlite defines it).
     storage_sqlite_backend.cpp
     # `nscp storage`: the store from the command line.
@@ -99,7 +98,6 @@ if(WIN32)
         storage_manager.hpp
         storage_backend.hpp
         storage_file_backend.hpp
-        storage_files.hpp
         storage_sqlite_backend.hpp
         storage_admin.hpp
         storage_export.hpp
@@ -454,7 +452,6 @@ NSCP_CREATE_TEST(
         # and its tests only when nscp_sqlite brings SQLite (NSCP_HAVE_SQLITE).
         storage_manager.cpp
         storage_file_backend.cpp
-        storage_files.cpp
         storage_sqlite_backend.cpp
         storage_query_handler.cpp
         storage_test.cpp
@@ -470,7 +467,7 @@ NSCP_CREATE_TEST(
         path_manager.cpp
         ${service_test_SRCS}
         ${NSCP_INCLUDEDIR}/win/shellapi.cpp
-        # Restricts the store's folder (storage_files.cpp); empty elsewhere.
+        # Restricts the store's folder (storage_sqlite_backend.cpp); empty elsewhere.
         ${NSCP_INCLUDEDIR}/win/acl.cpp
     LIBRARIES
         ${Boost_JSON_LIBRARY}

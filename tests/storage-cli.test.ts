@@ -158,7 +158,6 @@ describe("nscp storage", () => {
     expect(fs.existsSync(copy)).toBe(false);
     const created = await storage(["import", "--database", copy, "--create"], doc);
     expect(created.exitCode).toBe(0);
-    if (!onWindows) expect(fs.statSync(copy).mode & 0o777).toBe(0o600);
     const listed = await storage(["list", "--database", copy]);
     expect(listed.exitCode).toBe(0);
     expect(listed.stdout).toContain(`# Store: ${copy}`);
@@ -186,15 +185,10 @@ describe("nscp storage", () => {
     expect(await probe("context=b", "set=three:3", "get=three")).toContain("get=3");
     sqlite = fs.existsSync(path.join(nscp.workDir, "nsclient.sqlite3"));
 
-    // The human listing starts with the file it is about, which nobody but
-    // the account that runs the agent can read.
+    // The human listing starts with the file it is about.
     const human = await storage(["list"]);
     expect(human.stdout.split("\n")[0]).toMatch(/^# Store: /);
     expect(human.stdout.split("\n")[0]).toMatch(storePath());
-    if (!onWindows) {
-      const file = path.join(nscp.workDir, sqlite ? "nsclient.sqlite3" : "nsclient.db");
-      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-    }
 
     const owners = await storage(["list", "--json"]);
     expect(owners.exitCode).toBe(0);
