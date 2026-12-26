@@ -813,6 +813,24 @@ TEST(ncpa_disk, walks_like_the_real_agent) {
   EXPECT_EQ(arg(q, "byte-unit="), "B");
 }
 
+TEST(ncpa_disk, a_mount_without_a_device_has_an_empty_device_name) {
+  fake_agent agent;
+  agent.messages["check_drivesize"] =
+      "1:/sys/fs/cgroup\x1f"
+      "none\x1f"
+      "cgroup2\x1f"
+      "0B\x1f"
+      "0B\x1f"
+      "0B\x1f"
+      "0\x1f"
+      "0\x1f"
+      "0";
+  int status = 0;
+  std::string error;
+  const node_ptr disk = ncpa::build_section("disk", agent.sources(), nullptr, status, error);
+  EXPECT_NE(walk(at(disk, {"logical", "|sys|fs|cgroup"})).find(R"("device_name":[""])"), std::string::npos);
+}
+
 TEST(ncpa_disk, inode_counts_that_make_no_sense_are_left_out) {
   fake_agent agent;
   agent.messages["check_drivesize"] =

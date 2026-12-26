@@ -676,7 +676,9 @@ bool parse_disks(const std::string &message, std::vector<disk_row> &rows, const 
     const std::size_t at = windows ? 1 : 2;
     disk_row r;
     r.drive = f[0];
-    r.device = windows ? f[0] : f[1];
+    // A mount with no device (cgroup2, a tmpfs) says "none" in the mount
+    // table; psutil, and so NCPA, shows that as "".
+    r.device = windows ? f[0] : f[1] == "none" ? std::string() : f[1];
     r.filesystem = f[at];
     if (!parse_number(f[at + 1], r.size, 'B') || !parse_number(f[at + 2], r.used, 'B') || !parse_number(f[at + 3], r.free, 'B')) continue;
     // Not every file system counts inodes sensibly (a 9p share reports a
