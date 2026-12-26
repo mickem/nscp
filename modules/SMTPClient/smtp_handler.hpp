@@ -37,6 +37,7 @@ struct smtp_target_object : nscapi::targets::target_object {
     set_property_bool("notify removed", false);
     set_property_string("heartbeat", "0");
     set_property_string("heartbeat subject", smtp_client::defaults::heartbeat_subject);
+    set_property_string("include context", "none");
     // No heartbeat template files: the built-in heartbeat mail.
   }
   smtp_target_object(const nscapi::settings_objects::object_instance& other, const std::string& alias, const std::string& path) : parent(other, alias, path) {}
@@ -187,7 +188,21 @@ struct smtp_target_object : nscapi::targets::target_object {
                     sh::path_fun_key([this](auto value) { this->set_property_string("heartbeat text template file", value); }, ""),
                     "HEARTBEAT TEXT TEMPLATE FILE",
                     "A Mustache template file for the plain-text alternative of an HTML heartbeat body. Without it the text is the HTML with its "
-                    "tags removed (or the built-in heartbeat text, beside the built-in heartbeat HTML).");
+                    "tags removed (or the built-in heartbeat text, beside the built-in heartbeat HTML).")
+
+        // Read by SMTPClient from the configured target only, like `notify`:
+        // what leaves the host with a mail is the operator's to decide, not
+        // a request's.
+        .add_string("include context", sh::string_fun_key([this](auto value) { this->set_property_string("include context", value); }, "none"),
+                    "INCLUDE CONTEXT",
+                    "What a mail about a problem says about the machine besides the check's own output. `none` (default) adds nothing. "
+                    "`diagnostics` adds the tables of the core's latest diagnostics snapshot - the processes using the most CPU and memory, and "
+                    "whatever else the loaded modules collect - as they were when the latest check failed. It needs `capture diagnostics = true` "
+                    "under /settings/core/failed checks, and is added to a problem, change or reminder mail, and to a result that is not OK on a "
+                    "target with `notify = all`; never to a recovery, an OK result, a heartbeat or `nscp smtp test`. The tables are cut to what a "
+                    "mail carries (10 tables, 20 rows each) and left out when the latest failure is more than two minutes from the result. They "
+                    "name processes, services with their executables and accounts, and quote event log messages and the output of other failed "
+                    "checks, all of which then leave the host with the mail.");
 
     // Without these the keys above are declared but never registered or read:
     // the core reported them as "not used by any loaded module" and every

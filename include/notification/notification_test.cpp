@@ -228,3 +228,274 @@ TEST(NotificationDocument, ADurationReadsLikeOne) {
   EXPECT_EQ(notification::format_duration(3 * 86400 + 4 * 3600 + 59), "3d 4h");
   EXPECT_EQ(notification::format_duration(-5), "0s");
 }
+
+// --- The context: cut to what a mail carries ---------------------------------
+
+namespace {
+
+notification::context_table table_of(const std::string &name, const std::size_t columns, const std::size_t rows, const std::string &cell = "x") {
+  notification::context_table t;
+  t.name = name;
+  t.title = "Title of " + name;
+  for (std::size_t c = 0; c < columns; ++c) t.columns.push_back("c" + std::to_string(c));
+  for (std::size_t r = 0; r < rows; ++r) t.rows.push_back(std::vector<std::string>(columns, cell));
+  return t;
+}
+
+notification::context context_of(std::vector<notification::context_table> tables) {
+  notification::context c;
+  c.tables = std::move(tables);
+  return c;
+}
+
+}  // namespace
+
+TEST(ContextCaps, WhatFitsIsLeftAsItIs) {
+  const notification::context in = context_of({table_of("processes.top_cpu", 3, 5, "acme")});
+  const notification::context out = notification::cap_context(in);
+  ASSERT_EQ(out.tables.size(), 1u);
+  EXPECT_EQ(out.tables[0].name, "processes.top_cpu");
+  EXPECT_EQ(out.tables[0].title, "Title of processes.top_cpu");
+  EXPECT_EQ(out.tables[0].columns, in.tables[0].columns);
+  EXPECT_EQ(out.tables[0].rows, in.tables[0].rows);
+  EXPECT_EQ(out.tables[0].more, 0u);
+  EXPECT_FALSE(out.truncated);
+}
+
+TEST(ContextCaps, RowsBeyondTheCapAreCountedNotShown) {
+  const notification::context out = notification::cap_context(context_of({table_of("t", 2, 20), table_of("u", 2, 21), table_of("v", 2, 75)}));
+  ASSERT_EQ(out.tables.size(), 3u);
+  EXPECT_EQ(out.tables[0].rows.size(), 20u);
+  EXPECT_EQ(out.tables[0].more, 0u);
+  EXPECT_EQ(out.tables[1].rows.size(), 20u);
+  EXPECT_EQ(out.tables[1].more, 1u);
+  EXPECT_EQ(out.tables[2].rows.size(), 20u);
+  EXPECT_EQ(out.tables[2].more, 55u);
+  // A table that lost rows says so itself; nothing else is missing.
+  EXPECT_FALSE(out.truncated);
+}
+
+TEST(ContextCaps, RowsTheProducerAlreadyLeftOutAreCountedToo) {
+  notification::context in = context_of({table_of("t", 1, 25)});
+  in.tables[0].more = 4;
+  EXPECT_EQ(notification::cap_context(in).tables[0].more, 9u);
+}
+
+TEST(ContextCaps, TablesBeyondTheCapAreDroppedAndThatIsSaid) {
+  std::vector<notification::context_table> tables;
+  for (int i = 0; i < 10; ++i) tables.push_back(table_of("t" + std::to_string(i), 1, 1));
+  EXPECT_FALSE(notification::cap_context(context_of(tables)).truncated);
+  tables.push_back(table_of("t10", 1, 1));
+  const notification::context out = notification::cap_context(context_of(tables));
+  ASSERT_EQ(out.tables.size(), 10u);
+  EXPECT_EQ(out.tables.back().name, "t9");
+  EXPECT_TRUE(out.truncated);
+}
+
+TEST(ContextCaps, ColumnsBeyondTheCapGoWithTheirCells) {
+  EXPECT_FALSE(notification::cap_context(context_of({table_of("t", 12, 2)})).truncated);
+  const notification::context out = notification::cap_context(context_of({table_of("t", 13, 2)}));
+  ASSERT_EQ(out.tables.size(), 1u);
+  EXPECT_EQ(out.tables[0].columns.size(), 12u);
+  EXPECT_EQ(out.tables[0].columns.back(), "c11");
+  for (const auto &row : out.tables[0].rows) EXPECT_EQ(row.size(), 12u);
+  EXPECT_TRUE(out.truncated);
+}
+
+TEST(ContextCaps, ARowIsAsWideAsTheTable) {
+  notification::context in = context_of({table_of("t", 3, 0)});
+  in.tables[0].rows.push_back({"only one"});
+  in.tables[0].rows.push_back({"a", "b", "c", "one too many"});
+  const notification::context out = notification::cap_context(in);
+  ASSERT_EQ(out.tables[0].rows.size(), 2u);
+  EXPECT_EQ(out.tables[0].rows[0], (std::vector<std::string>{"only one", "", ""}));
+  EXPECT_EQ(out.tables[0].rows[1], (std::vector<std::string>{"a", "b", "c"}));
+}
+
+TEST(ContextCaps, ALongCellIsCutToTwoHundredBytesWithAnEllipsis) {
+  const notification::context out =
+      notification::cap_context(context_of({table_of("t", 1, 1, std::string(200, 'a')), table_of("u", 1, 1, std::string(201, 'a'))}));
+  EXPECT_EQ(out.tables[0].rows[0][0], std::string(200, 'a'));
+  EXPECT_EQ(out.tables[1].rows[0][0], std::string(197, 'a') + "...");
+  // Cutting a cell is said in the cell.
+  EXPECT_FALSE(out.truncated);
+}
+
+TEST(ContextCaps, ACellIsCutBetweenCharactersNotInsideOne) {
+  // 100 two-byte characters and one more: 197 bytes would end inside the
+  // 99th, so it goes.
+  std::string cell;
+  for (int i = 0; i < 101; ++i) cell += "\xC3\xA5";
+  const std::string cut = notification::cap_context(context_of({table_of("t", 1, 1, cell)})).tables[0].rows[0][0];
+  EXPECT_EQ(cut.size(), 196u + 3u);
+  EXPECT_EQ(cut.substr(0, 196), cell.substr(0, 196));
+  EXPECT_EQ(cut.substr(196), "...");
+  // Three- and four-byte characters likewise.
+  for (const std::string ch : {"\xE2\x82\xAC", "\xF0\x9F\x98\x80"}) {
+    std::string text;
+    while (text.size() <= 200) text += ch;
+    const std::string c = notification::context_detail::cell_text(text, 200);
+    EXPECT_LE(c.size(), 200u);
+    EXPECT_EQ((c.size() - 3) % ch.size(), 0u) << "cut inside a character of " << ch.size() << " bytes";
+  }
+}
+
+TEST(ContextCaps, ACellIsOneLine) {
+  notification::context in = context_of({table_of("t\r\nu", 1, 1, "one\r\ntwo\tthree\x7F")});
+  in.tables[0].title = "a\nb";
+  in.tables[0].columns[0] = "c\n0";
+  const notification::context out = notification::cap_context(in);
+  EXPECT_EQ(out.tables[0].rows[0][0], "one  two three ");
+  EXPECT_EQ(out.tables[0].name, "t  u");
+  EXPECT_EQ(out.tables[0].title, "a b");
+  EXPECT_EQ(out.tables[0].columns[0], "c 0");
+}
+
+TEST(ContextCaps, TheWholeContextStaysUnderItsSizeCap) {
+  // Ten tables of twenty rows of twelve cells of two hundred bytes are near
+  // half a megabyte: the size cap ends it long before.
+  std::vector<notification::context_table> tables;
+  for (int i = 0; i < 10; ++i) tables.push_back(table_of("t" + std::to_string(i), 12, 20, std::string(200, 'a')));
+  const notification::context out = notification::cap_context(context_of(tables));
+  EXPECT_TRUE(out.truncated);
+  ASSERT_FALSE(out.tables.empty());
+  EXPECT_LT(out.tables.size(), 10u);
+  std::size_t bytes = 0, rows = 0;
+  for (const auto &t : out.tables) {
+    for (const auto &row : t.rows) {
+      ++rows;
+      for (const auto &cell : row) bytes += cell.size();
+    }
+  }
+  EXPECT_LE(bytes, 64u * 1024u);
+  EXPECT_GT(bytes, 32u * 1024u) << "and it is used, not given up on";
+  // The table the cap ended says how many of its rows are missing.
+  const notification::context_table &last = out.tables.back();
+  EXPECT_EQ(last.rows.size() + last.more, 20u);
+  EXPECT_GT(last.more, 0u);
+  EXPECT_EQ(rows, (out.tables.size() - 1) * 20 + last.rows.size());
+}
+
+TEST(ContextCaps, TheSizeCapCountsWhatHtmlMakesOfACell) {
+  // A cell of ampersands is five times its size once it is escaped.
+  notification::context_limits limits;
+  limits.total_bytes = 4096;
+  const notification::context plain = notification::cap_context(context_of({table_of("t", 1, 20, std::string(100, 'a'))}), limits);
+  const notification::context hostile = notification::cap_context(context_of({table_of("t", 1, 20, std::string(100, '&'))}), limits);
+  EXPECT_EQ(plain.tables[0].rows.size(), 20u);
+  EXPECT_FALSE(plain.truncated);
+  EXPECT_LT(hostile.tables[0].rows.size(), 8u);
+  EXPECT_TRUE(hostile.truncated);
+}
+
+TEST(ContextCaps, ATableThatDoesNotFitAtAllIsDropped) {
+  notification::context_limits limits;
+  limits.total_bytes = 700;
+  const notification::context out = notification::cap_context(context_of({table_of("t", 1, 1), table_of("u", 1, 1)}), limits);
+  ASSERT_EQ(out.tables.size(), 1u);
+  EXPECT_EQ(out.tables[0].name, "t");
+  EXPECT_TRUE(out.truncated);
+}
+
+TEST(ContextText, ColumnsAreAlignedAndNothingTrailsTheLastOne) {
+  notification::context_table t;
+  t.columns = {"name", "pid", "cpu (percent)"};
+  t.rows = {{"acme-indexer", "4711", "87.5"}, {"sh", "9", ""}, {"bl\xC3\xA5", "10", "1"}};
+  EXPECT_EQ(notification::context_table_text(t),
+            "  name          pid   cpu (percent)\n"
+            "  acme-indexer  4711  87.5\n"
+            "  sh            9\n"
+            "  bl\xC3\xA5           10    1");
+}
+
+TEST(ContextText, ALongCellDoesNotWidenItsWholeColumn) {
+  notification::context_table t;
+  t.columns = {"path", "n"};
+  t.rows = {{std::string(60, 'p'), "1"}, {"short", "2"}};
+  EXPECT_EQ(notification::context_table_text(t),
+            "  path                              n\n"
+            "  " +
+                std::string(60, 'p') +
+                "  1\n"
+                "  short                             2");
+}
+
+TEST(ContextText, ATableWithoutRowsSaysSo) {
+  notification::context_table t;
+  t.columns = {"name"};
+  EXPECT_EQ(notification::context_table_text(t), "  (no rows)");
+}
+
+// --- The context in the document ---------------------------------------------
+
+namespace {
+notification::context sample_context() {
+  notification::context c;
+  c.captured = "2026-12-15 09:59:58";
+  notification::context_table top;
+  top.name = "processes.top_cpu";
+  top.title = "Processes using the most CPU";
+  top.columns = {"name", "cpu (percent)"};
+  top.rows = {{"acme-indexer", "87.5"}, {"<b>sh</b>", "3"}};
+  top.more = 8;
+  notification::context_table services;
+  services.name = "services.problems";
+  services.title = "Services in trouble";
+  services.columns = {"name", "state"};
+  c.tables = {top, services};
+  return c;
+}
+}  // namespace
+
+TEST(NotificationDocument, WithoutContextTheDocumentSaysSo) {
+  const mustache::value doc = drive_document();
+  EXPECT_EQ(mustache::render("{{#has_context}}yes{{/has_context}}{{^has_context}}no{{/has_context}}[{{#context.tables}}t{{/context.tables}}]", doc), "no[]");
+  // An empty context is none.
+  const notification::context nothing;
+  const mustache::value empty = notification::build_document(drive_result(), "web01", "now", notification::state(), &nothing);
+  EXPECT_EQ(mustache::render("{{#has_context}}yes{{/has_context}}{{^has_context}}no{{/has_context}}", empty), "no");
+}
+
+TEST(NotificationDocument, TheContextIsTablesOfNamesColumnsAndRows) {
+  const notification::context c = sample_context();
+  const mustache::value doc = notification::build_document(drive_result(), "web01", "now", notification::state(), &c);
+  mustache::options text;
+  text.escape = nullptr;
+  EXPECT_EQ(mustache::render("{{#has_context}}{{context.captured}}{{#context.tables}}\n"
+                             "{{name}}|{{title}}|{{#columns}}[{{.}}]{{/columns}}|{{#rows}}({{#.}}<{{.}}>{{/.}}){{/rows}}|"
+                             "{{#empty}}empty{{/empty}}{{^empty}}rows{{/empty}}|{{#more}}+{{more}}{{/more}}{{^more}}all{{/more}}"
+                             "{{/context.tables}}\n{{#context.truncated}}cut{{/context.truncated}}{{^context.truncated}}whole{{/context.truncated}}"
+                             "{{/has_context}}",
+                             doc, text),
+            "2026-12-15 09:59:58\n"
+            "processes.top_cpu|Processes using the most CPU|[name][cpu (percent)]|(<acme-indexer><87.5>)(<<b>sh</b>><3>)|rows|+8\n"
+            "services.problems|Services in trouble|[name][state]||empty|all\n"
+            "whole");
+  EXPECT_EQ(mustache::render("{{#context.tables}}{{text}}\n{{/context.tables}}", doc, text),
+            "  name          cpu (percent)\n"
+            "  acme-indexer  87.5\n"
+            "  <b>sh</b>     3\n"
+            "  (no rows)\n");
+}
+
+TEST(NotificationDocument, ACellIsEscapedWhereTheTemplateIsHtml) {
+  const notification::context c = sample_context();
+  const mustache::value doc = notification::build_document(drive_result(), "web01", "now", notification::state(), &c);
+  const std::string html = mustache::render("{{#context.tables}}{{#rows}}{{#.}}<td>{{.}}</td>{{/.}}{{/rows}}{{/context.tables}}", doc);
+  EXPECT_EQ(html, "<td>acme-indexer</td><td>87.5</td><td>&lt;b&gt;sh&lt;/b&gt;</td><td>3</td>");
+}
+
+TEST(NotificationDocument, TruncatedIsSaid) {
+  notification::context c = sample_context();
+  c.truncated = true;
+  const mustache::value doc = notification::build_document(drive_result(), "web01", "now", notification::state(), &c);
+  EXPECT_EQ(mustache::render("{{#context.truncated}}cut{{/context.truncated}}", doc), "cut");
+}
+
+TEST(NotificationDocument, AHeartbeatHasNoContext) {
+  const notification::context c = sample_context();
+  notification::state st;
+  st.kind = "heartbeat";
+  const mustache::value doc = notification::build_document(drive_result(), "web01", "now", st, &c);
+  EXPECT_EQ(mustache::render("{{#has_context}}yes{{/has_context}}{{#context.tables}}t{{/context.tables}}", doc), "");
+}

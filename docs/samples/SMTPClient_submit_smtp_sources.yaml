@@ -17,3 +17,11 @@ all:
   privilege: none
   note: Read when the target is first used after the agent starts, and written when the agent stops; nothing is written in between. A check silent for longer than the target's `forget after` is forgotten; state that cannot be parsed is logged and ignored. A target with the default `notify = all` keeps none.
   without: An agent that did not stop cleanly (a crash, a kill) starts with the state of its last clean stop. The mails still go out; a problem that began since may be mailed again.
+- source: The core's failed-check log and the diagnostics snapshot its newest entry was recorded with, read in-process through the plugin API, for a target with `include context = diagnostics`
+  provides: the tables a problem mail shows after the check's output (processes using the most CPU and memory, services in trouble, the last failed checks - whatever the loaded modules produce)
+  privilege: none
+  note: Read when a mail about a result that is not OK is built, for a result on the channel only; never for `submit_smtp` on the command line or over REST, or `nscp smtp test`. The module reads what the core already holds and collects nothing itself - what the tables need is listed with the modules that produce them. Cut to 10 tables of 20 rows and 64 KiB before it is mailed, to the target's recipients.
+  requires:
+  - "`capture diagnostics = true` under `/settings/core/failed checks`"
+  - A failed check recorded within two minutes of the result the mail is about
+  without: The mail is sent without the tables, with the reason in the debug log.

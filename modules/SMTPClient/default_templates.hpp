@@ -29,6 +29,11 @@ static const char *const subject = "[${kind_title}] ${alias} on ${host} is ${sta
 // what happened, and the output is the last one seen, labelled as such. Only
 // one about an open incident (which has an `incident` to thread on) says
 // that no recovery will come.
+//
+// The context (a target's `include context`) comes after the performance
+// data, and a mail without one is what it was before there was any: every
+// tag of the block is alone on its line. Its cells are printed with {{.}},
+// never {{{.}}}: what a process is called is not ours to trust.
 static const char *const text_template =
     "{{alias}} on {{host}} is {{status}}\n"
     "\n"
@@ -51,6 +56,22 @@ static const char *const text_template =
     "{{/perf}}\n"
     "{{/lines}}\n"
     "{{/has_perf}}\n"
+    "{{#has_context}}\n"
+    "\n"
+    "Diagnostics of the agent's machine{{#context.captured}}, taken {{context.captured}}{{/context.captured}}:\n"
+    "{{#context.tables}}\n"
+    "\n"
+    "{{title}}\n"
+    "{{text}}\n"
+    "{{#more}}\n"
+    "  and {{more}} more rows\n"
+    "{{/more}}\n"
+    "{{/context.tables}}\n"
+    "{{#context.truncated}}\n"
+    "\n"
+    "(context truncated: not everything that was collected fits in a mail)\n"
+    "{{/context.truncated}}\n"
+    "{{/has_context}}\n"
     "\n"
     "-- \n"
     "NSClient++ on {{host}}, check \"{{command}}\", {{time}}\n";
@@ -89,6 +110,30 @@ static const char *const html_template =
     "{{/lines}}\n"
     "  </table>\n"
     "{{/has_perf}}\n"
+    "{{#has_context}}\n"
+    "  <div style=\"margin:16px 0 0;color:#666\">Diagnostics of the agent's machine{{#context.captured}}, taken "
+    "{{context.captured}}{{/context.captured}}</div>\n"
+    "{{#context.tables}}\n"
+    "  <div style=\"margin:12px 0 4px;font-weight:600\">{{title}}</div>\n"
+    "{{#empty}}\n"
+    "  <div style=\"color:#666;font-size:13px\">(no rows)</div>\n"
+    "{{/empty}}\n"
+    "{{^empty}}\n"
+    "  <table style=\"border-collapse:collapse;font-size:13px\">\n"
+    "    <tr style=\"text-align:left;color:#666\">{{#columns}}<th style=\"padding:2px 12px 2px 0\">{{.}}</th>{{/columns}}</tr>\n"
+    "{{#rows}}\n"
+    "    <tr>{{#.}}<td style=\"padding:2px 12px 2px 0\">{{.}}</td>{{/.}}</tr>\n"
+    "{{/rows}}\n"
+    "  </table>\n"
+    "{{/empty}}\n"
+    "{{#more}}\n"
+    "  <div style=\"color:#666;font-size:13px\">and {{more}} more rows</div>\n"
+    "{{/more}}\n"
+    "{{/context.tables}}\n"
+    "{{#context.truncated}}\n"
+    "  <div style=\"margin-top:12px;color:#666;font-size:13px\">(context truncated: not everything that was collected fits in a mail)</div>\n"
+    "{{/context.truncated}}\n"
+    "{{/has_context}}\n"
     "  <div style=\"margin-top:16px;color:#999;font-size:12px\">NSClient++ on {{host}}, {{time}}</div>\n"
     "</div>\n";
 

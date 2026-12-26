@@ -179,6 +179,82 @@ NSClient++ on web01.example.com, 2026-12-19 10:57:27
 The heartbeat only helps if someone, or a mail rule or a service that expects
 it, notices when it does not come: an agent that is down cannot say so.
 
+**What the machine looked like, in the alert** (`include context`):
+
+```ini
+[/settings/core/failed checks]
+capture diagnostics = true
+
+[/settings/system/unix/diagnostics]
+processes = true
+
+[/settings/SMTP/client/targets/default]
+address = smtp.example.com:587
+sender = alerts@example.com
+recipient = ops@example.com
+include context = diagnostics
+
+[/settings/scheduler/schedules/cpu]
+channel = SMTP
+interval = 5s
+command = check_critical "message=CPU is critical"
+```
+
+The text of a mail it sent, captured on a Linux test machine (a few of the ten
+rows of each process table are left out here):
+
+```
+Subject: [NSClient++] cpu on web01 is CRITICAL
+
+cpu on web01 is CRITICAL
+
+CPU is critical
+
+Diagnostics of the agent's machine, taken 2026-12-21 08:16:18:
+
+The last failed checks, newest first
+  time                  command         status    subject    message
+  2026-12-21T08:16:13Z  check_critical  CRITICAL  Scheduler  CPU is critical
+  2026-12-21T08:16:13Z  check_critical  CRITICAL  Scheduler  CPU is critical
+
+The processes using the most CPU over the last second
+  name             pid   cpu (percent)  working_set (bytes)  private_bytes (bytes)
+  node             2238  0              344702976            298041344
+  npm exec jest -  2225  0              68689920             25550848
+  nscp             2271  0              31244288             5459968
+  bash             2222  0              3567616              495616
+  sh               366   0              2076672              397312
+
+The processes with the largest working set
+  name             pid   cpu (percent)  working_set (bytes)  private_bytes (bytes)
+  node             2238  0              344702976            298041344
+  npm exec jest -  2225  0              68689920             25550848
+  nscp             2271  0              31244288             5459968
+  bash             2222  0              3567616              495616
+  sh               366   0              2076672              397312
+
+-- 
+NSClient++ on web01, check "check_critical", 2026-12-21 08:16:18
+```
+
+The HTML body has the same tables. The check here is `check_critical`, which
+only says what it is told to, so nothing was in fact using the CPU; with
+`check_cpu` the first process table is where to look. The first table is the
+core's own and is there without any module's help. A mail sent before the
+first diagnostics round has run - the first seconds after the agent starts -
+has no tables at all, and neither has the mail about an `OK` result:
+
+```
+Subject: [NSClient++] fine on web01 is OK
+
+fine on web01 is OK
+
+All is well
+
+-- 
+NSClient++ on web01, check "check_ok", 2026-12-21 08:16:18
+```
+
 **A password with `security = none` is refused, not sent in the clear:**
 
 ```
