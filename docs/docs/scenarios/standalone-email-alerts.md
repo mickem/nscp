@@ -16,6 +16,15 @@ This works the same on Windows and Linux.
 
 ## Prerequisites
 
+NSClient++ 0.30.0 or later, installed as described in
+[Installing](../setup/installing.md). The agent only makes outbound
+connections to the mail server, so nothing has to listen on the network. On
+Windows, leave the listeners out:
+
+```
+msiexec /qn /i NSCP-<version>-x64.msi MONITORING_TOOL=none CONF_NRPE=0 CONF_NSCLIENT=0 CONF_WEB=0
+```
+
 Four modules:
 
 | Module | What it does here |
@@ -26,7 +35,7 @@ Four modules:
 | [`SMTPClient`](../reference/client/SMTPClient.md) | Listens on that channel and mails what changed |
 
 An SMTP server the agent can reach and log in to: your own relay, or a
-submission service such as Microsoft 365 or Gmail with an app password.
+submission service (see [The mail server](#the-mail-server)).
 
 ---
 
@@ -101,8 +110,84 @@ What each part does:
   Use `minimum status = critical` on the target to mail only critical
   problems instead.
 
+- **`recipient`** takes several addresses, separated by commas. All of them
+  get the same mail; if the server refuses one, none of them does, and the
+  log names the address.
+
 For every key of the target, see
 [Mail on changes only](../reference/client/SMTPClient.md#mail-on-changes-only).
+
+### Choose the checks
+
+Run a check by hand before you schedule it, to see what it says on this host.
+`nscp test` starts the agent in the foreground with your configuration and
+takes commands; stop the service first, so that the two do not both mail:
+
+```
+$ nscp test
+check_drivesize "warn=free < 20%" "crit=free < 10%"
+OK: OK All 7 drive(s) are ok
+exit
+```
+
+A mail calls the check by the name of its schedule, so name schedules for the
+person who reads the mail. Two more that suit most hosts:
+
+```ini
+; Automatic services on Windows, enabled systemd units on Linux.
+[/settings/scheduler/schedules/services]
+command = check_service
+
+; One drive on a schedule of its own. On Windows: drive=C:
+[/settings/scheduler/schedules/root disk]
+command = check_drivesize drive=/ "warn=used > 85%" "crit=used > 95%"
+interval = 15m
+```
+
+`check_service` often finds something on its first run that is stopped for a
+good reason. See [Service & Process Monitoring](service-monitoring.md) for
+how to leave it out.
+
+### The mail server
+
+`security` and the port in `address` go together:
+
+| `security` | Port | Use |
+|------------|------|-----|
+| `starttls` (default) | 587 | Most servers: connects in clear and switches to TLS before it logs in |
+| `tls` | 465 | TLS from the first byte |
+| `none` | 25 | A trusted relay on your own network, without `username` and `password`. A password is refused rather than sent in clear |
+
+NSClient++ logs in with a user name and a password; it does not support OAuth.
+That decides which services it can use:
+
+- **Your own relay** that accepts mail from this host is the simplest: no
+  password to store.
+- **Gmail and Google Workspace:** `smtp.gmail.com:587`, the full address as
+  `username`, and an app password, which needs 2-Step Verification on the
+  account.
+- **Microsoft 365:** `smtp.office365.com:587` with the mailbox's address as
+  `username`. Microsoft is retiring password logins here: they are
+  [off by default from about January 2027](https://techcommunity.microsoft.com/blog/exchange/updated-exchange-online-smtp-auth-basic-authentication-deprecation-timeline/4489835),
+  and are to be removed altogether later. Use a relay for a new setup.
+
+Set `sender` to the address you log in as, since these services reject or
+rewrite mail from any other.
+
+### Keep the password safe
+
+The password is in clear text in `nsclient.ini`:
+
+- **Linux:** the package makes the file readable by `root` and the `nsclient`
+  group only. Keep it that way if you replace the file:
+  `chown root:nsclient` and `chmod 640`.
+- **Windows:** with the default layout any user who can log in to the host can
+  read the file. Move the password to the
+  [credential manager](../setup/securing.md#using-credential-manager), or use
+  the [modern layout](../concepts/file-layout.md#windows), which restricts the
+  file to `SYSTEM` and `Administrators`.
+
+Either way, use an account that can do nothing but send these mails.
 
 ---
 
@@ -142,6 +227,11 @@ A test mail is always sent at once and is not tracked: it does not open an
 incident. `nscp smtp test --target name` tests another target. When it fails
 it says why - the server refused the login, nothing listens on the port, the
 certificate does not verify - and nothing else needs to run for it.
+
+To see the mails without involving a real server, run a test server such as
+[Mailpit](https://mailpit.axllent.org/), which accepts every mail and shows it
+in a browser, and point the target at it: `address = 127.0.0.1:1025` and
+`security = none`, without `username` and `password`.
 
 ---
 
@@ -298,7 +388,7 @@ and those of the heartbeat, which has its own, with `heartbeat subject` and
 What the target knows - for each check, its status, whether the recipient was
 told of a problem (the open incident and its thread), when it was last
 mailed, and when the last heartbeat went out - is kept in memory and saved in
-the agent's storage (`nsclient.db`) when the agent stops cleanly: a service
+the agent's storage (`nsclient.sqlite3`) when the agent stops cleanly: a service
 stop, a shutdown, or a settings reload. The next start reads it back:
 
 - An open problem is not mailed again, and its recovery is mailed in its
@@ -359,6 +449,126 @@ for what is sent, when, and how much.
 
 ---
 
+## Optional: run more checks when one fails
+
+The diagnostics are the same tables for every problem. To choose what goes in
+the mail yourself, put a small [Lua script](../extending/lua.md) between the
+`Scheduler` and `SMTPClient`. For a result that is not `OK` it runs the checks
+you list and adds what they say below the check's own output. It passes every
+result on, so the target still decides what is mailed.
+
+Save this as `mail_context.lua`:
+
+```lua
+-- mail_context.lua: run a few more checks when a check is not OK, and put what
+-- they say in the mail. Schedules send to this script's channel instead of
+-- SMTP; every result, OK included, is passed on to SMTP, which still decides
+-- what is mailed.
+
+local SECTION = "/settings/mail context"
+local settings = Settings()
+local core = Core()
+
+local channel      = settings:get_string(SECTION, "channel", "MAIL")
+local smtp_channel = settings:get_string(SECTION, "smtp channel", "SMTP")
+
+-- label = command line, run in the order of the labels.
+local commands = {}
+for _, label in ipairs(settings:get_section(SECTION .. "/commands")) do
+  table.insert(commands, { label = label, line = settings:get_string(SECTION .. "/commands", label, "") })
+end
+table.sort(commands, function(a, b) return a.label < b.label end)
+
+-- 'check_process "filter=a b" x' -> "check_process", { "filter=a b", "x" }
+local function split_args(line)
+  local out, word, quoted = {}, "", false
+  for ch in line:gmatch(".") do
+    if ch == '"' then
+      quoted = not quoted
+    elseif ch:match("%s") and not quoted then
+      if word ~= "" then table.insert(out, word) end
+      word = ""
+    else
+      word = word .. ch
+    end
+  end
+  if word ~= "" then table.insert(out, word) end
+  return table.remove(out, 1), out
+end
+
+local function on_submit(_, command, code, lines, meta)
+  local text, perf_data = {}, {}
+  for message, perf in pairs(lines) do
+    table.insert(text, message)
+    if perf ~= "" then table.insert(perf_data, perf) end
+  end
+  if code ~= "ok" then
+    for _, extra in ipairs(commands) do
+      local name, args = split_args(extra.line)
+      local ran, result, message = pcall(function() return core:simple_query(name, args) end)
+      table.insert(text, "\n" .. extra.label .. ":")
+      table.insert(text, ran and message or ("failed: " .. tostring(result)))
+    end
+  end
+  -- Keep the schedule's name, host and target: they decide what the mail is
+  -- called, and where it goes.
+  return core:simple_submit(smtp_channel, command, code, table.concat(text, "\n"), table.concat(perf_data, " "),
+    { alias = meta.alias, source = meta.source, target = meta.target })
+end
+
+Registry():simple_subscription(channel, on_submit, "Add context to a mail")
+```
+
+Copy it to the agent's scripts and enable it (as root or an administrator):
+
+```
+nscp lua add --script mail_context.lua --import ./mail_context.lua
+```
+
+Then send the schedules to the script's channel, `MAIL`, and list the checks to
+run. They run in the order of their names, hence the numbers:
+
+```ini
+[/settings/scheduler/schedules/default]
+channel = MAIL
+interval = 5m
+
+[/settings/mail context/commands]
+1 large processes = check_process "filter=working_set > 400M" "top-syntax=${list}" "detail-syntax=${exe} ${working_set}"
+2 services = check_service
+```
+
+The mail then reads (from a run with a disk threshold the disk was sure to
+break):
+
+```
+Subject: [PROBLEM] root disk on web01.example.com is WARNING
+
+root disk on web01.example.com is WARNING
+
+WARNING /: 120.767GB/0.983TB used
+
+1 large processes:
+python3.12 459.844MB
+
+2 services:
+CRITICAL: wsl-pro=unknown
+
+In this state since 2026-12-26 10:57:51 (5s).
+
+  / used = 120.76735GB, warn 10.06853, crit 956.51123
+  / used % = 12%, warn 1, crit 95
+
+-- 
+NSClient++ on web01.example.com, check "check_drivesize", 2026-12-26 10:57:56
+```
+
+The checks run for every result that is not `OK`, whether or not it is mailed,
+so list quick ones. What they say leaves the host with the mail, as the
+diagnostics do.
+
+---
+
 ## What it cannot do
 
 - **A dead agent cannot report itself.** When the agent is not running - the
@@ -380,6 +590,23 @@ for what is sent, when, and how much.
   monitoring server.
 - **No history.** The mails are the record; the agent keeps no list of past
   incidents to look at.
+
+---
+
+## Troubleshooting
+
+`nscp smtp test` prints why a mail was not sent. For the running agent, look in
+the log: `journalctl -u nsclient` on Linux, `nsclient.log` on Windows.
+
+| Symptom | Cause |
+|---------|-------|
+| A mail for every result | The target does not set `notify = changes`. |
+| No mail for a problem | It has not lasted for `confirm` results yet, or it is below `minimum status`. |
+| No mail at all from a schedule | It has no `channel = SMTP`, so its results go to `NSCA`. |
+| No recovery, and reminders for a check that is fine | The schedule has a `report` without `ok`. Remove it, and use `minimum status` on the target instead. |
+| `server did not advertise STARTTLS` | `security = starttls` against a server or port without it. Port 465 needs `security = tls`. |
+| `refusing to send AUTH credentials in clear` | A password together with `security = none`. |
+| The server rejects the agent's host name | It checks the name the agent introduces itself with. Set `ehlo-hostname` on the target to a name that is in DNS. |
 
 ---
 
