@@ -83,14 +83,21 @@ typedef std::function<bool(const std::string &)> in_use_probe;
 // moved. Always false elsewhere.
 bool is_in_use(const std::string &file);
 
+// Why a switch of layout would leave the agent without its stored state: there
+// is a store at `from`, and something else in its folder at `to`, which a
+// migration keeps. Empty when there is no such conflict. For a caller that can
+// stop and ask; an installer that is run again keeps the destination's.
+std::string find_store_conflict(const std::string &from, const std::string &to);
+
 // Work out what moving `from` -> `to` would do, without touching anything.
 migration_report plan_migration(const std::string &from, const std::string &to,
                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use);
 
 // Do it. Under adopt_existing, idempotent: an entry already at the target is
 // left alone, so a second run is a no-op and a half-finished run can be repeated
-// safely. Files are moved, never copied-then-deleted - agent-state.json is the
-// only copy of the fleet private key.
+// safely. An empty storage\ at the target counts as none. Files are moved, never
+// copied-then-deleted - agent-state.json is the only copy of the fleet private
+// key. The store is the exception, see below.
 //
 // `to` must already exist. That is not laziness: on Windows the destination
 // has to be created *and* locked down before any secret is written into it, and
@@ -99,8 +106,9 @@ migration_report plan_migration(const std::string &from, const std::string &to,
 // configuration and the private key sit somewhere world-readable.
 //
 // The agent's database (storage\) has to be closed. If something has it open,
-// `in_use` says so and nothing at all is moved. It moves last, and only when
-// nothing before it failed.
+// `in_use` says so and nothing at all is moved. It is copied before anything else
+// moves, so that a copy that fails leaves everything as it was, and the original
+// is removed last, when nothing else failed.
 //
 // Pass require_pristine on the first switch into a folder the caller just
 // created and adopted; see destination_policy.

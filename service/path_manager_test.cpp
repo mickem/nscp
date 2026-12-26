@@ -502,6 +502,68 @@ TEST_F(LayoutMigrationTest, TheStoreIsCopiedToAnotherVolumeWholeOrNotAtAll) {
 }
 #endif
 
+// The store is copied before anything else moves, so there is nothing to put
+// back when that fails.
+TEST_F(LayoutMigrationTest, NothingMovesWhenTheStoreCannotBeCopied) {
+  write(from_ / "nsclient.ini", "CONFIG");
+  write(from_ / "security" / "agent-state.json", "IDENTITY");
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  // Cannot be copied: it points nowhere.
+  boost::system::error_code ec;
+  boost::filesystem::create_symlink("nowhere", from_ / "storage" / "broken", ec);
+  if (ec) GTEST_SKIP() << "cannot create a symbolic link here";
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string());
+  EXPECT_FALSE(report.ok());
+  EXPECT_EQ(action_for(report, "storage/"), nscp::paths::migration_action::failed);
+  EXPECT_EQ(read(from_ / "nsclient.ini"), "CONFIG");
+  EXPECT_EQ(read(from_ / "security" / "agent-state.json"), "IDENTITY");
+  EXPECT_EQ(read(from_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_FALSE(exists(to_ / "nsclient.ini"));
+  EXPECT_FALSE(exists(to_ / "security"));
+  EXPECT_FALSE(exists(to_ / "storage"));
+}
+
+TEST_F(LayoutMigrationTest, AFolderInTheStoreMovesWithIt) {
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  write(from_ / "storage" / "backup" / "old" / "nsclient.sqlite3", "BACKUP");
+  EXPECT_TRUE(nscp::paths::apply_migration(from_.string(), to_.string()).ok());
+  EXPECT_EQ(read(to_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_EQ(read(to_ / "storage" / "backup" / "old" / "nsclient.sqlite3"), "BACKUP");
+  EXPECT_FALSE(exists(from_ / "storage"));
+}
+
+// Made ahead of the migration, to let the service's account into it.
+TEST_F(LayoutMigrationTest, TheStoreMovesIntoAnEmptyFolder) {
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  boost::filesystem::create_directories(to_ / "storage");
+  EXPECT_EQ(nscp::paths::find_store_conflict(from_.string(), to_.string()), "");
+  EXPECT_EQ(action_for(nscp::paths::plan_migration(from_.string(), to_.string()), "storage/"), nscp::paths::migration_action::moved);
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string());
+  EXPECT_TRUE(report.ok());
+  EXPECT_EQ(action_for(report, "storage/"), nscp::paths::migration_action::moved);
+  EXPECT_EQ(read(to_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_FALSE(exists(from_ / "storage"));
+}
+
+TEST_F(LayoutMigrationTest, AnotherStoreAtTheDestinationIsAConflict) {
+  EXPECT_EQ(nscp::paths::find_store_conflict(from_.string(), to_.string()), "");
+  write(to_ / "storage" / "nsclient.sqlite3", "OTHER");
+  EXPECT_EQ(nscp::paths::find_store_conflict(from_.string(), to_.string()), "");
+  boost::filesystem::create_directories(from_ / "storage");
+  EXPECT_EQ(nscp::paths::find_store_conflict(from_.string(), to_.string()), "");
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  EXPECT_NE(nscp::paths::find_store_conflict(from_.string(), to_.string()).find("would be left behind"), std::string::npos);
+
+  // An installer that is run again keeps the one that is there.
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string());
+  EXPECT_TRUE(report.ok());
+  EXPECT_EQ(action_for(report, "storage/"), nscp::paths::migration_action::blocked);
+  EXPECT_EQ(read(to_ / "storage" / "nsclient.sqlite3"), "OTHER");
+  EXPECT_EQ(read(from_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+}
+
 // After a failure the layout stays as it was, so the store has to as well.
 TEST_F(LayoutMigrationTest, TheStoreStaysWhenSomethingElseCouldNotBeMoved) {
   write(from_ / "nsclient.ini", "CONFIG");

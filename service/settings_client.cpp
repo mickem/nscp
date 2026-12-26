@@ -132,6 +132,12 @@ int nsclient_core::settings_client::migrate_layout(const std::string &mode, cons
     core_->get_storage_manager()->close();
     std::cout << (dry_run ? "Would migrate" : "Migrating") << " from " << from << std::endl << "                to " << to << std::endl << std::endl;
 
+    const std::string conflict = nscp::paths::find_store_conflict(from, to);
+    if (!conflict.empty()) {
+      error_msg(__FILE__, __LINE__, "Refusing to migrate: " + conflict + ". Nothing has been moved.");
+      return -1;
+    }
+
     // Switching into the modern layout means moving the configuration and the
     // fleet private key into a folder we are about to create and lock down; it
     // must be empty first, or a file already there is silently adopted as the
