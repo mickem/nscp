@@ -25,7 +25,10 @@ The folder is the path variable `${storage-path}`: `${data-path}` on Unix,
 which is `/var/lib/nsclient` (under `/usr/local` on macOS), and
 `${shared-path}\storage` on Windows, so there it follows the
 [layout](file-layout.md#windows) with the rest of the agent's writable state,
-and `nscp settings --migrate-layout` moves it along. It is the same folder
+and `nscp settings --migrate-layout` moves it along. That migration refuses
+while the database is in use, and fails, with the store put back where it was
+and nothing else moved, when the folder cannot be restricted to SYSTEM and
+Administrators at its new place. It is the same folder
 whoever runs `nscp`, so the service and `nscp storage` find the same file. Like
 every path variable it can be moved, with `[paths] storage-path = ...` in
 `boot.ini`; a store that exists already is not moved by that, so stop the

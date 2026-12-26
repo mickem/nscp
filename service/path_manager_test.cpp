@@ -470,6 +470,56 @@ TEST_F(LayoutMigrationTest, MovesNothingWhileTheDatabaseIsInUse) {
   EXPECT_FALSE(exists(to_ / "nsclient.ini"));
 }
 
+TEST_F(LayoutMigrationTest, AStoreThatCannotBeRestrictedIsPutBackAndNothingElseMoves) {
+  write(from_ / "nsclient.ini", "CONFIG");
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  write(from_ / "storage" / "nsclient.sqlite3-wal", "WAL");
+  std::string asked;
+  const nscp::paths::store_restrictor refuses = [&asked](const std::string &folder, std::string &detail) {
+    asked = folder;
+    detail = "could not be restricted to SYSTEM and administrators (access denied)";
+    return false;
+  };
+  const auto policy = nscp::paths::destination_policy::adopt_existing;
+  const nscp::paths::in_use_probe idle = [](const std::string &) { return false; };
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), policy, idle, refuses);
+  EXPECT_FALSE(report.ok());
+  EXPECT_EQ(action_for(report, "storage/"), nscp::paths::migration_action::failed);
+  EXPECT_EQ(boost::filesystem::path(asked), to_ / "storage");
+  std::string text;
+  for (const std::string &line : report.describe()) text += line + "\n";
+  EXPECT_NE(text.find("could not be restricted"), std::string::npos) << text;
+  EXPECT_NE(text.find("moved back"), std::string::npos) << text;
+  // The store is whole where it was, and the destination has none of it.
+  EXPECT_EQ(read(from_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_EQ(read(from_ / "storage" / "nsclient.sqlite3-wal"), "WAL");
+  EXPECT_FALSE(exists(to_ / "storage"));
+  // Nothing after it was touched, so the layout cannot be switched on this.
+  EXPECT_EQ(read(from_ / "nsclient.ini"), "CONFIG");
+  EXPECT_FALSE(exists(to_ / "nsclient.ini"));
+}
+
+TEST_F(LayoutMigrationTest, AWarningAboutTheStoreDoesNotFailTheMigration) {
+  write(from_ / "nsclient.ini", "CONFIG");
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  const nscp::paths::store_restrictor warns = [](const std::string &, std::string &detail) {
+    detail = "WARNING: The service runs as CORP\\svc, which cannot use it";
+    return true;
+  };
+  const auto policy = nscp::paths::destination_policy::adopt_existing;
+  const nscp::paths::in_use_probe idle = [](const std::string &) { return false; };
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), policy, idle, warns);
+  EXPECT_TRUE(report.ok());
+  EXPECT_EQ(action_for(report, "storage/"), nscp::paths::migration_action::moved);
+  std::string text;
+  for (const std::string &line : report.describe()) text += line + "\n";
+  EXPECT_NE(text.find("WARNING: The service runs as"), std::string::npos) << text;
+  EXPECT_EQ(read(to_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_EQ(read(to_ / "nsclient.ini"), "CONFIG");
+}
+
 TEST_F(LayoutMigrationTest, DryRunWorksBeforeTheDestinationExists) {
   // The preview has to work before the caller has created and secured the
   // destination, or it cannot be used to decide whether to go ahead.

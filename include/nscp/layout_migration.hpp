@@ -83,6 +83,14 @@ typedef std::function<bool(const std::string &)> in_use_probe;
 // moved. Always false elsewhere.
 bool is_in_use(const std::string &file);
 
+// Gives the folder the store was moved into its own access list (SYSTEM and
+// Administrators), and says in `detail` what there is to say about it. False
+// when it could not: the migration then fails that step, puts the store back
+// and moves nothing else.
+typedef std::function<bool(const std::string &folder, std::string &detail)> store_restrictor;
+// The real one on Windows; elsewhere there is nothing to do and it says yes.
+bool restrict_storage(const std::string &folder, std::string &detail);
+
 // Work out what moving `from` -> `to` would do, without touching anything.
 migration_report plan_migration(const std::string &from, const std::string &to,
                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use);
@@ -101,12 +109,15 @@ migration_report plan_migration(const std::string &from, const std::string &to,
 // The agent's database (storage\) is moved first, with its journal files, and
 // has to be closed: a copy taken of one that is being written is not a
 // database. If something has it open, `in_use` says so and nothing at all is
-// moved: the service has to be stopped first.
+// moved: the service has to be stopped first. The same goes for a folder that
+// cannot be given its own access list at the destination: the step fails, the
+// store is where it was, and nothing else has moved.
 //
 // Pass require_pristine on the first switch into a folder the caller just
 // created and adopted; see destination_policy.
 migration_report apply_migration(const std::string &from, const std::string &to,
-                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use);
+                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use,
+                                 const store_restrictor &restrict_store = &restrict_storage);
 
 // ---------------------------------------------------------------------------
 // Getting the destination ready - the part both callers must do identically.
