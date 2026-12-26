@@ -1259,10 +1259,11 @@ This command also supports the [common filter keywords](../common-options.md#com
 
 ## Configuration
 
-| Path / Section                                    | Description |
-|---------------------------------------------------|-------------|
-| [/settings/docker](#/settings/docker)             |             |
-| [/settings/docker/facts](#/settings/docker/facts) |             |
+| Path / Section                                                | Description |
+|---------------------------------------------------------------|-------------|
+| [/settings/docker](#/settings/docker)                         |             |
+| [/settings/docker/diagnostics](#/settings/docker/diagnostics) |             |
+| [/settings/docker/facts](#/settings/docker/facts)             |             |
 
 
 ### /settings/docker <a id="/settings/docker"></a>
@@ -1345,6 +1346,63 @@ Timeout for talking to the daemon, in seconds.
 [/settings/docker]
 # TIMEOUT
 timeout=10
+```
+
+### /settings/docker/diagnostics <a id="/settings/docker/diagnostics"></a>
+
+
+
+| Key                                                            | Default Value | Description                            |
+|----------------------------------------------------------------|---------------|----------------------------------------|
+| [containers](#docker-containers-diagnostics)                   | false         | DOCKER CONTAINERS DIAGNOSTICS          |
+| [containers interval](#docker-containers-diagnostics-interval) | 30s           | DOCKER CONTAINERS DIAGNOSTICS INTERVAL |
+
+
+```ini
+# 
+[/settings/docker/diagnostics]
+containers=false
+containers interval=30s
+```
+
+#### DOCKER CONTAINERS DIAGNOSTICS <a id="/settings/docker/diagnostics/containers"></a>
+
+Produce the docker.containers diagnostics table: every container the daemon knows, the ones in trouble first - its names (the same value check_docker calls \`names\`), image, state and the daemon's status line, how often it has been restarted, how it last exited and whether that was an out-of-memory kill, and when it last started. Never a command line, environment or mount. Read on a thread of its own every 'containers interval': one listing plus one inspect per container, at most 100 inspects a round, the containers that are not running first. Kept with a failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is on. Container names, images and states leave the host with it.
+
+
+| Key            | Description                                                   |
+|----------------|---------------------------------------------------------------|
+| Path:          | [/settings/docker/diagnostics](#/settings/docker/diagnostics) |
+| Key:           | containers                                                    |
+| Default value: | `false`                                                       |
+
+
+**Sample:**
+
+```
+[/settings/docker/diagnostics]
+# DOCKER CONTAINERS DIAGNOSTICS
+containers=false
+```
+
+#### DOCKER CONTAINERS DIAGNOSTICS INTERVAL <a id="/settings/docker/diagnostics/containers interval"></a>
+
+How often the containers are read while 'containers' is on. Duration, at least 10s, e.g. 30s.
+
+
+| Key            | Description                                                   |
+|----------------|---------------------------------------------------------------|
+| Path:          | [/settings/docker/diagnostics](#/settings/docker/diagnostics) |
+| Key:           | containers interval                                           |
+| Default value: | `30s`                                                         |
+
+
+**Sample:**
+
+```
+[/settings/docker/diagnostics]
+# DOCKER CONTAINERS DIAGNOSTICS INTERVAL
+containers interval=30s
 ```
 
 ### /settings/docker/facts <a id="/settings/docker/facts"></a>
