@@ -202,6 +202,9 @@ check's own message as UNKNOWN.
 *   On Windows the loopback (`Loopback Pseudo-Interface 1`) is not listed under `interface`: `check_network` lists
     network adapters, and it is not one. Interfaces may also be listed in another order than NCPA's.
 *   A walk of the root fills `cpu/percent` and `services`, which NCPA leaves empty there.
+*   `disk/logical` lists the mounts NSClient++ can see. The packaged systemd unit runs it in a mount namespace of its
+    own, where systemd's per-service credential mounts (`/run/credentials/<unit>`, `ramfs`, size 0) are not
+    mounted, so the ones NCPA lists there are missing.
 *   `disk/mount`, `disk/physical`, a disk's `opts`, `max_file_length` and `max_path_length`, an interface's `dropin`
     and `dropout`, and a process's CPU and memory values have no source and are left out. A process check therefore
     has no "Processes Matched" list below its line and no `cpu` or `memory` perfdata, and the processes filters

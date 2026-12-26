@@ -47,7 +47,7 @@ Because NSClient++ serves the same API, a host can change agent without its serv
 2. Older NCPA releases remain in its archive: 2.4.1 was the last for 32-bit Windows, 1.8.1 the last for XP.
 3. A legacy build that is installed by hand.
 4. The README lists x86-64 builds only.
-5. NSClient++: Apple silicon only, experimental, without the log-file checks and disk I/O. NCPA: macOS 13 and later.
+5. NSClient++: Apple silicon only, experimental, without the log-file checks. NCPA: macOS 13 and later.
 6. NCPA is Python, packaged together with its interpreter, so the host needs no Python of its own.
 
 See [Supported platforms](../setup/supported-platforms.md) and [Installing](../setup/installing.md).
