@@ -29,6 +29,10 @@
 #include "storage_manager.hpp"
 #include "storage_query_handler.hpp"
 #include "storage_test_helpers.hpp"
+#ifdef WIN32
+#include <list>
+#include <win/acl.hpp>
+#endif
 #ifdef NSCP_HAVE_SQLITE
 #include <sqlite3.h>
 #ifndef WIN32
@@ -1122,6 +1126,44 @@ TEST_F(SqliteStorageTest, a_database_created_by_root_is_handed_to_the_owner_of_i
   }
   EXPECT_TRUE(logger_->errors.empty());
 }
+
+// The folder is made here as well, and a journal needs one it can write to.
+TEST_F(SqliteStorageTest, a_storage_folder_created_by_root_is_handed_to_the_owner_of_the_data_path) {
+  if (::geteuid() != 0) GTEST_SKIP() << "only root can give a folder away";
+  const uid_t service_uid = 65534;
+  ASSERT_EQ(0, ::chown(dir_.string().c_str(), service_uid, 65534));
+  const boost::filesystem::path folder = dir_ / "a" / "b";
+  path_->add_overrides({{"storage-path", folder.string()}});
+
+  store_->load();
+  put(kWeb, "ctx", "key", "value");
+  for (const boost::filesystem::path &made : {dir_ / "a", folder, folder / "nsclient.sqlite3"}) {
+    struct stat st = {};
+    ASSERT_EQ(0, ::stat(made.string().c_str(), &st)) << made;
+    EXPECT_EQ(service_uid, st.st_uid) << made;
+  }
+  EXPECT_TRUE(logger_->errors.empty());
+  EXPECT_TRUE(logger_->warnings.empty());
+}
+
+// A folder that is there already is not taken from whoever it belongs to: the
+// command says that the service cannot use it, and how to change that.
+TEST_F(SqliteStorageTest, a_storage_folder_the_service_cannot_use_is_warned_about) {
+  if (::geteuid() != 0) GTEST_SKIP() << "needs folders of two accounts, so root";
+  ASSERT_EQ(0, ::chown(dir_.string().c_str(), 65534, 65534));
+  const boost::filesystem::path folder = dir_ / "roots";
+  boost::filesystem::create_directories(folder);
+  path_->add_overrides({{"storage-path", folder.string()}});
+
+  store_->load();
+  put(kWeb, "ctx", "key", "value");
+  struct stat st = {};
+  ASSERT_EQ(0, ::stat(folder.string().c_str(), &st));
+  EXPECT_EQ(0u, st.st_uid);
+  ASSERT_EQ(1u, logger_->warnings.size());
+  EXPECT_NE(std::string::npos, logger_->warnings.front().find("cannot use " + folder.string()));
+  EXPECT_NE(std::string::npos, logger_->warnings.front().find("chown --reference="));
+}
 #endif
 
 #ifndef WIN32
@@ -1610,3 +1652,27 @@ TEST_F(SqliteStorageTest, a_read_of_nothing_stored_still_creates_nothing_with_a_
 #endif  // NSCP_HAVE_SQLITE
 
 }  // namespace
+
+#ifdef WIN32
+// Whether this can be restricted depends on who runs the test. Either way
+// there is a folder, this process can still use it, and one that could not be
+// restricted is not passed off as one that was.
+TEST(StorageFiles, a_store_folder_is_restricted_or_said_not_to_be) {
+  const boost::filesystem::path parent = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("nscp-storage-folder-%%%%-%%%%");
+  const boost::filesystem::path folder = parent / "storage";
+  std::vector<std::string> lines;
+  std::string error;
+  ASSERT_TRUE(nsclient::core::storage_files::create_folder(folder.string(), true, "", error, [&lines](const std::string &line) { lines.push_back(line); }))
+      << error;
+  bool said_open = false;
+  for (const std::string &line : lines) {
+    if (line.find("without administrator rights") != std::string::npos || line.find("could not restrict") != std::string::npos) said_open = true;
+  }
+  std::list<std::string> errors;
+  EXPECT_NE(said_open, nsclient::windows_acl::is_protected(folder.string(), errors));
+  std::ofstream((folder / "probe").string().c_str()) << "x";
+  EXPECT_TRUE(boost::filesystem::exists(folder / "probe"));
+  boost::system::error_code ec;
+  boost::filesystem::remove_all(parent, ec);
+}
+#endif

@@ -12,12 +12,17 @@
 #include <cstring>
 #endif
 
-#include "storage_files.hpp"
-
 #include <boost/filesystem.hpp>
 #include <list>
+#include <net/socket/socket_helpers.hpp>
 #include <str/utf8.hpp>
+#include <vector>
 #include <win/acl.hpp>
+
+#include "storage_files.hpp"
+#ifdef WIN32
+#include <win/service_account.hpp>
+#endif
 
 namespace nsclient {
 namespace core {
@@ -35,36 +40,82 @@ bool token_has(const WELL_KNOWN_SID_TYPE type) {
   BOOL member = FALSE;
   return ::CheckTokenMembership(nullptr, sid, &member) != 0 && member != FALSE;
 }
+
+// Restricts a folder this process has just made to SYSTEM and Administrators,
+// and says what is wrong with it afterwards, if anything.
+void restrict_folder(const std::string &folder, const reporter &report) {
+  const service_account::identity service = service_account::resolve();
+  std::list<std::string> errors;
+  if (token_has(WinBuiltinAdministratorsSid)) {
+    if (windows_acl::protect_directory_for(folder, service, errors)) {
+      // What there is to say about it all the same: a service that has no
+      // access to it.
+      for (const std::string &e : errors) report(e);
+      return;
+    }
+    for (const std::string &e : errors) report("acl: " + e);
+    report("could not restrict " + folder + " to SYSTEM and Administrators: what the agent stores can be read by every user who can read the folder it is in");
+    return;
+  }
+  // SYSTEM and Administrators are the only ones left with access, so a process
+  // that is neither (a service with an account of its own) would shut itself
+  // out of the folder it has just made. It is fine as it is where the folder
+  // around it is for the three of them.
+  if (windows_acl::inspect_protection_for(folder, service, errors) == windows_acl::protection::restricted) return;
+  report(folder + " was created without administrator rights, so it has the permissions of the folder it is in. Where that one can be read by every user, so " +
+         "can what the agent stores: restrict it to SYSTEM, Administrators and the service's account");
+  warn_unusable(folder, report);
+}
 }  // namespace
 #endif
 
-bool create_folder(const std::string &folder, const bool lock_down, std::string &error, const reporter &report) {
+void warn_unusable(const std::string &folder, const reporter &report) {
+#ifdef WIN32
+  const service_account::identity service = service_account::resolve();
+  if (service.type != service_account::identity::kind::account) return;
+  // Not being allowed to look says nothing about the service, unless this is
+  // the service.
+  std::list<std::string> ignored;
+  if (!service_account::caller_is_service(service) && windows_acl::inspect_protection_for(folder, service, ignored) == windows_acl::protection::unknown) {
+    return;
+  }
+  const std::string warning = service_account::access_warning(service, {folder}, true);
+  if (!warning.empty()) report(warning);
+#else
+  static_cast<void>(folder);
+  static_cast<void>(report);
+#endif
+}
+
+bool create_folder(const std::string &folder, const bool lock_down, const std::string &owner_reference, std::string &error, const reporter &report) {
   if (folder.empty()) return true;
   boost::system::error_code ec;
   if (boost::filesystem::is_directory(folder, ec)) return true;
+#ifndef WIN32
+  // Every level that is missing, outermost first: each is made here, and so
+  // each is the service's to be able to use.
+  std::vector<std::string> missing;
+  for (boost::filesystem::path level = folder; !level.empty() && !boost::filesystem::exists(level, ec); level = level.parent_path()) {
+    missing.insert(missing.begin(), level.string());
+  }
+#endif
   boost::filesystem::create_directories(folder, ec);
   if (ec) {
     error = "could not create " + folder + ": " + utf8::utf8_from_native(ec.message());
     return false;
   }
 #ifdef WIN32
-  if (!lock_down) return true;
-  // SYSTEM and Administrators are the only ones left with access, so only a
-  // process that is one of them may do it: a service with an account of its
-  // own would shut itself out of the folder it has just made.
-  if (!token_has(WinBuiltinAdministratorsSid)) {
-    report(folder + " was created by an account that is not an administrator, so it has the permissions of the folder it is in. Where that one can be read by "
-                    "every user, so can what the agent stores: restrict it to SYSTEM, Administrators and the service's account");
-    return true;
-  }
-  std::list<std::string> errors;
-  if (!windows_acl::protect_directory(folder, errors)) {
-    for (const std::string &e : errors) report("acl: " + e);
-    report("could not restrict " + folder + " to SYSTEM and Administrators: what the agent stores can be read by every user who can read the folder it is in");
-  }
+  static_cast<void>(owner_reference);
+  if (lock_down) restrict_folder(folder, report);
 #else
   static_cast<void>(lock_down);
-  static_cast<void>(report);
+  if (owner_reference.empty()) return true;
+  for (const std::string &level : missing) {
+    std::string handoff;
+    if (socket_helpers::adopt_file_owner(level, owner_reference, handoff) == socket_helpers::owner_handoff::failed) {
+      report(handoff + ". The service may not be able to use its store; fix it with: " + socket_helpers::chown_repair_hint(level, owner_reference, false));
+    }
+  }
 #endif
   return true;
 }

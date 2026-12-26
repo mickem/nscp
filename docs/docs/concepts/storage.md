@@ -170,7 +170,7 @@ as they are rather than replace them with what this run gathers.
 
 ## Permissions and ownership
 
-The store holds private values, so only the account the agent runs as and
+The store holds private values, so only the account the service runs as and
 administrators may read it.
 
 **On Unix** the database and its `-wal` and `-shm` files are readable and
@@ -179,9 +179,11 @@ with wider permissions is tightened when it is opened. On a packaged Linux
 install `/var/lib/nsclient` belongs to the service account, `nsclient`, and the
 service creates the database there itself. When a command run as root (the
 package's install script, `sudo nscp ...`) is the first to create it, the
-database is handed to the owner of the directory it is in, so the service can
-still write it; if that fails, the error names the `chown` that repairs it. An
-imported `nsclient.db.bak` is made `0600` too.
+database is handed to the owner of the directory it is in, and a folder created
+for it to the owner of `${data-path}`, so the service can still write it. If
+that fails, or a folder that was there already is one the service cannot use,
+the message names the `chown` that repairs it. An imported `nsclient.db.bak` is
+made `0600` too.
 
 **On Windows** the `storage` folder is restricted to SYSTEM and Administrators
 when the agent creates it, or when a layout migration moves it, in both
@@ -194,9 +196,16 @@ closes. Three cases are yours to look after:
   permissions you gave it, and so does a `storage` folder that was there before
   the agent.
 - **A service that runs under an account of its own** needs *Modify* on the
-  `storage` folder. If it creates the folder itself, without being an
-  administrator, it cannot restrict it: a warning is logged, and you should
-  restrict the folder to SYSTEM, Administrators and that account.
+  `storage` folder, and the agent never grants it by itself. A command that
+  creates or moves the folder, or writes to the store, says so when the account
+  has no access, with the `icacls` command to run, and so does the service,
+  which until then keeps its state in memory. What you grant is left in place. A folder created
+  in a modern shared folder that already lets the account in inherits that
+  entry; one that was there first needs its own. If the service creates the
+  folder itself without being an administrator, it cannot restrict it: unless
+  the folder around it is already closed to other users, a warning is logged,
+  and you should restrict the folder to SYSTEM, Administrators and that account.
+  The commands are in [User account](../setup/securing.md#user-account).
 - **`nsclient.db.bak`** stays in LocalSystem's profile folder, which only SYSTEM
   and Administrators can open.
 

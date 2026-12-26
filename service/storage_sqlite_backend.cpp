@@ -399,17 +399,29 @@ bool storage_sqlite_backend::ensure_open() {
 
 bool storage_sqlite_backend::prepare_file(const std::string &file, std::string &error, const access how) {
   const storage_files::reporter warn = [this](const std::string &line) { LOG_WARN_CORE("Storage: " + line); };
+  const std::string folder = boost::filesystem::path(file).parent_path().string();
+  boost::system::error_code ec;
+  if (!standalone_ && how != access::read && boost::filesystem::is_directory(folder, ec)) storage_files::warn_unusable(folder, warn);
   if (how == access::create) {
     // The default folder is the store's own, and restricted to those who may
     // read it as it is made. One an operator named is the operator's.
     const bool own_folder = !standalone_ && !path_->is_overridden("storage-path");
-    if (!storage_files::create_folder(boost::filesystem::path(file).parent_path().string(), own_folder, error, warn)) return false;
+    const std::string service_reference = standalone_ ? std::string() : path_->expand_path("${data-path}");
+    if (!storage_files::create_folder(folder, own_folder, service_reference, error, warn)) return false;
     bool created = false;
     if (!storage_files::create_private(file, created, error)) return false;
     if (created && !standalone_) hand_to_directory_owner(file);
   }
   if (!standalone_) {
     for (const char *suffix : {"", "-wal", "-shm"}) storage_files::make_private(file + suffix, warn);
+#ifndef WIN32
+    // Made (or left) by somebody the service is not. On Windows the folder
+    // says who may use the database, and has been seen to.
+    if (how != access::read) {
+      const std::string warning = socket_helpers::service_access_warning({folder, file}, path_->expand_path("${data-path}"), true);
+      if (!warning.empty()) warn(warning);
+    }
+#endif
   }
   return true;
 }

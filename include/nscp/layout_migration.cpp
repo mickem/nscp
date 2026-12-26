@@ -97,13 +97,15 @@ std::string reset_acl_after_rename(const fs::path &moved) {
 
 // The database's folder grants only SYSTEM and Administrators in either layout:
 // the shared folder around it is readable by every user in the legacy one. Its
-// contents inherit that. Same contract as reset_acl_after_rename.
+// contents inherit that. Same contract as reset_acl_after_rename; what comes
+// back can also be that the service has no access to it.
 std::string restrict_storage(const fs::path &folder) {
 #ifdef WIN32
   std::list<std::string> errors;
-  if (nsclient::windows_acl::protect_directory(folder.string(), errors)) return "";
+  const bool restricted = nsclient::windows_acl::protect_directory(folder.string(), errors);
   std::string joined;
   for (const std::string &e : errors) joined += (joined.empty() ? "" : "; ") + e;
+  if (restricted) return joined.empty() ? "" : "WARNING: " + joined;
   return "could not be restricted to SYSTEM and administrators (" + joined + ")";
 #else
   static_cast<void>(folder);
@@ -304,7 +306,7 @@ void migrate_tree(const fs::path &from, const fs::path &to, const std::string &n
       boost::system::error_code create_ec;
       fs::create_directories(target_dir, create_ec);
       const std::string warning = restrict_storage(target_dir);
-      if (!warning.empty()) detail += ", but " + warning;
+      if (!warning.empty()) detail += "; " + warning;
     }
     if (!move_tree_by_copy(source_dir, target_dir, copy_error)) {
       return report.steps.push_back(

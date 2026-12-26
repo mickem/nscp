@@ -77,13 +77,14 @@ class recording_logger : public nsclient::logging::logger {
   void debug(const std::string &, const char *, int, const std::string &message) override { debugs.push_back(message); }
   std::vector<std::string> infos;
   void info(const std::string &, const char *, int, const std::string &message) override { infos.push_back(message); }
-  void warning(const std::string &, const char *, int, const std::string &) override {}
+  std::vector<std::string> warnings;
+  void warning(const std::string &, const char *, int, const std::string &message) override { warnings.push_back(message); }
   void error(const std::string &, const char *, int, const std::string &message) override { errors.push_back(message); }
   void critical(const std::string &, const char *, int, const std::string &message) override { errors.push_back(message); }
   bool should_trace() const override { return false; }
   bool should_debug() const override { return false; }
   bool should_info() const override { return false; }
-  bool should_warning() const override { return false; }
+  bool should_warning() const override { return true; }
   bool should_error() const override { return true; }
   bool should_critical() const override { return true; }
   void raw(const std::string &) override {}

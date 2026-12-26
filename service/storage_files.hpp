@@ -25,13 +25,22 @@ namespace storage_files {
 // Is given one line for each thing that could not be done.
 typedef std::function<void(const std::string &)> reporter;
 
-// Creates `folder` when it is missing. With `lock_down`, a folder this call
-// creates is restricted to SYSTEM and Administrators on Windows, before
-// anything is written into it. One that is there already is left with the
-// permissions it has: they are the migration's, or an operator's who runs the
-// service under an account of its own. False, with why, when there is no
-// folder afterwards; failing to restrict it is only reported.
-bool create_folder(const std::string &folder, bool lock_down, std::string &error, const reporter &report);
+// Creates `folder` when it is missing, for the service rather than for whoever
+// runs this. On Unix every level that is created is handed to the owner of
+// `owner_reference`, when root runs this (nothing is when it is empty). On
+// Windows a folder this call creates is, with `lock_down`, restricted to SYSTEM
+// and Administrators before anything is written into it, or left as it is when
+// this process is neither: it would shut itself out. A service with an account
+// of its own is not let in, only warned about. One that is there already is
+// left with the permissions it has. False, with why, when there is no folder
+// afterwards; what else goes wrong is only reported.
+bool create_folder(const std::string &folder, bool lock_down, const std::string &owner_reference, std::string &error, const reporter &report);
+
+// Windows: reports a store folder that is there already when the service runs
+// under an account of its own that cannot use it, with the command that lets
+// it in. Silent when this process cannot tell. Nothing to do elsewhere, where
+// socket_helpers::service_access_warning() has the answer.
+void warn_unusable(const std::string &folder, const reporter &report);
 
 // Creates `file` empty and readable by this account only, unless there is
 // something under that name; `created` says which. On Windows nothing is

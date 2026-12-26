@@ -33,5 +33,9 @@ version is known to have been abused.
 **What to do:** nothing on a default installation. A folder you name with
 `[paths] storage-path` keeps the permissions you give it: restrict it to the
 service's account and administrators. If the service runs on Windows under an
-account of its own, see
+account of its own, the agent does not let that account into the `storage`
+folder; it warns, with the `icacls` command to run. An entry you add stays, as
+described in
+[this notice](notices.md#an-access-entry-for-the-services-own-account-is-left-in-place).
+See also
 [Permissions and ownership](../concepts/storage.md#permissions-and-ownership).

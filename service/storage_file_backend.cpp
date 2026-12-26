@@ -329,14 +329,21 @@ std::string nsclient::core::storage_file_backend::get_tmp_name() const { return 
 
 std::string nsclient::core::storage_file_backend::hand_to_directory_owner(const std::string &file) const {
   // Written by a root run (`sudo nscp storage ...`), the file would be root's
-  // and the service could no longer read it. No-op unless root, and on
-  // Windows.
+  // and the service could no longer read it. Nothing on Windows: the file is
+  // in the profile of whoever runs this, never in the service's.
   if (standalone_) return std::string();
-  const std::string reference = boost::filesystem::path(file).parent_path().string();
+#ifdef WIN32
+  static_cast<void>(file);
+  return std::string();
+#else
+  const std::string folder = boost::filesystem::path(file).parent_path().string();
   std::string error;
-  if (socket_helpers::adopt_file_owner(file, reference, error) != socket_helpers::owner_handoff::failed) return std::string();
-  // The name it ends up under is the one to repair.
-  return error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(get_filename(), reference, false);
+  if (socket_helpers::adopt_file_owner(file, folder, error) == socket_helpers::owner_handoff::failed) {
+    // The name it ends up under is the one to repair.
+    return error + ". The service may not be able to read its store; fix it with: " + socket_helpers::chown_repair_hint(get_filename(), folder, false);
+  }
+  return socket_helpers::service_access_warning({folder, file}, folder, true);
+#endif
 }
 
 // ----- storage_admin (`nscp storage`) ----------------------------------------

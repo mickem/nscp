@@ -321,7 +321,8 @@ sessions). It follows the layout, and `nscp settings --migrate-layout` moves
 the folder as a whole, the database with its `-wal` and `-shm` files. The agent
 restricts it to SYSTEM and Administrators in **both** layouts, so in the legacy
 one it is closed although the install folder around it is readable by every
-user. See [Stored state](storage.md#permissions-and-ownership).
+user. A service that runs under an account of its own needs access to it in both
+layouts. See [Stored state](storage.md#permissions-and-ownership).
 
 Versions before the SQLite store kept this state in `nsclient.db`, in
 LocalSystem's profile folder on both layouts. The service brings it over the
