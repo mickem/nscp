@@ -388,7 +388,8 @@ and those of the heartbeat, which has its own, with `heartbeat subject` and
 What the target knows - for each check, its status, whether the recipient was
 told of a problem (the open incident and its thread), when it was last
 mailed, and when the last heartbeat went out - is kept in memory and saved in
-the agent's storage (`nsclient.sqlite3`) when the agent stops cleanly: a service
+the agent's storage (`nsclient.sqlite3`, see
+[Stored state](../concepts/storage.md)) when the agent stops cleanly: a service
 stop, a shutdown, or a settings reload. The next start reads it back:
 
 - An open problem is not mailed again, and its recovery is mailed in its

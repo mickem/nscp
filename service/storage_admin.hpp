@@ -92,8 +92,8 @@ struct storage_move {
 struct storage_admin_result {
   enum class code_type {
     ok,
-    // There is no store at all (no database, no file): nothing to read,
-    // nothing was created.
+    // There is no store at all (no database, no file): nothing was read and
+    // nothing was created. The message names the file looked for.
     nothing_stored,
     // Another process holds the database for longer than the busy timeout.
     // Nothing was changed; try again.
@@ -165,8 +165,10 @@ class storage_admin {
   // (a time of 0 is taken as now, last_read 0 as never read). keep_target
   // leaves an entry already there alone, refuse refuses the whole import
   // when there is one. A transient record that has already expired is not
-  // imported.
-  virtual storage_admin_result admin_import(const record_list &records, conflict_policy on_conflict, bool dry_run, storage_change_report &report) = 0;
+  // imported. Without a store there is nothing to import into (nothing_stored)
+  // unless `create` says to start one.
+  virtual storage_admin_result admin_import(const record_list &records, conflict_policy on_conflict, bool create, bool dry_run,
+                                            storage_change_report &report) = 0;
   // Delete expired entries now.
   virtual storage_admin_result admin_prune(bool dry_run, storage_change_report &report) = 0;
 };

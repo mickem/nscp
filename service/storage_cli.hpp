@@ -41,7 +41,11 @@ enum exit_code {
   // exists. Nothing was changed.
   exit_refused = 3,
   // Another process holds the database. Nothing was changed; try again.
-  exit_busy = 4
+  exit_busy = 4,
+  // There is no store where it was looked for (the message names the file).
+  // Nothing was created. Its own code, so a script can tell "nothing there"
+  // from an error, and an empty listing is always one that was read.
+  exit_not_found = 5
 };
 
 struct options {
@@ -57,6 +61,9 @@ struct options {
   bool merge = false;
   bool overwrite = false;
   bool force = false;
+  bool create = false;
+  // --database: the store to work on, instead of the agent's.
+  boost::optional<std::string> database;
   boost::optional<std::string> file;
   boost::optional<std::string> to_plugin;
   boost::optional<std::string> to_alias;
@@ -80,8 +87,10 @@ bool parse(const std::vector<std::string> &args, options &out, std::string &erro
 // to `err`. `in` is read by an import without --file.
 int run(storage_admin &store, const options &opts, std::ostream &out, std::ostream &err, std::istream &in);
 
-// The store this build keeps (SQLite, or the file store when built without).
-std::unique_ptr<storage_admin> make_store(const path_instance &path, const logging::logger_instance &logger);
+// The store this build keeps (SQLite, or the file store when built without),
+// where the agent keeps it; or, with `database`, the one in that file.
+std::unique_ptr<storage_admin> make_store(const path_instance &path, const logging::logger_instance &logger,
+                                          const boost::optional<std::string> &database = boost::none);
 
 }  // namespace storage_cli
 }  // namespace core

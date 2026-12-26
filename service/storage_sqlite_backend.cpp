@@ -21,6 +21,14 @@
 #include <net/socket/socket_helpers.hpp>
 
 #include "storage_file_backend.hpp"
+#ifdef WIN32
+#include <list>
+#include <win/acl.hpp>
+#include <win/service_account.hpp>
+#include <win/windows.hpp>
+// After windows.hpp.
+#include <shlobj.h>
+#endif
 
 // The schema. Final from the first version, so the changes planned on top of
 // it (entries that expire, last-read tracking, renaming an alias, a CLI) need
@@ -169,6 +177,17 @@ std::string sqlite_file_name(const std::string &name) {
 #endif
 }
 
+// Whether this process is the service, or runs as its account: on Windows,
+// where ${data-path} is in the profile of whoever is asking, that one's is the
+// agent's. Elsewhere it is one folder for everybody.
+bool is_service_process() {
+#ifdef WIN32
+  return nsclient::service_account::caller_is_service(nsclient::service_account::resolve());
+#else
+  return true;
+#endif
+}
+
 std::string timestamp() { return boost::posix_time::to_iso_string(boost::posix_time::second_clock::universal_time()); }
 }  // namespace
 
@@ -222,6 +241,8 @@ storage_sqlite_backend::storage_sqlite_backend(path_instance path, logging::logg
       logger_(std::move(logger)),
       file_(std::move(file)),
       legacy_file_(std::move(legacy_file)),
+      standalone_(false),
+      service_check_(&is_service_process),
       db_(nullptr),
       in_memory_(false),
       broken_(false),
@@ -261,7 +282,25 @@ storage_sqlite_backend::~storage_sqlite_backend() {
   }
 }
 
-std::string storage_sqlite_backend::get_filename() const { return path_->expand_path(file_); }
+std::unique_ptr<storage_sqlite_backend> storage_sqlite_backend::standalone(path_instance path, logging::logger_instance logger, std::string file) {
+  std::unique_ptr<storage_sqlite_backend> backend(new storage_sqlite_backend(std::move(path), std::move(logger), std::move(file), std::string()));
+  backend->standalone_ = true;
+  return backend;
+}
+
+std::string storage_sqlite_backend::get_filename() const { return standalone_ ? file_ : path_->expand_path(file_); }
+
+std::string storage_sqlite_backend::pending_legacy_file() const {
+  if (legacy_file_.empty()) return std::string();
+  if (!service_check_() && !path_->is_overridden("data-path")) return std::string();
+  const std::string file = path_->expand_path(legacy_file_);
+  return boost::filesystem::is_regular_file(file) ? file : std::string();
+}
+
+void storage_sqlite_backend::set_service_check(service_check check) {
+  boost::unique_lock<boost::recursive_timed_mutex> lock(mutex_);
+  service_check_ = check ? std::move(check) : service_check(&is_service_process);
+}
 
 void storage_sqlite_backend::set_clock(clock_type clock) {
   boost::unique_lock<boost::recursive_timed_mutex> lock(mutex_);
@@ -279,7 +318,7 @@ bool storage_sqlite_backend::is_in_memory() {
 bool storage_sqlite_backend::nothing_stored() const {
   if (db_ != nullptr) return false;
   try {
-    return !boost::filesystem::exists(get_filename()) && !boost::filesystem::is_regular_file(path_->expand_path(legacy_file_));
+    return !boost::filesystem::exists(get_filename()) && pending_legacy_file().empty();
   } catch (const std::exception &) {
     // Cannot tell: open it, and let that say what is wrong.
     return false;
@@ -367,27 +406,48 @@ bool storage_sqlite_backend::ensure_open() {
   return false;
 }
 
-storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const std::string &name, std::string &error, const bool read_only) {
+void storage_sqlite_backend::create_folder(const boost::filesystem::path &folder) {
+  if (folder.empty() || boost::filesystem::is_directory(folder)) return;
+  boost::filesystem::create_directories(folder);
+#ifdef WIN32
+  // The default folder is the store's own. The legacy layout has it in the
+  // install folder, which every user can read, and what modules store used to
+  // be in LocalSystem's profile, which they cannot. A folder an operator
+  // named keeps the permissions it has.
+  if (standalone_ || path_->is_overridden("storage-path")) return;
+  // Only SYSTEM and Administrators are left with access, so a process that is
+  // neither (a service with an account of its own) would shut itself out.
+  if (!::IsUserAnAdmin()) {
+    LOG_WARN_CORE("Storage: " + folder.string() + " was created without administrator rights, so it has the permissions of the folder it is in");
+    return;
+  }
+  std::list<std::string> errors;
+  if (!windows_acl::protect_directory(folder.string(), errors)) {
+    LOG_WARN_CORE("Storage: could not restrict " + folder.string() + " to SYSTEM and Administrators");
+  }
+  for (const std::string &e : errors) LOG_WARN_CORE("Storage: " + e);
+#endif
+}
+
+storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const std::string &name, std::string &error, const access how) {
   close_database();
   const bool memory = name == ":memory:";
   if (!memory) {
     try {
-      const boost::filesystem::path parent = boost::filesystem::path(name).parent_path();
-      if (!parent.empty() && !boost::filesystem::is_directory(parent)) {
-        boost::filesystem::create_directories(parent);
-      }
+      if (how == access::create) create_folder(boost::filesystem::path(name).parent_path());
     } catch (const std::exception &e) {
       error = utf8::utf8_from_native(e.what());
       return open_result::failed;
     }
   }
   bool created = false;
-  if (!memory) {
+  if (!memory && how == access::create) {
     boost::system::error_code ec;
     created = boost::filesystem::status(name, ec).type() == boost::filesystem::file_not_found;
   }
+  const int create_flag = how == access::create ? SQLITE_OPEN_CREATE : 0;
   sqlite3 *db = nullptr;
-  int rc = sqlite3_open_v2(sqlite_file_name(name).c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
+  int rc = sqlite3_open_v2(sqlite_file_name(name).c_str(), &db, SQLITE_OPEN_READWRITE | create_flag | SQLITE_OPEN_FULLMUTEX, nullptr);
   if (rc != SQLITE_OK) {
     error = db ? sqlite3_errmsg(db) : sqlite3_errstr(rc);
     sqlite3_close(db);
@@ -397,20 +457,23 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
   sqlite3_busy_timeout(db_, 5000);
   // Before anything is written: SQLite, as root, gives the -wal and -shm
   // files it creates the owner of the database file.
-  if (created) hand_to_directory_owner(name);
+  if (created && !standalone_) hand_to_directory_owner(name);
 
   // journal_mode answers with the mode it ended up in; anything but WAL (a
   // file system without shared memory, or :memory:) still works, with
-  // readers and the writer blocking each other.
+  // readers and the writer blocking each other. The mode is a property of the
+  // file, so opening one only to read it leaves it as it is.
   std::string mode;
   char *message = nullptr;
-  rc = sqlite3_exec(
-      db_, "PRAGMA journal_mode=WAL",
-      [](void *out, int columns, char **values, char **) {
-        if (columns > 0 && values[0] != nullptr) *static_cast<std::string *>(out) = values[0];
-        return 0;
-      },
-      &mode, &message);
+  if (how != access::read) {
+    rc = sqlite3_exec(
+        db_, "PRAGMA journal_mode=WAL",
+        [](void *out, int columns, char **values, char **) {
+          if (columns > 0 && values[0] != nullptr) *static_cast<std::string *>(out) = values[0];
+          return 0;
+        },
+        &mode, &message);
+  }
   if (rc == SQLITE_OK) {
     sqlite3_free(message);
     message = nullptr;
@@ -423,11 +486,11 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
     if (is_busy_code(rc)) return open_result::busy;
     return is_corrupt_code(rc) ? open_result::corrupt : open_result::failed;
   }
-  if (!memory && mode != "wal") {
+  if (!memory && how != access::read && mode != "wal") {
     LOG_WARN_CORE("Storage: " + name + " could not use WAL journaling (got " + mode + "), readers and writers will block each other");
   }
 
-  const open_result schema = create_or_check_schema(error, read_only);
+  const open_result schema = create_or_check_schema(error, how);
   if (schema != open_result::ok) {
     close_database();
     return schema;
@@ -448,7 +511,7 @@ storage_sqlite_backend::open_result storage_sqlite_backend::open_database(const 
     error = last_error();
     return classify(rc);
   }
-  if (created) hand_to_directory_owner(name);
+  if (created && !standalone_) hand_to_directory_owner(name);
   return open_result::ok;
 }
 
@@ -513,13 +576,12 @@ storage_sqlite_backend::open_result storage_sqlite_backend::check_tables(std::st
   return open_result::ok;
 }
 
-storage_sqlite_backend::open_result storage_sqlite_backend::create_or_check_schema(std::string &error, const bool read_only) {
+storage_sqlite_backend::open_result storage_sqlite_backend::create_or_check_schema(std::string &error, const access how) {
   // One transaction, so two agents (or an agent and a CLI) opening a new file
   // at once cannot both create the tables. A reader only looks, so it does
-  // not need the write lock up front (should it find an empty file after
-  // all, creating the tables takes it then).
+  // not need the write lock.
   char *message = nullptr;
-  int rc = sqlite3_exec(db_, read_only ? "BEGIN" : "BEGIN IMMEDIATE", nullptr, nullptr, &message);
+  int rc = sqlite3_exec(db_, how == access::read ? "BEGIN" : "BEGIN IMMEDIATE", nullptr, nullptr, &message);
   auto fail = [&](int code) {
     error = message ? message : (db_ ? sqlite3_errmsg(db_) : sqlite3_errstr(code));
     sqlite3_free(message);
@@ -556,6 +618,11 @@ storage_sqlite_backend::open_result storage_sqlite_backend::create_or_check_sche
       sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
       error = "it is an SQLite database, but not an NSClient++ store";
       return open_result::corrupt;
+    }
+    if (how != access::create) {
+      sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+      error = "it has no tables yet: another process is creating it, or was stopped while it did";
+      return open_result::failed;
     }
     for (const char *sql : kSchema) {
       rc = sqlite3_exec(db_, sql, nullptr, nullptr, &message);
@@ -731,10 +798,10 @@ bool storage_sqlite_backend::move_aside(const std::string &file, const std::stri
 void storage_sqlite_backend::import_legacy_file(const bool may_rename) {
   std::string legacy;
   try {
-    legacy = path_->expand_path(legacy_file_);
-    if (!boost::filesystem::is_regular_file(legacy)) return;
+    legacy = pending_legacy_file();
+    if (legacy.empty()) return;
   } catch (const std::exception &e) {
-    LOG_ERROR_CORE("Storage: could not look for " + legacy + ": " + utf8::utf8_from_native(e.what()));
+    LOG_ERROR_CORE("Storage: could not look for an older agent's nsclient.db: " + utf8::utf8_from_native(e.what()));
     return;
   }
   std::string imported_from;
@@ -1366,13 +1433,21 @@ storage_admin_result storage_sqlite_backend::admin_open(const admin_open_mode mo
   bool exists = false;
   bool legacy = false;
   try {
-    exists = boost::filesystem::exists(file);
-    legacy = boost::filesystem::is_regular_file(path_->expand_path(legacy_file_));
+    exists = boost::filesystem::exists(file) && !(boost::filesystem::is_regular_file(file) && boost::filesystem::file_size(file) == 0);
+    legacy = !pending_legacy_file().empty();
   } catch (const std::exception &e) {
     return storage_admin_result::make(admin_code::failed, "could not look for " + file + ": " + utf8::utf8_from_native(e.what()));
   }
   if (!exists && (mode == admin_open_mode::read || (mode == admin_open_mode::write_existing && !legacy))) {
-    return storage_admin_result::make(admin_code::nothing_stored, file + " does not exist");
+    std::string message = "no database at " + file;
+    if (!standalone_) {
+      message += ": the agent has not stored anything yet, or it is elsewhere";
+      // Something this process may not judge: see pending_legacy_file.
+      if (!service_check_() && !path_->is_overridden("data-path")) {
+        message += ". What an older version stored is brought over by the service: start it once";
+      }
+    }
+    return storage_admin_result::make(admin_code::nothing_stored, message);
   }
   std::string error;
   if (!exists && dry_run) {
@@ -1384,7 +1459,10 @@ storage_admin_result storage_sqlite_backend::admin_open(const admin_open_mode mo
     if (prepare_admin_statements(error) != SQLITE_OK) return storage_admin_result::make(admin_code::failed, "could not prepare a statement: " + error);
     return storage_admin_result::success();
   }
-  const open_result result = open_database(file, error, mode == admin_open_mode::read);
+  // A database that is not there is only created where the check above let
+  // that through: to import an old file into, or when asked to.
+  const access how = mode == admin_open_mode::read ? access::read : exists ? access::existing : access::create;
+  const open_result result = open_database(file, error, how);
   switch (result) {
     case open_result::ok:
       break;
@@ -1392,7 +1470,8 @@ storage_admin_result storage_sqlite_backend::admin_open(const admin_open_mode mo
       return storage_admin_result::make(admin_code::busy, file + " is locked by another process; nothing was changed, try again (" + error + ")");
     case open_result::corrupt:
       return storage_admin_result::make(admin_code::failed, file + " is not a store this build can use (" + error +
-                                                                "). It was left as it is; the agent moves it aside the next time it opens it.");
+                                                                "). It was left as it is" +
+                                                                (standalone_ ? "." : "; the agent moves it aside the next time it opens it."));
     case open_result::newer:
       return storage_admin_result::make(admin_code::failed,
                                         file + " was written by a newer NSClient++ (" + error + "); use that version's nscp to work on it.");
@@ -1482,10 +1561,10 @@ bool storage_sqlite_backend::admin_drop_empty_owners(std::size_t &removed) {
 bool storage_sqlite_backend::admin_pending_legacy(record_list &records, std::string &warning) {
   std::string legacy;
   try {
-    legacy = path_->expand_path(legacy_file_);
-    if (!boost::filesystem::is_regular_file(legacy)) return true;
+    legacy = pending_legacy_file();
+    if (legacy.empty()) return true;
   } catch (const std::exception &e) {
-    warning = "could not look for " + legacy + ": " + utf8::utf8_from_native(e.what());
+    warning = "could not look for an older agent's nsclient.db: " + utf8::utf8_from_native(e.what());
     return true;
   }
   if (db_ != nullptr) {
@@ -1676,12 +1755,12 @@ storage_admin_result storage_sqlite_backend::admin_move(const storage_move &requ
   return storage_admin_result::success();
 }
 
-storage_admin_result storage_sqlite_backend::admin_import(const record_list &records, const conflict_policy on_conflict, const bool dry_run,
-                                                          storage_change_report &report) {
+storage_admin_result storage_sqlite_backend::admin_import(const record_list &records, const conflict_policy on_conflict, const bool create,
+                                                          const bool dry_run, storage_change_report &report) {
   boost::unique_lock<boost::recursive_timed_mutex> lock(mutex_, boost::get_system_time() + boost::posix_time::seconds(5));
   if (!lock.owns_lock()) return storage_admin_result::make(admin_code::failed, "could not get the storage mutex");
   const std::int64_t t = now();
-  const storage_admin_result opened = admin_open(admin_open_mode::create, dry_run);
+  const storage_admin_result opened = admin_open(create ? admin_open_mode::create : admin_open_mode::write_existing, dry_run);
   if (!opened.ok()) return opened;
   sqlite_operation op(*this);
   if (!op.begin()) return admin_failure("could not start a transaction");

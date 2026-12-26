@@ -149,9 +149,19 @@ inline std::string default_for(const std::string &key, const layout current) {
       // fetching a remote configuration) can be written at all, so a host that
       // cannot relocate it cannot set them from a test or a sandbox.
       {"boot-conf", "${exe-path}/boot.ini"},
+      // Where the core keeps what modules store (nsclient.sqlite3). Not
+      // ${data-path}, which on Windows is the profile of whatever account is
+      // asking: the service and an administrator running `nscp storage` would
+      // each look in a folder of their own. A folder to itself, so the
+      // database and its -wal and -shm files can be restricted, and moved
+      // between the layouts, as one.
+      {"storage-path", "${shared-path}/storage"},
 #else
       {"shared-path", UNIX_SHARED_PATH_FOLDER},
       {"data-path", UNIX_DATA_PATH_FOLDER},
+      // The state directory: one place for every account, and the service
+      // account's own.
+      {"storage-path", "${data-path}"},
       // ${etc} tracks this build's config root (NSCP_SYSCONFDIR) so user
       // ${etc}/... includes follow the prefix.
       {"etc", ETC_FOLDER},

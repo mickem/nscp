@@ -105,9 +105,12 @@ SQLite is on by default and, unlike the other optional libraries, is not dropped
 when it is missing: it decides how the agent keeps what modules store (log and
 event log bookmarks, disk trends, web sessions), so a build has to choose.
 `-DNSCP_WITH_SQLITE=OFF` builds without it, for a platform that has no SQLite or
-a package that must not depend on one. The store is then a file read at start
-and written at shutdown, and whatever needs a database to work is left out of
-that build. Code tells the two apart with `NSCP_HAVE_SQLITE`, which linking the
+a package that must not depend on one. The store is then `nsclient.db`, a file
+read at start and written at shutdown, as in versions before the SQLite store:
+state stored since the last start is lost when the agent is killed, stored
+entries never expire and no times are recorded, and `nscp storage` works on it
+only with the service stopped. See
+[The file store](docs/docs/concepts/storage.md#the-file-store). Code tells the two apart with `NSCP_HAVE_SQLITE`, which linking the
 `nscp_sqlite` target defines; in an `OFF` build the target exists and is empty.
 
 A few additional Linux packages are pulled in for packaging and supporting
@@ -128,6 +131,7 @@ with `-DNSCP_CMAKE_CONFIG=<file>`).
 | `BUILD_VERSION`             | —                | Version string baked into the binaries and installer (normally derived from git).                                                                                        |
 | `CMAKE_BUILD_TYPE`          | `RelWithDebInfo` | `Release` / `Debug` / `RelWithDebInfo` / `MinSizeRel`.                                                                                                                   |
 | `NSCP_BUILD_TESTS`          | `ON`             | Build the C++ unit tests. `OFF` skips the tests, the `tests/` subdirectory and the bundled googletest download — use it to build the daemon without a test toolchain.    |
+| `NSCP_WITH_SQLITE`          | `ON`             | Keep the core's stored state in an SQLite database (needs SQLite ≥ 3.24). `OFF` keeps it in the older `nsclient.db` file; see [Building without SQLite](#building-without-sqlite). |
 | `NSCP_WEB_BACKEND`          | `mongoose`       | HTTP/REST backend for `WEBServer`: `mongoose` (needs the vendored Mongoose source) or `beast` (header-only, **requires OpenSSL**). The Linux package builds use `beast`. |
 | `NSCP_BOOST_PYTHON_VERSION` | —                | Boost.Python component matching your Python, e.g. `python311`, `python312`, `python313`. Only relevant when building `PythonScript`.                                     |
 | `NSCP_SANITIZE`             | `off`            | Comma-separated sanitizer list for gcc/clang on Linux: `address`, `undefined`, `address,undefined`, `thread`. See `tools/sanitizers/run.sh`.                             |

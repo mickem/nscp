@@ -1025,7 +1025,7 @@ def init(plugin_id, plugin_alias, script_alias):
 
 ### Storage
 
-`Storage` wraps the agent's persistent store, `${data-path}/nsclient.sqlite3`: a place for state a script
+`Storage` wraps the agent's persistent store, `${storage-path}/nsclient.sqlite3`: a place for state a script
 wants back after a restart (a counter, the time of the last run, the position it had read to) that
 is not configuration and so does not belong in the settings.
 
@@ -1050,6 +1050,11 @@ A write is seen by the next read at once, and is in the database as soon as the 
 survives the agent being killed. (The legacy Windows XP build, which has no SQLite, keeps the older
 `nsclient.db` file instead: there a write reaches the file when the agent shuts down, unless the
 write asks for it sooner - see `flush` below.)
+
+To see, back up or move what a script has stored from the command line, use
+`nscp storage` (script entries are under `PythonScript`, with the script's alias at the
+front of the context, `<alias>/<context>`); see
+[Stored state and `nscp storage`](../concepts/storage.md).
 
 #### `Storage.get`
 

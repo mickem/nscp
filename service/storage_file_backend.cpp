@@ -75,9 +75,18 @@ nsclient::core::storage_file_backend::storage_file_backend(path_instance path, l
       logger_(std::move(logger)),
       file_(std::move(file)),
       tmp_file_(std::move(tmp_file)),
+      standalone_(false),
       has_changed_(false),
       admin_loaded_(false),
       admin_read_(0) {}
+
+std::unique_ptr<nsclient::core::storage_file_backend> nsclient::core::storage_file_backend::standalone(path_instance path, logging::logger_instance logger,
+                                                                                                       std::string file) {
+  const std::string tmp = file + ".tmp";
+  std::unique_ptr<storage_file_backend> backend(new storage_file_backend(std::move(path), std::move(logger), std::move(file), tmp));
+  backend->standalone_ = true;
+  return backend;
+}
 
 void nsclient::core::storage_file_backend::load() { read(); }
 
@@ -300,8 +309,8 @@ bool nsclient::core::storage_file_backend::save() {
   return false;
 }
 
-std::string nsclient::core::storage_file_backend::get_filename() const { return path_->expand_path(file_); }
-std::string nsclient::core::storage_file_backend::get_tmp_name() const { return path_->expand_path(tmp_file_); }
+std::string nsclient::core::storage_file_backend::get_filename() const { return standalone_ ? file_ : path_->expand_path(file_); }
+std::string nsclient::core::storage_file_backend::get_tmp_name() const { return standalone_ ? tmp_file_ : path_->expand_path(tmp_file_); }
 
 // ----- storage_admin (`nscp storage`) ----------------------------------------
 
@@ -341,7 +350,7 @@ std::size_t owners_gone(const storage_type &before, const storage_type &after) {
 }
 }  // namespace
 
-nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_load(const bool write) {
+nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_load(const bool write, const bool create) {
   if (!admin_loaded_) {
     admin_read_ = static_cast<int>(read());
     admin_loaded_ = true;
@@ -354,7 +363,10 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
     }
     return admin_result::make(admin_code::ok, get_filename() + " could not be read to the end: only what could be read is shown");
   }
-  if (status == read_status::missing && !write) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
+  if (status == read_status::missing && !create) {
+    return admin_result::make(admin_code::nothing_stored,
+                              "no store at " + get_filename() + (standalone_ ? "" : ": the agent has not stored anything yet, or it is elsewhere"));
+  }
   return admin_result::success();
 }
 
@@ -366,6 +378,8 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
     has_changed_ = true;
   }
   if (!save()) return admin_result::make(admin_code::failed, "could not write " + get_filename() + " (see the error above)");
+  // A file somebody named is theirs.
+  if (standalone_) return admin_result::success();
   // Written by a root run (`sudo nscp storage ...`), the file would be root's
   // and the service could no longer read it: hand it to the owner of its
   // directory, as the SQLite store does with a database it creates.
@@ -399,7 +413,6 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
                                                                                         storage_change_report &report) {
   const admin_result loaded = admin_load(true);
   if (!loaded.ok()) return loaded;
-  if (static_cast<read_status>(admin_read_) == read_status::missing) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
   storage_type updated;
   {
     boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
@@ -421,7 +434,6 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
                                                                                       storage_change_report &report) {
   const admin_result loaded = admin_load(true);
   if (!loaded.ok()) return loaded;
-  if (static_cast<read_status>(admin_read_) == read_status::missing) return admin_result::make(admin_code::nothing_stored, get_filename() + " does not exist");
   storage_type updated;
   {
     boost::shared_lock<boost::shared_mutex> readLock(m_mutexRW, boost::get_system_time() + boost::posix_time::seconds(5));
@@ -482,8 +494,9 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
 }
 
 nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_import(const record_list &records, const conflict_policy on_conflict,
-                                                                                        const bool dry_run, storage_change_report &report) {
-  const admin_result loaded = admin_load(true);
+                                                                                        const bool create, const bool dry_run,
+                                                                                        storage_change_report &report) {
+  const admin_result loaded = admin_load(true, create);
   if (!loaded.ok()) return loaded;
   const std::int64_t now = unix_now();
   storage_type updated;
@@ -527,5 +540,7 @@ nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin
 }
 
 nsclient::core::storage_admin_result nsclient::core::storage_file_backend::admin_prune(bool, storage_change_report &) {
+  const admin_result loaded = admin_load(false);
+  if (!loaded.ok()) return loaded;
   return admin_result::make(admin_code::ok, "nothing to do: this build's store keeps every entry, nothing expires");
 }

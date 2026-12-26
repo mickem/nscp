@@ -102,7 +102,7 @@ class CommonRegistry(object):
 # in service/path_manager.cpp get_path_for_key -- unknown keys there fall back to
 # base-path, so probing arbitrary names would not yield more matches.
 KNOWN_PATH_KEYS = [
-    'base-path', 'exe-path', 'shared-path', 'data-path', 'appdata',
+    'base-path', 'exe-path', 'shared-path', 'data-path', 'storage-path', 'appdata',
     'common-appdata', 'certificate-path', 'module-path', 'web-path',
     'scripts', 'log-path', 'cache-folder', 'crash-folder', 'ca-path',
     'temp', 'etc',

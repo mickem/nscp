@@ -5,9 +5,11 @@
 
 #ifdef NSCP_HAVE_SQLITE
 
+#include <boost/filesystem/path.hpp>
 #include <boost/thread/recursive_mutex.hpp>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <nsclient/logger/logger.hpp>
 #include <string>
 
@@ -21,7 +23,7 @@ struct sqlite3_stmt;
 namespace nsclient {
 namespace core {
 
-// The store kept in SQLite, ${data-path}/nsclient.sqlite3. Write-through:
+// The store kept in SQLite, ${storage-path}/nsclient.sqlite3. Write-through:
 // every put is a committed write and every get a query, nothing is held in
 // memory, so a change another process makes to the database (a CLI) is seen
 // at once and nothing has to be written at shutdown.
@@ -46,7 +48,9 @@ namespace core {
 // On the first open of a database that has not imported one yet, the file
 // store an older agent left (${data-path}/nsclient.db) is read and copied in,
 // in one transaction, and renamed nsclient.db.bak (see import_legacy_file).
-// What it imports is persistent.
+// What it imports is persistent. On Windows ${data-path} is a folder in the
+// profile of the running account, so only the service looks there (see
+// pending_legacy_file).
 //
 // Entries are PERSISTENT unless a put says TRANSIENT; a transient entry
 // expires once it has not been written or read for its TTL (see
@@ -82,8 +86,17 @@ class storage_sqlite_backend : public storage_backend, public storage_admin {
   typedef std::function<std::int64_t()> clock_type;
   void set_clock(clock_type clock);
 
-  storage_sqlite_backend(path_instance path, logging::logger_instance logger, std::string file = "${data-path}/nsclient.sqlite3",
+  // Whether this process may take what is in ${data-path} for the service's
+  // (the service, or its account; a test replaces it).
+  typedef std::function<bool()> service_check;
+  void set_service_check(service_check check);
+
+  storage_sqlite_backend(path_instance path, logging::logger_instance logger, std::string file = "${storage-path}/nsclient.sqlite3",
                          std::string legacy_file = "${data-path}/nsclient.db");
+  // A database somebody named (`nscp storage --database`): `file` is the file
+  // itself, not an expression. It is not the agent's, so nothing is imported
+  // into it, and its owner and permissions are left alone.
+  static std::unique_ptr<storage_sqlite_backend> standalone(path_instance path, logging::logger_instance logger, std::string file);
   ~storage_sqlite_backend() override;
   storage_sqlite_backend(const storage_sqlite_backend &) = delete;
   storage_sqlite_backend &operator=(const storage_sqlite_backend &) = delete;
@@ -112,7 +125,8 @@ class storage_sqlite_backend : public storage_backend, public storage_admin {
   storage_admin_result admin_list(const storage_selection &selection, bool include_expired, record_list &records) override;
   storage_admin_result admin_delete(const storage_selection &selection, bool dry_run, storage_change_report &report) override;
   storage_admin_result admin_move(const storage_move &request, bool dry_run, storage_change_report &report) override;
-  storage_admin_result admin_import(const record_list &records, conflict_policy on_conflict, bool dry_run, storage_change_report &report) override;
+  storage_admin_result admin_import(const record_list &records, conflict_policy on_conflict, bool create, bool dry_run,
+                                    storage_change_report &report) override;
   storage_admin_result admin_prune(bool dry_run, storage_change_report &report) override;
 
  private:
@@ -122,6 +136,9 @@ class storage_sqlite_backend : public storage_backend, public storage_admin {
   logging::logger_instance logger_;
   std::string file_;
   std::string legacy_file_;
+  // See standalone().
+  bool standalone_;
+  service_check service_check_;
   boost::recursive_timed_mutex mutex_;
   sqlite3 *db_;
   bool in_memory_;
@@ -177,11 +194,26 @@ class storage_sqlite_backend : public storage_backend, public storage_admin {
   // agent that stores nothing leaves nothing in its data folder, as the file
   // store never did, and neither does a one-shot `nscp client` or `nscp test`.
   bool nothing_stored() const;
-  // read_only: only to read (`nscp storage list`): the tables of an existing
-  // database are checked without taking the write lock, so a reader does not
-  // wait for an agent in the middle of a request.
-  open_result open_database(const std::string &name, std::string &error, bool read_only = false);
-  open_result create_or_check_schema(std::string &error, bool read_only);
+  // The old file store to import, or "" when there is none for this process:
+  // on Windows, unless the operator set ${data-path}, only the service's is.
+  // An administrator's own profile may well hold an nsclient.db, from a
+  // command run under an older version; importing that would put its entries
+  // in the service's store, and record the import as done.
+  std::string pending_legacy_file() const;
+  enum class access {
+    // Only to read (`nscp storage list`): the tables of an existing database
+    // are checked without taking the write lock, so a reader does not wait
+    // for an agent in the middle of a request.
+    read,
+    // An existing database only: never a file, or tables, that were not there.
+    existing,
+    create
+  };
+  open_result open_database(const std::string &name, std::string &error, access how = access::create);
+  open_result create_or_check_schema(std::string &error, access how);
+  // Makes the folder of a new database; on Windows the default one is
+  // restricted to SYSTEM and Administrators, with a warning when it cannot be.
+  void create_folder(const boost::filesystem::path &folder);
   // What the tables must have for this build to read them (see kSchema).
   open_result check_tables(std::string &error);
   // An SQLite result code: SQLITE_OK, or why a statement was not prepared.
@@ -228,9 +260,12 @@ class storage_sqlite_backend : public storage_backend, public storage_admin {
     // old nsclient.db waiting next to it: write verbs work on what the agent
     // would see. Neither at all answers nothing_stored.
     write_existing,
-    // Created when there is none (import).
+    // Created when there is none (import --create).
     create
   };
+  // An empty file counts as none: it is what a creation that was cut short
+  // leaves, and there is nothing in it.
+  //
   // Never moves a database aside and never falls back to memory: what this
   // build cannot use is reported and left for the agent to deal with.
   //
