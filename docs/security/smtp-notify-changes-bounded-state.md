@@ -1,6 +1,6 @@
 ---
 title: "SMTP client: bounded state for targets that mail changes only"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Low"
 modules: [SMTPClient]
 action: none

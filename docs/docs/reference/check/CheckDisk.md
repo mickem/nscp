@@ -89,6 +89,13 @@ By default the check is WARNING when a filesystem drops below 20% free, its disk
 is over 80% busy, or a physical disk reports `Warning` health; and CRITICAL below
 10% free, over 95% busy, or when a physical disk is `Unhealthy` or offline.
 
+On macOS the load clause is on latency instead of busy time: WARNING when a
+disk's `total_latency` is over 20 ms, CRITICAL over 50 ms. `percent_disk_time`
+is the time spent on requests there, which adds up across requests served side
+by side and reads 100% on a fast disk that is coping easily, so it is not
+something to alert on. `show-default` prints the thresholds of the platform the
+agent runs on.
+
 **Jump to section:**
 
 * [Sample Commands](#check_disk_health_samples)
@@ -137,20 +144,22 @@ Device-state keywords (populated on `has_device = 1` rows): `friendly_name`,
 <a id="check_disk_health_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                                                                                       | Provides                                                                                               | Privilege        | Requires                                                                                                                               | Notes  |
-|----------|----------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------|------------------|----------------------------------------------------------------------------------------------------------------------------------------|--------|
-| Windows  | WMI `Win32_PerfFormattedData_PerfDisk_LogicalDisk` / `Win32_PerfRawData_PerfDisk_LogicalDisk`, sampled by the CheckDisk background collector | I/O keywords (percent_disk_time, queue_length, latency, ...)                                           | *not determined* | Windows Management Instrumentation (`Winmgmt`) service                                                                                 | note 1 |
-| Windows  | `GetLogicalDriveStrings`, `GetDriveType` and `GetDiskFreeSpaceEx`, sampled by the collector                                                  | space keywords (size, free, used, free_pct, used_pct, user_free) for fixed, remote and RAM-disk drives | *not determined* |                                                                                                                                        | note 2 |
-| Windows  | WMI `MSFT_PhysicalDisk` and `MSFT_Disk` (`root\Microsoft\Windows\Storage`), queried per check                                                | device rows: health, media type, serial, friendly name, offline, read-only                             | *not determined* | Windows Management Instrumentation (`Winmgmt`) service<br>Storage Management WMI provider (`root\Microsoft\Windows\Storage` namespace) | note 3 |
-| Linux    | `/proc/diskstats`, sampled by the CheckDisk background collector                                                                             | I/O keywords (percent_disk_time, queue_length, latency, ...)                                           | none             |                                                                                                                                        | note 1 |
-| Linux    | `/proc/mounts` + `statvfs`, sampled by the collector; backing device resolved through `/sys/class/block/<dev>/slaves`                        | space keywords (size, free, used, free_pct, used_pct, user_free)                                       | none             |                                                                                                                                        | note 4 |
-| macOS    | `getfsstat` + `statfs`, sampled by the CheckDisk background collector                                                                        | space keywords (size, free, used, free_pct, used_pct, user_free)                                       | none             |                                                                                                                                        | note 5 |
+| Platform | Source                                                                                                                                                       | Provides                                                                                               | Privilege        | Requires                                                                                                                               | Notes  |
+|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------|------------------|----------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | WMI `Win32_PerfFormattedData_PerfDisk_LogicalDisk` / `Win32_PerfRawData_PerfDisk_LogicalDisk`, sampled by the CheckDisk background collector                 | I/O keywords (percent_disk_time, queue_length, latency, ...)                                           | *not determined* | Windows Management Instrumentation (`Winmgmt`) service                                                                                 | note 1 |
+| Windows  | `GetLogicalDriveStrings`, `GetDriveType` and `GetDiskFreeSpaceEx`, sampled by the collector                                                                  | space keywords (size, free, used, free_pct, used_pct, user_free) for fixed, remote and RAM-disk drives | *not determined* |                                                                                                                                        | note 2 |
+| Windows  | WMI `MSFT_PhysicalDisk` and `MSFT_Disk` (`root\Microsoft\Windows\Storage`), queried per check                                                                | device rows: health, media type, serial, friendly name, offline, read-only                             | *not determined* | Windows Management Instrumentation (`Winmgmt`) service<br>Storage Management WMI provider (`root\Microsoft\Windows\Storage` namespace) | note 3 |
+| Linux    | `/proc/diskstats`, sampled by the CheckDisk background collector                                                                                             | I/O keywords (percent_disk_time, queue_length, latency, ...)                                           | none             |                                                                                                                                        | note 1 |
+| Linux    | `/proc/mounts` + `statvfs`, sampled by the collector; backing device resolved through `/sys/class/block/<dev>/slaves`                                        | space keywords (size, free, used, free_pct, used_pct, user_free)                                       | none             |                                                                                                                                        | note 4 |
+| macOS    | IOKit registry - the `Statistics` of every `IOBlockStorageDriver`, sampled by the CheckDisk background collector                                             | I/O keywords (percent_disk_time, latency, ...)                                                         | none             |                                                                                                                                        | note 5 |
+| macOS    | `getfsstat` + `statfs`, sampled by the collector; backing disk resolved by walking the IOKit registry from the mounted device up to its block storage driver | space keywords (size, free, used, free_pct, used_pct, user_free)                                       | none             |                                                                                                                                        | note 6 |
 
 1. *Without it:* Returns "Collector not started" when the module's collector is not running.
 2. A drive `GetDiskFreeSpaceEx` cannot query is left out of the sample.
 3. *Without it:* No device rows; space and I/O rows are still reported.
 4. There are no device-state rows on Linux.
-5. There is no disk statistics reader on macOS yet, so every row is space-only, and there are no device-state rows. *Without it:* Returns "Collector not started" when the module's collector is not running.
+5. `queue_length` is always 0 on macOS. *Without it:* Returns "Collector not started" when the module's collector is not running.
+6. There are no device-state rows on macOS.
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -241,12 +250,9 @@ This command also supports the [common filter keywords](../common-options.md#com
 Check disk I/O performance metrics (throughput, IOPS, queue length, busy time).
 
 `check_disk_io` reports disk I/O activity per logical disk (Windows) or per
-physical block device (Linux), plus a `_Total` row aggregating all disks. The
+physical block device (Linux, macOS), plus a `_Total` row aggregating all disks. The
 data comes from a background collector that samples every 10 seconds (the
 `collection interval` setting), so each check reads the most recent interval.
-
-macOS has no disk statistics reader yet: the check answers `UNKNOWN` saying so
-there, rather than reporting no disks.
 
 The keywords fall into two groups:
 
@@ -269,8 +275,9 @@ collection interval and read `0` when no I/O of that kind occurred (and on the
 first sample after startup).
 
 On Windows latency is computed from the raw `Avg. Disk sec/Read|Write|Transfer`
-performance counters; on Linux from `/proc/diskstats` (time spent
-reading/writing divided by operations completed).
+performance counters; on Linux from `/proc/diskstats` and on macOS from the
+IOKit block storage driver statistics (time spent reading/writing divided by
+operations completed).
 
 One accuracy caveat: the underlying counters are 32-bit and accrue time per
 *in-flight* operation, so on a disk under sustained very heavy load (high queue
@@ -322,6 +329,35 @@ for, so a graph template can rely on it. Override the pieces per keyword with
 ```
 check_disk_io "perf-config=percent_disk_time(suffix:_busy)"
 ```
+
+#### macOS
+
+The rows are the whole disks IOKit keeps statistics for, by their BSD name
+(`disk0`, `disk4`), the same set `iostat` lists. Partitions and APFS volumes have no row of their own;
+`check_disk_health` shows a disk's I/O on the volumes that live on it.
+
+macOS counts bytes, operations and the time spent on requests, but not how
+long the disk had anything outstanding, so three keywords are derived
+differently there:
+
+| Keyword | On macOS |
+|---------|----------|
+| `avg_queue_length` | Time spent on requests over the interval: the average number in service. |
+| `percent_disk_time` | That same share as a percentage, capped at 100. Requests served side by side add up, so a fast disk under parallel load reads busier than Linux would report it. |
+| `queue_length` | Always 0: there is no count of requests outstanding at the moment of the sample. |
+
+`split_io_per_sec` is 0, as on Linux. Latency and the byte and operation
+rates mean what they mean elsewhere.
+
+Because `percent_disk_time` reads 100% on a fast disk that is serving many
+requests at once and coping easily, it is a figure to graph on macOS, not one
+to alert on. The default thresholds are therefore on latency there:
+`warning=total_latency > 20` and `critical=total_latency > 50` (milliseconds),
+where the other platforms default to `percent_disk_time > 80` and `> 95`.
+`-w` and `-c` still bound `percent_disk_time`, as everywhere.
+
+A rate needs two samples at least half a second apart. Until the collector
+has them - the first interval after the agent starts - every disk reads idle.
 
 **Jump to section:**
 
@@ -377,8 +413,10 @@ OK: All disk I/O seems ok.
 |----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|------------------|--------------------------------------------------------|--------|
 | Windows  | WMI `Win32_PerfFormattedData_PerfDisk_LogicalDisk` and `Win32_PerfRawData_PerfDisk_LogicalDisk` (`root\CIMV2`), sampled by the CheckDisk background collector | per logical disk throughput, IOPS, queue length, busy/idle time, split I/O, latency | *not determined* | Windows Management Instrumentation (`Winmgmt`) service | note 1 |
 | Linux    | `/proc/diskstats`, sampled by the CheckDisk background collector                                                                                              | per block device throughput, IOPS, queue length, busy time, latency                 | none             |                                                        | note 1 |
+| macOS    | IOKit registry - the `Statistics` of every `IOBlockStorageDriver`, sampled by the CheckDisk background collector                                              | per whole disk throughput, IOPS, latency, average queue length, busy share          | none             |                                                        | note 2 |
 
 1. *Without it:* Returns "Collector not started" when the module's collector is not running.
+2. The same counters `iostat` reads. There is no instantaneous queue length; `percent_disk_time` is the time spent on requests as a share of the interval. *Without it:* Returns "Collector not started" when the module's collector is not running.
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 

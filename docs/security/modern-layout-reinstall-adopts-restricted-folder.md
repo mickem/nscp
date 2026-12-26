@@ -1,6 +1,6 @@
 ---
 title: "Modern layout: a reinstall keeps the folder an uninstall left, when only administrators could write to it"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Low"
 modules: [packaging]
 action: none

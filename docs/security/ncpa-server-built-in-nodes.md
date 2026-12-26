@@ -1,6 +1,6 @@
 ---
 title: "NCPA server: the built-in nodes report host details to token holders"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Low (requires the NCPA token and an allowed address)"
 modules: [NCPAServer]
 action: conditional

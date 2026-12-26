@@ -1,6 +1,6 @@
 ---
 title: "WEB: reading the log was enough to clear it"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Low"
 modules: [WEBServer]
 action: conditional

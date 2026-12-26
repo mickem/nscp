@@ -1,6 +1,6 @@
 ---
 title: "On Windows, the agent's stored state is restricted to SYSTEM and Administrators"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Low"
 modules: [core]
 action: conditional
