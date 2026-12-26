@@ -25,7 +25,11 @@
 //   message     both, as the Nagios plugin string: what %message% has always
 //               meant
 //   has_perf    whether any line carries performance data
-//   lines[]     message, and perf[]: alias, value, unit, warn, crit, min, max
+//   lines[]     message, and perf[]: alias, value, unit, warn, crit, min, max,
+//               warn_unit, crit_unit
+//               warn_unit/crit_unit are the unit when that threshold is a
+//               plain number and empty when it is a range or absent, so
+//               {{warn}}{{warn_unit}} reads "85%" but never "10:20%"
 //
 // What the mail is about, from the client's state tracking
 // (client/notification_tracker.hpp), or `result` where there is none:
@@ -162,19 +166,26 @@ inline mustache::value perf_value(const PB::Common::PerformanceData &perf) {
     item.set("unit", v.unit());
     // The range as the check wrote it ("10:20", "@0:90") when there is one:
     // the number beside it is only its lower bound.
-    if (!v.warning_range().empty())
+    // The unit only goes after a plain number: "10:20%" reads as malformed.
+    if (!v.warning_range().empty()) {
       item.set("warn", v.warning_range());
-    else
+      item.set("warn_unit", std::string());
+    } else {
       item.set("warn", v.has_warning() ? str::xtos_non_sci(v.warning().value()) : std::string());
-    if (!v.critical_range().empty())
+      item.set("warn_unit", v.has_warning() ? v.unit() : std::string());
+    }
+    if (!v.critical_range().empty()) {
       item.set("crit", v.critical_range());
-    else
+      item.set("crit_unit", std::string());
+    } else {
       item.set("crit", v.has_critical() ? str::xtos_non_sci(v.critical().value()) : std::string());
+      item.set("crit_unit", v.has_critical() ? v.unit() : std::string());
+    }
     item.set("min", v.has_minimum() ? str::xtos_non_sci(v.minimum().value()) : std::string());
     item.set("max", v.has_maximum() ? str::xtos_non_sci(v.maximum().value()) : std::string());
   } else {
     item.set("value", perf.has_string_value() ? perf.string_value().value() : std::string());
-    for (const char *key : {"unit", "warn", "crit", "min", "max"}) item.set(key, std::string());
+    for (const char *key : {"unit", "warn", "crit", "min", "max", "warn_unit", "crit_unit"}) item.set(key, std::string());
   }
   return item;
 }
