@@ -431,10 +431,22 @@ capture diagnostics = true
 ; /settings/system/windows/diagnostics on Windows.
 [/settings/system/unix/diagnostics]
 processes = true
+; Services that failed or keep restarting.
+services = true
+
+; Sizes of the places that usually fill a disk: temp and log directories.
+[/settings/disk/diagnostics]
+growth spots = true
 
 [/settings/SMTP/client/targets/default]
 include context = diagnostics
 ```
+
+Recent errors from the system log can be added too, with `errors = true`: in the
+section above on Linux, where the `nsclient` account must be allowed to read
+the journal (the `systemd-journal` group), and under
+`[/settings/eventlog/diagnostics]` on Windows, with `CheckEventLog` enabled.
+For every table see [Diagnostics](../api/rest/diagnostics.md#turning-it-on).
 
 The tables follow the check's own output in a problem, a change and a
 reminder; a recovery and a heartbeat do not carry them. They are a snapshot of
@@ -446,126 +458,6 @@ executables and accounts, log messages. Turn it on for recipients who may read
 that, and not on a target with `security = none`. See
 [What the machine looked like](../reference/client/SMTPClient.md#what-the-machine-looked-like-include-context)
 for what is sent, when, and how much.
-
----
-
-## Optional: run more checks when one fails
-
-The diagnostics are the same tables for every problem. To choose what goes in
-the mail yourself, put a small [Lua script](../extending/lua.md) between the
-`Scheduler` and `SMTPClient`. For a result that is not `OK` it runs the checks
-you list and adds what they say below the check's own output. It passes every
-result on, so the target still decides what is mailed.
-
-Save this as `mail_context.lua`:
-
-```lua
--- mail_context.lua: run a few more checks when a check is not OK, and put what
--- they say in the mail. Schedules send to this script's channel instead of
--- SMTP; every result, OK included, is passed on to SMTP, which still decides
--- what is mailed.
-
-local SECTION = "/settings/mail context"
-local settings = Settings()
-local core = Core()
-
-local channel      = settings:get_string(SECTION, "channel", "MAIL")
-local smtp_channel = settings:get_string(SECTION, "smtp channel", "SMTP")
-
--- label = command line, run in the order of the labels.
-local commands = {}
-for _, label in ipairs(settings:get_section(SECTION .. "/commands")) do
-  table.insert(commands, { label = label, line = settings:get_string(SECTION .. "/commands", label, "") })
-end
-table.sort(commands, function(a, b) return a.label < b.label end)
-
--- 'check_process "filter=a b" x' -> "check_process", { "filter=a b", "x" }
-local function split_args(line)
-  local out, word, quoted = {}, "", false
-  for ch in line:gmatch(".") do
-    if ch == '"' then
-      quoted = not quoted
-    elseif ch:match("%s") and not quoted then
-      if word ~= "" then table.insert(out, word) end
-      word = ""
-    else
-      word = word .. ch
-    end
-  end
-  if word ~= "" then table.insert(out, word) end
-  return table.remove(out, 1), out
-end
-
-local function on_submit(_, command, code, lines, meta)
-  local text, perf_data = {}, {}
-  for message, perf in pairs(lines) do
-    table.insert(text, message)
-    if perf ~= "" then table.insert(perf_data, perf) end
-  end
-  if code ~= "ok" then
-    for _, extra in ipairs(commands) do
-      local name, args = split_args(extra.line)
-      local ran, result, message = pcall(function() return core:simple_query(name, args) end)
-      table.insert(text, "\n" .. extra.label .. ":")
-      table.insert(text, ran and message or ("failed: " .. tostring(result)))
-    end
-  end
-  -- Keep the schedule's name, host and target: they decide what the mail is
-  -- called, and where it goes.
-  return core:simple_submit(smtp_channel, command, code, table.concat(text, "\n"), table.concat(perf_data, " "),
-    { alias = meta.alias, source = meta.source, target = meta.target })
-end
-
-Registry():simple_subscription(channel, on_submit, "Add context to a mail")
-```
-
-Copy it to the agent's scripts and enable it (as root or an administrator):
-
-```
-nscp lua add --script mail_context.lua --import ./mail_context.lua
-```
-
-Then send the schedules to the script's channel, `MAIL`, and list the checks to
-run. They run in the order of their names, hence the numbers:
-
-```ini
-[/settings/scheduler/schedules/default]
-channel = MAIL
-interval = 5m
-
-[/settings/mail context/commands]
-1 large processes = check_process "filter=working_set > 400M" "top-syntax=${list}" "detail-syntax=${exe} ${working_set}"
-2 services = check_service
-```
-
-The mail then reads (from a run with a disk threshold the disk was sure to
-break):
-
-```
-Subject: [PROBLEM] root disk on web01.example.com is WARNING
-
-root disk on web01.example.com is WARNING
-
-WARNING /: 120.767GB/0.983TB used
-
-1 large processes:
-python3.12 459.844MB
-
-2 services:
-CRITICAL: wsl-pro=unknown
-
-In this state since 2026-12-26 10:57:51 (5s).
-
-  / used = 120.76735GB, warn 10.06853, crit 956.51123
-  / used % = 12%, warn 1, crit 95
-
--- 
-NSClient++ on web01.example.com, check "check_drivesize", 2026-12-26 10:57:56
-```
-
-The checks run for every result that is not `OK`, whether or not it is mailed,
-so list quick ones. What they say leaves the host with the mail, as the
-diagnostics do.
 
 ---
 
