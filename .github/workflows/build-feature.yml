@@ -26,26 +26,110 @@ jobs:
     uses: ./.github/workflows/get-version.yml
   create-test-bundle:
     uses: ./.github/workflows/create-test-bundle.yml
+
+  # Compiling is most of this workflow (about 70 minutes on Windows), and a
+  # pull request that only touches the scenario suite or the documentation
+  # compiles to exactly what main compiled to. `plan` asks whether anything
+  # that is compiled or packaged differs between the commit the last
+  # successful Build main run built and this one. If nothing does, the build
+  # jobs below are skipped and `test-reused` runs the integration suites
+  # against that run's packages instead; otherwise - and whenever the question
+  # cannot be answered - everything builds as before. The rule and its
+  # reasoning are in .github/scripts/find-reusable-build.sh.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To list main's runs and their artifacts.
+      actions: read
+    outputs:
+      reuse: ${{ steps.find.outputs.reuse }}
+      run-id: ${{ steps.find.outputs.run-id }}
+      version: ${{ steps.find.outputs.version }}
+      artifacts: ${{ steps.find.outputs.artifacts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          # Every artifact integration-tests-reused.yml tests against. One
+          # that main did not build means "build".
+          NEEDED: >-
+            NSCP-VERSION-x64
+            NSCP-VERSION-Win32
+            NSCP-VERSION-Win32-legacy-xp
+            NSCP-VERSION-ubuntu-24.04-x64
+            NSCP-VERSION-ubuntu-24.04-arm64
+            NSCP-VERSION-rocky-10-x64
+            NSCP-VERSION-rocky-10-arm64
+            NSCP-VERSION-macos-arm64
+        run: .github/scripts/find-reusable-build.sh
+
+  # Copies main's packages into this run under their own names, so the test
+  # workflows download them the way they download a fresh build. Reading
+  # another run's artifacts takes actions:read, and granting that here keeps
+  # it out of the reusable workflows and so out of every other caller of them.
+  restage:
+    name: restage (${{ matrix.artifact }})
+    needs: plan
+    if: needs.plan.outputs.reuse == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      matrix:
+        artifact: ${{ fromJson(needs.plan.outputs.artifacts) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.artifact }}
+          path: staged
+          run-id: ${{ needs.plan.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: staged/
+          if-no-files-found: error
+          # Only this run reads them.
+          retention-days: 1
+
+  test-reused:
+    needs: [plan, restage]
+    if: needs.plan.outputs.reuse == 'true'
+    uses: ./.github/workflows/integration-tests-reused.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
   build-server-x64:
-    needs: [get-version, create-test-bundle]
+    needs: [get-version, create-test-bundle, plan]
+    if: needs.plan.outputs.reuse != 'true'
     uses: ./.github/workflows/build-windows.yml
     with:
       architecture: x64
       version: ${{ needs.get-version.outputs.version }}
   build-server-x86:
-    needs: [get-version, create-test-bundle]
+    needs: [get-version, create-test-bundle, plan]
+    if: needs.plan.outputs.reuse != 'true'
     uses: ./.github/workflows/build-windows.yml
     with:
       architecture: x86
       version: ${{ needs.get-version.outputs.version }}
   build-x86-static:
-    needs: get-version
+    needs: [get-version, plan]
+    if: needs.plan.outputs.reuse != 'true'
     uses: ./.github/workflows/build-windows-legacy.yml
     with:
       architecture: x86
       version: ${{ needs.get-version.outputs.version }}
   build-debian:
-    needs: [get-version, create-test-bundle]
+    needs: [get-version, create-test-bundle, plan]
+    if: needs.plan.outputs.reuse != 'true'
     uses: ./.github/workflows/build-debian.yml
     with:
       architecture: x64
@@ -55,7 +139,8 @@ jobs:
   # anything a change to NSClient++ is likely to break on its own. The release
   # build still produces all of them.
   build-redhat:
-    needs: [get-version, create-test-bundle]
+    needs: [get-version, create-test-bundle, plan]
+    if: needs.plan.outputs.reuse != 'true'
     uses: ./.github/workflows/build-redhat.yml
     with:
       architecture: x64
@@ -67,7 +152,8 @@ jobs:
   # It still runs on every pull request, because the alternative is finding out
   # on the merge commit.
   build-macos:
-    needs: get-version
+    needs: [get-version, plan]
+    if: needs.plan.outputs.reuse != 'true'
     uses: ./.github/workflows/build-macos.yml
     with:
       version: ${{ needs.get-version.outputs.version }}

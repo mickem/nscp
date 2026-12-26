@@ -908,9 +908,58 @@ elseif(NSCP_COVERAGE)
     )
 endif()
 
-if(MSVC)
+# Not with a compiler cache (below): the compiler is then started once per
+# source, which leaves /MP nothing to parallelise. Build with msbuild /m, or nothing
+# runs in parallel: the v141 toolset's compile task predates UseMultiToolTask.
+if(MSVC AND NOT NSCP_COMPILER_CACHE_DIR)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /MP")
     message(STATUS "Added parallel build arguments")
+endif()
+
+# A compiler cache for the Visual Studio generators, which ignore
+# CMAKE_<LANG>_COMPILER_LAUNCHER. NSCP_COMPILER_CACHE_DIR names a directory
+# holding ccache.exe under the name cl.exe; MSBuild is pointed at it and
+# ccache finds the real compiler on the PATH MSBuild hands it.
+#
+#  - ccache cannot cache an invocation that names several sources, which is
+#    what MSBuild hands the compiler. build/cmake/compiler-cache.props makes
+#    it one invocation per source; /MP has nothing left to do and is left off
+#    above. UseMultiToolTask runs those invocations in parallel on v142 and
+#    later and is ignored by v141, hence msbuild /m.
+#  - TrackFileAccess is MSBuild's own incremental-build tracker; it cannot
+#    follow the compiler through the wrapper, and a CI build starts from a
+#    clean tree anyway.
+#  - /Z7 instead of /Zi (build/cmake/SetMultiThread.cmake): with /Zi every
+#    file of a target writes into one shared .pdb, which no cache can restore
+#    a single object's share of. The linker still writes the .pdb files that
+#    are shipped as symbols.
+#
+# Off unless the directory is given: a release build compiles from source.
+set(NSCP_COMPILER_CACHE_DIR
+    ""
+    CACHE PATH
+    "Directory holding ccache.exe as cl.exe (Visual Studio generators only)"
+)
+if(MSVC AND NSCP_COMPILER_CACHE_DIR)
+    if(NOT EXISTS "${NSCP_COMPILER_CACHE_DIR}/cl.exe")
+        message(
+            FATAL_ERROR
+            "NSCP_COMPILER_CACHE_DIR=${NSCP_COMPILER_CACHE_DIR} has no cl.exe"
+        )
+    endif()
+    file(TO_NATIVE_PATH "${NSCP_COMPILER_CACHE_DIR}" _nscp_cache_dir)
+    file(TO_NATIVE_PATH
+         "${CMAKE_SOURCE_DIR}/build/cmake/compiler-cache.props"
+         _nscp_cache_props
+    )
+    set(CMAKE_VS_GLOBALS
+        "CLToolExe=cl.exe"
+        "CLToolPath=${_nscp_cache_dir}"
+        "TrackFileAccess=false"
+        "UseMultiToolTask=true"
+        "ForceImportBeforeCppTargets=${_nscp_cache_props}"
+    )
+    message(STATUS "Compiling through the compiler cache in ${_nscp_cache_dir}")
 endif()
 
 if(NOT SHARED_LIBS)

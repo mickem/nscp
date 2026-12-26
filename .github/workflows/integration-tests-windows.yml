@@ -28,8 +28,26 @@ env:
   PYTHON_VERSION: 3.11
 
 jobs:
+  # The jest suite, split over four machines. It runs one file at a time
+  # (the agent claims fixed ports - 8443, 5666, ... - so two files cannot
+  # share a host), which on a single runner was about half an hour at the end
+  # of the longest build in the pipeline. `jest --shard` deals the files out
+  # by a hash of their path, so a new test file lands in a shard on its own
+  # and nothing here lists files. A shard costs about three minutes of setup
+  # before its first test, which is why there are four and not eight: measured
+  # on the suite as it stood, the slowest of four ran ten minutes of tests and
+  # the slowest of six still ran eight.
+  #
+  # To change the count, change the list: the steps read it back through
+  # strategy.job-total.
   integration-tests:
+    name: integration-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
+    strategy:
+      # A failure in one shard says nothing about the files in the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     steps:
       - uses: actions/checkout@v7
@@ -106,10 +124,32 @@ jobs:
       # provider the app-pool check uses for auto_start enrichment, and the
       # priming request starts DefaultAppPool so its counter instances exist
       # before the suite queries them. The pool's idle timeout is switched
-      # off first: the suite takes well over IIS' default 20 minutes to reach
-      # the IIS cases, and once the primed w3wp.exe has spun down the worker
-      # check can only report the (valid, but less interesting) empty set.
+      # off first: a shard can take longer than IIS' default 20 minutes to
+      # reach the IIS cases, and once the primed w3wp.exe has spun down the
+      # worker check can only report the (valid, but less interesting) empty
+      # set.
+      #
+      # Installing the role is close to four minutes, and only one shard holds
+      # the IIS scenarios - so ask jest which files this shard got rather than
+      # pay for it four times. NSCP_EXPECT_IIS follows the same answer.
+      - name: Does this shard hold the IIS scenarios
+        id: iis
+        working-directory: tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$(npx jest --listTests --shard=${{ matrix.shard }}/${{ strategy.job-total }})
+          echo "$files"
+          # A here-string, not a pipe: under pipefail, grep -q leaving early
+          # can fail the echo feeding it and read as "not in this shard".
+          if grep -q 'checkwindowsapps-iis' <<< "$files"; then
+            echo "expect=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "expect=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Enable IIS (live target for CheckWindowsApps)
+        if: steps.iis.outputs.expect == '1'
         shell: powershell
         run: |
           Install-WindowsFeature -Name Web-Server, Web-Scripting-Tools | Out-Null
@@ -124,8 +164,8 @@ jobs:
         env:
           NSCP_BIN: ${{ github.workspace }}/tmp/nscp/nscp.exe
           NSCP_SKIP_DOCKER: "1"
-          NSCP_EXPECT_IIS: "1"
-        run: npm test
+          NSCP_EXPECT_IIS: ${{ steps.iis.outputs.expect }}
+        run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
       # TODO: Disabled for now due to issues with docker on windows runners
       #- name: Run NRPE tests
@@ -133,8 +173,29 @@ jobs:
       #  run: |
       #    ..\..\tests\nrpe\run-test.bat
 
+
+  # The MSI install/uninstall cases. They need the package and Python and
+  # nothing the jest job sets up, so they run beside it instead of after it.
+  installer-tests:
+    if: inputs.architecture == 'x64'
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: ${{ inputs.architecture }}
+          cache-dependency-path: 'tests/msi/requirements.txt'
+          cache: 'pip'
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: .
+
       - name: Run installer tests
-        if: inputs.architecture == 'x64'
         uses: ./.github/actions/installer-test
 
 
