@@ -266,7 +266,11 @@ describeWithModules("CheckDisk")("CheckDisk commands", () => {
       const line = messageOf(q);
       expect(line).toContain(load[0]);
       expect(line).toContain(load[1]);
-      if (onDarwin) expect(line).not.toContain("percent_disk_time");
+      // Only the thresholds: the detail syntax prints the busy share on
+      // every platform.
+      const thresholds = (line.match(/"(?:warning|critical)=[^"]*"/g) ?? []).join(" ");
+      expect(thresholds).toContain(load[0]);
+      if (onDarwin) expect(thresholds).not.toContain("percent_disk_time");
     }
   });
 
