@@ -635,6 +635,23 @@ $ msiexec /i NSCP-VERSION-x64.msi ADDLOCAL=ALL REMOVE=PythonScript INSTALLLOCATI
 
 A list of all the MSI options can be found below.
 
+Pass each option by the name in the table, as `NAME=value`. The installer log
+also shows properties called `KEY_<NAME>` and `DEFAULT_<NAME>`: those are its
+own working copies (the value it is about to write, and the value it found in
+the existing configuration) and are not options. A `KEY_` value given on the
+command line is overwritten before it is used. `CONF_CAN_CHANGE` is internal
+in the same way: the installer works it out, and `ALLOW_CONFIGURATION=0` is the
+option that stops it from changing the configuration.
+
+The `CONF_*` options switch a module on with `1` (or `enabled`, `true`, `yes`,
+`on`) and off with `0` (or `disabled`, `false`, `no`, `off`). Leaving the value
+empty (`CONF_WEB=`) is the same as not giving the option, so it does not switch
+anything off.
+
+An option is only written when it differs from what the configuration already
+holds, so on an upgrade the log reports the others as `IGNORING property not
+changed`.
+
 | Keyword             | Description                                                                                                             |
 |---------------------|-------------------------------------------------------------------------------------------------------------------------|
 | INSTALLLOCATION     | Folder where NSClient++ is installed.                                                                                   |
@@ -1024,12 +1041,17 @@ This is done by adding `/l* log.txt` to the command line (you can of course chan
 
 ## Specifying your monitoring tool
 
-There is an option which can be used to define a base-line for your monitoring tool.
-If you do not have a supported monitoring tool you can set it to "none" which will use the generic configuration which 
-works with all monitoring tools.
+`MONITORING_TOOL` selects the base-line the installer starts from. The options you pass are applied on top of it, so
+the base-line only decides what you get for the options you leave out.
+
+| Value     | Base-line                                                                                                                                             |
+|-----------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `GENERIC` | The default, logged as "Setting base config as Generic": the common checks, the NRPE server (mode `SECURE`) and the web server enabled, `allowed hosts = 127.0.0.1` and a generated password. |
+| `OP5`     | The op5 profile, see below.                                                                                                                             |
+| `none`    | No base-line: nothing is enabled and nothing is written unless an option asks for it. Any value other than the two above does the same.               |
 
 ```
-msiexec /i NSCP-<version>.msi MONITORING_TOOL=none
+msiexec /i NSCP-<version>.msi MONITORING_TOOL=none CONF_NRPE=1 ALLOWED_HOSTS=10.0.0.1
 ```
 
 ### Silent op5 install
@@ -1299,7 +1321,7 @@ Staring with version 0.10.5 it is possible to download a configuration file from
 the configuration for NSClient++.
 
 ```
-msiexec /i NSClient++.msi IMPORT_CONFIG=http://myserver.com/nsclient.ini
+msiexec /i NSClient++.msi IMPORT_CONFIG=https://myserver.com/nsclient.ini
 ```
 This will then copy the config file from the server and use that as the configuration file.
 This is useful if you do not have a good way to manage Windows Machines.
@@ -1312,8 +1334,16 @@ the configuration from there.
 Any changes you make to the configuration file on the server will automatically be picked up by the clients.
 
 ```
-msiexec /i NSClient++.msi CONFIGURATION_TYPE=http://myserver.com/nsclient.ini
+msiexec /i NSClient++.msi CONFIGURATION_TYPE=https://myserver.com/nsclient.ini
 ```
+
+Use `https://`. A plain `http://` source is refused, because the download is the agent's whole configuration and
+nothing authenticates the server: the agent logs `Refusing to fetch settings` and runs without it. A silent install
+that names such a source in `CONFIGURATION_TYPE` or `IMPORT_CONFIG` fails like one whose source cannot be fetched, with
+`a plain http:// source is refused` in the log. Two cases do not fail: an upgrade of a host whose `boot.ini` already
+lists that url, which carries on with the configuration the host has cached, and a host whose `boot.ini` has
+`allow plaintext = true` under `[tls]`, where the file is fetched. The interactive installer stops on its
+configuration page for the same sources, see [When the configuration cannot be loaded](#when-the-configuration-cannot-be-loaded).
 
 ### Verifying the settings server
 
@@ -1344,3 +1374,49 @@ As a last resort verification can be turned off with `TLS_VERIFY_MODE=none`,
 which makes the download trust whatever answers. Do this only on a network you
 control; it is the one setting that turns a compromised or spoofed settings
 server into remote code execution on every agent that boots against it.
+
+### When the configuration cannot be loaded
+
+A silent install that names a configuration with `CONFIGURATION_TYPE` or
+`IMPORT_CONFIG` and cannot load it fails, with exit code 1603 and before any
+file is copied. That covers a source that reports an error while loading (a
+download that fails, a certificate that does not verify), a plain `http://`
+source, which the agent refuses to fetch, and an `IMPORT_CONFIG` file that does
+not exist. The reason is in the log (`/l*v
+install.log`), on a line starting with `The configuration given on the command
+line`, for instance:
+
+```
+The configuration given on the command line (https://myserver.com/nsclient.ini) could not be loaded: Failed to download ...: certificate verify failed
+```
+
+`certificate verify failed` means the machine does not trust the CA that
+issued the settings server's certificate: add that CA to the Windows ROOT
+store or pass `TLS_CA`, as described above. The message names the source
+without its query string or user name, since those can hold a credential.
+
+The interactive installer applies the same rule when `CONFIGURATION_TYPE` or
+`IMPORT_CONFIG` is on its command line. It shows the reason on a page titled
+*NSClient++ Configuration* with **Next** disabled: cancel, correct the problem
+or the command line, and start it again. It does not offer another
+configuration to pick instead, because one given on the command line takes
+precedence over the choice made in the wizard.
+
+The configuration is loaded a second time while the files are being installed,
+by the `LocalSystem` account the service runs as. If it loaded for you but not
+for that account - the CA is in your own certificate store and not the
+machine's, or the proxy is configured per user - the install fails there, is
+rolled back, and the log line says `could not be loaded by the LocalSystem
+account`.
+
+An upgrade that names the configuration the host already uses does not fail
+on errors in it: they are logged and the configuration is left alone, so a
+deployment can repeat the same command line while the settings server is down.
+The same goes for errors from the host's *previous* configuration when you name
+a new local file that does not exist yet, which is how a host is moved off a
+settings server that is gone.
+
+Up to and including 0.29.0 such an install succeeded with a default local configuration and
+none of the other options applied, so check hosts that were installed that way:
+their `boot.ini` points at `ini://${shared-path}/nsclient.ini` and not at the
+settings server.

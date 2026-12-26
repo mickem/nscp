@@ -43,8 +43,10 @@
 #include <win/acl.hpp>
 
 #include "../service/windows_ca_store.hpp"
+#include "conf_flag.hpp"
 #include "installer_helper.hpp"
 #include "keys.hpp"
+#include "named_config.hpp"
 #include "nrpe_mode.hpp"
 #include "vcredist.hpp"
 
@@ -568,8 +570,101 @@ extern "C" UINT __stdcall ApplyTool(MSIHANDLE hInstall) {
   return ERROR_SUCCESS;
 }
 
-extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
-  msi_helper h(hInstall, L"ImportConfig");
+namespace {
+
+// Copies an on/off property from the command line into KEY_<prop>, as
+// applyPropertyValue does, but normalised first (see conf_flag.hpp): the
+// readers of KEY_CONF_* do not all accept the same spellings of "on".
+void apply_flag_value(msi_helper &h, const std::wstring &key) {
+  const std::wstring wanted = utf8::cvt<std::wstring>(installer::conf_flag::normalise(utf8::cvt<std::string>(h.getProperyValue(key))));
+  if (wanted.empty()) return;
+  h.logMessage(L" -- Setting " + std::wstring(PREFIX_KEY) + key + L"='" + wanted + L"' (applied) from '" + h.getProperyKey(key) + L"'");
+  h.setMsiProperty(PREFIX_KEY + key, wanted);
+}
+
+// What to make of the settings context that was just booted, when the operator
+// named it (see named_config.hpp for the rule and why "an error was logged" is
+// not it). Reads the host's boot.ini itself rather than asking the settings
+// core, which has just put the named context at the head of its own list.
+//
+// Call it after init_installer_settings(): the comparison goes through the
+// core's expand_context(), so that `ini` and the path it stands for are the
+// same context here as they are to the core. When the boot failed the answer
+// is `failed` whatever boot.ini says, and the core is not asked.
+installer::named_config::verdict judge_named_config(const std::wstring &install_folder, const std::wstring &named, const bool booted,
+                                                    const bool has_errors) {
+  installer::named_config::load_result r;
+  r.booted = booted;
+  r.has_errors = has_errors;
+  const std::string wanted_raw = utf8::cvt<std::string>(boost::algorithm::trim_copy(named));
+  // A plain http source the core refused: it says so with a warning only, so
+  // has_errors does not cover it. Asked of the core after the boot, which is
+  // when it has read `[tls] allow plaintext` from the host's boot.ini.
+  r.refused_plaintext = booted && installer::named_config::is_refused_plaintext(wanted_raw, settings_manager::get_core()->get_allow_plaintext());
+  if (booted && (has_errors || r.refused_plaintext)) {
+    std::vector<std::string> listed;
+    CSimpleIni boot_conf;
+    if (boot_conf.LoadFile((boost::filesystem::path(install_folder) / "boot.ini").string().c_str()) >= 0) {
+      for (int i = 0; i < 20; i++) {
+        const std::string v = utf8::cvt<std::string>(boot_conf.GetValue(L"settings", utf8::cvt<std::wstring>(str::xtos(i)).c_str(), L""));
+        if (!v.empty()) listed.push_back(settings_manager::get_core()->expand_context(v));
+      }
+    }
+    const std::string wanted = settings_manager::get_core()->expand_context(wanted_raw);
+    r.host_already_uses_it = installer::named_config::is_listed(wanted, listed);
+    // The core skips a named context that does not exist yet and boots the
+    // next boot.ini entry, so whose errors these are depends on what it ended
+    // up with.
+    r.named_is_active = installer::named_config::is_listed(wanted, {settings_manager::get_settings()->get_context()});
+  }
+  return installer::named_config::judge(r);
+}
+
+// A configuration the operator named - CONFIGURATION_TYPE or IMPORT_CONFIG on
+// the command line - could not be loaded.
+//
+// This used to be swallowed. On a host with no configuration yet ImportConfig
+// took it for "there is no configuration", returned success before any of the
+// command-line properties had been applied, and the install went on to finish
+// with exit code 0, a default local nsclient.ini and none of what was asked
+// for: a settings server whose certificate did not verify produced an agent
+// that never looked at that server, and the only trace was in a verbose log.
+//
+// Unattended (the execute sequence: nobody is watching) that is a failed
+// install, before a single file has been copied.
+//
+// With the dialogs running this action is a DoAction behind a button, where a
+// failure cannot stop the wizard. So it succeeds, and says what it found in
+// CONF_NAMED_FAILED: the invalid-configuration page (InvalidConfigDlg1) then
+// shows the reason with Next disabled, which leaves Back and Cancel. Blocking
+// is the point - merely flagging the error would leave a fresh host with
+// CONF_CAN_CHANGE=0 and so an install that writes no configuration at all.
+// The page offers no other source to pick either: a CONFIGURATION_TYPE given
+// on the command line wins over the dialog's choice, here and when writing.
+//
+// The context is named without its query or user info (log_safe): a settings
+// url may carry a token, and this text reaches the event log.
+UINT named_config_failed(msi_helper &h, const bool unattended, const std::wstring &context, const std::wstring &reason) {
+  const std::wstring msg = L"The configuration given on the command line (" +
+                           utf8::cvt<std::wstring>(installer::named_config::log_safe(utf8::cvt<std::string>(context))) + L") could not be loaded: " +
+                           boost::algorithm::trim_copy(reason);
+  h.setError(L"ImportConfig::named_config", msg);
+  h.setConfHasErrors(L"The configuration given on the command line could not be loaded");
+  if (!unattended) {
+    h.setMsiProperty(INT_CONF_NAMED_FAILED, L"1");
+    dump_config(h, L"After ImportConfig");
+    h.logMessage(L"The wizard will not continue past this.");
+    return ERROR_SUCCESS;
+  }
+  dump_config(h, L"After ImportConfig");
+  h.errorMessage(msg);
+  h.logMessage(L"Nothing was installed. If this is an https:// source whose certificate this machine does not trust, pass TLS_CA=<the issuing CA, as a PEM "
+               L"file>.");
+  return ERROR_INSTALL_FAILURE;
+}
+
+UINT import_config(MSIHANDLE hInstall, const bool unattended) {
+  msi_helper h(hInstall, unattended ? L"ImportConfigUnattended" : L"ImportConfig");
   try {
     dump_config(h, L"Before ImportConfig");
 
@@ -614,6 +709,13 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
     }
     auto default_context = h.getProperyKey(CONFIGURATION_TYPE);
     auto context = wanted_context.empty() ? default_context : wanted_context;
+    // The operator named this configuration, as opposed to it being whatever
+    // the host already has: failing to load it is then an error, not a guess
+    // that there is nothing there (see named_config_failed, which is also
+    // where the unattended install and the wizard part ways).
+    const bool named_config = !boost::algorithm::trim_copy(wanted_context).empty();
+    // The wizard runs this action again each time a page asks; start clean.
+    if (!unattended) h.setMsiProperty(INT_CONF_NAMED_FAILED, L"");
     h.logMessage(L"Reading existing config using: " + context + L" tls version=" + utf8::cvt<std::wstring>(tls_version) + L", tls_verify=" +
                  utf8::cvt<std::wstring>(tls_verify_mode) + L", tls_ca=" + utf8::cvt<std::wstring>(tls_ca));
 
@@ -632,10 +734,24 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
     provider.set_shared_path(import_shared.folder);
     if (user_ca) provider.use_user_ca();
     if (!settings_manager::init_installer_settings(&provider, utf8::cvt<std::string>(context), tls_version, tls_verify_mode, tls_ca)) {
+      if (named_config) {
+        return named_config_failed(h, unattended, context, provider.has_errors() ? provider.get_error() : L"the settings context had fatal errors");
+      }
       h.setError(L"ImportConfig::init_installer_settings", L"Settings context had fatal errors");
       h.setConfHasErrors(L"Failed to load existing configuration");
       dump_config(h, L"After ImportConfig");
       return ERROR_SUCCESS;
+    }
+    // A plain http:// source the agent refused to fetch. It boots, it is the
+    // active context and it logs no error (the refusal is a warning, see
+    // settings_http.hpp), so nothing below would notice: the store is empty
+    // and cannot be updated, and the install went on to succeed with neither
+    // the configuration nor ALLOWED_HOSTS, CONF_NRPE and the rest applied.
+    // A host whose boot.ini already lists the url is not failed for it.
+    if (named_config && !provider.has_errors() && judge_named_config(target, context, true, false) == installer::named_config::verdict::failed) {
+      return named_config_failed(h, unattended, context,
+                                 L"a plain http:// source is refused, because nothing authenticates the server and the download is the agent's entire "
+                                 L"configuration. Use https://");
     }
     if (provider.has_errors()) {
       h.logMessage(L"Settings context reported errors (debug log end)");
@@ -643,6 +759,18 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
         h.logMessage(l);
       }
       h.logMessage(L"Settings context reported errors (debug log end)");
+      // Not every error here means the named configuration did not load: one
+      // unreadable include in the nsclient.ini this host has run for years
+      // logs one too. Only a host that is not already on the named
+      // configuration fails - see named_config.hpp. The other falls through to
+      // what an upgrade has always done with a configuration that has errors:
+      // flag it and leave it alone.
+      if (named_config && judge_named_config(target, context, true, true) == installer::named_config::verdict::failed) {
+        return named_config_failed(h, unattended, context, provider.get_error());
+      }
+      if (named_config) {
+        h.logMessage(L"These errors are not from a configuration this install is switching to, so they do not fail it");
+      }
       if (!settings_manager::has_boot_conf()) {
         h.logMessage(L"boot.conf was NOT found (so no new configuration)");
         if (settings_manager::context_exists(DEFAULT_CONF_OLD_LOCATION)) {
@@ -653,7 +781,10 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
           return ERROR_SUCCESS;
         } else {
           h.logMessage(L"Failed to read configuration but no configuration was found (so we are assuming there is no configuration).");
-          h.setConfCanChange(true, L"Why do we ignore errors here?");
+          // Only reached for the configuration the host is assumed to have:
+          // one the operator named has failed above, since a host without a
+          // boot.ini cannot already be using it.
+          h.setConfCanChange(true, L"No existing configuration found");
           dump_config(h, L"After ImportConfig");
           return ERROR_SUCCESS;
         }
@@ -663,6 +794,15 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
         dump_config(h, L"After ImportConfig");
         return ERROR_SUCCESS;
       }
+    }
+
+    // A source to import from that is not there. The core says nothing about
+    // it: a context that does not exist is skipped without an error and the
+    // next one is booted, so a typo in the file name imported nothing and the
+    // install succeeded. (Only for IMPORT_CONFIG. CONFIGURATION_TYPE names
+    // where the configuration is to live, and that file need not exist yet.)
+    if (named_config && should_import && !settings_manager::context_exists(utf8::cvt<std::string>(wanted_source_context))) {
+      return named_config_failed(h, unattended, wanted_source_context, L"it does not exist");
     }
 
     h.logMessage(L"Previous configuration loaded correctly...");
@@ -780,12 +920,12 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
     h.logMessage(L"Determaining which keys have changed");
     h.applyPropertyValue(ALLOWED_HOSTS);
     h.applyPropertyValue(NSCLIENT_PWD, true);
-    h.applyPropertyValue(CONF_SCHEDULER);
-    h.applyPropertyValue(CONF_CHECKS);
-    h.applyPropertyValue(CONF_NRPE);
-    h.applyPropertyValue(CONF_NSCA);
-    h.applyPropertyValue(CONF_WEB);
-    h.applyPropertyValue(CONF_NSCLIENT);
+    apply_flag_value(h, CONF_SCHEDULER);
+    apply_flag_value(h, CONF_CHECKS);
+    apply_flag_value(h, CONF_NRPE);
+    apply_flag_value(h, CONF_NSCA);
+    apply_flag_value(h, CONF_WEB);
+    apply_flag_value(h, CONF_NSCLIENT);
     h.applyPropertyValue(NRPEMODE);
 
     h.applyPropertyValue(CONFIGURATION_TYPE);
@@ -812,6 +952,15 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
   }
   return ERROR_SUCCESS;
 }
+
+}  // namespace
+
+// Behind the configuration pages' buttons (a DoAction).
+extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) { return import_config(hInstall, false); }
+// In the execute sequence: a silent install, or fleet mode, which skips the
+// configuration pages. The only difference is what happens when a
+// configuration named on the command line cannot be loaded.
+extern "C" UINT __stdcall ImportConfigUnattended(MSIHANDLE hInstall) { return import_config(hInstall, true); }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 bool write_config(msi_helper &h, std::wstring path, std::wstring file);
@@ -1037,6 +1186,14 @@ extern "C" UINT __stdcall ScheduleWriteConfig(MSIHANDLE hInstall) {
     data.write_string(nrpe_mode);
     data.write_int(nrpe_asked ? 1 : 0);
 
+    // Whether the operator named the configuration ExecWriteConfig is about to
+    // load. A deferred action cannot read the properties, and it has to know:
+    // it loads that configuration again as LocalSystem, and for one that was
+    // named a failure there is a failed install (see named_config.hpp).
+    const bool named_config = !boost::algorithm::trim_copy(h.getProperyValue(CONFIGURATION_TYPE)).empty() ||
+                              !boost::algorithm::trim_copy(h.getProperyValue(IMPORT_CONFIG)).empty();
+    data.write_int(named_config ? 1 : 0);
+
     if (h.getMsiPropery(INT_CONF_CAN_CHANGE) != L"1") {
       h.logMessage(L"Configuration changes not allowed (only updating boot.ini): set CONF_CAN_CHANGE=1");
       data.write_int(0);
@@ -1202,6 +1359,7 @@ extern "C" UINT __stdcall ExecWriteConfig(MSIHANDLE hInstall) {
     std::wstring tls_ca = data.get_next_string();
     const std::string nrpe_mode = utf8::cvt<std::string>(data.get_next_string());
     const bool nrpe_asked = data.get_next_int() == 1;
+    const bool named_config = data.get_next_int() == 1;
     int update_nsclient_ini = data.get_next_int();
 
     h.logMessage(L"Target: " + target);
@@ -1290,7 +1448,34 @@ extern "C" UINT __stdcall ExecWriteConfig(MSIHANDLE hInstall) {
     h.logMessage(L"Loading config: " + utf8::cvt<std::wstring>(source_context));
     if (!settings_manager::init_installer_settings(&provider, source_context, use_tls_version, use_tls_verify_mode, use_tls_ca)) {
       h.errorMessage(L"Failed to boot settings when writing: " + provider.get_error());
+      // Returning success here left an install that reported nothing wrong and
+      // had written none of what it was asked to: no boot.ini, no settings. So
+      // it fails where there was something to write, and where the operator
+      // named the configuration - which covers an http(s) source, a store the
+      // installer never updates and so never has anything to write to.
+      // What is left is a host whose own existing configuration will not boot,
+      // with only the boot.ini pointer to set: that one still has to be
+      // upgradable, and carries on as before.
+      if (update_nsclient_ini || do_import || named_config) {
+        return ERROR_INSTALL_FAILURE;
+      }
       return ERROR_SUCCESS;
+    }
+    // Booted is not loaded: an https source that could not be fetched boots,
+    // and all there is to show for it is an error. ImportConfig asked the same
+    // question before anything was installed, but as the installing user. This
+    // action runs as LocalSystem, as the service will, so a CA or a proxy that
+    // only the user has makes the fetch fail here and nowhere earlier.
+    // Only on an error, though. A refused plain http source leaves none, and
+    // is not asked about again here: the refusal is boot.ini policy, the same
+    // for every account, so ImportConfig has already stopped the install for
+    // it and there is nothing more for LocalSystem to find.
+    if (named_config && provider.has_errors() &&
+        judge_named_config(target, utf8::cvt<std::wstring>(source_context), true, true) == installer::named_config::verdict::failed) {
+      h.errorMessage(L"The configuration given on the command line (" + utf8::cvt<std::wstring>(installer::named_config::log_safe(source_context)) +
+                     L") could not be loaded by the LocalSystem account, which is what the service runs as: " +
+                     boost::algorithm::trim_copy(provider.get_error()));
+      return ERROR_INSTALL_FAILURE;
     }
 
     if (!tls_version.empty()) {

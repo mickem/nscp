@@ -7,6 +7,10 @@
 #define INT_CONF_CAN_CHANGE L"CONF_CAN_CHANGE"
 #define INT_CONF_CAN_CHANGE_REASON L"CONF_CAN_CHANGE_REASON"
 #define INT_CONF_HAS_ERRORS L"CONF_HAS_ERRORS"
+// Set to 1 when a configuration named on the command line could not be loaded
+// and the wizard is running: the invalid-configuration page then shows why and
+// offers no way on (see named_config_failed in installer_lib.cpp).
+#define INT_CONF_NAMED_FAILED L"CONF_NAMED_FAILED"
 // The password the installer generated for itself, so the writer can tell one
 // nobody has ever seen from one the operator gave.
 #define INT_NSCLIENT_PWD_GENERATED L"NSCP_GENERATED_PWD"
