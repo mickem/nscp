@@ -93,24 +93,6 @@ std::string reset_acl_after_rename(const fs::path &moved) {
 #endif
 }
 
-// The store's folder is for SYSTEM and Administrators in either layout: the
-// folder around it is readable by every user in the legacy one. Returns a detail
-// for the step, empty when there is nothing to say; like a failed reset above, a
-// folder that could not be restricted does not fail the migration.
-std::string restrict_storage(const fs::path &folder) {
-#ifdef WIN32
-  std::list<std::string> errors;
-  const bool restricted = nsclient::windows_acl::protect_directory(folder.string(), errors);
-  std::string joined;
-  for (const std::string &e : errors) joined += (joined.empty() ? "" : "; ") + e;
-  if (!restricted) return "WARNING: could not be restricted to SYSTEM and administrators (" + joined + ")";
-  return joined.empty() ? "" : "WARNING: " + joined;
-#else
-  static_cast<void>(folder);
-  return "";
-#endif
-}
-
 migration_step make(const std::string &name, const migration_action action, const std::string &detail = "", const bool essential = true) {
   migration_step step;
   step.name = name;
@@ -293,8 +275,41 @@ void migrate_security(const fs::path &from, const fs::path &to, const bool dry_r
   }
 }
 
-void migrate_tree(const fs::path &from, const fs::path &to, const std::string &name, const bool dry_run, migration_report &report) {
-  const bool storage = name == storage_directory;
+// Restricts the store's folder where it is now, and returns the detail for the
+// step: empty when there is nothing to say. It could be done before the first
+// file moved (check_store_restriction), so that it cannot any more is a warning.
+std::string describe_restriction(const store_restrictor &restrict_store, const fs::path &folder) {
+  std::string detail;
+  if (restrict_store(folder.string(), detail)) return detail;
+  return "WARNING: " + detail;
+}
+
+// Whether the store's folder can be restricted at the destination, tried on an
+// empty one that is taken away again. Asked before anything moves: the store
+// itself goes last, and giving up then would leave the rest already moved.
+bool check_store_restriction(const fs::path &target_dir, const store_restrictor &restrict_store, std::string &error) {
+  boost::system::error_code ec;
+  if (fs::exists(target_dir, ec)) return true;  // kept as it is, see migrate_tree
+  ec.clear();
+  fs::create_directories(target_dir, ec);
+  if (ec) {
+    error = "could not create " + target_dir.string() + ": " + ec.message();
+    return false;
+  }
+  std::string detail;
+  const bool restricted = restrict_store(target_dir.string(), detail);
+  fs::remove(target_dir, ec);
+  if (restricted && ec) {
+    error = "could not remove " + target_dir.string() + " again: " + ec.message();
+    return false;
+  }
+  if (!restricted) error = target_dir.string() + " " + detail;
+  return restricted;
+}
+
+void migrate_tree(const fs::path &from, const fs::path &to, const std::string &name, const bool dry_run, migration_report &report,
+                  const store_restrictor &restrict_store = store_restrictor()) {
+  const bool storage = name == storage_directory && restrict_store;
   const fs::path source_dir = from / name;
   const bool essential = is_essential_directory(name);
   boost::system::error_code ec;
@@ -332,7 +347,7 @@ void migrate_tree(const fs::path &from, const fs::path &to, const std::string &n
       // folder gets its own before the first one.
       boost::system::error_code create_ec;
       fs::create_directories(target_dir, create_ec);
-      const std::string restriction = create_ec ? "" : restrict_storage(target_dir);
+      const std::string restriction = create_ec ? "" : describe_restriction(restrict_store, target_dir);
       if (!restriction.empty()) detail += "; " + restriction;
       if (create_ec || !move_store_by_copy(source_dir, target_dir, copy_error)) {
         if (create_ec) copy_error = "could not create " + target_dir.string() + ": " + create_ec.message();
@@ -347,7 +362,7 @@ void migrate_tree(const fs::path &from, const fs::path &to, const std::string &n
     }
     return report.steps.push_back(make(name + "/", migration_action::moved, detail, essential));
   }
-  const std::string detail = storage ? restrict_storage(target_dir) : reset_acl_after_rename(target_dir);
+  const std::string detail = storage ? describe_restriction(restrict_store, target_dir) : reset_acl_after_rename(target_dir);
   report.steps.push_back(make(name + "/", migration_action::moved, detail, essential));
 }
 
@@ -407,7 +422,7 @@ bool is_restricted_tree(const fs::path &entry, const destination_acl &acl, std::
 }
 
 migration_report run(const std::string &from_path, const std::string &to_path, const bool dry_run, const destination_policy policy,
-                     const in_use_probe &in_use) {
+                     const in_use_probe &in_use, const store_restrictor &restrict_store) {
   migration_report report;
   const fs::path from(from_path);
   const fs::path to(to_path);
@@ -469,13 +484,19 @@ migration_report run(const std::string &from_path, const std::string &to_path, c
     return report;
   }
 
+  std::string restriction;
+  if (!dry_run && fs::is_directory(from / storage_directory, ec) && !check_store_restriction(to / storage_directory, restrict_store, restriction)) {
+    report.steps.push_back(make(std::string(storage_directory) + "/", migration_action::failed, restriction + ". Nothing was moved."));
+    return report;
+  }
+
   report.steps.push_back(move_file(from / "nsclient.ini", to / "nsclient.ini", "nsclient.ini", dry_run));
   migrate_security(from, to, dry_run, report);
   for (const char *directory : movable_directories) migrate_tree(from, to, directory, dry_run, report);
   // Last, and only when the rest is there: the layout is not switched after a
   // failure, and the agent would then start with an empty store in the old one.
   if (report.ok()) {
-    migrate_tree(from, to, storage_directory, dry_run, report);
+    migrate_tree(from, to, storage_directory, dry_run, report, restrict_store);
     if (database_in_use && report.steps.back().action == migration_action::moved) report.steps.back().detail = "in use now: stop the service before migrating";
   }
   report.steps.push_back(make("boot.ini", migration_action::kept, "stays beside the executable: it is what points at this folder"));
@@ -526,6 +547,28 @@ std::vector<std::string> migration_report::describe() const {
   return lines;
 }
 
+// The folder grants only SYSTEM and Administrators in either layout: the shared
+// folder around it is readable by every user in the legacy one. Its contents
+// inherit that. `detail` can also be that the service has no access to it.
+bool restrict_storage(const std::string &folder, std::string &detail) {
+#ifdef WIN32
+  std::list<std::string> errors;
+  const bool restricted = nsclient::windows_acl::protect_directory(folder, errors);
+  std::string joined;
+  for (const std::string &e : errors) joined += (joined.empty() ? "" : "; ") + e;
+  if (restricted) {
+    detail = joined.empty() ? "" : "WARNING: " + joined;
+    return true;
+  }
+  detail = "could not be restricted to SYSTEM and administrators (" + joined + ")";
+  return false;
+#else
+  static_cast<void>(folder);
+  detail.clear();
+  return true;
+#endif
+}
+
 bool is_in_use(const std::string &file) {
 #ifdef WIN32
   // Asking for the file to ourselves fails when anybody has it open, whatever
@@ -541,10 +584,11 @@ bool is_in_use(const std::string &file) {
 }
 
 migration_report plan_migration(const std::string &from, const std::string &to, const destination_policy policy, const in_use_probe &in_use) {
-  return run(from, to, true, policy, in_use);
+  return run(from, to, true, policy, in_use, &restrict_storage);
 }
-migration_report apply_migration(const std::string &from, const std::string &to, const destination_policy policy, const in_use_probe &in_use) {
-  return run(from, to, false, policy, in_use);
+migration_report apply_migration(const std::string &from, const std::string &to, const destination_policy policy, const in_use_probe &in_use,
+                                 const store_restrictor &restrict_store) {
+  return run(from, to, false, policy, in_use, restrict_store);
 }
 
 destination_acl destination_acl::platform() {

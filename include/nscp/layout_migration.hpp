@@ -83,6 +83,12 @@ typedef std::function<bool(const std::string &)> in_use_probe;
 // moved. Always false elsewhere.
 bool is_in_use(const std::string &file);
 
+// Restricts the store's folder to SYSTEM and Administrators, and says in
+// `detail` what there is to say about it. False when it could not.
+typedef std::function<bool(const std::string &folder, std::string &detail)> store_restrictor;
+// The real one on Windows; elsewhere there is nothing to do and it says yes.
+bool restrict_storage(const std::string &folder, std::string &detail);
+
 // Work out what moving `from` -> `to` would do, without touching anything.
 migration_report plan_migration(const std::string &from, const std::string &to,
                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use);
@@ -100,12 +106,14 @@ migration_report plan_migration(const std::string &from, const std::string &to,
 //
 // The agent's database (storage\) has to be closed. If something has it open,
 // `in_use` says so and nothing at all is moved. It moves last, and only when
-// nothing before it failed.
+// nothing before it failed. Whether its folder can be restricted at the
+// destination is tried before anything moves; if not, nothing does.
 //
 // Pass require_pristine on the first switch into a folder the caller just
 // created and adopted; see destination_policy.
 migration_report apply_migration(const std::string &from, const std::string &to,
-                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use);
+                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use,
+                                 const store_restrictor &restrict_store = &restrict_storage);
 
 // ---------------------------------------------------------------------------
 // Getting the destination ready - the part both callers must do identically.

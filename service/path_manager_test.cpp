@@ -470,6 +470,48 @@ TEST_F(LayoutMigrationTest, MovesNothingWhileTheDatabaseIsInUse) {
   EXPECT_FALSE(exists(to_ / "nsclient.ini"));
 }
 
+TEST_F(LayoutMigrationTest, NothingMovesWhenTheStoresFolderCannotBeRestricted) {
+  write(from_ / "nsclient.ini", "CONFIG");
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  const nscp::paths::store_restrictor refuses = [](const std::string &, std::string &detail) {
+    detail = "could not be restricted to SYSTEM and administrators (access denied)";
+    return false;
+  };
+  const auto policy = nscp::paths::destination_policy::adopt_existing;
+  const nscp::paths::in_use_probe idle = [](const std::string &) { return false; };
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), policy, idle, refuses);
+  EXPECT_FALSE(report.ok());
+  EXPECT_EQ(action_for(report, "storage/"), nscp::paths::migration_action::failed);
+  std::string text;
+  for (const std::string &line : report.describe()) text += line + "\n";
+  EXPECT_NE(text.find("could not be restricted"), std::string::npos) << text;
+  EXPECT_EQ(read(from_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_EQ(read(from_ / "nsclient.ini"), "CONFIG");
+  // Nor is the folder it was tried on left behind.
+  EXPECT_FALSE(exists(to_ / "storage"));
+  EXPECT_FALSE(exists(to_ / "nsclient.ini"));
+}
+
+TEST_F(LayoutMigrationTest, AWarningAboutTheStoreDoesNotFailTheMigration) {
+  write(from_ / "nsclient.ini", "CONFIG");
+  write(from_ / "storage" / "nsclient.sqlite3", "DATABASE");
+  const nscp::paths::store_restrictor warns = [](const std::string &, std::string &detail) {
+    detail = "WARNING: The service runs as CORP\\svc, which cannot use it";
+    return true;
+  };
+  const auto policy = nscp::paths::destination_policy::adopt_existing;
+  const nscp::paths::in_use_probe idle = [](const std::string &) { return false; };
+
+  const nscp::paths::migration_report report = nscp::paths::apply_migration(from_.string(), to_.string(), policy, idle, warns);
+  EXPECT_TRUE(report.ok());
+  std::string text;
+  for (const std::string &line : report.describe()) text += line + "\n";
+  EXPECT_NE(text.find("WARNING: The service runs as"), std::string::npos) << text;
+  EXPECT_EQ(read(to_ / "storage" / "nsclient.sqlite3"), "DATABASE");
+  EXPECT_EQ(read(to_ / "nsclient.ini"), "CONFIG");
+}
+
 #ifdef __linux__
 // Another file system, so rename() cannot do it and the files are copied. They
 // are one database: all of them arrive, or none leaves.
