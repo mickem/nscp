@@ -3,6 +3,7 @@
 
 #pragma once
 #include <boost/filesystem/path.hpp>
+#include <cstdint>
 #include <list>
 #include <memory>
 #include <set>
@@ -28,7 +29,12 @@ struct runtime_data {
     boost::filesystem::path file;
     boost::uintmax_t size;
     std::time_t time;
-    file_container() : size(0), time(0) {}
+    // The first bytes of the file as last read, hashed. They tell a file that
+    // grew from one that was emptied (or replaced) and has already grown past
+    // `size`. Zero length: nothing to compare with.
+    std::size_t head_len;
+    std::uint64_t head;
+    file_container() : size(0), time(0), head_len(0), head(0) {}
   };
 
   std::list<file_container> files;

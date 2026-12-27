@@ -66,8 +66,9 @@ class kqueue_watcher : public watcher {
     }
     for (watched_file &file : files_) {
       if (!open_file(file)) {
-        errors.push_back("Failed to watch file (it will not be monitored" + std::string(file.unsupported ? "" : " until it can be opened") + "): " + file.name +
-                         ": " + error::lookup::last_error(errno));
+        errors.push_back("Failed to watch file (it will " +
+                         std::string(file.unsupported ? "only be looked at once a minute" : "be watched once it can be opened") + "): " + file.name + ": " +
+                         error::lookup::last_error(errno));
       }
     }
   }

@@ -12,11 +12,16 @@ every `maximum age` while nothing matches, which also returns a service to OK
 that long after its last alert. Set `maximum age = false` on the filter, or on
 `[/settings/logfile/real-time/checks/default]`, to keep the old behaviour.
 
-Three related changes to the real-time filters:
+Related changes to the real-time filters:
 
-- On Linux the size of each file is also looked at once a minute, so a change
-  no event was reported for, such as one in a rotated log, is found.
+- On Linux each file is also looked at once a minute, so a change no event was
+  reported for, such as one in a rotated log or in a file created after the
+  start, is found.
 - On Linux a filter with `read entire file` evaluates the file when that first
   look happens, without waiting for it to change. Windows already did.
 - On every platform, a line written just as a filter submits a result is no
   longer skipped.
+- On every platform, a log that was emptied and written to again is read from its
+  start even if it is already longer than before, as `copytruncate` leaves a busy
+  log. It is recognised by its first 256 bytes, so one that starts with the same
+  text again is only recognised while it is shorter.

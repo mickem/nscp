@@ -3,12 +3,37 @@
 
 #include "realtime_data.hpp"
 
+#include <algorithm>
 #include <boost/filesystem.hpp>
+#include <fstream>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <str/utils.hpp>
 
+#include "bookmark_state.hpp"
 #include "file_reader.hpp"
+
+namespace {
+
+// Remember the first bytes of `file`, of the `size` it had when it was read.
+// Leaves the stream at an unspecified position.
+void remember_head(std::istream &file, const boost::uintmax_t size, runtime_data::file_container &fc) {
+  file.clear();
+  file.seekg(0);
+  const std::string head =
+      check_logfile::file_reader::read_head(file, static_cast<std::size_t>(std::min<boost::uintmax_t>(size, check_logfile::bookmark::max_fingerprint_len)));
+  fc.head_len = head.size();
+  fc.head = check_logfile::bookmark::fnv1a(head.data(), head.size());
+}
+
+// Whether `file` still starts with what it started with when it was last read.
+bool has_same_head(std::istream &file, const runtime_data::file_container &fc) {
+  if (fc.head_len == 0) return true;
+  const std::string head = check_logfile::file_reader::read_head(file, fc.head_len);
+  return head.size() == fc.head_len && check_logfile::bookmark::fnv1a(head.data(), head.size()) == fc.head;
+}
+
+}  // namespace
 
 void runtime_data::touch(boost::posix_time::ptime now) {
   // Only process_item() moves the position past data, since it is what reads
@@ -56,6 +81,10 @@ void runtime_data::add_file(const boost::filesystem::path &path) {
     if (boost::filesystem::exists(path)) {
       fc.file = path;
       fc.size = boost::filesystem::file_size(fc.file);
+      if (boost::filesystem::is_regular_file(path)) {
+        std::ifstream file(path.string().c_str(), std::ios::in | std::ios::binary);
+        if (file.is_open()) remember_head(file, fc.size, fc);
+      }
     } else {
       fc.file = path;
       fc.size = 0;
@@ -78,12 +107,19 @@ modern_filter::match_result runtime_data::process_item(filter_type &filter, tran
       NSC_TRACE_ENABLED() { NSC_TRACE_MSG("File was zero, no point in reading it: " + c.file.string()); }
       // Track empty so a future write past offset 0 produces "new" data.
       c.size = 0;
+      c.head_len = 0;
       c.time = boost::filesystem::last_write_time(c.file);
       continue;
     }
     if (!has_changed(c)) {
       NSC_TRACE_ENABLED() { NSC_TRACE_MSG("File was unchanged, no point in reading it: " + c.file.string()); }
       continue;
+    }
+
+    std::ifstream file(c.file.string().c_str(), std::ios::in | std::ios::binary);
+    if (file.is_open() && !has_same_head(file, c)) {
+      NSC_TRACE_ENABLED() { NSC_TRACE_MSG("File was emptied or replaced, reading it from the start: " + c.file.string()); }
+      c.size = 0;
     }
 
     // Decide where to start reading BEFORE we update `c.size`, otherwise the
@@ -100,11 +136,10 @@ modern_filter::match_result runtime_data::process_item(filter_type &filter, tran
       continue;
     }
 
-    std::ifstream file(c.file.string().c_str(), std::ios::in | std::ios::binary);
     if (file.is_open()) {
-      if (decision.offset > 0) {
-        file.seekg(static_cast<std::streamoff>(decision.offset));
-      }
+      remember_head(file, sz, c);
+      file.clear();
+      file.seekg(static_cast<std::streamoff>(decision.offset));
       const std::string effective_line_split = line_split.empty() ? std::string("\n") : line_split;
       std::string line;
       while (check_logfile::file_reader::getline_str(file, line, effective_line_split)) {

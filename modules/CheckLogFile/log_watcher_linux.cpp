@@ -30,7 +30,7 @@ class inotify_watcher : public watcher {
     for (std::size_t i = 0; i < files_.size(); i++) {
       wds_[i] = inotify_add_watch(fd_, files_[i].c_str(), IN_MODIFY);
       if (wds_[i] < 0) {
-        errors.push_back("Failed to watch file (it will not be monitored): " + files_[i] + ": " + error::lookup::last_error(errno));
+        errors.push_back("Failed to watch file (it will only be looked at once a minute): " + files_[i] + ": " + error::lookup::last_error(errno));
       }
     }
   }

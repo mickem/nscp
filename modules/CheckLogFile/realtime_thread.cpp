@@ -60,12 +60,15 @@ void real_time_thread::thread_proc() {
         }
       }
 #else
-      if (boost::filesystem::is_regular_file(path)) {
-        logs.push_back(path.string());
-      } else {
-        NSC_LOG_ERROR("Failed to find folder for " + object->get_alias() + ": " + path.string());
+      // A file that is not there yet is still handed to the watcher, which
+      // reports it and, where it can, waits for it.
+      boost::system::error_code ec;
+      const boost::filesystem::file_status status = boost::filesystem::status(path, ec);
+      if (boost::filesystem::exists(status) && !boost::filesystem::is_regular_file(status)) {
+        NSC_LOG_ERROR("Not a regular file, so it will not be monitored, for " + object->get_alias() + ": " + path.string());
         continue;
       }
+      logs.push_back(path.string());
 #endif
     }
     helper.add_item(object, data, "logfile");
@@ -157,7 +160,7 @@ void real_time_thread::thread_proc() {
 #else
     // Never longer than a minute: a change no event was reported for (a file
     // that could not be watched, or on Linux one that was rotated) is then
-    // still found by its size.
+    // still found.
     long long timeout = max_wait_ms;
     if (dur) timeout = std::max(0LL, std::min<long long>(max_wait_ms, dur.value().total_milliseconds()));
     log_watcher::event what;

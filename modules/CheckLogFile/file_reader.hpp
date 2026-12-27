@@ -15,6 +15,19 @@ namespace file_reader {
 // How much is read at a time when only a bounded number of records is wanted.
 const std::size_t record_scan_chunk_size = 64 * 1024;
 
+// Read (at most) the leading bytes used to fingerprint a file. The stream is
+// left positioned wherever the read ended; every caller seeks afterwards.
+inline std::string read_head(std::istream &is, std::size_t len) {
+  std::string head;
+  if (len == 0) return head;
+  head.resize(len);
+  is.seekg(0, std::ios::beg);
+  is.read(&head[0], static_cast<std::streamsize>(len));
+  head.resize(static_cast<std::size_t>(is.gcount()));
+  is.clear();
+  return head;
+}
+
 // Read the next chunk from `is` delimited by `delim` into `out`.
 //
 // Behavior is intentionally close to `std::getline(is, out, ch)` but works
