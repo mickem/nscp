@@ -2255,7 +2255,10 @@ the session has UDP figures, TCP otherwise. The `transport` keyword says which
 specific one. Round trips are in milliseconds and bandwidth in kbit/s, as
 Windows reports them.
 
-The two sets are joined on the session's instance name (`RDP-Tcp <n>`). A
+The two sets are joined on the session's instance name (`RDP-Tcp <n>`),
+ignoring case: Windows does not spell it the same way in both (`RDP-tcp 0` in
+the network set, `RDP-Tcp 0` in the graphics set on Windows Server 2025). The
+record, and its perfdata, carry the network set's spelling. A
 session that only one set knows still gets a record; `has_network` and
 `has_graphics` say which half was measured. If the graphics counter set cannot
 be read at all the check still reports the transport keywords, with
