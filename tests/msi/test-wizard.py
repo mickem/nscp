@@ -9,10 +9,10 @@ from argparse import ArgumentParser
 from ctypes import WinDLL, byref, c_uint, create_unicode_buffer
 from glob import glob
 from hashlib import sha256
-from os import path, walk
+from os import environ, makedirs, path, walk
 from subprocess import run
 
-from helpers import ensure_uninstalled, print_install_log, read_and_remove_bom
+from helpers import ensure_uninstalled, install, print_install_log, read_and_remove_bom
 from wizard import Wizard, WizardError
 
 parser = ArgumentParser(description="Run NSClient++ installer wizard tests.")
@@ -117,8 +117,7 @@ def test_install():
     check(service_state() == 'RUNNING', f"the service is {service_state()}")
 
 
-def test_change():
-    before = snapshot()
+def change():
     with Wizard(msi_file, 'log.txt') as wizard:
         wizard.click('Next')
         wizard.expect('Change, repair, or remove')
@@ -128,11 +127,9 @@ def test_change():
         wizard.expect('Ready to change')
         wizard.click('Change')
         wizard.finish('Completed the')
-    check_untouched(before)
 
 
-def test_repair():
-    before = snapshot()
+def repair():
     with Wizard(msi_file, 'log.txt') as wizard:
         wizard.click('Next')
         wizard.expect('Change, repair, or remove')
@@ -140,6 +137,17 @@ def test_repair():
         wizard.expect('Ready to repair')
         wizard.click('Repair')
         wizard.finish('Completed the')
+
+
+def test_change():
+    before = snapshot()
+    change()
+    check_untouched(before)
+
+
+def test_repair():
+    before = snapshot()
+    repair()
     check_untouched(before)
 
 
@@ -155,9 +163,35 @@ def test_remove():
     check(service_state() is None, f"the service is still installed ({service_state()})")
 
 
+def test_modern_layout():
+    # The shared folder holds no program files here, so the wizard reported
+    # success while it emptied what is in there: keys, certificates, the
+    # operator's scripts and the identity of a host enrolled with a fleet server.
+    install(msi_file, target_folder, ["msiexec.exe", "/i", "$MSI-FILE", "/qn", "/l*", "log.txt", "LAYOUT=modern"])
+    shared_folder = path.join(environ.get('ProgramData', r'c:\ProgramData'), 'NSClient++')
+    planted = {
+        path.join(shared_folder, 'security', 'operator.pem'): '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmg==\n-----END CERTIFICATE-----\n',
+        path.join(shared_folder, 'security', 'operator.json'): '{"cert_pem": "MIIBszCCAVmg==", "server_url": "https://fleet.test"}',
+        path.join(shared_folder, 'scripts', 'operator.bat'): '@echo OK\n',
+    }
+    for file, content in planted.items():
+        makedirs(path.dirname(file), exist_ok=True)
+        with open(file, 'w') as f:
+            f.write(content)
+    before = snapshot()
+    for step in (change, repair):
+        step()
+        for file, content in planted.items():
+            with open(file, errors='replace') as f:
+                check(f.read() == content, f"{step.__name__} rewrote {file}")
+        check_untouched(before)
+        print(f"- {step.__name__} left the shared folder alone.", flush=True)
+
+
 ensure_uninstalled(msi_file, target_folder)
-# In order: each one works on what the one before it left installed.
-for test in (test_runtime_check_order, test_install, test_change, test_repair, test_remove):
+# In order: each one works on what the one before it left installed, up to
+# test_remove, which leaves nothing.
+for test in (test_runtime_check_order, test_install, test_change, test_repair, test_remove, test_modern_layout):
     print(f"\nTesting {test.__name__}", flush=True)
     try:
         test()
