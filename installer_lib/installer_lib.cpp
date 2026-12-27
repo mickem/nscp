@@ -573,6 +573,11 @@ extern "C" UINT __stdcall ImportConfig(MSIHANDLE hInstall) {
   try {
     dump_config(h, L"Before ImportConfig");
 
+    // The dialogs run this again each time a source is picked. Forget what an
+    // earlier source reported, or going Back from one that could not be read
+    // and choosing a good one still ends on the invalid-configuration page.
+    h.setMsiProperty(INT_CONF_HAS_ERRORS, L"");
+
     std::wstring target = h.getTargetPath(L"INSTALLLOCATION");
 
     std::string tls_version = utf8::cvt<std::string>(h.getMsiPropery(L"TLS_VERSION"));
