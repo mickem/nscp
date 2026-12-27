@@ -17,6 +17,11 @@
  * below are on every Windows install; the assertions are about which lines
  * survive the filters rather than about any value.
  *
+ * Their names are not the same on every install, though: PDH lists counters
+ * in the language Windows speaks, and `--list` matches what it lists. So the
+ * search terms come from `TERMS`, a row per language, picked by asking PDH
+ * what it calls a counter whose index is the same everywhere.
+ *
  * One thing the assertions must not assume is that the counter inventory holds
  * still. It does not: observed in CI, the whole `\Processor Performance` object
  * and its three counters disappeared between two consecutive `--list Processor`
@@ -34,12 +39,50 @@ import { NscpInstance, describeOnWindows } from "@fixtures/index";
 
 jest.setTimeout(180_000);
 
+/** The words the listing cases search for, in one language's counter names. */
+interface Terms {
+  /** The `Processor Information` object, whole: it is also given to --counter. */
+  object: string;
+  /** In several of that object's counters, and in none of the others'. */
+  frequency: string;
+  /** In some but not all of the counters `frequency` matches. */
+  maximum: string;
+}
+
+/**
+ * Keyed by PDH's own name for index 4, the Memory object. The suite runs on
+ * English and Swedish hosts; any other language fails in beforeAll, so the
+ * table gets a row instead of a guess. "Processor" needs no row - it is the
+ * same word in both, and a third language would show that here too.
+ *
+ * Swedish: `\Processorinformation\Procent av högsta frekvens` is
+ * `% of Maximum Frequency`. The narrowing term is its first word rather than
+ * "högsta", to keep the encoding of a piped listing out of a test that is
+ * about matching.
+ */
+const TERMS: Record<string, Terms> = {
+  Memory: { object: "Processor Information", frequency: "Frequency", maximum: "Maximum" },
+  Minne: { object: "Processorinformation", frequency: "frekvens", maximum: "Procent" },
+};
+
 describeOnWindows("CheckSystem pdh counter listing", () => {
   let nscp: NscpInstance;
+  let terms: Terms;
 
   beforeAll(async () => {
     nscp = new NscpInstance();
     await nscp.configure({ "/modules": { CheckSystem: "enabled" } });
+
+    const r = await nscp.run(["sys", "--", "--lookup-name", "4", "--porcelain"], {
+      allowFailure: true,
+    });
+    const memory = r.stdout.trim().split(/\r?\n/).pop()?.trim() ?? "";
+    const found = TERMS[memory];
+    if (!found)
+      throw new Error(
+        `No counter names known for a Windows that calls the Memory object '${memory}'`,
+      );
+    terms = found;
   });
 
   /** One `nscp sys -- <args>` run, returning the counter paths it listed. */
@@ -93,7 +136,7 @@ describeOnWindows("CheckSystem pdh counter listing", () => {
   it("narrows rather than replaces when --filter is added", async () => {
     const reference = ["--list", "Processor", "--all", "--no-instances"];
     const wide = await list(reference);
-    const narrow = await list([...reference, "--filter", "Frequency"]);
+    const narrow = await list([...reference, "--filter", terms.frequency]);
     const wideAgain = await list(reference);
 
     expect(narrow.length).toBeGreaterThan(0);
@@ -103,7 +146,7 @@ describeOnWindows("CheckSystem pdh counter listing", () => {
     // shared one variable.
     for (const line of narrow) {
       expect(line.toLowerCase()).toContain("processor");
-      expect(line.toLowerCase()).toContain("frequency");
+      expect(line.toLowerCase()).toContain(terms.frequency.toLowerCase());
     }
     // ... and the result really is a subset of the unfiltered listing. Kept as
     // a genuine subset check rather than filtered through stableOnly, which
@@ -118,22 +161,31 @@ describeOnWindows("CheckSystem pdh counter listing", () => {
   });
 
   it("applies every --filter given", async () => {
-    const one = await list(["--list", "Processor", "--all", "--no-instances", "--filter", "Frequency"]);
-    const two = await list(["--list", "Processor", "--all", "--no-instances", "--filter", "Frequency", "--filter", "Maximum"]);
+    const reference = [
+      "--list",
+      "Processor",
+      "--all",
+      "--no-instances",
+      "--filter",
+      terms.frequency,
+    ];
+    const one = await list(reference);
+    const two = await list([...reference, "--filter", terms.maximum]);
 
     expect(two.length).toBeGreaterThan(0);
     expect(two.length).toBeLessThan(one.length);
     for (const line of two) {
       expect(line.toLowerCase()).toContain("processor");
-      expect(line.toLowerCase()).toContain("frequency");
-      expect(line.toLowerCase()).toContain("maximum");
+      expect(line.toLowerCase()).toContain(terms.frequency.toLowerCase());
+      expect(line.toLowerCase()).toContain(terms.maximum.toLowerCase());
     }
   });
 
   it("matches the instance in the path, not only the counter name", async () => {
-    const lines = await list(["--list", "Processor Information(0,0)", "--all"]);
+    const instance = `${terms.object}(0,0)`;
+    const lines = await list(["--list", instance, "--all"]);
     expect(lines.length).toBeGreaterThan(0);
-    for (const line of lines) expect(line.toLowerCase()).toContain("processor information(0,0)");
+    for (const line of lines) expect(line.toLowerCase()).toContain(instance.toLowerCase());
   });
 
   it("ignores case, in --list and in --filter alike", async () => {
@@ -147,8 +199,15 @@ describeOnWindows("CheckSystem pdh counter listing", () => {
 
       const lower = await list(["--list", "processor", "--all", "--no-instances"]);
       const upper = await list(["--list", "PROCESSOR", "--all", "--no-instances"]);
-      const mixed = await list(["--list", "PROCESSOR", "--all", "--no-instances", "--filter", "frequency"]);
-      const mixedAsWritten = await list([...reference, "--filter", "Frequency"]);
+      const mixed = await list([
+        "--list",
+        "PROCESSOR",
+        "--all",
+        "--no-instances",
+        "--filter",
+        terms.frequency.toLowerCase(),
+      ]);
+      const mixedAsWritten = await list([...reference, "--filter", terms.frequency.toUpperCase()]);
 
       // Second capture of the reference, after every query above: what survived
       // both is what these listings can fairly be compared over. Without this the
@@ -179,13 +238,20 @@ describeOnWindows("CheckSystem pdh counter listing", () => {
   });
 
   it("narrows the instances of a single --counter too", async () => {
-    const wide = await list(["--list", "--counter", "Processor Information", "--no-instances"]);
-    const narrow = await list(["--list", "--counter", "Processor Information", "--no-instances", "--filter", "Frequency"]);
+    const wide = await list(["--list", "--counter", terms.object, "--no-instances"]);
+    const narrow = await list([
+      "--list",
+      "--counter",
+      terms.object,
+      "--no-instances",
+      "--filter",
+      terms.frequency,
+    ]);
 
     expect(wide.length).toBeGreaterThan(0);
     expect(narrow.length).toBeGreaterThan(0);
     expect(narrow.length).toBeLessThan(wide.length);
-    for (const line of narrow) expect(line.toLowerCase()).toContain("frequency");
+    for (const line of narrow) expect(line.toLowerCase()).toContain(terms.frequency.toLowerCase());
   });
 });
 
