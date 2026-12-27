@@ -31,6 +31,13 @@ the
 A host with no helper at all takes about two seconds longer to answer its
 `UNKNOWN`, the time Windows spends on a refused connection.
 
+A name shared by sensors of different types now ends in the type. Current
+processors label a core's clock and its voltage alike, which the check used to
+tell apart with a number (`... P-Core #1` and `... P-Core #1-1`); they are now
+`... P-Core #1 clock` and `... P-Core #1 voltage`. Only such names change, on
+either interface; update a filter, a threshold or a perfdata consumer that
+names one.
+
 The reason given with `No hardware sensors found` is reworded to say what each
 interface answered (`LibreHardwareMonitor's WMI provider is not registered, its
 web server at ... could not be read (...), ...`) rather than "is not installed"

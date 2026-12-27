@@ -26,13 +26,12 @@ No hardware sensors found: LibreHardwareMonitor's WMI provider is not registered
 
 **Windows, what a current LibreHardwareMonitor reports:**
 
-The motherboard's chip, the processor and the graphics card. A clock and a
-voltage with the same label on the same device are told apart by a numeric
-suffix.
+The motherboard's chip, the processor and the graphics card. The processor
+labels a core's clock and its voltage alike, so those names end in the type.
 
 ```
 check_sensors show-all=true
-OK: NVIDIA GeForce RTX 5070 GPU Core: 630 MHz, NVIDIA GeForce RTX 5070 GPU Fan 1: 0 RPM, NVIDIA GeForce RTX 5070 GPU Core Voltage: 0.835 V, Intel Core Ultra 7 265KF Bus Speed: 99.4 MHz, Intel Core Ultra 7 265KF P-Core #1: 5171.2 MHz, ... Intel Core Ultra 7 265KF P-Core #1-1: 1.181 V, ... Nuvoton NCT6701D Fan #1: 0 RPM, Nuvoton NCT6701D Fan #2: 651 RPM, ... Nuvoton NCT6701D Fan #7: 3118 RPM, Nuvoton NCT6701D Vcore: 1.272 V, Nuvoton NCT6701D +3.3V: 3.312 V, Nuvoton NCT6701D AVCC: 3.376 V, ...
+OK: NVIDIA GeForce RTX 5070 GPU Core: 630 MHz, NVIDIA GeForce RTX 5070 GPU Fan 1: 0 RPM, NVIDIA GeForce RTX 5070 GPU Core Voltage: 0.835 V, Intel Core Ultra 7 265KF Bus Speed: 99.4 MHz, Intel Core Ultra 7 265KF P-Core #1 clock: 5171.2 MHz, ... Intel Core Ultra 7 265KF P-Core #1 voltage: 1.181 V, ... Nuvoton NCT6701D Fan #1: 0 RPM, Nuvoton NCT6701D Fan #2: 651 RPM, ... Nuvoton NCT6701D Fan #7: 3118 RPM, Nuvoton NCT6701D Vcore: 1.272 V, Nuvoton NCT6701D +3.3V: 3.312 V, Nuvoton NCT6701D AVCC: 3.376 V, ...
 ```
 
 **Default check (only a sensor the chip reports as failed is a problem):**

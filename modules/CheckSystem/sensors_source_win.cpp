@@ -107,14 +107,9 @@ struct web_answer {
   std::string error;
 };
 
-web_answer ask_web(const web_config &web) {
+web_answer ask_web(const web_config &web, const web_target &url) {
   web_answer out;
   try {
-    const http::parsed_url url = http::parse_url(web.url);
-    if (url.host.empty()) {
-      out.error = "is not a URL";
-      return out;
-    }
     http::http_client_options options(url.protocol, "", "none", "");
     options.timeout_seconds_ = web_timeout_seconds;
     http::simple_client client(options);
@@ -166,11 +161,16 @@ readout read_sensors(const web_config &web) {
   if (reason.empty()) return out;
   why += reason;
 
+  // The address is never repeated as it was written: only the parsed form,
+  // which cannot hold a credential, goes into a message.
+  const web_target target = parse_web_url(web.url);
   if (web.url.empty()) {
     why += ", its web server is not asked ('web server url' is empty)";
+  } else if (!target.error.empty()) {
+    why += ", its web server is not asked ('web server url' " + target.error + ")";
   } else {
-    why += ", its web server at " + web.url + " ";
-    const web_answer answer = ask_web(web);
+    why += ", its web server at " + target.display + " ";
+    const web_answer answer = ask_web(web, target);
     if (!answer.error.empty()) {
       why += answer.error;
     } else if (answer.data.rows.empty()) {

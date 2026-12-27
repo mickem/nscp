@@ -9,7 +9,9 @@
 #include <boost/json.hpp>
 #include <cmath>
 #include <locale>
+#include <map>
 #include <nscapi/protobuf/functions_response.hpp>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -25,12 +27,14 @@ boost::optional<sensor_type> map_sensor_type(const std::string &helper_sensor_ty
 
 sensors_type sensors_from_rows(std::vector<sensor_row> rows, const std::map<std::string, std::string> &hardware, const std::string &source) {
   // WMI hands the instances back in no particular order (and the web server
-  // in the order of its tree); sort them so the
-  // list, and which of two same-named sensors gets the "-1", is stable.
+  // in the order of its tree); sort them so the list, and which of two
+  // same-named sensors gets the "-1", is stable.
   std::sort(rows.begin(), rows.end(), [](const sensor_row &a, const sensor_row &b) { return a.identifier < b.identifier; });
 
   sensors_type out;
-  unique_names names;
+  // Which types use a name: a processor has a clock and a voltage per core,
+  // both labelled "P-Core #1".
+  std::map<std::string, std::set<sensor_type> > types_of;
   for (const sensor_row &row : rows) {
     const boost::optional<sensor_type> type = map_sensor_type(row.sensor_type);
     if (!type || !row.value) continue;
@@ -45,10 +49,87 @@ sensors_type sensors_from_rows(std::vector<sensor_row> rows, const std::map<std:
     s.label = row.name.empty() ? row.identifier : row.name;
     const std::map<std::string, std::string>::const_iterator chip = hardware.find(row.parent);
     s.chip = (chip != hardware.end() && !chip->second.empty()) ? chip->second : row.parent;
-    s.name = names.claim(s.chip.empty() ? s.label : s.chip + " " + s.label);
+    // The plain name for now; it is settled below, once every sensor is known.
+    s.name = s.chip.empty() ? s.label : s.chip + " " + s.label;
     s.source = source;
+    types_of[s.name].insert(s.type);
     out.push_back(s);
   }
+
+  // A name that sensors of different types share says which one it is, on
+  // each of them: "... P-Core #1 clock" and "... P-Core #1 voltage". A
+  // number would not say which is which, and would move with the sort order.
+  // Names nothing else uses stay as they are, and two sensors of one type
+  // with the same name still get the numeric suffix.
+  unique_names names;
+  for (sensor &s : out) {
+    const bool shared = types_of[s.name].size() > 1;
+    s.name = names.claim(shared ? s.name + " " + type_name(s.type) : s.name);
+  }
+  return out;
+}
+
+web_target parse_web_url(const std::string &url) {
+  web_target out;
+  const std::string::size_type scheme_end = url.find("://");
+  if (scheme_end == std::string::npos || scheme_end == 0) {
+    out.error = "is not a URL";
+    return out;
+  }
+  out.protocol = boost::algorithm::to_lower_copy(url.substr(0, scheme_end));
+  const std::string rest = url.substr(scheme_end + 3);
+  const std::string::size_type authority_end = rest.find_first_of("/?#");
+  const std::string authority = rest.substr(0, authority_end);
+  // Credentials in the address would be repeated in every message that names
+  // it, and those are stored by whatever receives the check's result.
+  if (authority.find('@') != std::string::npos) {
+    out.error = "holds a user or password, which belong in 'web server user' and 'web server password'";
+    return out;
+  }
+  if (out.protocol != "http") {
+    out.error = "is not an http:// address";
+    return out;
+  }
+
+  // "host", "host:port" or "[v6]:port".
+  std::string port;
+  if (!authority.empty() && authority[0] == '[') {
+    const std::string::size_type close = authority.find(']');
+    if (close == std::string::npos) {
+      out.error = "is not a URL";
+      return out;
+    }
+    out.host = authority.substr(1, close - 1);
+    const std::string after = authority.substr(close + 1);
+    if (!after.empty() && after[0] != ':') {
+      out.error = "is not a URL";
+      return out;
+    }
+    port = after.empty() ? "" : after.substr(1);
+  } else {
+    const std::string::size_type colon = authority.find(':');
+    out.host = authority.substr(0, colon);
+    port = colon == std::string::npos ? "" : authority.substr(colon + 1);
+    if (colon != std::string::npos && port.empty()) {
+      out.error = "is not a URL";
+      return out;
+    }
+  }
+  if (port.empty()) port = "80";
+  if (out.host.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos) {
+    out.error = "is not a URL";
+    return out;
+  }
+  out.port = port;
+
+  // The path as it is requested: with its query, without a fragment.
+  std::string path = authority_end == std::string::npos ? "" : rest.substr(authority_end);
+  path = path.substr(0, path.find('#'));
+  if (path.empty() || path[0] != '/') path = "/" + path;
+  out.path = path;
+  // And as it is shown: a query can carry a token.
+  const bool v6 = out.host.find(':') != std::string::npos;
+  out.display = "http://" + (v6 ? "[" + out.host + "]" : out.host) + ":" + out.port + path.substr(0, path.find('?'));
   return out;
 }
 

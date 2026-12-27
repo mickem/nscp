@@ -376,7 +376,7 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
         "The address of the data.json that LibreHardwareMonitor's remote web server serves. Current LibreHardwareMonitor releases have no WMI provider, "
         "so this is how check_sensors reads them: switch the web server on in LibreHardwareMonitor (Options, Remote Web Server, Run) and it listens "
         "where the default points. It is asked only when LibreHardwareMonitor's WMI provider publishes no sensors. Plain http only. Set it to empty to "
-        "never ask the web server.\n"
+        "never ask the web server. A user and password do not go in the address (http://user:password@host is refused): use the two keys below.\n"
         "The readings are whatever answers at this address: while LibreHardwareMonitor is not running, any local user can listen on its port, answer "
         "with readings of their own and be sent the user and password below, when those are set. Set it to empty on a host where that matters and "
         "the helper is not used.")

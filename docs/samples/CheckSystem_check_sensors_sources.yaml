@@ -12,7 +12,7 @@ windows:
     requires:
       - LibreHardwareMonitor running on the host with its remote web server switched on (Options, Remote Web Server, Run; port 8085 by default)
       - '`web server url` pointing at it, which the default does unless the helper''s port was changed'
-    without: 'Falls through to the source below. The reason is in the UNKNOWN message: "is not asked", "could not be read (...)", "refused the request (HTTP 401, ...)", "answered HTTP ..." or "has no sensors"'
+    without: 'Falls through to the source below. The reason is in the UNKNOWN message: "is not asked" (the key is empty, is not an http address, or holds a user or password), "could not be read (...)", "refused the request (HTTP 401, ...)", "answered HTTP ..." or "has no sensors"'
   - source: 'WMI `root\OpenHardwareMonitor`: the same `Sensor` and `Hardware` classes'
     provides: the same records, when LibreHardwareMonitor gave none
     note: The fallback, for hosts still running the older helper.

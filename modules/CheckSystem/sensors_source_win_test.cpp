@@ -199,3 +199,66 @@ TEST(CheckSensorsWeb, ABodyThatIsNotTheDocumentIsRefusedOrEmpty) {
   // A byte order mark in front of the document is tolerated.
   EXPECT_TRUE(sensors_check::rows_from_data_json("\xEF\xBB\xBF{}").rows.empty());
 }
+
+TEST(CheckSensorsWin, ANameSharedAcrossTypesSaysWhichTypeItIs) {
+  // A processor labels a core's clock and its voltage alike.
+  std::vector<sensor_row> rows;
+  rows.push_back(row("/intelcpu/0/clock/1", "P-Core #1", "Clock", "/intelcpu/0", 5171.2));
+  rows.push_back(row("/intelcpu/0/voltage/1", "P-Core #1", "Voltage", "/intelcpu/0", 1.181));
+  rows.push_back(row("/intelcpu/0/clock/0", "Bus Speed", "Clock", "/intelcpu/0", 99.4));
+  std::map<std::string, std::string> h;
+  h["/intelcpu/0"] = "Intel Core Ultra 7 265KF";
+
+  const std::map<std::string, sensor> s = by_name(sensors_check::sensors_from_rows(rows, h, "LibreHardwareMonitor"));
+  ASSERT_EQ(s.size(), 3u);
+  EXPECT_DOUBLE_EQ(s.at("Intel Core Ultra 7 265KF P-Core #1 clock").value.value(), 5171.2);
+  EXPECT_DOUBLE_EQ(s.at("Intel Core Ultra 7 265KF P-Core #1 voltage").value.value(), 1.181);
+  // The label is the helper's, untouched, and a name nothing shares is too.
+  EXPECT_EQ(s.at("Intel Core Ultra 7 265KF P-Core #1 clock").label, "P-Core #1");
+  EXPECT_EQ(s.count("Intel Core Ultra 7 265KF Bus Speed"), 1u);
+}
+
+TEST(CheckSensorsWeb, TheAddressIsTakenApart) {
+  const sensors_check::web_target t = sensors_check::parse_web_url("HTTP://127.0.0.1:8085/data.json");
+  EXPECT_EQ(t.error, "");
+  EXPECT_EQ(t.protocol, "http");
+  EXPECT_EQ(t.host, "127.0.0.1");
+  EXPECT_EQ(t.port, "8085");
+  EXPECT_EQ(t.path, "/data.json");
+  EXPECT_EQ(t.display, "http://127.0.0.1:8085/data.json");
+
+  const sensors_check::web_target bare = sensors_check::parse_web_url("http://sensors.example");
+  EXPECT_EQ(bare.error, "");
+  EXPECT_EQ(bare.port, "80");
+  EXPECT_EQ(bare.path, "/");
+
+  const sensors_check::web_target v6 = sensors_check::parse_web_url("http://[::1]:8085/data.json");
+  EXPECT_EQ(v6.error, "");
+  EXPECT_EQ(v6.host, "::1");
+  EXPECT_EQ(v6.display, "http://[::1]:8085/data.json");
+
+  // A query is requested but not shown: it can carry a token.
+  const sensors_check::web_target query = sensors_check::parse_web_url("http://127.0.0.1:8085/data.json?key=s3cret#top");
+  EXPECT_EQ(query.path, "/data.json?key=s3cret");
+  EXPECT_EQ(query.display, "http://127.0.0.1:8085/data.json");
+}
+
+TEST(CheckSensorsWeb, AnAddressWithCredentialsIsRefusedAndNeverRepeated) {
+  for (const std::string url : {"http://monitor:s3cret@127.0.0.1:8085/data.json", "http://monitor@127.0.0.1/", "https://monitor:s3cret@host/"}) {
+    const sensors_check::web_target t = sensors_check::parse_web_url(url);
+    EXPECT_NE(t.error.find("'web server user'"), std::string::npos) << url;
+    EXPECT_EQ(t.display, "") << url;
+    EXPECT_EQ(t.host, "") << url;
+    EXPECT_EQ(t.error.find("s3cret"), std::string::npos) << url;
+    EXPECT_EQ(t.error.find("monitor"), std::string::npos) << url;
+  }
+}
+
+TEST(CheckSensorsWeb, WhatIsNotAnHttpAddressIsRefused) {
+  EXPECT_EQ(sensors_check::parse_web_url("127.0.0.1:8085/data.json").error, "is not a URL");
+  EXPECT_EQ(sensors_check::parse_web_url("http://").error, "is not a URL");
+  EXPECT_EQ(sensors_check::parse_web_url("http://host:port/").error, "is not a URL");
+  EXPECT_EQ(sensors_check::parse_web_url("http://host:/").error, "is not a URL");
+  EXPECT_EQ(sensors_check::parse_web_url("http://[::1/").error, "is not a URL");
+  EXPECT_EQ(sensors_check::parse_web_url("https://127.0.0.1:8085/data.json").error, "is not an http:// address");
+}

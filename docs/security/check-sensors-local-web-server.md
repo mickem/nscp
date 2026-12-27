@@ -16,7 +16,10 @@ The agent does not verify what answers there. Port 8085 is not a privileged
 port: while LibreHardwareMonitor is not running, any local user can listen on
 it and answer with readings of their own, which the check then reports. If
 `web server user` and `web server password` are set, they are sent to
-whatever answers, unencrypted. Nothing but sensor readings is taken from the
+whatever answers, unencrypted. They are never part of the check's output:
+an address written as `http://user:password@host/` is refused without being
+repeated, and messages show only the host, port and path of the address.
+Nothing but sensor readings is taken from the
 answer: the document is size-limited, parsed as data and never executed, and
 the request is made only when `check_sensors` runs.
 

@@ -116,6 +116,11 @@ web server user =
 web server password =
 ```
 
+The user and password go in their own keys, not in the address: a url of the
+form `http://user:password@host/` is refused, and the check says so without
+repeating it. No message shows the address as it was written, only its host,
+port and path, so a query string stays out of the check's output too.
+
 The web server's readings are the text its own page shows, formatted in the
 language of the user LibreHardwareMonitor runs as (`1,248 V`); the check reads
 either decimal separator.
@@ -151,7 +156,10 @@ match the filter.` (change it with `empty-state`).
 `nct6798_fan1` on Linux (spaces become underscores, as in `check_temperature`),
 `Nuvoton NCT6798D Fan #1` on Windows. A second chip of the same kind gets a
 numeric suffix (`corsairpsu-1_fan1`), as does a second sensor with the same
-label. Labels come from the driver or the helper and differ between boards,
+label. On Windows, where a device labels sensors of different types alike (a
+processor's `P-Core #1` is both a clock and a voltage), each of those names
+ends in its type instead: `Intel Core Ultra 7 265KF P-Core #1 clock` and
+`... P-Core #1 voltage`. `label` stays the helper's own (`P-Core #1`). Labels come from the driver or the helper and differ between boards,
 kernel versions and helper versions, so a threshold that names a sensor belongs
 to a hardware model, not to a fleet. `id` is the source's own identifier
 (`hwmon2/fan1`, `/lpc/nct6798d/fan/0`); on Linux the `hwmon<N>` number can
