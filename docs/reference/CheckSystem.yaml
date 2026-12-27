@@ -8281,6 +8281,45 @@ windows:
           when ''registry access'' is set to predefined.'
         subkey: false
         title: PREDEFINED REGISTRY KEYS
+    /settings/system/windows/sensors:
+      info:
+        advanced: false
+        description: ''
+        subkey: false
+        title: ''
+      keys:
+        web server password:
+          advanced: false
+          default_value: ''
+          description: The password, when LibreHardwareMonitor's web server is set to require authentication.
+            It is sent unencrypted to whatever answers at the url, which is the reason to keep the url
+            on the loopback interface.
+          sample: false
+          title: LIBREHARDWAREMONITOR WEB SERVER PASSWORD
+        web server url:
+          advanced: false
+          default_value: http://127.0.0.1:8085/data.json
+          description: 'The address of the data.json that LibreHardwareMonitor''s remote web server serves.
+            Current LibreHardwareMonitor releases have no WMI provider, so this is how check_sensors reads
+            them: switch the web server on in LibreHardwareMonitor (Options, Remote Web Server, Run) and
+            it listens where the default points. It is asked only when LibreHardwareMonitor''s WMI provider
+            publishes no sensors. Plain http only. Set it to empty to never ask the web server. A user
+            and password do not go in the address (http://user:password@host is refused): use the two
+            keys below.
+
+            The readings are whatever answers at this address: while LibreHardwareMonitor is not running,
+            any local user can listen on its port, answer with readings of their own and be sent the user
+            and password below, when those are set. Set it to empty on a host where that matters and the
+            helper is not used.'
+          sample: false
+          title: LIBREHARDWAREMONITOR WEB SERVER
+        web server user:
+          advanced: false
+          default_value: ''
+          description: The user name, when LibreHardwareMonitor's web server is set to require authentication
+            (HTTP Basic).
+          sample: false
+          title: LIBREHARDWAREMONITOR WEB SERVER USER
     /settings/system/windows/service-tags:
       info:
         advanced: false
