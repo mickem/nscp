@@ -11,12 +11,12 @@
 #include "file_reader.hpp"
 
 void runtime_data::touch(boost::posix_time::ptime now) {
+  // Only process_item() moves the position past data, since it is what reads
+  // it. Taking the current size here would skip a line written after the last
+  // read and before this call, which follows every alert and every `maximum
+  // age` message.
   for (file_container &fc : files) {
-    if (boost::filesystem::exists(fc.file)) {
-      fc.size = boost::filesystem::file_size(fc.file);
-    } else {
-      fc.size = 0;
-    }
+    if (!boost::filesystem::exists(fc.file)) fc.size = 0;
   }
 }
 
@@ -41,9 +41,9 @@ bool runtime_data::has_changed(const file_container &fc) const {
   return false;
 }
 
-bool runtime_data::has_changed(transient_data_type) const {
+bool runtime_data::has_changed(transient_data_type data) const {
   for (const file_container &fc : files) {
-    if (has_changed(fc)) {
+    if (data->is_replaced(fc.file) || has_changed(fc)) {
       return true;
     }
   }
@@ -66,9 +66,13 @@ void runtime_data::add_file(const boost::filesystem::path &path) {
   }
 }
 
-modern_filter::match_result runtime_data::process_item(filter_type &filter, transient_data_type) {
+modern_filter::match_result runtime_data::process_item(filter_type &filter, transient_data_type data) {
   modern_filter::match_result ret;
   for (file_container &c : files) {
+    // Rotated away and not back yet. file_size() would throw and take the
+    // filter's other files with it.
+    if (!boost::filesystem::exists(c.file)) continue;
+    if (data->is_replaced(c.file)) c.size = 0;
     boost::uintmax_t sz = boost::filesystem::file_size(c.file);
     if (sz == 0) {
       NSC_TRACE_ENABLED() { NSC_TRACE_MSG("File was zero, no point in reading it: " + c.file.string()); }

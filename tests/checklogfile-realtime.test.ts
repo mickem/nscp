@@ -15,8 +15,15 @@
  *
  * `maximum age` is disabled everywhere so the only way an entry can appear
  * during the test is the startup submission (or a real file change, which
- * the last test triggers deliberately to prove the primed filter still
- * reacts to live data).
+ * the live-data test triggers deliberately to prove the primed filter still
+ * reacts).
+ *
+ * Two more filters cover the loop itself:
+ *
+ *   - rt_age    - a short `maximum age`: the OK message arrives although the
+ *     file never changes, which takes a wait that times out to be processed
+ *   - rt_rotate - its file is renamed away and created again (macOS, whose
+ *     watcher follows the name)
  */
 import * as fs from "fs";
 import * as os from "os";
@@ -31,11 +38,11 @@ import {
   pollQuery,
   setupQueryNscp,
   describeWithModules,
+  itOnDarwin,
 } from "@fixtures/index";
 
 jest.setTimeout(300_000);
 
-// Skipped where the build has no CheckLogFile (macOS, until it is ported).
 describeWithModules("CheckLogFile")("CheckLogFile real-time run on startup", () => {
   let nscp: NscpInstance;
   let key: string;
@@ -43,6 +50,8 @@ describeWithModules("CheckLogFile")("CheckLogFile real-time run on startup", () 
   let explicitLog: string;
   let inheritLog: string;
   let optoutLog: string;
+  let ageLog: string;
+  let rotateLog: string;
 
   function checkCache(cacheKey: string) {
     return executeQuery(key, "check_cache", { key: cacheKey });
@@ -53,7 +62,9 @@ describeWithModules("CheckLogFile")("CheckLogFile real-time run on startup", () 
     explicitLog = path.join(scratch, "explicit.log");
     inheritLog = path.join(scratch, "inherit.log");
     optoutLog = path.join(scratch, "optout.log");
-    for (const f of [explicitLog, inheritLog, optoutLog]) fs.writeFileSync(f, "");
+    ageLog = path.join(scratch, "age.log");
+    rotateLog = path.join(scratch, "rotate.log");
+    for (const f of [explicitLog, inheritLog, optoutLog, ageLog, rotateLog]) fs.writeFileSync(f, "");
 
     nscp = new NscpInstance();
     key = await setupQueryNscp(nscp, "CheckLogFile", {
@@ -89,6 +100,17 @@ describeWithModules("CheckLogFile")("CheckLogFile real-time run on startup", () 
         file: optoutLog,
         "maximum age": "false",
         "empty message": "primed optout",
+        "run on startup": "false",
+      },
+      "/settings/logfile/real-time/checks/rt_age": {
+        file: ageLog,
+        "maximum age": "2s",
+        "empty message": "nothing for a while",
+        "run on startup": "false",
+      },
+      "/settings/logfile/real-time/checks/rt_rotate": {
+        file: rotateLog,
+        "maximum age": "false",
         "run on startup": "false",
       },
     });
@@ -130,5 +152,28 @@ describeWithModules("CheckLogFile")("CheckLogFile real-time run on startup", () 
       messageOf(q).includes("ERROR live"),
     );
     expect(messageOf(res)).toContain("ERROR live");
+  });
+
+  it("submits the empty message when maximum age passes without a change", async () => {
+    const res = await pollQuery(key, "check_cache", { key: "rt_age" }, (q) => q.result === OK);
+    expect(res.result).toBe(OK);
+    expect(messageOf(res)).toBe("nothing for a while");
+  });
+
+  itOnDarwin("follows a log that is rotated", async () => {
+    const saw = (text: string) =>
+      pollQuery(key, "check_cache", { key: "rt_rotate" }, (q) => messageOf(q).includes(text));
+
+    fs.appendFileSync(rotateLog, "ERROR one\n");
+    expect(messageOf(await saw("ERROR one"))).toContain("ERROR one");
+
+    // The new file is longer than the old one was, so its size alone would
+    // say that only the tail of its first line is new.
+    fs.renameSync(rotateLog, `${rotateLog}.1`);
+    fs.writeFileSync(rotateLog, "ERROR two after rotation\n");
+    expect(messageOf(await saw("ERROR two"))).toContain("ERROR two after rotation");
+
+    fs.appendFileSync(rotateLog, "ERROR three\n");
+    expect(messageOf(await saw("ERROR three"))).toContain("ERROR three");
   });
 });
