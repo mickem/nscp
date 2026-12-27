@@ -681,6 +681,7 @@ TEST(CheckCsvReader, FifoIsRefusedWithoutBlocking) {
   EXPECT_EQ("Not a regular file: " + fifo, error);
 }
 
+#ifdef __linux__
 TEST(CheckCsvReader, LimitIsEnforcedWhileReadingAFileThatReportsNoSize) {
   // A /proc file is a regular file whose size reads as 0 while it has
   // content: only the per-chunk check can stop it.
@@ -693,6 +694,7 @@ TEST(CheckCsvReader, LimitIsEnforcedWhileReadingAFileThatReportsNoSize) {
   ASSERT_TRUE(read_local_file("/proc/self/status", 0, bytes, error)) << error;
   EXPECT_FALSE(bytes.empty());
 }
+#endif  // __linux__
 #else
 TEST(CheckCsvReader, NamedPipeIsRefusedWithoutBlocking) {
   // A client end of a named pipe opens fine, and ReadFile on it then waits for
