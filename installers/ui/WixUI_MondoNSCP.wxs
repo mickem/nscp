@@ -102,9 +102,11 @@ CONF_CAN_CHANGE and CONF_HAS_ERRORS) goes before all of them.
       <Publish Dialog="SelectConfigurationDlg" Control="Back" Event="NewDialog" Value="SetupTypeDlg" Order="2">WixUI_InstallMode = "InstallTypical" OR WixUI_InstallMode = "InstallComplete"</Publish>
       <Publish Dialog="SelectConfigurationDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="3">WixUI_InstallMode = "Repair" OR WixUI_InstallMode = "Remove"</Publish>
       <Publish Dialog="SelectConfigurationDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="4">WixUI_InstallMode = "Update"</Publish>
-      <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="InvalidConfigDlg3" Order="5">CONF_HAS_ERRORS = "1"</Publish>
+      <!-- An unreadable configuration also sets CONF_CAN_CHANGE to 0, so the
+           error page has to come after the "cannot change" one. -->
+      <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="InvalidConfigDlg2" Order="5">CONF_CAN_CHANGE = "0"</Publish>
       <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="ConfigureDlg" Order="6">CONF_CAN_CHANGE = "1"</Publish>
-      <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="InvalidConfigDlg2" Order="7">CONF_CAN_CHANGE = "0"</Publish>
+      <Publish Dialog="SelectConfigurationDlg" Control="Next" Event="NewDialog" Value="InvalidConfigDlg3" Order="7">CONF_HAS_ERRORS = "1"</Publish>
 
       <Publish Dialog="ConfigureDlg" Control="Back" Event="NewDialog" Value="CustomizeDlg" Order="1">WixUI_InstallMode = "Change" OR WixUI_InstallMode = "InstallCustom"</Publish>
       <Publish Dialog="ConfigureDlg" Control="Back" Event="NewDialog" Value="SetupTypeDlg" Order="2">WixUI_InstallMode = "InstallTypical" OR WixUI_InstallMode = "InstallComplete"</Publish>
