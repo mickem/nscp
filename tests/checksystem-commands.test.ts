@@ -30,6 +30,7 @@ import {
   onDarwin,
   describeOnWindows,
   describeWithModules,
+  itOnElevatedWindows,
 } from "@fixtures/index";
 import * as fs from "fs";
 import * as os from "os";
@@ -442,10 +443,11 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(await total({ "scan-idle": "true" })).toMatch(/^total=\d+$/);
   });
 
-  it("check_process reads a protected process's CPU times through the limited handle (Windows)", async () => {
-    if (!onWindows) return;
+  itOnElevatedWindows()("check_process reads a protected process's CPU times through the limited handle (Windows)", async () => {
     // csrss.exe is a protected process: even an elevated agent can only open
-    // it with PROCESS_QUERY_LIMITED_INFORMATION. It must still be listed as
+    // it with PROCESS_QUERY_LIMITED_INFORMATION, and an unelevated one cannot
+    // open it at all - it is not listed, so these cases need elevation. Elevated,
+    // it must still be listed as
     // started, and the counters that right allows must be real readings: the
     // creation time (what delta=true matches the collector's CPU% on) used to
     // be 0 here, and time/handles a 0 that looked like a measurement.
@@ -460,8 +462,7 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(msg).not.toMatch(/created=0(\s|,|$)/);
   });
 
-  it("check_process reports unread counters as unknown, not 0 (Windows)", async () => {
-    if (!onWindows) return;
+  itOnElevatedWindows()("check_process reports unread counters as unknown, not 0 (Windows)", async () => {
     // scan-info=false reads no counters at all, so this pins the contract
     // deterministically: every counter keyword renders unknown, the thresholds
     // on them do not fire (creation used to read as 1970, which tripped
@@ -2071,8 +2072,7 @@ describeOnWindows("CheckSystem check_process delta with the CPU collector (Windo
     expect(msg).toMatch(/user=\d+ kernel=\d+/);
   });
 
-  it("reports a CPU value for a protected process (csrss.exe)", async () => {
-    if (!onWindows) return;
+  itOnElevatedWindows()("reports a CPU value for a protected process (csrss.exe)", async () => {
     // The collector's CPU% is matched to a process by PID and creation time.
     // A protected process used to have no creation time (it can only be opened
     // with the limited right), so it never matched and read 0% forever.
