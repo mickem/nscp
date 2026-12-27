@@ -1,6 +1,6 @@
 ---
 title: "Hardware sensors are read from a local web server by default"
-fixed_in: next
+fixed_in: 0.30.2
 severity: "Low"
 modules: [CheckSystem]
 action: conditional
