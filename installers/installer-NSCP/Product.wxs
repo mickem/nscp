@@ -579,7 +579,11 @@
 
       <Custom Action="PreventDowngrading" After="FindRelatedProducts">NEWERVERSIONDETECTED</Custom>
       <?if "$(var.Runtime)" = "dynamic" and "$(var.HasCRTMergeModule)" = "true"?>
-      <!-- After CostFinalize, where the feature states are known. It fires
+      <!-- After InstallValidate, which is what sets REMOVE to ALL when every
+           feature is being removed. The wizard's Remove passes a list of the
+           features instead, so any earlier this took it for a change that
+           drops the runtime, and refused to uninstall. Nothing has been
+           changed on the machine at this point. It fires
            when this run is what leaves the product without the feature: the
            feature is being removed (action state 2), or the product is not
            installed yet - a fresh install, or an upgrade, which installs a new
@@ -590,7 +594,7 @@
            lacks the feature either: nothing about the runtime changes then,
            and `msiexec /f` takes no properties, so a host installed with
            SKIP_VCRUNTIME_CHECK=1 could not be repaired at all. -->
-      <Custom Action="DetectVCRedist" After="CostFinalize">NOT (REMOVE ~= "ALL")</Custom>
+      <Custom Action="DetectVCRedist" After="InstallValidate">NOT (REMOVE ~= "ALL")</Custom>
       <Custom Action="VCRuntimeMissing" After="DetectVCRedist"><![CDATA[NOT (REMOVE ~= "ALL") AND (&VCRuntime = 2 OR (NOT Installed AND &VCRuntime <> 3)) AND NOT VCREDIST_SUFFICIENT AND NOT (SKIP_VCRUNTIME_CHECK = 1)]]></Custom>
       <?endif?>
       <!-- Before ScheduleWriteConfig so the deferred halves run in that order

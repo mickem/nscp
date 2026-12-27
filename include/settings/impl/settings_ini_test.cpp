@@ -809,6 +809,25 @@ TEST(settings_ini, save_survives_a_directory_include) {
   EXPECT_EQ(s.get_string("/settings/scheduler/schedules", "test_swap", ""), "alias_swap2");
 }
 
+TEST(settings_ini, a_directory_include_leaves_binary_files_alone) {
+  // Saving rewrites every included file, which for a program is its end.
+  temp_dir dir;
+  boost::filesystem::path sub = dir.path() / "ini";
+  boost::filesystem::create_directories(sub);
+  write_file(sub / "checks.ini", "[/settings/scheduler/schedules]\ntest_swap=alias_swap2\n");
+  const std::string program("MZ\x90\0\x03\0\0\0binary", 14);
+  write_file(sub / "program.dll", program);
+  auto file = dir.file("nsclient.ini");
+  write_file(file, "[/includes]\notherfiles=" + sub.generic_string() + "/\n");
+
+  ini_child_core core;
+  settings::INISettings s(&core, "master", ini_context(file));
+  ASSERT_NO_THROW(s.save(true));
+
+  EXPECT_EQ(settings_test::read_file((sub / "program.dll").string()), program);
+  EXPECT_EQ(s.get_string("/settings/scheduler/schedules", "test_swap", ""), "alias_swap2");
+}
+
 TEST(settings_ini, include_directory_sections_and_subkeys_resolve_through_the_parent) {
   // A schedule written as its own section inside the included file: the object
   // reader walks get_sections + get_keys + get_string on the sub-path, so all

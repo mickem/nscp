@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
+#include <boost/filesystem/fstream.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <cerrno>
@@ -354,6 +355,18 @@ class INISettings : public settings_interface_impl {
   }
 
  private:
+  // Whether the start of the file holds a NUL byte, which no settings file
+  // does. A file which cannot be read is not called binary: loading it reports
+  // the actual problem.
+  static bool is_binary_file(const boost::filesystem::path &file) {
+    boost::system::error_code ec;
+    if (!boost::filesystem::is_regular_file(file, ec)) return false;
+    boost::filesystem::ifstream in(file, std::ios::in | std::ios::binary);
+    char buffer[4096];
+    in.read(buffer, sizeof(buffer));
+    const char *end = buffer + in.gcount();
+    return std::find(static_cast<const char *>(buffer), end, '\0') != end;
+  }
   void load_data() {
     if (is_loaded_) return;
     if (boost::filesystem::is_directory(get_file_name())) {
@@ -361,6 +374,12 @@ class INISettings : public settings_interface_impl {
       const boost::filesystem::directory_iterator eod;
 
       for (boost::filesystem::path const &p : boost::make_iterator_range(it, eod)) {
+        // Saving a store rewrites its file, so a program or a database that
+        // happens to be in the folder must not become one.
+        if (is_binary_file(p)) {
+          get_logger()->warning("settings", __FILE__, __LINE__, "Not a settings file, ignoring: " + p.string());
+          continue;
+        }
         add_child_unsafe(file_helpers::meta::get_filename(p), "ini:///" + p.string());
       }
     }

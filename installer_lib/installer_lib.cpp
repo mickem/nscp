@@ -1311,16 +1311,26 @@ extern "C" UINT __stdcall ExecWriteConfig(MSIHANDLE hInstall) {
       settings_manager::write_boot_ini_key("tls", "ca", utf8::cvt<std::string>(tls_ca));
     }
 
+    // Change and Repair in the wizard show no page which picks a configuration,
+    // so there is no target: the host keeps the one boot.ini already names.
     if (!update_nsclient_ini) {
-      h.logMessage("Changing context: " + target_context);
-      settings_manager::set_boot_ini_primary(target_context);
+      if (target_context.empty()) {
+        h.logMessage(L"No configuration given, leaving boot.ini as it is");
+      } else {
+        h.logMessage("Changing context: " + target_context);
+        settings_manager::set_boot_ini_primary(target_context);
+      }
 
       h.logMessage(L"Not updating nsclient.ini");
       return ERROR_SUCCESS;
     }
 
-    h.logMessage("Switching to: " + target_context);
-    settings_manager::change_context(target_context);
+    if (target_context.empty()) {
+      h.logMessage(L"No configuration given, keeping the current one");
+    } else {
+      h.logMessage("Switching to: " + target_context);
+      settings_manager::change_context(target_context);
+    }
 
     // Read the NRPE transport security BEFORE the writes below, not after. Some
     // of those land in the very same section - a `certificate key` from the
