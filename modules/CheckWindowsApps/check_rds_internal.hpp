@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <string>
 #include <vector>
@@ -105,13 +106,28 @@ inline double counter_value(const std::map<std::string, double> &values, const s
   return it == values.end() ? 0.0 : it->second;
 }
 
+// Orders instance names without regard to ASCII case. Windows does not spell a
+// session the same way in the two sets: "RemoteFX Network" has "RDP-tcp 0"
+// where "RemoteFX Graphics" has "RDP-Tcp 0" (Windows Server 2025).
+struct session_name_less {
+  bool operator()(const std::string &a, const std::string &b) const {
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](const unsigned char x, const unsigned char y) {
+      return std::tolower(x) < std::tolower(y);
+    });
+  }
+};
+
 // Join the per-session instances of the network and the graphics counter
 // sets into one record per session. A session only one of the sets knows
 // (the graphics set has no instance until the session has drawn something,
 // and is absent on some SKUs) still gets a record, flagged through
 // has_network / has_graphics so a threshold can tell "0" from "not measured".
+// The join ignores case, see session_name_less; the record is named as the
+// network set spells the session, and as the graphics set does only for a
+// session the network set does not have, so the name (and with it the
+// perfdata label) does not change when the graphics instance appears.
 inline std::vector<experience_record> merge_experience(const instance_values &network, const instance_values &graphics) {
-  std::map<std::string, experience_record> merged;
+  std::map<std::string, experience_record, session_name_less> merged;
   for (const auto &entry : network) {
     experience_record &r = merged[entry.first];
     const auto &v = entry.second;
