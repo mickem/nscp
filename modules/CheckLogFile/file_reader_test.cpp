@@ -5,6 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -375,4 +379,39 @@ TEST(file_reader_integration, only_new_tail_is_read_on_subsequent_call) {
   }
   ASSERT_EQ(1u, lines.size()) << "Expected exactly the single newly-appended line";
   EXPECT_EQ("2018-07-20 12:01:02 OK", lines[0]);
+}
+
+TEST(FileReaderReadRecords, ReturnsWhereTheReadEnded) {
+  std::istringstream is("one\ntwo\nthr");
+  std::vector<std::string> records;
+  const auto add = [&records](const std::string &r) { records.push_back(r); };
+  EXPECT_EQ(check_logfile::file_reader::read_records(is, 4, "\n", add), 11u);
+  EXPECT_EQ(records, (std::vector<std::string>{"two", "thr"}));
+}
+
+// A busy log: a line written while the file is being read is part of this read,
+// so the position has to cover it or the next read reports it again.
+TEST(FileReaderReadRecords, ALineAppendedDuringTheReadIsReadOnce) {
+  const std::string path = ::testing::TempDir() + "nscp-read-records-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  const auto append = [&path](const std::string &text) { std::ofstream(path.c_str(), std::ios::binary | std::ios::app) << text; };
+  append("one\n");
+
+  std::vector<std::string> records;
+  std::uint64_t end = 0;
+  {
+    std::ifstream is(path.c_str(), std::ios::in | std::ios::binary);
+    end = check_logfile::file_reader::read_records(is, 0, "\n", [&](const std::string &r) {
+      records.push_back(r);
+      if (records.size() == 1) append("during\n");
+    });
+  }
+  EXPECT_EQ(end, 11u);
+
+  append("after\n");
+  {
+    std::ifstream is(path.c_str(), std::ios::in | std::ios::binary);
+    check_logfile::file_reader::read_records(is, end, "\n", [&](const std::string &r) { records.push_back(r); });
+  }
+  EXPECT_EQ(records, (std::vector<std::string>{"one", "during", "after"}));
+  std::remove(path.c_str());
 }

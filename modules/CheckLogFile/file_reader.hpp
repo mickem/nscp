@@ -92,6 +92,21 @@ inline bool getline_str(std::istream &is, std::string &out, const std::string &d
   return any;
 }
 
+// Hand every record from `offset` to the end of `is` to `handler`, and return
+// the position the read ended at. A file can be appended to while it is read,
+// so that is the position to resume from - not a size measured beforehand.
+template <class handler_type>
+std::uint64_t read_records(std::istream &is, const std::uint64_t offset, const std::string &delim, handler_type handler) {
+  is.clear();
+  is.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+  std::string record;
+  while (getline_str(is, record, delim)) handler(record);
+  // Reaching the end set eofbit and failbit, with which tellg() answers -1.
+  is.clear();
+  const std::streamoff end = is.tellg();
+  return end < 0 ? offset : static_cast<std::uint64_t>(end);
+}
+
 // Decision on where to start reading a file in the real-time logfile path.
 //
 // `prev_size` is the size of the file the last time it was processed

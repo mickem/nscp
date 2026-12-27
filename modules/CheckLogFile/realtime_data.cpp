@@ -127,7 +127,7 @@ modern_filter::match_result runtime_data::process_item(filter_type &filter, tran
     const check_logfile::file_reader::seek_decision decision = check_logfile::file_reader::compute_seek(c.size, sz, read_from_start);
 
     // Update bookkeeping for the next round regardless of what we end up
-    // reading this round (size and mtime always reflect the current state).
+    // reading this round. A read moves the size on to where it ended.
     c.time = boost::filesystem::last_write_time(c.file);
     c.size = sz;
 
@@ -138,17 +138,16 @@ modern_filter::match_result runtime_data::process_item(filter_type &filter, tran
 
     if (file.is_open()) {
       remember_head(file, sz, c);
-      file.clear();
-      file.seekg(static_cast<std::streamoff>(decision.offset));
       const std::string effective_line_split = line_split.empty() ? std::string("\n") : line_split;
-      std::string line;
-      while (check_logfile::file_reader::getline_str(file, line, effective_line_split)) {
-        if (!line.empty()) {
-          std::list<std::string> chunks = str::utils::split_lst(line, utf8::cvt<std::string>(column_split));
-          std::shared_ptr<logfile_filter::filter_obj> record(new logfile_filter::filter_obj(c.file.string(), line, chunks));
-          ret.append(filter.match(record));
-        }
-      }
+      // The position is where the read ended, not the size measured before it:
+      // what was appended in between has been read too, and would be reported a
+      // second time by the next look.
+      c.size = check_logfile::file_reader::read_records(file, decision.offset, effective_line_split, [&](const std::string &line) {
+        if (line.empty()) return;
+        std::list<std::string> chunks = str::utils::split_lst(line, utf8::cvt<std::string>(column_split));
+        std::shared_ptr<logfile_filter::filter_obj> record(new logfile_filter::filter_obj(c.file.string(), line, chunks));
+        ret.append(filter.match(record));
+      });
       file.close();
     } else {
       NSC_LOG_ERROR("Failed to open file: " + c.file.string());
