@@ -97,7 +97,6 @@ def test_runtime_check_order():
 
 def test_install():
     with Wizard(msi_file, 'log.txt') as wizard:
-        wizard.expect('Welcome to the')
         wizard.click('Next')
         wizard.expect('Select Monitoring Tool')
         wizard.click('Next')
@@ -121,7 +120,6 @@ def test_install():
 def test_change():
     before = snapshot()
     with Wizard(msi_file, 'log.txt') as wizard:
-        wizard.expect('Welcome to the')
         wizard.click('Next')
         wizard.expect('Change, repair, or remove')
         wizard.click('Change')
@@ -136,7 +134,6 @@ def test_change():
 def test_repair():
     before = snapshot()
     with Wizard(msi_file, 'log.txt') as wizard:
-        wizard.expect('Welcome to the')
         wizard.click('Next')
         wizard.expect('Change, repair, or remove')
         wizard.click('Repair')
@@ -148,7 +145,6 @@ def test_repair():
 
 def test_remove():
     with Wizard(msi_file, 'log.txt') as wizard:
-        wizard.expect('Welcome to the')
         wizard.click('Next')
         wizard.expect('Change, repair, or remove')
         wizard.click('Remove')

@@ -57,6 +57,12 @@ class Wizard:
         self.process = subprocess.Popen(f'msiexec.exe /i "{msi_file}" /l*v "{log_file}"')
 
     def __enter__(self):
+        # Opening the package and preparing the first page can take a while.
+        try:
+            self.expect('Welcome to the', 120)
+        except WizardError:
+            self.__exit__()
+            raise
         return self
 
     def __exit__(self, *_):
@@ -100,9 +106,19 @@ class Wizard:
         """Wait for a page which shows `text`."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if any(text in line for line in self.page()):
+            page = self.page()
+            if any(text in line for line in page):
                 print(f"- Page: {text}", flush=True)
                 return
+            if any('currently in use' in line for line in page):
+                # The running service. OK takes the default, to stop it and
+                # start it again. Gone before the next look, or asked again.
+                self.click('OK')
+                time.sleep(2)
+                continue
+            if 'OK' in page:
+                # An error message: no page has an OK button.
+                raise WizardError(f"expected a page with '{text}', but got a message: {page}")
             if self.process.poll() is not None:
                 raise WizardError(f"the wizard exited ({self.process.returncode}) before showing '{text}'")
             time.sleep(0.2)
