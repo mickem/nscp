@@ -194,6 +194,22 @@ Last output seen{{#previous}}, when it was {{previous}}{{/previous}}:
 {{/perf}}
 {{/lines}}
 {{/has_perf}}
+{{#has_context}}
+
+Diagnostics of the agent's machine{{#context.captured}}, taken {{context.captured}}{{/context.captured}}:
+{{#context.tables}}
+
+{{title}}
+{{text}}
+{{#more}}
+  and {{more}} more rows
+{{/more}}
+{{/context.tables}}
+{{#context.truncated}}
+
+(context truncated: not everything that was collected fits in a mail)
+{{/context.truncated}}
+{{/has_context}}
 
 -- 
 NSClient++ on {{host}}, check "{{command}}", {{time}}
@@ -229,12 +245,39 @@ and the HTML, with its styles inline because mail clients drop `<style>` blocks:
 {{/lines}}
   </table>
 {{/has_perf}}
+{{#has_context}}
+  <div style="margin:16px 0 0;color:#666">Diagnostics of the agent's machine{{#context.captured}}, taken {{context.captured}}{{/context.captured}}</div>
+{{#context.tables}}
+  <div style="margin:12px 0 4px;font-weight:600">{{title}}</div>
+{{#empty}}
+  <div style="color:#666;font-size:13px">(no rows)</div>
+{{/empty}}
+{{^empty}}
+  <table style="border-collapse:collapse;font-size:13px">
+    <tr style="text-align:left;color:#666">{{#columns}}<th style="padding:2px 12px 2px 0">{{.}}</th>{{/columns}}</tr>
+{{#rows}}
+    <tr>{{#.}}<td style="padding:2px 12px 2px 0">{{.}}</td>{{/.}}</tr>
+{{/rows}}
+  </table>
+{{/empty}}
+{{#more}}
+  <div style="color:#666;font-size:13px">and {{more}} more rows</div>
+{{/more}}
+{{/context.tables}}
+{{#context.truncated}}
+  <div style="margin-top:12px;color:#666;font-size:13px">(context truncated: not everything that was collected fits in a mail)</div>
+{{/context.truncated}}
+{{/has_context}}
   <div style="margin-top:16px;color:#999;font-size:12px">NSClient++ on {{host}}, {{time}}</div>
 </div>
 ```
 
 To change the layout, save these as `alert.html` and `alert.txt`, edit them, and
 point `template file` and `text template file` at them.
+
+The `has_context` block prints nothing unless the target sets
+[`include context`](#what-the-machine-looked-like-include-context); a mail
+without it is the mail these templates sent before they had the block.
 
 ##### Mail on changes only
 
@@ -554,6 +597,106 @@ removal and no heartbeat, for any check, until it runs again. That is a limit of
 from the monitored host itself, not something a setting can change; watch the
 agent from somewhere else if that matters.
 
+##### What the machine looked like: `include context`
+
+An alert says that the CPU is critical; it does not say what was using it. The
+agent can know: with `capture diagnostics = true` under
+`/settings/core/failed checks` the core keeps small tables of what is going on
+- the processes using the most CPU and memory, services in trouble, the last
+failed checks - and records every failed check with the latest of them (see
+[Diagnostics context](../../api/rest/failures.md#diagnostics-context)).
+`include context = diagnostics` on a target puts those tables in its mails:
+
+```ini
+[/settings/core/failed checks]
+capture diagnostics = true
+
+; Which tables there are is the producing module's to say. On Windows the
+; section is /settings/system/windows/diagnostics.
+[/settings/system/unix/diagnostics]
+processes = true
+
+[/settings/SMTP/client/targets/default]
+include context = diagnostics
+```
+
+| `include context` | What a mail carries |
+|-------------------|---------------------|
+| `none` (default)  | The check's result and nothing else. |
+| `diagnostics`     | The result, and after its performance data the tables of the diagnostics snapshot. |
+
+Only `diagnostics` is supported. The core can also record a failure with a
+metrics snapshot, but that is thousands of values with no sensible place in a
+mail, so there is no `metrics` and no `all`; a value that is not known is
+reported as an error when the module loads and is treated as `none`.
+
+The tables are of **the whole machine, not of the check**. A snapshot is taken
+once every `diagnostics interval` and shared by every check that fails in that
+interval, so the mail does not look for "its" failure: when the mail is built
+it reads the snapshot of the newest failed check in the core's log, and uses it
+if that failure is within two minutes of when the result the mail is about
+arrived. It is therefore the machine as it was up to one interval before the
+check failed, and the machine the **agent** runs on - also for a result the
+agent only relays for another host.
+
+Which mails carry it:
+
+| Mail | Context |
+|------|---------|
+| `problem`, `change`, `reminder` (`notify = changes`) | yes |
+| A result that is not `OK` on a target with `notify = all` | yes |
+| `recovery`, `removed`, a result that is `OK` | no |
+| A heartbeat | no |
+| `nscp smtp test`, `submit_smtp` on the command line or over REST | no |
+
+A mail goes out without context, and without an error, whenever there is none
+to show: `capture diagnostics` is off, no diagnostics round has run yet, the
+snapshot was released to stay within `metrics context budget`, the newest
+failure is more than two minutes from the result (a mail that waited in the
+queue behind a server that was down, a reminder for a check that last reported
+long ago, a result restored after a restart), or the core predates the
+failed-check log. The reason is in the debug log. Nothing is read for a target
+without the setting, and nothing is held for a mail that waits: the tables are
+read when the mail is sent, so a retried mail may carry a later snapshot or
+none.
+
+What a mail carries is bounded, whatever the tables hold:
+
+| Limit | Value | What is said when it is reached |
+|-------|-------|---------------------------------|
+| Tables | 10 | `(context truncated: ...)` at the end |
+| Rows per table | 20 | `and N more rows` under the table |
+| Columns per table | 12 | `(context truncated: ...)` at the end |
+| Bytes per cell | 200, cut between characters | the cell ends in `...` |
+| The whole context | 64 KiB, as the built-in HTML prints it | `and N more rows` under the table it ended in, and `(context truncated: ...)` |
+
+A cell is always one line: a table cell that holds several (an event log
+message) is shown up to its first line break. In the HTML body every cell is
+escaped, like everything else a check or a process supplies.
+
+A template of your own gets the same tables in its document:
+
+| Field | What it holds |
+|-------|---------------|
+| `has_context` | Whether the mail has a context at all. |
+| `context.captured` | When the snapshot was taken, local time. |
+| `context.tables` | One item per table, with `name` (`processes.top_cpu`), `title` (its description, or the name when it has none), `columns` (the column names, with the unit in brackets), `rows` (a list of rows, each a list of cells as text), `empty` (no rows), `more` (rows left out; absent when none) and `text` (the whole table as aligned plain text, for a template that is not HTML). |
+| `context.truncated` | Whether tables, columns or rows were left out for size. |
+
+`{{#rows}}{{#.}}<td>{{.}}</td>{{/.}}{{/rows}}` walks the rows and their cells;
+the built-in templates above show both forms. Never print a cell with
+`{{{.}}}` in an HTML template: a process is called whatever its owner chose.
+
+**What this sends off the host.** The tables name the processes running on the
+machine, the services in trouble with their executable and the account they
+run as, quote event log or journal messages, and list the other checks that
+failed with the first line of their output - to every recipient of the target,
+and in the clear when the target has `security = none`. That is why it is off
+by default, and why it is a setting of the target that a request cannot
+change. Send it only to recipients who may read it, over `starttls` or `tls`;
+`prune pattern` under `/settings/core/failed checks` leaves a table out of
+every snapshot by name.
+
 ##### What is sent
 
 Every mail carries `Date`, a unique `Message-ID` and
@@ -786,6 +929,82 @@ NSClient++ on web01.example.com, 2026-12-19 10:57:27
 The heartbeat only helps if someone, or a mail rule or a service that expects
 it, notices when it does not come: an agent that is down cannot say so.
 
+**What the machine looked like, in the alert** (`include context`):
+
+```ini
+[/settings/core/failed checks]
+capture diagnostics = true
+
+[/settings/system/unix/diagnostics]
+processes = true
+
+[/settings/SMTP/client/targets/default]
+address = smtp.example.com:587
+sender = alerts@example.com
+recipient = ops@example.com
+include context = diagnostics
+
+[/settings/scheduler/schedules/cpu]
+channel = SMTP
+interval = 5s
+command = check_critical "message=CPU is critical"
+```
+
+The text of a mail it sent, captured on a Linux test machine (a few of the ten
+rows of each process table are left out here):
+
+```
+Subject: [NSClient++] cpu on web01 is CRITICAL
+
+cpu on web01 is CRITICAL
+
+CPU is critical
+
+Diagnostics of the agent's machine, taken 2026-12-21 08:16:18:
+
+The last failed checks, newest first
+  time                  command         status    subject    message
+  2026-12-21T08:16:13Z  check_critical  CRITICAL  Scheduler  CPU is critical
+  2026-12-21T08:16:13Z  check_critical  CRITICAL  Scheduler  CPU is critical
+
+The processes using the most CPU over the last second
+  name             pid   cpu (percent)  working_set (bytes)  private_bytes (bytes)
+  node             2238  0              344702976            298041344
+  npm exec jest -  2225  0              68689920             25550848
+  nscp             2271  0              31244288             5459968
+  bash             2222  0              3567616              495616
+  sh               366   0              2076672              397312
+
+The processes with the largest working set
+  name             pid   cpu (percent)  working_set (bytes)  private_bytes (bytes)
+  node             2238  0              344702976            298041344
+  npm exec jest -  2225  0              68689920             25550848
+  nscp             2271  0              31244288             5459968
+  bash             2222  0              3567616              495616
+  sh               366   0              2076672              397312
+
+-- 
+NSClient++ on web01, check "check_critical", 2026-12-21 08:16:18
+```
+
+The HTML body has the same tables. The check here is `check_critical`, which
+only says what it is told to, so nothing was in fact using the CPU; with
+`check_cpu` the first process table is where to look. The first table is the
+core's own and is there without any module's help. A mail sent before the
+first diagnostics round has run - the first seconds after the agent starts -
+has no tables at all, and neither has the mail about an `OK` result:
+
+```
+Subject: [NSClient++] fine on web01 is OK
+
+fine on web01 is OK
+
+All is well
+
+-- 
+NSClient++ on web01, check "check_ok", 2026-12-21 08:16:18
+```
+
 **A password with `security = none` is refused, not sent in the clear:**
 
 ```
@@ -825,15 +1044,17 @@ against forward/reverse DNS before accepting mail.
 <a id="submit_smtp_sources"></a>
 #### Data sources and privileges
 
-| Source                                                                                                                                       | Provides                                                                                                          | Privilege | Requires                                                                                                                                                                                                                                                              | Notes  |
-|----------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|-----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
-| Remote SMTP submission server, ESMTP over TCP (default port 587) with STARTTLS, or implicit TLS with `security = tls`                        | check results delivered as e-mail to the configured recipients                                                    | none      | OpenSSL (the module is not built without it)<br>An SMTP relay or submission server reachable on `host`/`port`<br>A mailbox `username`/`password` when the server requires authentication<br>A CA that verifies the server certificate (unless `insecure-skip-verify`) | note 1 |
-| The files named by the target's `template file` and `text template file` settings                                                            | the layout of the mail body, as Mustache templates (an HTML body and its plain-text alternative)                  | none      |                                                                                                                                                                                                                                                                       | note 2 |
-| The agent's own storage (`nsclient.sqlite3`, or `nsclient.db` in a build without SQLite), one entry for every target with `notify = changes` | what each check last reported and what the recipient was told, so a restart neither repeats nor forgets a problem | none      |                                                                                                                                                                                                                                                                       | note 3 |
+| Source                                                                                                                                                                                 | Provides                                                                                                                                                                              | Privilege | Requires                                                                                                                                                                                                                                                              | Notes  |
+|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Remote SMTP submission server, ESMTP over TCP (default port 587) with STARTTLS, or implicit TLS with `security = tls`                                                                  | check results delivered as e-mail to the configured recipients                                                                                                                        | none      | OpenSSL (the module is not built without it)<br>An SMTP relay or submission server reachable on `host`/`port`<br>A mailbox `username`/`password` when the server requires authentication<br>A CA that verifies the server certificate (unless `insecure-skip-verify`) | note 1 |
+| The files named by the target's `template file` and `text template file` settings                                                                                                      | the layout of the mail body, as Mustache templates (an HTML body and its plain-text alternative)                                                                                      | none      |                                                                                                                                                                                                                                                                       | note 2 |
+| The agent's own storage (`nsclient.sqlite3`, or `nsclient.db` in a build without SQLite), one entry for every target with `notify = changes`                                           | what each check last reported and what the recipient was told, so a restart neither repeats nor forgets a problem                                                                     | none      |                                                                                                                                                                                                                                                                       | note 3 |
+| The core's failed-check log and the diagnostics snapshot its newest entry was recorded with, read in-process through the plugin API, for a target with `include context = diagnostics` | the tables a problem mail shows after the check's output (processes using the most CPU and memory, services in trouble, the last failed checks - whatever the loaded modules produce) | none      | `capture diagnostics = true` under `/settings/core/failed checks`<br>A failed check recorded within two minutes of the result the mail is about                                                                                                                       | note 4 |
 
 1. When `username` is set it authenticates with AUTH PLAIN or AUTH LOGIN. Where the target carries configured credentials, the request may not change its address, proxy or transport security unless the target sets `allow host override = true`. Recipient and sender likewise cannot be changed by the request unless `allow recipient override = true`.
 2. Read with the agent's own account on every submission, and only when the settings are used. They are settings of the target; a request cannot name a file.
 3. Read when the target is first used after the agent starts, and written when the agent stops; nothing is written in between. A check silent for longer than the target's `forget after` is forgotten; state that cannot be parsed is logged and ignored. A target with the default `notify = all` keeps none. *Without it:* An agent that did not stop cleanly (a crash, a kill) starts with the state of its last clean stop. The mails still go out; a problem that began since may be mailed again.
+4. Read when a mail about a result that is not OK is built, for a result on the channel only; never for `submit_smtp` on the command line or over REST, or `nscp smtp test`. The module reads what the core already holds and collects nothing itself - what the tables need is listed with the modules that produce them. Cut to 10 tables of 20 rows and 64 KiB before it is mailed, to the target's recipients. *Without it:* The mail is sent without the tables, with the reason in the debug log.
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -1030,90 +1251,174 @@ This is a section of objects. This means that you will create objects below this
 
 
 
-### REMOTE TARGET DEFINITIONS <a id="/settings/SMTP/client/targets"></a>
+=== "Windows / Linux"
+
+    ### REMOTE TARGET DEFINITIONS <a id="/settings/SMTP/client/targets"></a>
 
 
 
 
-This is a section of objects. This means that you will create objects below this point by adding sections which all look the same.
+    This is a section of objects. This means that you will create objects below this point by adding sections which all look the same.
 
 
-**Keys:**
+    **Keys:**
 
 
-| Key                          | Default Value                                     | Description                  |
-|------------------------------|---------------------------------------------------|------------------------------|
-| address                      |                                                   | TARGET ADDRESS               |
-| allow host override          | false                                             | ALLOW HOST OVERRIDE          |
-| allow recipient override     | false                                             | ALLOW RECIPIENT OVERRIDE     |
-| ca                           | ${ca-path}                                        | CA                           |
-| confirm                      | 1                                                 | CONFIRM                      |
-| ehlo-hostname                |                                                   | EHLO HOSTNAME                |
-| forget after                 | 48h                                               | FORGET AFTER                 |
-| format                       | html                                              | FORMAT                       |
-| heartbeat                    | 0                                                 | HEARTBEAT                    |
-| heartbeat subject            | [${kind_title}] NSClient++ on ${host}: ${summary} | HEARTBEAT SUBJECT            |
-| heartbeat template file      |                                                   | HEARTBEAT TEMPLATE FILE      |
-| heartbeat text template file |                                                   | HEARTBEAT TEXT TEMPLATE FILE |
-| host                         |                                                   | TARGET HOST                  |
-| insecure-skip-verify         | false                                             | SKIP TLS CERT VERIFY         |
-| minimum status               | warning                                           | MINIMUM STATUS               |
-| notify                       | all                                               | NOTIFY                       |
-| notify removed               | false                                             | NOTIFY REMOVED               |
-| password                     |                                                   | AUTH PASSWORD                |
-| port                         |                                                   | TARGET PORT                  |
-| recipient                    | nscp@localhost                                    | RECIPIENT                    |
-| remind every                 | 0                                                 | REMIND EVERY                 |
-| retries                      | 3                                                 | RETRIES                      |
-| security                     | starttls                                          | TRANSPORT SECURITY           |
-| sender                       | nscp@localhost                                    | SENDER                       |
-| subject                      | [${kind_title}] ${alias} on ${host} is ${status}  | SUBJECT                      |
-| template                     |                                                   | TEMPLATE                     |
-| template file                |                                                   | TEMPLATE FILE                |
-| text template file           |                                                   | TEXT TEMPLATE FILE           |
-| timeout                      | 30                                                | TIMEOUT                      |
-| username                     |                                                   | AUTH USERNAME                |
+    | Key                          | Default Value                                     | Description                  |
+    |------------------------------|---------------------------------------------------|------------------------------|
+    | address                      |                                                   | TARGET ADDRESS               |
+    | allow host override          | false                                             | ALLOW HOST OVERRIDE          |
+    | allow recipient override     | false                                             | ALLOW RECIPIENT OVERRIDE     |
+    | ca                           | ${ca-path}                                        | CA                           |
+    | confirm                      | 1                                                 | CONFIRM                      |
+    | ehlo-hostname                |                                                   | EHLO HOSTNAME                |
+    | forget after                 | 48h                                               | FORGET AFTER                 |
+    | format                       | html                                              | FORMAT                       |
+    | heartbeat                    | 0                                                 | HEARTBEAT                    |
+    | heartbeat subject            | [${kind_title}] NSClient++ on ${host}: ${summary} | HEARTBEAT SUBJECT            |
+    | heartbeat template file      |                                                   | HEARTBEAT TEMPLATE FILE      |
+    | heartbeat text template file |                                                   | HEARTBEAT TEXT TEMPLATE FILE |
+    | host                         |                                                   | TARGET HOST                  |
+    | include context              | none                                              | INCLUDE CONTEXT              |
+    | insecure-skip-verify         | false                                             | SKIP TLS CERT VERIFY         |
+    | minimum status               | warning                                           | MINIMUM STATUS               |
+    | notify                       | all                                               | NOTIFY                       |
+    | notify removed               | false                                             | NOTIFY REMOVED               |
+    | password                     |                                                   | AUTH PASSWORD                |
+    | port                         |                                                   | TARGET PORT                  |
+    | recipient                    | nscp@localhost                                    | RECIPIENT                    |
+    | remind every                 | 0                                                 | REMIND EVERY                 |
+    | retries                      | 3                                                 | RETRIES                      |
+    | security                     | starttls                                          | TRANSPORT SECURITY           |
+    | sender                       | nscp@localhost                                    | SENDER                       |
+    | subject                      | [${kind_title}] ${alias} on ${host} is ${status}  | SUBJECT                      |
+    | template                     |                                                   | TEMPLATE                     |
+    | template file                |                                                   | TEMPLATE FILE                |
+    | text template file           |                                                   | TEXT TEMPLATE FILE           |
+    | timeout                      | 30                                                | TIMEOUT                      |
+    | username                     |                                                   | AUTH USERNAME                |
 
 
-**Sample:**
+    **Sample:**
 
-```ini
-# An example of a REMOTE TARGET DEFINITIONS section
-[/settings/SMTP/client/targets/sample]
-#address=...
-allow host override=false
-allow recipient override=false
-ca=${ca-path}
-confirm=1
-#ehlo-hostname=...
-forget after=48h
-format=html
-heartbeat=0
-heartbeat subject=[${kind_title}] NSClient++ on ${host}: ${summary}
-#heartbeat template file=...
-#heartbeat text template file=...
-#host=...
-insecure-skip-verify=false
-minimum status=warning
-notify=all
-notify removed=false
-#password=...
-#port=...
-recipient=nscp@localhost
-remind every=0
-retries=3
-security=starttls
-sender=nscp@localhost
-subject=[${kind_title}] ${alias} on ${host} is ${status}
-#template=...
-#template file=...
-#text template file=...
-timeout=30
-#username=...
+    ```ini
+    # An example of a REMOTE TARGET DEFINITIONS section
+    [/settings/SMTP/client/targets/sample]
+    #address=...
+    allow host override=false
+    allow recipient override=false
+    ca=${ca-path}
+    confirm=1
+    #ehlo-hostname=...
+    forget after=48h
+    format=html
+    heartbeat=0
+    heartbeat subject=[${kind_title}] NSClient++ on ${host}: ${summary}
+    #heartbeat template file=...
+    #heartbeat text template file=...
+    #host=...
+    include context=none
+    insecure-skip-verify=false
+    minimum status=warning
+    notify=all
+    notify removed=false
+    #password=...
+    #port=...
+    recipient=nscp@localhost
+    remind every=0
+    retries=3
+    security=starttls
+    sender=nscp@localhost
+    subject=[${kind_title}] ${alias} on ${host} is ${status}
+    #template=...
+    #template file=...
+    #text template file=...
+    timeout=30
+    #username=...
 
-```
+    ```
+
+=== "macOS"
+
+    ### REMOTE TARGET DEFINITIONS <a id="/settings/SMTP/client/targets"></a>
 
 
 
 
+    This is a section of objects. This means that you will create objects below this point by adding sections which all look the same.
 
+
+    **Keys:**
+
+
+    | Key                          | Default Value                                     | Description                  |
+    |------------------------------|---------------------------------------------------|------------------------------|
+    | address                      |                                                   | TARGET ADDRESS               |
+    | allow host override          | false                                             | ALLOW HOST OVERRIDE          |
+    | allow recipient override     | false                                             | ALLOW RECIPIENT OVERRIDE     |
+    | ca                           | ${ca-path}                                        | CA                           |
+    | confirm                      | 1                                                 | CONFIRM                      |
+    | ehlo-hostname                |                                                   | EHLO HOSTNAME                |
+    | forget after                 | 48h                                               | FORGET AFTER                 |
+    | format                       | html                                              | FORMAT                       |
+    | heartbeat                    | 0                                                 | HEARTBEAT                    |
+    | heartbeat subject            | [${kind_title}] NSClient++ on ${host}: ${summary} | HEARTBEAT SUBJECT            |
+    | heartbeat template file      |                                                   | HEARTBEAT TEMPLATE FILE      |
+    | heartbeat text template file |                                                   | HEARTBEAT TEXT TEMPLATE FILE |
+    | host                         |                                                   | TARGET HOST                  |
+    | insecure-skip-verify         | false                                             | SKIP TLS CERT VERIFY         |
+    | minimum status               | warning                                           | MINIMUM STATUS               |
+    | notify                       | all                                               | NOTIFY                       |
+    | notify removed               | false                                             | NOTIFY REMOVED               |
+    | password                     |                                                   | AUTH PASSWORD                |
+    | port                         |                                                   | TARGET PORT                  |
+    | recipient                    | nscp@localhost                                    | RECIPIENT                    |
+    | remind every                 | 0                                                 | REMIND EVERY                 |
+    | retries                      | 3                                                 | RETRIES                      |
+    | security                     | starttls                                          | TRANSPORT SECURITY           |
+    | sender                       | nscp@localhost                                    | SENDER                       |
+    | subject                      | [${kind_title}] ${alias} on ${host} is ${status}  | SUBJECT                      |
+    | template                     |                                                   | TEMPLATE                     |
+    | template file                |                                                   | TEMPLATE FILE                |
+    | text template file           |                                                   | TEXT TEMPLATE FILE           |
+    | timeout                      | 30                                                | TIMEOUT                      |
+    | username                     |                                                   | AUTH USERNAME                |
+
+
+    **Sample:**
+
+    ```ini
+    # An example of a REMOTE TARGET DEFINITIONS section
+    [/settings/SMTP/client/targets/sample]
+    #address=...
+    allow host override=false
+    allow recipient override=false
+    ca=${ca-path}
+    confirm=1
+    #ehlo-hostname=...
+    forget after=48h
+    format=html
+    heartbeat=0
+    heartbeat subject=[${kind_title}] NSClient++ on ${host}: ${summary}
+    #heartbeat template file=...
+    #heartbeat text template file=...
+    #host=...
+    insecure-skip-verify=false
+    minimum status=warning
+    notify=all
+    notify removed=false
+    #password=...
+    #port=...
+    recipient=nscp@localhost
+    remind every=0
+    retries=3
+    security=starttls
+    sender=nscp@localhost
+    subject=[${kind_title}] ${alias} on ${host} is ${status}
+    #template=...
+    #template file=...
+    #text template file=...
+    timeout=30
+    #username=...
+
+    ```

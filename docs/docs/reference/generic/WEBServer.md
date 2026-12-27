@@ -350,25 +350,49 @@ Password an inbound caller has to present. Stored hashed (pbkdf2-sha256$...) whe
 password=
 ```
 
-#### PERSIST SESSIONS <a id="/settings/WEB/server/persist sessions"></a>
+=== "Windows / Linux"
 
-When true (the default) the sessions handed out by /api/v2/login are kept in ${data-path}/nsclient.sqlite3 and restored at the next start, so a restart does not log every web user out. Only the SHA-256 of each session key is stored, a session is only restored while the user's password and role are unchanged, and logging one out removes it from the file straight away. Set to false to keep sessions in memory only: every restart then ends every session, which is also the way to invalidate all of them at once without rotating passwords.
+    #### PERSIST SESSIONS <a id="/settings/WEB/server/persist sessions"></a>
 
-
-| Key            | Description                                   |
-|----------------|-----------------------------------------------|
-| Path:          | [/settings/WEB/server](#/settings/WEB/server) |
-| Key:           | persist sessions                              |
-| Default value: | `true`                                        |
+    When true (the default) the sessions handed out by /api/v2/login are kept in ${storage-path}/nsclient.sqlite3 and restored at the next start, so a restart does not log every web user out. Only the SHA-256 of each session key is stored, a session is only restored while the user's password and role are unchanged, and logging one out removes it from the file straight away. Set to false to keep sessions in memory only: every restart then ends every session, which is also the way to invalidate all of them at once without rotating passwords.
 
 
-**Sample:**
+    | Key            | Description                                   |
+    |----------------|-----------------------------------------------|
+    | Path:          | [/settings/WEB/server](#/settings/WEB/server) |
+    | Key:           | persist sessions                              |
+    | Default value: | `true`                                        |
 
-```
-[/settings/WEB/server]
-# PERSIST SESSIONS
-persist sessions=true
-```
+
+    **Sample:**
+
+    ```
+    [/settings/WEB/server]
+    # PERSIST SESSIONS
+    persist sessions=true
+    ```
+
+=== "macOS"
+
+    #### PERSIST SESSIONS <a id="/settings/WEB/server/persist sessions"></a>
+
+    When true (the default) the sessions handed out by /api/v2/login are kept in ${data-path}/nsclient.sqlite3 and restored at the next start, so a restart does not log every web user out. Only the SHA-256 of each session key is stored, a session is only restored while the user's password and role are unchanged, and logging one out removes it from the file straight away. Set to false to keep sessions in memory only: every restart then ends every session, which is also the way to invalidate all of them at once without rotating passwords.
+
+
+    | Key            | Description                                   |
+    |----------------|-----------------------------------------------|
+    | Path:          | [/settings/WEB/server](#/settings/WEB/server) |
+    | Key:           | persist sessions                              |
+    | Default value: | `true`                                        |
+
+
+    **Sample:**
+
+    ```
+    [/settings/WEB/server]
+    # PERSIST SESSIONS
+    persist sessions=true
+    ```
 
 #### Server port <a id="/settings/WEB/server/port"></a>
 

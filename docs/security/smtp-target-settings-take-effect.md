@@ -1,6 +1,6 @@
 ---
 title: "SMTP client: target credentials and TLS settings now take effect"
-fixed_in: next
+fixed_in: 0.30.0
 severity: "Low"
 modules: [SMTPClient]
 action: conditional
