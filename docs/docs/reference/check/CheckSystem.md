@@ -9590,13 +9590,51 @@ This command also supports the [common filter keywords](../common-options.md#com
     ##### Windows needs a helper
 
     Windows has no interface of its own to the Super I/O chip, and the agent does
-    not ship a kernel driver. `check_sensors` reads the WMI provider of
-    [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
-    (namespace `root\LibreHardwareMonitor`) and falls back to the older
-    OpenHardwareMonitor (`root\OpenHardwareMonitor`). One of them has to be
-    **running** on the host — as a scheduled task at startup, typically, and
-    elevated, or it cannot reach the chips. The provider publishes its sensors
-    only while the helper runs; the agent neither installs nor starts it.
+    not ship a kernel driver. `check_sensors` reads
+    [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+    which has to be **running** on the host — as a scheduled task at startup,
+    typically, and elevated, or it cannot reach the chips. The agent neither
+    installs nor starts it. There are two ways in, and which one works depends on
+    the helper's version:
+
+    - **The remote web server** is all that current releases have. Switch it on in
+      LibreHardwareMonitor (*Options → Remote Web Server → Run*) and the check
+      finds it: the agent asks `http://127.0.0.1:8085/data.json`, which is where
+      the helper listens unless you change its port.
+    - **The WMI provider** (namespace `root\LibreHardwareMonitor`) is what older
+      releases have. It is asked first, so a host running one keeps working with
+      the web server off. The older OpenHardwareMonitor
+      (`root\OpenHardwareMonitor`) is read the same way, last.
+
+    A newer release knows more hardware — on a recent board an old one may see
+    the graphics card and nothing of the motherboard — so run a current
+    LibreHardwareMonitor with its web server on unless you have a reason not to.
+
+    The address, and the credentials for a web server set to require
+    authentication, are settings:
+
+    ```ini
+    [/settings/system/windows/sensors]
+    ; the default; set it to empty to never ask the web server
+    web server url = http://127.0.0.1:8085/data.json
+    web server user =
+    web server password =
+    ```
+
+    The user and password go in their own keys, not in the address: a url of the
+    form `http://user:password@host/` is refused, and the check says so without
+    repeating it. No message shows the address as it was written, only its host,
+    port and path, so a query string stays out of the check's output too.
+
+    The web server's readings are the text its own page shows, formatted in the
+    language of the user LibreHardwareMonitor runs as (`1,248 V`); the check reads
+    either decimal separator.
+
+    The agent trusts whatever answers at the address. While LibreHardwareMonitor
+    is not running, any local user can listen on port 8085 instead and answer
+    with readings of their own — and is sent the user and password, when you have
+    set them. On a host with untrusted local users that does not run the helper,
+    set `web server url` to empty.
 
     What the helper does not have, the check cannot report: there are no limits
     and no alarm or fault flags on Windows, so `low_limit` and `high_limit` have
@@ -9608,8 +9646,11 @@ This command also supports the [common filter keywords](../common-options.md#com
 
     A host without sensors does not reach the filter: the check answers
     `UNKNOWN: No hardware sensors found: <why>` — no hwmon device (a virtual
-    machine, or no driver loaded for the chip), or which helper is not installed
-    or not running. That is permanent on a VM or a cloud instance, so enable the
+    machine, or no driver loaded for the chip), or what each of the helper's
+    interfaces answered. A LibreHardwareMonitor that is running but has no WMI
+    provider reads as `LibreHardwareMonitor's WMI provider is not registered` (or
+    `publishes no sensors`, where an older copy left its namespace behind)
+    followed by what its web server answered: switch the web server on. That is permanent on a VM or a cloud instance, so enable the
     check where there is hardware to read. A filter that matches none of the
     sensors a host does have is the ordinary empty state, `UNKNOWN: No sensors
     match the filter.` (change it with `empty-state`).
@@ -9620,7 +9661,10 @@ This command also supports the [common filter keywords](../common-options.md#com
     `nct6798_fan1` on Linux (spaces become underscores, as in `check_temperature`),
     `Nuvoton NCT6798D Fan #1` on Windows. A second chip of the same kind gets a
     numeric suffix (`corsairpsu-1_fan1`), as does a second sensor with the same
-    label. Labels come from the driver or the helper and differ between boards,
+    label. On Windows, where a device labels sensors of different types alike (a
+    processor's `P-Core #1` is both a clock and a voltage), each of those names
+    ends in its type instead: `Intel Core Ultra 7 265KF P-Core #1 clock` and
+    `... P-Core #1 voltage`. `label` stays the helper's own (`P-Core #1`). Labels come from the driver or the helper and differ between boards,
     kernel versions and helper versions, so a threshold that names a sensor belongs
     to a hardware model, not to a fleet. `id` is the source's own identifier
     (`hwmon2/fan1`, `/lpc/nct6798d/fan/0`); on Linux the `hwmon<N>` number can
@@ -9722,13 +9766,51 @@ This command also supports the [common filter keywords](../common-options.md#com
     ##### Windows needs a helper
 
     Windows has no interface of its own to the Super I/O chip, and the agent does
-    not ship a kernel driver. `check_sensors` reads the WMI provider of
-    [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
-    (namespace `root\LibreHardwareMonitor`) and falls back to the older
-    OpenHardwareMonitor (`root\OpenHardwareMonitor`). One of them has to be
-    **running** on the host — as a scheduled task at startup, typically, and
-    elevated, or it cannot reach the chips. The provider publishes its sensors
-    only while the helper runs; the agent neither installs nor starts it.
+    not ship a kernel driver. `check_sensors` reads
+    [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+    which has to be **running** on the host — as a scheduled task at startup,
+    typically, and elevated, or it cannot reach the chips. The agent neither
+    installs nor starts it. There are two ways in, and which one works depends on
+    the helper's version:
+
+    - **The remote web server** is all that current releases have. Switch it on in
+      LibreHardwareMonitor (*Options → Remote Web Server → Run*) and the check
+      finds it: the agent asks `http://127.0.0.1:8085/data.json`, which is where
+      the helper listens unless you change its port.
+    - **The WMI provider** (namespace `root\LibreHardwareMonitor`) is what older
+      releases have. It is asked first, so a host running one keeps working with
+      the web server off. The older OpenHardwareMonitor
+      (`root\OpenHardwareMonitor`) is read the same way, last.
+
+    A newer release knows more hardware — on a recent board an old one may see
+    the graphics card and nothing of the motherboard — so run a current
+    LibreHardwareMonitor with its web server on unless you have a reason not to.
+
+    The address, and the credentials for a web server set to require
+    authentication, are settings:
+
+    ```ini
+    [/settings/system/windows/sensors]
+    ; the default; set it to empty to never ask the web server
+    web server url = http://127.0.0.1:8085/data.json
+    web server user =
+    web server password =
+    ```
+
+    The user and password go in their own keys, not in the address: a url of the
+    form `http://user:password@host/` is refused, and the check says so without
+    repeating it. No message shows the address as it was written, only its host,
+    port and path, so a query string stays out of the check's output too.
+
+    The web server's readings are the text its own page shows, formatted in the
+    language of the user LibreHardwareMonitor runs as (`1,248 V`); the check reads
+    either decimal separator.
+
+    The agent trusts whatever answers at the address. While LibreHardwareMonitor
+    is not running, any local user can listen on port 8085 instead and answer
+    with readings of their own — and is sent the user and password, when you have
+    set them. On a host with untrusted local users that does not run the helper,
+    set `web server url` to empty.
 
     What the helper does not have, the check cannot report: there are no limits
     and no alarm or fault flags on Windows, so `low_limit` and `high_limit` have
@@ -9740,8 +9822,11 @@ This command also supports the [common filter keywords](../common-options.md#com
 
     A host without sensors does not reach the filter: the check answers
     `UNKNOWN: No hardware sensors found: <why>` — no hwmon device (a virtual
-    machine, or no driver loaded for the chip), or which helper is not installed
-    or not running. That is permanent on a VM or a cloud instance, so enable the
+    machine, or no driver loaded for the chip), or what each of the helper's
+    interfaces answered. A LibreHardwareMonitor that is running but has no WMI
+    provider reads as `LibreHardwareMonitor's WMI provider is not registered` (or
+    `publishes no sensors`, where an older copy left its namespace behind)
+    followed by what its web server answered: switch the web server on. That is permanent on a VM or a cloud instance, so enable the
     check where there is hardware to read. A filter that matches none of the
     sensors a host does have is the ordinary empty state, `UNKNOWN: No sensors
     match the filter.` (change it with `empty-state`).
@@ -9752,7 +9837,10 @@ This command also supports the [common filter keywords](../common-options.md#com
     `nct6798_fan1` on Linux (spaces become underscores, as in `check_temperature`),
     `Nuvoton NCT6798D Fan #1` on Windows. A second chip of the same kind gets a
     numeric suffix (`corsairpsu-1_fan1`), as does a second sensor with the same
-    label. Labels come from the driver or the helper and differ between boards,
+    label. On Windows, where a device labels sensors of different types alike (a
+    processor's `P-Core #1` is both a clock and a voltage), each of those names
+    ends in its type instead: `Intel Core Ultra 7 265KF P-Core #1 clock` and
+    `... P-Core #1 voltage`. `label` stays the helper's own (`P-Core #1`). Labels come from the driver or the helper and differ between boards,
     kernel versions and helper versions, so a threshold that names a sensor belongs
     to a hardware model, not to a fleet. `id` is the source's own identifier
     (`hwmon2/fan1`, `/lpc/nct6798d/fan/0`); on Linux the `hwmon<N>` number can
@@ -9788,6 +9876,26 @@ why, rather than a misleading OK.
 ```
 check_sensors
 No hardware sensors found: /sys/class/hwmon does not exist (no hwmon support in this kernel or container)
+```
+
+**Windows, with LibreHardwareMonitor running but its web server off:**
+
+Current releases have no WMI provider, so the web server is the only way in.
+Switch it on in LibreHardwareMonitor (*Options → Remote Web Server → Run*).
+
+```
+check_sensors
+No hardware sensors found: LibreHardwareMonitor's WMI provider is not registered, its web server at http://127.0.0.1:8085/data.json could not be read (Failed to connect to 127.0.0.1:8085: No connection could be made because the target machine actively refused it), OpenHardwareMonitor's WMI provider is not registered (run LibreHardwareMonitor elevated with its remote web server switched on, or a helper version that has a WMI provider)
+```
+
+**Windows, what a current LibreHardwareMonitor reports:**
+
+The motherboard's chip, the processor and the graphics card. The processor
+labels a core's clock and its voltage alike, so those names end in the type.
+
+```
+check_sensors show-all=true
+OK: NVIDIA GeForce RTX 5070 GPU Core: 630 MHz, NVIDIA GeForce RTX 5070 GPU Fan 1: 0 RPM, NVIDIA GeForce RTX 5070 GPU Core Voltage: 0.835 V, Intel Core Ultra 7 265KF Bus Speed: 99.4 MHz, Intel Core Ultra 7 265KF P-Core #1 clock: 5171.2 MHz, ... Intel Core Ultra 7 265KF P-Core #1 voltage: 1.181 V, ... Nuvoton NCT6701D Fan #1: 0 RPM, Nuvoton NCT6701D Fan #2: 651 RPM, ... Nuvoton NCT6701D Fan #7: 3118 RPM, Nuvoton NCT6701D Vcore: 1.272 V, Nuvoton NCT6701D +3.3V: 3.312 V, Nuvoton NCT6701D AVCC: 3.376 V, ...
 ```
 
 **Default check (only a sensor the chip reports as failed is a problem):**
@@ -9892,15 +10000,17 @@ OK: All 3 sensor(s) seem ok.|'nct6798_fan1'=1180rpm;;300 'nct6798_fan2'=742rpm;;
 <a id="check_sensors_sources"></a>
 #### Data sources and privileges
 
-| Platform | Source                                                                                                                                                                                                                          | Provides                                                                                                                                    | Privilege        | Requires                                                                                                                                                                                             | Notes  |
-|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
-| Windows  | WMI `root\LibreHardwareMonitor`: `Sensor` (`Identifier`, `Name`, `SensorType`, `Value`, `Parent`) and `Hardware` (`Identifier`, `Name`)                                                                                         | fan, voltage and clock sensor records; the chip names                                                                                       | *not determined* | Windows Management Instrumentation service (`Winmgmt`)<br>LibreHardwareMonitor running on the host (it publishes the WMI instances only while it runs, and needs to run elevated to reach the chips) | note 1 |
-| Windows  | WMI `root\OpenHardwareMonitor`: the same `Sensor` and `Hardware` classes                                                                                                                                                        | the same records, when LibreHardwareMonitor gave none                                                                                       | *not determined* | OpenHardwareMonitor running on the host                                                                                                                                                              | note 2 |
-| Linux    | `/sys/class/hwmon/hwmon*/`: `name`, `fan*_input`, `in*_input`, `freq*_input` and their `_label`, `_min`, `_max`, `_lcrit`, `_crit`, `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm`, `_crit_alarm` and `_fault` attributes | fan (RPM), voltage (millivolts, reported in volts) and clock (hertz, reported in MHz) sensor records with the chip's limits and alarm flags | none             | a loaded hwmon driver for the monitoring chip (`sensors-detect` from `lm-sensors` finds it); VMs and cloud instances usually have none                                                               | note 3 |
+| Platform | Source                                                                                                                                                                                                                                                  | Provides                                                                                                                                    | Privilege        | Requires                                                                                                                                                                                                                                | Notes  |
+|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| Windows  | WMI `root\LibreHardwareMonitor`: `Sensor` (`Identifier`, `Name`, `SensorType`, `Value`, `Parent`) and `Hardware` (`Identifier`, `Name`)                                                                                                                 | fan, voltage and clock sensor records; the chip names                                                                                       | *not determined* | Windows Management Instrumentation service (`Winmgmt`)<br>LibreHardwareMonitor running on the host (it publishes the WMI instances only while it runs, and needs to run elevated to reach the chips)                                    | note 1 |
+| Windows  | HTTP GET of `web server url` in `[/settings/system/windows/sensors]`: the `data.json` of LibreHardwareMonitor's remote web server (`SensorId`, `Text`, `Type`, `Value` or `RawValue` of each sensor node, and the `Text` of the hardware node above it) | the same records, when the WMI provider gave none                                                                                           | *not determined* | LibreHardwareMonitor running on the host with its remote web server switched on (Options, Remote Web Server, Run; port 8085 by default)<br>`web server url` pointing at it, which the default does unless the helper's port was changed | note 2 |
+| Windows  | WMI `root\OpenHardwareMonitor`: the same `Sensor` and `Hardware` classes                                                                                                                                                                                | the same records, when LibreHardwareMonitor gave none                                                                                       | *not determined* | OpenHardwareMonitor running on the host                                                                                                                                                                                                 | note 3 |
+| Linux    | `/sys/class/hwmon/hwmon*/`: `name`, `fan*_input`, `in*_input`, `freq*_input` and their `_label`, `_min`, `_max`, `_lcrit`, `_crit`, `_alarm`, `_min_alarm`, `_max_alarm`, `_lcrit_alarm`, `_crit_alarm` and `_fault` attributes                         | fan (RPM), voltage (millivolts, reported in volts) and clock (hertz, reported in MHz) sensor records with the chip's limits and alarm flags | none             | a loaded hwmon driver for the monitoring chip (`sensors-detect` from `lm-sensors` finds it); VMs and cloud instances usually have none                                                                                                  | note 4 |
 
-1. Read when the check runs. The preferred source. Only the `Fan`, `Voltage` and `Clock` sensor types are reported. The provider has no limits and no alarm flags, so `low_limit` and `high_limit` have no value and `alarm` and `fault` are always 0. *Without it:* Falls through to the source below. A namespace that does not exist is reported as "is not installed", one without `Sensor` instances as "is not running"
-2. The fallback, for hosts still running the older helper. *Without it:* With neither helper publishing a fan, voltage or clock sensor the check is UNKNOWN "No hardware sensors found: LibreHardwareMonitor ..., OpenHardwareMonitor ... (the sensors are read through the WMI provider of one of them)"
-3. Read when the check runs. The attributes are world-readable. A channel whose `_input` cannot be read is left out, unless its `_fault` is set; it is then reported without a reading. *Without it:* No fan, voltage or frequency channel gives UNKNOWN "No hardware sensors found: ..." naming what is missing (no `/sys/class/hwmon`, no hwmon device, or no such channel on the devices there)
+1. Read when the check runs, and asked first. What older LibreHardwareMonitor releases have. Only the `Fan`, `Voltage` and `Clock` sensor types are reported. The provider has no limits and no alarm flags, so `low_limit` and `high_limit` have no value and `alarm` and `fault` are always 0. *Without it:* Falls through to the source below. A namespace that does not exist is reported as "is not registered", one without `Sensor` instances as "publishes no sensors": the helper is not running, or is a release without the provider
+2. Read when the check runs, with a 5 second timeout, when the WMI provider gave nothing. The key defaults to `http://127.0.0.1:8085/data.json`; empty means the web server is not asked. The only source current LibreHardwareMonitor releases have. Plain http; `web server user` and `web server password` are sent as HTTP Basic credentials. The readings are parsed out of the helper's display text, with either decimal separator. The agent does not verify what answers at the address. *Without it:* Falls through to the source below. The reason is in the UNKNOWN message: "is not asked" (the key is empty, is not an http address, or holds a user or password), "could not be read (...)", "refused the request (HTTP 401, ...)", "answered HTTP ..." or "has no sensors"
+3. The fallback, for hosts still running the older helper. *Without it:* With no source publishing a fan, voltage or clock sensor the check is UNKNOWN "No hardware sensors found: LibreHardwareMonitor's WMI provider ..., its web server ..., OpenHardwareMonitor's WMI provider ... (run LibreHardwareMonitor elevated ...)"
+4. Read when the check runs. The attributes are world-readable. A channel whose `_input` cannot be read is left out, unless its `_fault` is set; it is then reported without a reading. *Without it:* No fan, voltage or frequency channel gives UNKNOWN "No hardware sensors found: ..." naming what is missing (no `/sys/class/hwmon`, no hwmon device, or no such channel on the devices there)
 
 *Privilege* is what the account the NSClient++ agent runs as needs, not the caller of the check: *elevated* means Administrator or LocalSystem on Windows and root on Linux and macOS. *Not determined* means nobody has worked it out yet - not that none is needed. See also [all checks by privilege](../data-sources.md).
 
@@ -11880,6 +11990,7 @@ This command also supports the [common filter keywords](../common-options.md#com
 | [/settings/system/windows/real-time/memory](#realtime-memory-filters)         | Realtime memory filters  |
 | [/settings/system/windows/real-time/process](#realtime-process-filters)       | Realtime process filters |
 | [/settings/system/windows/registry](#predefined-registry-keys)                | PREDEFINED REGISTRY KEYS |
+| [/settings/system/windows/sensors](#/settings/system/windows/sensors)         |                          |
 | [/settings/system/windows/service-tags](#service-tags)                        | Service tags             |
 
 
@@ -14125,6 +14236,87 @@ A name defined here can be used as key=<name> in any access mode, and is the onl
 ```ini
 # Registry keys the registry checks may use by name, as <name> = <key>.
 [/settings/system/windows/registry]
+```
+
+### /settings/system/windows/sensors <a id="/settings/system/windows/sensors"></a>
+
+*Available on Windows only.*
+
+
+
+
+| Key                                                              | Default Value                   | Description                              |
+|------------------------------------------------------------------|---------------------------------|------------------------------------------|
+| [web server password](#librehardwaremonitor-web-server-password) |                                 | LIBREHARDWAREMONITOR WEB SERVER PASSWORD |
+| [web server url](#librehardwaremonitor-web-server)               | http://127.0.0.1:8085/data.json | LIBREHARDWAREMONITOR WEB SERVER          |
+| [web server user](#librehardwaremonitor-web-server-user)         |                                 | LIBREHARDWAREMONITOR WEB SERVER USER     |
+
+
+```ini
+# 
+[/settings/system/windows/sensors]
+web server url=http://127.0.0.1:8085/data.json
+```
+
+#### LIBREHARDWAREMONITOR WEB SERVER PASSWORD <a id="/settings/system/windows/sensors/web server password"></a>
+
+The password, when LibreHardwareMonitor's web server is set to require authentication. It is sent unencrypted to whatever answers at the url, which is the reason to keep the url on the loopback interface.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/sensors](#/settings/system/windows/sensors) |
+| Key:           | web server password                                                   |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/sensors]
+# LIBREHARDWAREMONITOR WEB SERVER PASSWORD
+web server password=
+```
+
+#### LIBREHARDWAREMONITOR WEB SERVER <a id="/settings/system/windows/sensors/web server url"></a>
+
+The address of the data.json that LibreHardwareMonitor's remote web server serves. Current LibreHardwareMonitor releases have no WMI provider, so this is how check_sensors reads them: switch the web server on in LibreHardwareMonitor (Options, Remote Web Server, Run) and it listens where the default points. It is asked only when LibreHardwareMonitor's WMI provider publishes no sensors. Plain http only. Set it to empty to never ask the web server. A user and password do not go in the address (http://user:password@host is refused): use the two keys below.
+The readings are whatever answers at this address: while LibreHardwareMonitor is not running, any local user can listen on its port, answer with readings of their own and be sent the user and password below, when those are set. Set it to empty on a host where that matters and the helper is not used.
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/sensors](#/settings/system/windows/sensors) |
+| Key:           | web server url                                                        |
+| Default value: | `http://127.0.0.1:8085/data.json`                                     |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/sensors]
+# LIBREHARDWAREMONITOR WEB SERVER
+web server url=http://127.0.0.1:8085/data.json
+```
+
+#### LIBREHARDWAREMONITOR WEB SERVER USER <a id="/settings/system/windows/sensors/web server user"></a>
+
+The user name, when LibreHardwareMonitor's web server is set to require authentication (HTTP Basic).
+
+
+| Key            | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| Path:          | [/settings/system/windows/sensors](#/settings/system/windows/sensors) |
+| Key:           | web server user                                                       |
+| Default value: | _N/A_                                                                 |
+
+
+**Sample:**
+
+```
+[/settings/system/windows/sensors]
+# LIBREHARDWAREMONITOR WEB SERVER USER
+web server user=
 ```
 
 ### Service tags <a id="/settings/system/windows/service-tags"></a>
