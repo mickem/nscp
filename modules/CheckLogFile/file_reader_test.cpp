@@ -389,29 +389,38 @@ TEST(FileReaderReadRecords, ReturnsWhereTheReadEnded) {
   EXPECT_EQ(records, (std::vector<std::string>{"two", "thr"}));
 }
 
-// A busy log: a line written while the file is being read is part of this read,
-// so the position has to cover it or the next read reports it again.
+// A busy log: a line written while the file is being read is reported once,
+// whether this read or the next one gets to it. The file is larger than the
+// stream's buffer, so that this read does: once a stream has seen the end of a
+// file, libc++ does not look past it again.
 TEST(FileReaderReadRecords, ALineAppendedDuringTheReadIsReadOnce) {
   const std::string path = ::testing::TempDir() + "nscp-read-records-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
   const auto append = [&path](const std::string &text) { std::ofstream(path.c_str(), std::ios::binary | std::ios::app) << text; };
-  append("one\n");
+  std::string contents;
+  for (int i = 0; i < 10000; i++) contents += "a line of filler\n";
+  append(contents);
 
-  std::vector<std::string> records;
-  std::uint64_t end = 0;
-  {
+  std::size_t filler = 0;
+  std::vector<std::string> others;
+  const auto handler = [&](const std::string &record) {
+    if (record != "a line of filler") {
+      others.push_back(record);
+    } else if (filler++ == 0) {
+      append("during\n");
+    }
+  };
+  const auto read_from = [&](const std::uint64_t offset) {
     std::ifstream is(path.c_str(), std::ios::in | std::ios::binary);
-    end = check_logfile::file_reader::read_records(is, 0, "\n", [&](const std::string &r) {
-      records.push_back(r);
-      if (records.size() == 1) append("during\n");
-    });
-  }
-  EXPECT_EQ(end, 11u);
+    return check_logfile::file_reader::read_records(is, offset, "\n", handler);
+  };
+
+  const std::uint64_t end = read_from(0);
+  EXPECT_EQ(end, contents.size() + 7);
+  EXPECT_EQ(others, (std::vector<std::string>{"during"}));
 
   append("after\n");
-  {
-    std::ifstream is(path.c_str(), std::ios::in | std::ios::binary);
-    check_logfile::file_reader::read_records(is, end, "\n", [&](const std::string &r) { records.push_back(r); });
-  }
-  EXPECT_EQ(records, (std::vector<std::string>{"one", "during", "after"}));
+  read_from(end);
+  EXPECT_EQ(others, (std::vector<std::string>{"during", "after"}));
+  EXPECT_EQ(filler, 10000u);
   std::remove(path.c_str());
 }
