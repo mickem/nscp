@@ -10,3 +10,9 @@ linux:
   privilege: conditional
   note: The agent's account must be able to read the file. Paths are also held against `file access` in `[/settings/logfile]`.
   without: '"Failed to open <path>: <error>"'
+macos:
+- source: '`open` + `read` on a local path'
+  provides: rows and cells
+  privilege: conditional
+  note: The agent's account must be able to read the file. Paths are also held against `file access` in `[/settings/logfile]`.
+  without: '"Failed to open <path>: <error>"'

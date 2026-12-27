@@ -34,6 +34,8 @@ endif()
 # realtime_thread.cpp itself.
 if(WIN32)
     set(LOG_WATCHER_SRCS)
+elseif(APPLE)
+    set(LOG_WATCHER_SRCS log_watcher_darwin.cpp log_watcher.hpp)
 else()
     set(LOG_WATCHER_SRCS log_watcher_linux.cpp log_watcher.hpp)
 endif()

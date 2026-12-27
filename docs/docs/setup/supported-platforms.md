@@ -45,9 +45,8 @@ The packages are not yet signed with a Developer ID or notarized, so Gatekeeper
 blocks a double-click install. Install from the command line
 (`sudo installer -pkg ... -target /`) or right-click and choose *Open*.
 
-One module is not built for macOS, because its data source is a Linux kernel
-interface: `CheckLogFile` (`inotify`), so there are no log-file checks on
-macOS yet. `CheckDisk` is built, with its drive, mount, file, write and disk
+Some modules are missing one of their readers on macOS. `CheckLogFile` is built,
+with its log and CSV checks and the real-time log filters. `CheckDisk` is built, with its drive, mount, file, write and disk
 I/O checks and the storage facts; it has no SMART reader there yet, so
 `check_smart` answers UNKNOWN saying so. `CheckSystem` is built, with its CPU,
 memory, process, uptime, launchd service, network, package and battery checks
