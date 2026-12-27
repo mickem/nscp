@@ -10,6 +10,7 @@
 #include <boost/filesystem.hpp>
 #include <nscp/layout_migration.hpp>
 #include <nscp/path_defaults.hpp>
+#include <str/utf8.hpp>
 #include <win/acl.hpp>
 
 namespace fs = boost::filesystem;
@@ -302,14 +303,14 @@ store_state inspect_store(const fs::path &source_dir, const fs::path &target_dir
   const fs::file_status source_status = fs::status(source_dir, ec);
   if (unreadable(source_status)) {
     state.action = migration_action::failed;
-    state.detail = "cannot read " + source_dir.string() + ": " + ec.message();
+    state.detail = "cannot read " + source_dir.string() + ": " + utf8::utf8_from_native(ec.message());
     return state;
   }
   if (!fs::is_directory(source_status)) return state;
   const fs::file_status target_status = fs::status(target_dir, ec);
   if (unreadable(target_status)) {
     state.action = migration_action::failed;
-    state.detail = "cannot read " + target_dir.string() + ": " + ec.message();
+    state.detail = "cannot read " + target_dir.string() + ": " + utf8::utf8_from_native(ec.message());
     return state;
   }
   if (fs::exists(target_status)) {
@@ -318,7 +319,7 @@ store_state inspect_store(const fs::path &source_dir, const fs::path &target_dir
     const bool empty = fs::is_directory(target_status) && fs::directory_iterator(target_dir, ec) == fs::directory_iterator();
     if (ec) {
       state.action = migration_action::failed;
-      state.detail = "could not list " + target_dir.string() + ": " + ec.message();
+      state.detail = "could not list " + target_dir.string() + ": " + utf8::utf8_from_native(ec.message());
       return state;
     }
     if (!empty) {
@@ -350,7 +351,7 @@ class store_copy {
     std::vector<fs::path> entries;
     for (fs::directory_iterator it(from, ec), end; it != end && !ec; it.increment(ec)) entries.push_back(it->path());
     if (ec) {
-      error = "could not list " + from.string() + ": " + ec.message();
+      error = "could not list " + from.string() + ": " + utf8::utf8_from_native(ec.message());
       return false;
     }
     for (const fs::path &entry : entries) {
@@ -361,7 +362,7 @@ class store_copy {
           return false;
         }
         if (!fs::create_directory(target, ec) || ec) {
-          error = "could not create " + target.string() + (ec ? ": " + ec.message() : ": it exists");
+          error = "could not create " + target.string() + (ec ? ": " + utf8::utf8_from_native(ec.message()) : ": it exists");
           return false;
         }
         const bool copied = copy_contents(entry, target, error);
@@ -373,7 +374,7 @@ class store_copy {
         fs::copy_file(entry, target, ec);
         if (!ec || ec != boost::system::errc::file_exists) targets_.push_back(target);
         if (ec) {
-          error = "could not copy " + entry.string() + ": " + ec.message();
+          error = "could not copy " + entry.string() + ": " + utf8::utf8_from_native(ec.message());
           return false;
         }
       }
@@ -391,7 +392,7 @@ class store_copy {
     boost::system::error_code ec;
     created_ = fs::create_directory(to_, ec);
     if (ec) {
-      error = "could not create " + to_.string() + ": " + ec.message();
+      error = "could not create " + to_.string() + ": " + utf8::utf8_from_native(ec.message());
       return false;
     }
     // Before the first file: they inherit its permissions as they are written.
