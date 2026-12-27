@@ -17,6 +17,7 @@
 
 #include "check_pdh.hpp"
 #include "check_registry.hpp"
+#include "check_sensors.hpp"
 #include "filter_config_object.hpp"
 #include "pdh_thread.hpp"
 
@@ -65,6 +66,11 @@ class CheckSystem : public nscapi::impl::simple_plugin {
   // Configured timezone for `check_uptime`, cached in loadModuleEx (issue #365).
   // See `include/nscp_time.hpp` for the supported value syntax.
   std::string timezone_;
+
+  // Where check_sensors asks LibreHardwareMonitor's web server
+  // ([/settings/system/windows/sensors]). Replaced whole by every load, a
+  // reload included, while a check may be reading it.
+  std::shared_ptr<const sensors_check::web_config> sensors_web_;
 
   // The collector as the check threads must read it. Never dereference the
   // member directly from a check: a reload can replace it between the test and

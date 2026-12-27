@@ -14,6 +14,27 @@ check_sensors
 No hardware sensors found: /sys/class/hwmon does not exist (no hwmon support in this kernel or container)
 ```
 
+**Windows, with LibreHardwareMonitor running but its web server off:**
+
+Current releases have no WMI provider, so the web server is the only way in.
+Switch it on in LibreHardwareMonitor (*Options → Remote Web Server → Run*).
+
+```
+check_sensors
+No hardware sensors found: LibreHardwareMonitor's WMI provider is not registered, its web server at http://127.0.0.1:8085/data.json could not be read (Failed to connect to 127.0.0.1:8085: No connection could be made because the target machine actively refused it), OpenHardwareMonitor's WMI provider is not registered (run LibreHardwareMonitor elevated with its remote web server switched on, or a helper version that has a WMI provider)
+```
+
+**Windows, what a current LibreHardwareMonitor reports:**
+
+The motherboard's chip, the processor and the graphics card. A clock and a
+voltage with the same label on the same device are told apart by a numeric
+suffix.
+
+```
+check_sensors show-all=true
+OK: NVIDIA GeForce RTX 5070 GPU Core: 630 MHz, NVIDIA GeForce RTX 5070 GPU Fan 1: 0 RPM, NVIDIA GeForce RTX 5070 GPU Core Voltage: 0.835 V, Intel Core Ultra 7 265KF Bus Speed: 99.4 MHz, Intel Core Ultra 7 265KF P-Core #1: 5171.2 MHz, ... Intel Core Ultra 7 265KF P-Core #1-1: 1.181 V, ... Nuvoton NCT6701D Fan #1: 0 RPM, Nuvoton NCT6701D Fan #2: 651 RPM, ... Nuvoton NCT6701D Fan #7: 3118 RPM, Nuvoton NCT6701D Vcore: 1.272 V, Nuvoton NCT6701D +3.3V: 3.312 V, Nuvoton NCT6701D AVCC: 3.376 V, ...
+```
+
 **Default check (only a sensor the chip reports as failed is a problem):**
 
 Every reading is perfdata: fans in `rpm`, voltages in `V`, clocks in `MHz`.

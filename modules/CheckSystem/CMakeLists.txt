@@ -20,6 +20,7 @@ set(SRCS
     check_temperature.cpp
     check_sensors.cpp
     sensors_source_win.cpp
+    ${NSCP_INCLUDEDIR}/bytes/base64.c
     ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.cpp
     check_cpu_frequency.cpp
     check_battery.cpp
@@ -151,6 +152,8 @@ NSCP_DEBUG_SYMBOLS(${TARGET})
 
 target_link_libraries(
     ${TARGET}
+    # The HTTP client check_sensors reads LibreHardwareMonitor's web server with.
+    nscp_net
     ${Boost_JSON_LIBRARY}
     ${Boost_FILESYSTEM_LIBRARY}
     ${Boost_REGEX_LIBRARY}
@@ -221,6 +224,7 @@ NSCP_CREATE_TEST(
         check_temperature.cpp
         check_sensors.cpp
         sensors_source_win.cpp
+        ${NSCP_INCLUDEDIR}/bytes/base64.c
         ${NSCP_INCLUDEDIR}/check/sensors/sensor_check.cpp
         check_service.cpp
         check_network.cpp
@@ -284,10 +288,12 @@ NSCP_CREATE_TEST(
     LIBRARIES
         GTest::gtest_main
         nscp_protobuf
+        nscp_net
         ${NSCP_FILTER_LIB}
         expression_parser
         ${PLUGIN_API_TARGET}
         winsys_info
+        ${Boost_JSON_LIBRARY}
         ${Boost_FILESYSTEM_LIBRARY}
         ${Boost_THREAD_LIBRARY}
         ${Boost_DATE_TIME_LIBRARY}

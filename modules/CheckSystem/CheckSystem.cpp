@@ -260,6 +260,7 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   bool facts_network_interfaces = false;
   bool facts_software_installed = false;
   bool facts_services_installed = false;
+  sensors_check::web_config sensors_web;
   // A reload replaces the collector: stop the running one first so its
   // threads are joined before the checks start reading the new instance.
   // Publish the replacement atomically and configure it through the local
@@ -367,6 +368,25 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
         "service control manager every 30 seconds by the collector, opening only the services whose status already looks wrong. Kept with a "
         "failed check and served on /api/v2/diagnostics while [/settings/core/failed checks] capture diagnostics is on. The service events "
         "(services.events) come from CheckEventLog: [/settings/eventlog/diagnostics] services.")
+  ;
+
+  settings.alias().add_key_to_settings("sensors")
+  .add_string("web server url", sh::string_key(&sensors_web.url, "http://127.0.0.1:8085/data.json"),
+        "LIBREHARDWAREMONITOR WEB SERVER",
+        "The address of the data.json that LibreHardwareMonitor's remote web server serves. Current LibreHardwareMonitor releases have no WMI provider, "
+        "so this is how check_sensors reads them: switch the web server on in LibreHardwareMonitor (Options, Remote Web Server, Run) and it listens "
+        "where the default points. It is asked only when LibreHardwareMonitor's WMI provider publishes no sensors. Plain http only. Set it to empty to "
+        "never ask the web server.\n"
+        "The readings are whatever answers at this address: while LibreHardwareMonitor is not running, any local user can listen on its port, answer "
+        "with readings of their own and be sent the user and password below, when those are set. Set it to empty on a host where that matters and "
+        "the helper is not used.")
+  .add_string("web server user", sh::string_key(&sensors_web.user, ""),
+        "LIBREHARDWAREMONITOR WEB SERVER USER",
+        "The user name, when LibreHardwareMonitor's web server is set to require authentication (HTTP Basic).")
+  .add_password("web server password", sh::string_key(&sensors_web.password, ""),
+        "LIBREHARDWAREMONITOR WEB SERVER PASSWORD",
+        "The password, when LibreHardwareMonitor's web server is set to require authentication. It is sent unencrypted to whatever answers at the url, "
+        "which is the reason to keep the url on the loopback interface.")
   ;
 
   settings.alias().add_key_to_settings()
@@ -489,6 +509,10 @@ bool CheckSystem::loadModuleEx(std::string alias, NSCAPI::moduleLoadMode mode) {
   facts_network_interfaces_.store(facts_network_interfaces);
   facts_software_installed_.store(facts_software_installed);
   facts_services_installed_.store(facts_services_installed);
+
+  // Where check_sensors finds LibreHardwareMonitor's web server, swapped whole
+  // like the collector: a check running now keeps the copy it took.
+  std::atomic_store(&sensors_web_, std::shared_ptr<const sensors_check::web_config>(std::make_shared<sensors_check::web_config>(sensors_web)));
 
   // The metrics levels, likewise re-read on every load and swapped whole: the
   // metrics thread keeps whichever policy it took for the rest of its round.
@@ -1475,7 +1499,8 @@ void CheckSystem::check_hardware(const PB::Commands::QueryRequestMessage::Reques
 }
 
 void CheckSystem::check_sensors(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {
-  sensors_check::check_sensors(request, response);
+  const std::shared_ptr<const sensors_check::web_config> web = std::atomic_load(&sensors_web_);
+  sensors_check::check_sensors(request, response, web ? *web : sensors_check::web_config());
 }
 
 void CheckSystem::check_hostname(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response) {

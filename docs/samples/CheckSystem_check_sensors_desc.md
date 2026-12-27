@@ -85,13 +85,46 @@ is that comparison.
 ##### Windows needs a helper
 
 Windows has no interface of its own to the Super I/O chip, and the agent does
-not ship a kernel driver. `check_sensors` reads the WMI provider of
-[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
-(namespace `root\LibreHardwareMonitor`) and falls back to the older
-OpenHardwareMonitor (`root\OpenHardwareMonitor`). One of them has to be
-**running** on the host — as a scheduled task at startup, typically, and
-elevated, or it cannot reach the chips. The provider publishes its sensors
-only while the helper runs; the agent neither installs nor starts it.
+not ship a kernel driver. `check_sensors` reads
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+which has to be **running** on the host — as a scheduled task at startup,
+typically, and elevated, or it cannot reach the chips. The agent neither
+installs nor starts it. There are two ways in, and which one works depends on
+the helper's version:
+
+- **The remote web server** is all that current releases have. Switch it on in
+  LibreHardwareMonitor (*Options → Remote Web Server → Run*) and the check
+  finds it: the agent asks `http://127.0.0.1:8085/data.json`, which is where
+  the helper listens unless you change its port.
+- **The WMI provider** (namespace `root\LibreHardwareMonitor`) is what older
+  releases have. It is asked first, so a host running one keeps working with
+  the web server off. The older OpenHardwareMonitor
+  (`root\OpenHardwareMonitor`) is read the same way, last.
+
+A newer release knows more hardware — on a recent board an old one may see
+the graphics card and nothing of the motherboard — so run a current
+LibreHardwareMonitor with its web server on unless you have a reason not to.
+
+The address, and the credentials for a web server set to require
+authentication, are settings:
+
+```ini
+[/settings/system/windows/sensors]
+; the default; set it to empty to never ask the web server
+web server url = http://127.0.0.1:8085/data.json
+web server user =
+web server password =
+```
+
+The web server's readings are the text its own page shows, formatted in the
+language of the user LibreHardwareMonitor runs as (`1,248 V`); the check reads
+either decimal separator.
+
+The agent trusts whatever answers at the address. While LibreHardwareMonitor
+is not running, any local user can listen on port 8085 instead and answer
+with readings of their own — and is sent the user and password, when you have
+set them. On a host with untrusted local users that does not run the helper,
+set `web server url` to empty.
 
 What the helper does not have, the check cannot report: there are no limits
 and no alarm or fault flags on Windows, so `low_limit` and `high_limit` have
@@ -103,8 +136,11 @@ The helper's `Clock` sensors are where the per-core and bus clocks come from.
 
 A host without sensors does not reach the filter: the check answers
 `UNKNOWN: No hardware sensors found: <why>` — no hwmon device (a virtual
-machine, or no driver loaded for the chip), or which helper is not installed
-or not running. That is permanent on a VM or a cloud instance, so enable the
+machine, or no driver loaded for the chip), or what each of the helper's
+interfaces answered. A LibreHardwareMonitor that is running but has no WMI
+provider reads as `LibreHardwareMonitor's WMI provider is not registered` (or
+`publishes no sensors`, where an older copy left its namespace behind)
+followed by what its web server answered: switch the web server on. That is permanent on a VM or a cloud instance, so enable the
 check where there is hardware to read. A filter that matches none of the
 sensors a host does have is the ordinary empty state, `UNKNOWN: No sensors
 match the filter.` (change it with `empty-state`).
