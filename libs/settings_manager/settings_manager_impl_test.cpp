@@ -1250,7 +1250,13 @@ TEST_F(SettingsHandlerTest, CreateInstanceThrowsForAnUnknownProtocol) {
 
 TEST_F(SettingsHandlerTest, CreateInstanceThrowsForAnEmptyContext) {
   // It used to open the whole shared folder as a store of included files.
-  EXPECT_THROW(impl_->create_instance("master", ""), settings::settings_exception);
+  // Refused by name, not merely because this test has no such folder.
+  try {
+    impl_->create_instance("master", "");
+    FAIL() << "an empty context was opened";
+  } catch (const settings::settings_exception &e) {
+    EXPECT_NE(std::string(e.what()).find("No settings context given"), std::string::npos) << e.what();
+  }
 }
 
 TEST_F(SettingsManagerBootTest, AnEmptyPrimaryContextIsRefusedAndLeavesBootIniAlone) {
