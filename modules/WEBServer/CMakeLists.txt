@@ -175,6 +175,7 @@ NSCP_CREATE_TEST(
         static_controller_test.cpp
         # The REST controllers against real stores and a fake core.
         rest_controllers_test.cpp
+        rest_controllers_test_support.hpp
         events_controller.cpp
         failures_controller.cpp
         log_controller.cpp
@@ -183,6 +184,15 @@ NSCP_CREATE_TEST(
         openmetrics_controller.cpp
         results_controller.cpp
         tags_controller.cpp
+        # The ones that change or run something. simple_client.cpp, behind the
+        # legacy /console/exec, is replaced by a stand-in in the test.
+        rest_admin_controllers_test.cpp
+        legacy_command_controller.cpp
+        legacy_controller.cpp
+        modules_controller.cpp
+        query_controller.cpp
+        scripts_controller.cpp
+        settings_controller.cpp
         upload_staging.cpp
         upload_staging_test.cpp
         ${NSCP_INCLUDEDIR}/bytes/base64.c
@@ -202,6 +212,10 @@ NSCP_CREATE_TEST(
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_helper_singleton.cpp
         ${NSCP_INCLUDEDIR}/nscapi/nscapi_core_wrapper.cpp
+        # What the query and scripts controllers build and read messages with.
+        ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_exec.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_perfdata.cpp
+        ${NSCP_INCLUDEDIR}/nscapi/protobuf/functions_status.cpp
     LIBRARIES
         ${Boost_JSON_LIBRARY}
         GTest::gtest

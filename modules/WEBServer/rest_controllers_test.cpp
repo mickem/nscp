@@ -4,17 +4,14 @@
 // The REST controllers driven through handleRequest(), the entry point the web
 // server uses: routing, the grant each route asks for, argument validation and
 // the JSON a client reads. The session manager and the stores are the real
-// ones; only the core behind nscapi::core_wrapper is a fake.
+// ones; only the core behind nscapi::core_wrapper is a fake (see
+// rest_controllers_test_support.hpp).
 
-#include <Request.h>
-#include <StreamResponse.h>
 #include <gtest/gtest.h>
 
 #include <boost/json.hpp>
-#include <cstring>
 #include <map>
 #include <memory>
-#include <nscapi/nscapi_core_wrapper.hpp>
 #include <nscapi/protobuf/failures.hpp>
 #include <string>
 #include <vector>
@@ -26,119 +23,14 @@
 #include "login_controller.hpp"
 #include "metrics_controller.hpp"
 #include "openmetrics_controller.hpp"
+#include "rest_controllers_test_support.hpp"
 #include "result_store.hpp"
 #include "results_controller.hpp"
-#include "session_manager_interface.hpp"
 #include "tags_controller.hpp"
 
-namespace json = boost::json;
+using namespace rest_test;
 
 namespace {
-
-// --- a core that answers from memory ----------------------------------------
-
-struct logged_line {
-  int level;
-  std::string file;
-  int line;
-  std::string message;
-};
-
-struct fake_core_state {
-  std::vector<logged_line> log;
-  std::string tags;
-  // What NSAPIFailuresQuery answers, and the request it was asked with.
-  std::string failures_response;
-  PB::Failures::FailuresRequestMessage::Request failures_request;
-};
-fake_core_state g_core;
-
-void hand_back(const std::string &data, char **buffer, unsigned int *size) {
-  *buffer = new char[data.size() + 1];
-  std::memcpy(*buffer, data.c_str(), data.size() + 1);
-  *size = static_cast<unsigned int>(data.size());
-}
-
-void fake_destroy_buffer(char **buffer) {
-  delete[] *buffer;
-  *buffer = nullptr;
-}
-void fake_simple_message(const char *, int level, const char *file, int line, const char *message) { g_core.log.push_back({level, file, line, message}); }
-NSCAPI::errorReturn fake_get_tags(char **buffer, unsigned int *size) {
-  hand_back(g_core.tags, buffer, size);
-  return NSCAPI::api_return_codes::isSuccess;
-}
-NSCAPI::errorReturn fake_failures_query(const char *request, const unsigned int request_len, char **buffer, unsigned int *size) {
-  PB::Failures::FailuresRequestMessage message;
-  if (!message.ParseFromArray(request, static_cast<int>(request_len)) || message.payload_size() != 1) return NSCAPI::api_return_codes::hasFailed;
-  g_core.failures_request = message.payload(0);
-  hand_back(g_core.failures_response, buffer, size);
-  return NSCAPI::api_return_codes::isSuccess;
-}
-
-nscapi::core_api::FUNPTR fake_loader(const char *name) {
-  const std::string n = name;
-  if (n == "NSAPIDestroyBuffer") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_destroy_buffer);
-  if (n == "NSAPISimpleMessage") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_simple_message);
-  if (n == "NSAPIGetTags") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_get_tags);
-  if (n == "NSAPIFailuresQuery") return reinterpret_cast<nscapi::core_api::FUNPTR>(&fake_failures_query);
-  return nullptr;
-}
-
-// --- fixture ----------------------------------------------------------------
-
-const char *const kPassword = "s3cret";
-
-class RestControllersTest : public ::testing::Test {
- protected:
-  std::shared_ptr<session_manager_interface> session = std::make_shared<session_manager_interface>();
-  nscapi::core_wrapper core;
-
-  void SetUp() override {
-    g_core = fake_core_state();
-    core.load_endpoints(&fake_loader);
-    session->set_allowed_hosts("127.0.0.1");
-    session->boot();
-    // The `password` header implies the user "admin"; what that user may do is
-    // left to each test, so a route asking for the wrong grant is a 403 here.
-    session->add_user("admin", "role", kPassword);
-  }
-
-  void grant(const std::string &name) { session->add_grant("role", name); }
-
-  static Mongoose::Request make_request(const std::string &method, const std::string &url, const std::string &query = "", const std::string &body = "") {
-    Mongoose::Request::headers_type headers;
-    headers["password"] = kPassword;
-    headers["Host"] = "agent:8443";
-    return Mongoose::Request("127.0.0.1", true, method, url, query, headers, body);
-  }
-
-  static std::unique_ptr<Mongoose::Response> send(Mongoose::Controller &controller, Mongoose::Request request) {
-    return std::unique_ptr<Mongoose::Response>(controller.handleRequest(request));
-  }
-  static std::unique_ptr<Mongoose::Response> send(Mongoose::Controller &controller, const std::string &method, const std::string &url,
-                                                  const std::string &query = "", const std::string &body = "") {
-    return send(controller, make_request(method, url, query, body));
-  }
-
-  // The described request must be refused without the grant, and without any
-  // credentials at all.
-  static void expect_forbidden(Mongoose::Controller &controller, const std::string &method, const std::string &url) {
-    EXPECT_EQ(send(controller, method, url)->getCode(), HTTP_FORBIDDEN) << method << " " << url;
-    Mongoose::Request anonymous("127.0.0.1", true, method, url, "", Mongoose::Request::headers_type(), "");
-    EXPECT_EQ(send(controller, anonymous)->getCode(), HTTP_FORBIDDEN) << method << " " << url << " (anonymous)";
-  }
-};
-
-json::value parse(Mongoose::Response &response) { return json::parse(response.getBody()); }
-
-std::vector<std::string> strings_of(const json::value &list, const char *key) {
-  std::vector<std::string> out;
-  for (const json::value &v : list.as_array()) out.emplace_back(v.at(key).as_string().c_str());
-  return out;
-}
-
-typedef std::vector<std::string> strings;
 
 // --- /logs ------------------------------------------------------------------
 
