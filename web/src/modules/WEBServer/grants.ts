@@ -68,6 +68,7 @@ export const GRANT_AREAS: GrantArea[] = [
       { id: "logs.delete", label: "Clear the log" },
       { id: "events.list", label: "Read events" },
       { id: "events.delete", label: "Drain events" },
+      { id: "health.get", label: "Read system health" },
       { id: "failures.list", label: "Read failed checks" },
       { id: "failures.delete", label: "Clear failed checks" },
       { id: "diagnostics.list", label: "Read diagnostics" },

@@ -155,6 +155,52 @@ TEST(CoreSettingsFactsMaxSize, LoweringTheCapUnderTheDocumentNamesEverySetItDrop
   EXPECT_TRUE(errors.empty());
 }
 
+// --- read_health --------------------------------------------------------------
+
+namespace {
+nsclient::core::check_state_store::options read_health(const std::map<std::string, std::string> &values, std::vector<std::string> &errors,
+                                                       const nsclient::core::check_state_store::options &before = {}) {
+  return cs::read_health(section(values), before, errors);
+}
+}  // namespace
+
+TEST(CoreSettingsHealth, AnEmptySectionIsTheDefaults) {
+  std::vector<std::string> errors;
+  const nsclient::core::check_state_store::options options = read_health({}, errors);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_TRUE(options.enabled);
+  EXPECT_EQ(options.remove_after.count(), 3600);
+  EXPECT_EQ(options.confirm, 1);
+  EXPECT_EQ(options.max_entries, nsclient::core::check_state_store::default_max_entries);
+}
+
+TEST(CoreSettingsHealth, EveryKeyIsRead) {
+  std::vector<std::string> errors;
+  const nsclient::core::check_state_store::options options =
+      read_health({{"enabled", "false"}, {"remove after", "2h"}, {"confirm", "3"}, {"max entries", "10"}}, errors);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_FALSE(options.enabled);
+  EXPECT_EQ(options.remove_after.count(), 7200);
+  EXPECT_EQ(options.confirm, 3);
+  EXPECT_EQ(options.max_entries, 10u);
+  EXPECT_EQ(read_health({{"remove after", "0"}}, errors).remove_after.count(), 0) << "never";
+  EXPECT_TRUE(errors.empty());
+}
+
+TEST(CoreSettingsHealth, AValueThatCannotBeReadKeepsTheOneInForce) {
+  std::vector<std::string> errors;
+  nsclient::core::check_state_store::options before;
+  before.remove_after = std::chrono::seconds(30);
+  before.confirm = 2;
+  before.max_entries = 5;
+  const nsclient::core::check_state_store::options options = read_health({{"remove after", "soon"}, {"confirm", "0"}, {"max entries", "-1"}}, errors, before);
+  EXPECT_EQ(options.remove_after.count(), 30);
+  EXPECT_EQ(options.confirm, 2);
+  EXPECT_EQ(options.max_entries, 5u);
+  ASSERT_EQ(errors.size(), 3u);
+  EXPECT_NE(errors[0].find("[/settings/core/health] remove after 'soon', keeping 30s"), std::string::npos) << errors[0];
+}
+
 // --- read_failed_checks ------------------------------------------------------
 
 TEST(CoreSettingsFailedChecks, AnEmptySectionIsTheDefaults) {

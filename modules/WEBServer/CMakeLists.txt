@@ -50,6 +50,7 @@ set(SRCS
     facts_controller.cpp
     discovery_controller.cpp
     failures_controller.cpp
+    health_controller.cpp
     diagnostics_controller.cpp
     settings_controller.cpp
     login_controller.cpp
@@ -99,6 +100,7 @@ if(WIN32)
         facts_controller.hpp
         discovery_controller.hpp
         failures_controller.hpp
+        health_controller.hpp
         diagnostics_controller.hpp
         ${NSCP_INCLUDEDIR}/nscapi/protobuf/perf_json.hpp
         etag.hpp
@@ -177,6 +179,7 @@ NSCP_CREATE_TEST(
         rest_controllers_test.cpp
         events_controller.cpp
         failures_controller.cpp
+        health_controller.cpp
         log_controller.cpp
         login_controller.cpp
         metrics_controller.cpp

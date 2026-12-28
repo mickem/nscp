@@ -155,6 +155,7 @@ nav:
       - Facts: api/rest/facts.md
       - Discovery: api/rest/discovery.md
       - Results: api/rest/results.md
+      - System health: api/rest/health.md
       - Failed checks: api/rest/failures.md
       - Diagnostics: api/rest/diagnostics.md
       - Legacy API: api/rest/legacy.md

@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <nscapi/nscapi_helper_singleton.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <nscapi/test_helpers.hpp>
 #include <string>
 #include <utility>
@@ -457,6 +458,21 @@ TEST_F(CheckHelpersModule, CheckTimeoutReturnsACommandThatAnswersInTime) {
   EXPECT_EQ(message_of(r), "CPU high");
   r = run(&CheckHelpers::check_timeout, "check_timeout", {"command=check_cpu", "return=ok"});
   EXPECT_EQ(r.result(), PB::Common::ResultCode::OK);
+}
+
+// The core counts what a check returns towards the system health, and cannot
+// see that a query from another thread belongs to a check it already counts.
+TEST_F(CheckHelpersModule, CheckTimeoutSaysThatItsQueryIsPartOfIt) {
+  core().set_query_result("check_cpu", PB::Common::ResultCode::OK, "fine");
+  ASSERT_TRUE(load());
+
+  run(&CheckHelpers::check_timeout, "check_timeout", {"command=check_cpu", "timeout=30"});
+  ASSERT_EQ(core().queries().size(), 1u);
+  std::string nested;
+  for (const PB::Common::KeyValue &m : core().queries()[0].header().metadata()) {
+    if (m.key() == nscapi::health::nested_key) nested = m.value();
+  }
+  EXPECT_EQ(nested, "1");
 }
 
 TEST_F(CheckHelpersModule, CheckTimeoutReportsAFailingCommand) {

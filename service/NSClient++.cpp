@@ -5,6 +5,7 @@
 
 #include <boost/filesystem/operations.hpp>
 #include <boost/unordered_set.hpp>
+#include <net/socket/socket_helpers.hpp>
 #include <nscapi/nscapi_metrics_helper.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nsclient/logger/logger_helper.hpp>
@@ -21,7 +22,6 @@
 #include "logger/nsclient_logger.hpp"
 #include "reload_request.hpp"
 #ifdef HAVE_ONBOARDING
-#include <net/socket/socket_helpers.hpp>
 #include <str/format.hpp>
 
 #include "fleet_settings.hpp"
@@ -189,10 +189,12 @@ NSClientT::NSClientT()
       tags_(new nsclient::core::tag_repository()),
       facts_(new nsclient::core::fact_repository()),
       failures_(new nsclient::core::failed_check_store()),
+      health_(new nsclient::core::check_state_store()),
       snapshots_(new nsclient::core::metrics_snapshot_store()),
       diagnostics_(new nsclient::core::diagnostics_snapshot_store()) {
   plugins_->set_fact_repository(facts_);
   plugins_->set_failed_check_store(failures_);
+  plugins_->set_check_state_store(health_);
   plugins_->set_metrics_snapshot_store(snapshots_);
   plugins_->set_diagnostics_snapshot_store(diagnostics_);
   provider_ = new nscp_settings_provider(path_, log_instance_);
@@ -480,6 +482,8 @@ bool NSClientT::boot_start_plugins(bool boot) {
     scheduler_.set_threads(count);
     boot_facts();
     boot_failed_checks();
+    read_health_settings();
+    scheduler_.add_task(task_scheduler::schedule_metadata::HEALTH, nsclient::core::core_settings::health_interval);
     read_metrics_level();
     scheduler_.start();
   }
@@ -644,6 +648,36 @@ void NSClientT::register_core_settings() {
                                                      str::xtos(nscapi::diagnostics::max_rows) + ".",
                                                  str::xtos(nsclient::core::diagnostics_round::default_max_rows), true, false);
     }
+    {
+      const std::string path = nsclient::core::core_settings::health_section;
+      settings_manager::get_core()->register_path(
+          0xffff, path, "System health",
+          "Experimental. The current state of every check that passes through the agent - asked for over NRPE or REST, "
+          "run by the scheduler, or submitted by a real-time filter or a script - and the worst of them as the "
+          "overall status, served on /api/v2/health and the web UI. A `health:degraded` event is sent when the overall "
+          "status leaves OK or changes, and a `health:restored` one when it is OK again. Every key here is re-read on a "
+          "settings reload.",
+          true, false);
+      settings_manager::get_core()->register_key(0xffff, path, "enabled", "bool", "Track system health",
+                                                 "Keep the current state of every check. Turning it off forgets what is tracked.", "true", true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "remove after", "string", "When a silent check is removed",
+          "A check that has not reported for this long is taken to be removed: it leaves the list, failing or not, and no longer counts towards the "
+          "overall status. Set it longer than the longest time between two runs of a check, or a failing check drops off the list between them. "
+          "Takes a unit (30m, 2h, 7d; a plain number is seconds). 0 never removes a check.",
+          nsclient::core::core_settings::default_health_remove_after, true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "confirm", "int", "Results in a row before a status counts",
+          "How many times in a row a check has to report a new status before it counts, so that a single flapping result does not change the overall "
+          "status. 1 counts every result. A check that alternates between problems counts as failing after this many problems in a row.",
+          "1", true, false);
+      settings_manager::get_core()->register_key(
+          0xffff, path, "max entries", "int", "How many checks to track",
+          "Two calls of one command with different options are two checks. Once the limit is reached a new check replaces the one heard from longest "
+          "ago that is not failing; a failing check is only replaced by another failing one. The cap is " +
+              str::xtos(nsclient::core::check_state_store::max_max_entries) + ".",
+          str::xtos(nsclient::core::check_state_store::default_max_entries), true, false);
+    }
   } catch (const std::exception &e) {
     LOG_ERROR_CORE_STD("Failed to register the core's settings: " + utf8::utf8_from_native(e.what()));
   } catch (...) {
@@ -732,6 +766,33 @@ void NSClientT::read_failed_check_settings() {
     errors.push_back("Failed to read the failed-check log settings: " + utf8::utf8_from_native(e.what()));
   } catch (...) {
     errors.push_back("Failed to read the failed-check log settings");
+  }
+  log_setting_errors(log_instance_, errors);
+}
+
+// [/settings/core/health], read at boot and on every reload like the
+// failed-check log, and after it: whether options are kept follows from it.
+void NSClientT::read_health_settings() {
+  std::vector<std::string> errors;
+  try {
+    nsclient::core::check_state_store::options options = nsclient::core::core_settings::read_health(
+        [](const std::string &key, const std::string &fallback) {
+          return settings_manager::get_settings()->get_string(nsclient::core::core_settings::health_section, key, fallback);
+        },
+        health_->get_options(), errors);
+    options.keep_arguments = failures_->get_options().record_arguments != nsclient::core::failed_check_store::argument_mode::none;
+    try {
+      options.local_host = socket_helpers::expand_hostname("auto");
+    } catch (const std::exception &e) {
+      // Without a name no result can be told to be another host's.
+      options.local_host.clear();
+      LOG_DEBUG_CORE_STD("System health: this host's name could not be read: " + utf8::utf8_from_native(e.what()));
+    }
+    health_->configure(options);
+  } catch (const std::exception &e) {
+    errors.push_back("Failed to read the system health settings: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    errors.push_back("Failed to read the system health settings");
   }
   log_setting_errors(log_instance_, errors);
 }
@@ -964,6 +1025,7 @@ void NSClientT::reloadPlugins() {
   // the next hourly round.
   process_facts("reload", true);
   read_failed_check_settings();
+  read_health_settings();
   read_metrics_level();
 }
 
@@ -1005,6 +1067,7 @@ bool NSClientT::run_reload(const std::string &module) {
         collect_agent_facts();
       }
       read_failed_check_settings();
+      read_health_settings();
       read_metrics_level();
       report_settings_problems();
       return true;
@@ -1186,6 +1249,22 @@ void NSClientT::process_diagnostics() {
     LOG_ERROR_CORE_STD("Failed to collect diagnostics: " + utf8::utf8_from_native(e.what()));
   } catch (...) {
     LOG_ERROR_CORE("Failed to collect diagnostics");
+  }
+}
+// The system health round. The events are sent from here and not from the
+// check that changed the status: a listener runs in its own module, and may
+// take its time.
+void NSClientT::process_health() {
+  try {
+    health_->prune();
+    for (const nsclient::core::check_state::transition &t : health_->take_transitions()) {
+      LOG_INFO_CORE_STD(nsclient::core::check_state::describe(t));
+      plugins_->emit_event(nsclient::core::check_state::make_event(t).SerializeAsString());
+    }
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE_STD("Failed to update the system health: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("Failed to update the system health");
   }
 }
 void NSClientT::process_facts(const std::string &reason, const bool reread_max_size) {

@@ -7,6 +7,7 @@ WRAP_PROTO(FACTS_PLUGIN_SRC facts.proto)
 WRAP_PROTO(DIAGNOSTICS_PLUGIN_SRC diagnostics.proto)
 WRAP_PROTO(DISCOVERY_PLUGIN_SRC discovery.proto)
 WRAP_PROTO(FAILURES_PLUGIN_SRC failures.proto)
+WRAP_PROTO(HEALTH_PLUGIN_SRC health.proto)
 WRAP_PROTO(LOG_PLUGIN_SRC log.proto)
 WRAP_PROTO(REGISTRY_PLUGIN_SRC registry.proto)
 WRAP_PROTO(SETTINGS_PLUGIN_SRC settings.proto)
@@ -22,6 +23,7 @@ set(SRCS
     ${DIAGNOSTICS_PLUGIN_SRC_C}
         ${DISCOVERY_PLUGIN_SRC_C}
     ${FAILURES_PLUGIN_SRC_C}
+    ${HEALTH_PLUGIN_SRC_C}
     ${LOG_PLUGIN_SRC_C}
     ${REGISTRY_PLUGIN_SRC_C}
     ${SETTINGS_PLUGIN_SRC_C}
@@ -36,6 +38,7 @@ if(WIN32)
         diagnostics.proto
         discovery.proto
         failures.proto
+        health.proto
         log.proto
         registry.proto
         settings.proto
@@ -48,6 +51,7 @@ if(WIN32)
         ${DIAGNOSTICS_PLUGIN_SRC_H}
         ${DISCOVERY_PLUGIN_SRC_H}
         ${FAILURES_PLUGIN_SRC_H}
+        ${HEALTH_PLUGIN_SRC_H}
         ${LOG_PLUGIN_SRC_H}
         ${REGISTRY_PLUGIN_SRC_H}
         ${SETTINGS_PLUGIN_SRC_H}
@@ -82,6 +86,7 @@ if(PROTOC_GEN_LUA_FOUND AND (LUA_FOUND OR LUA_SOURCE_FOUND))
         ${DIAGNOSTICS_PLUGIN_SRC_LUA_C}
         ${DISCOVERY_PLUGIN_SRC_LUA_C}
         ${FAILURES_PLUGIN_SRC_LUA_C}
+        ${HEALTH_PLUGIN_SRC_LUA_C}
         ${LOG_PLUGIN_SRC_LUA_C}
         ${REGISTRY_PLUGIN_SRC_LUA_C}
         ${SETTINGS_PLUGIN_SRC_LUA_C}
@@ -96,6 +101,7 @@ if(PROTOC_GEN_LUA_FOUND AND (LUA_FOUND OR LUA_SOURCE_FOUND))
             diagnostics.proto
             discovery.proto
             failures.proto
+            health.proto
             log.proto
             registry.proto
             settings.proto
@@ -108,6 +114,7 @@ if(PROTOC_GEN_LUA_FOUND AND (LUA_FOUND OR LUA_SOURCE_FOUND))
             ${DIAGNOSTICS_PLUGIN_SRC_LUA_H}
         ${DISCOVERY_PLUGIN_SRC_LUA_H}
             ${FAILURES_PLUGIN_SRC_LUA_H}
+            ${HEALTH_PLUGIN_SRC_LUA_H}
             ${LOG_PLUGIN_SRC_LUA_H}
             ${REGISTRY_PLUGIN_SRC_LUA_H}
             ${SETTINGS_PLUGIN_SRC_LUA_H}

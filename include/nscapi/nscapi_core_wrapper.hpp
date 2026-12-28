@@ -34,6 +34,7 @@ class NSCAPI_EXPORT core_wrapper {
   core_api::lpNSAPISetLogOption fNSAPISetLogOption;
   core_api::lpNSAPIFactsQuery fNSAPIFactsQuery;
   core_api::lpNSAPIFailuresQuery fNSAPIFailuresQuery;
+  core_api::lpNSAPIHealthQuery fNSAPIHealthQuery;
   core_api::lpNSAPIDiagnosticsQuery fNSAPIDiagnosticsQuery;
   core_api::lpNSAPIDiscoveryQuery fNSAPIDiscoveryQuery;
 
@@ -125,6 +126,11 @@ class NSCAPI_EXPORT core_wrapper {
   // Drop every entry. The same envelope as get_failures(), with `removed`
   // set and no entries; empty on a core without the API.
   std::string clear_failures() const;
+
+  // System health: the overall status and the failing checks (every check with
+  // `include_ok`). A serialised PB::Health::HealthResponseMessage, or an empty
+  // string on a core that predates the call.
+  std::string get_health(bool include_ok = false) const;
 
   // The latest diagnostics snapshot: the tables the core collected from the
   // producing modules on its last diagnostics round. A serialised

@@ -39,6 +39,7 @@ void scheduler::handle_settings() {
 void scheduler::handle_metrics() { mainClient->process_metrics(); }
 void scheduler::handle_facts() { mainClient->process_facts("scheduled"); }
 void scheduler::handle_diagnostics() { mainClient->process_diagnostics(); }
+void scheduler::handle_health() { mainClient->process_health(); }
 
 void scheduler::start() {
   tasks.set_handler(this);
@@ -74,6 +75,8 @@ std::string scheduler::describe(const simple_scheduler::task &item) {
       return "a facts round";
     case schedule_metadata::DIAGNOSTICS:
       return "a diagnostics round";
+    case schedule_metadata::HEALTH:
+      return "a system health round";
     case schedule_metadata::RELOAD:
       return "a reload of " + data.info;
     default:
@@ -117,6 +120,9 @@ bool scheduler::handle_schedule(simple_scheduler::task item) {
     return true;
   } else if (current_metadata.source == schedule_metadata::DIAGNOSTICS) {
     handle_diagnostics();
+    return true;
+  } else if (current_metadata.source == schedule_metadata::HEALTH) {
+    handle_health();
     return true;
   } else if (current_metadata.source == schedule_metadata::RELOAD) {
     handle_reload(current_metadata);

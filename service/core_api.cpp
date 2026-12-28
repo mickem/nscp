@@ -17,6 +17,7 @@
 #include <nscapi/protobuf/facts.hpp>
 #include <nscapi/protobuf/diagnostics.hpp>
 #include <nscapi/protobuf/failures.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <nscapi/protobuf/settings.hpp>
 #include <nsclient/logger/logger.hpp>
 
@@ -424,6 +425,63 @@ NSCAPI::errorReturn NSAPIFailuresQuery(const char *request_buffer, const unsigne
   return NSCAPI::api_return_codes::hasFailed;
 }
 
+// System health (service/check_state_store.hpp): a serialised
+// PB::Health::HealthRequestMessage in, a HealthResponseMessage out. An empty
+// request asks for the overall status and the failing checks. Read side only.
+NSCAPI::errorReturn NSAPIHealthQuery(const char *request_buffer, const unsigned int request_buffer_len, char **response_buffer,
+                                     unsigned int *response_buffer_len) {
+  try {
+    bool include_ok = false;
+    const std::string request = request_buffer == nullptr ? std::string() : std::string(request_buffer, request_buffer_len);
+    if (!request.empty()) {
+      PB::Health::HealthRequestMessage message;
+      if (!message.ParseFromString(request)) {
+        LOG_ERROR(mainClient, "Health query error: the request is not a valid health request message");
+        return NSCAPI::api_return_codes::hasFailed;
+      }
+      if (message.payload_size() > 0) include_ok = message.payload(0).include_ok();
+    }
+
+    const nsclient::core::check_state_store_instance store = mainClient->get_check_state_store();
+    const nsclient::core::check_state::moment now = nsclient::core::check_state::moment::now();
+    // Not only on the timer, so that nobody is shown a check that is due to go.
+    store->prune(now);
+    nsclient::core::check_state_store::summary summary;
+    PB::Health::HealthResponseMessage response_message;
+    PB::Health::HealthResponseMessage::Response *payload = response_message.add_payload();
+    payload->mutable_result()->set_code(PB::Common::Result::STATUS_OK);
+    for (PB::Health::CheckState &check : store->list(include_ok, summary, now)) payload->add_checks()->Swap(&check);
+    payload->set_enabled(summary.enabled);
+    payload->set_status(static_cast<PB::Common::ResultCode>(summary.status));
+    payload->set_since(summary.since);
+    payload->set_duration(summary.duration);
+    payload->set_revision(summary.revision);
+    PB::Health::Counts *counts = payload->mutable_counts();
+    counts->set_total(static_cast<unsigned int>(summary.tally.total()));
+    counts->set_ok(static_cast<unsigned int>(summary.tally.ok));
+    counts->set_warning(static_cast<unsigned int>(summary.tally.warning));
+    counts->set_critical(static_cast<unsigned int>(summary.tally.critical));
+    counts->set_unknown(static_cast<unsigned int>(summary.tally.unknown));
+    counts->set_pending(static_cast<unsigned int>(summary.tally.pending));
+    payload->set_dropped(summary.dropped);
+    const nsclient::core::check_state_store::options options = store->get_options();
+    payload->set_remove_after(options.remove_after.count());
+    payload->set_max_entries(options.max_entries);
+    payload->set_confirm(static_cast<unsigned long long>(options.confirm));
+
+    const std::string response = response_message.SerializeAsString();
+    *response_buffer_len = static_cast<unsigned int>(response.size());
+    *response_buffer = new char[*response_buffer_len + 10];
+    memcpy(*response_buffer, response.c_str(), *response_buffer_len);
+    return NSCAPI::api_return_codes::isSuccess;
+  } catch (const std::exception &e) {
+    LOG_ERROR(mainClient, "Health query error: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR(mainClient, "Unknown health query error");
+  }
+  return NSCAPI::api_return_codes::hasFailed;
+}
+
 // The latest diagnostics snapshot (service/diagnostics_snapshot.hpp): a
 // serialised PB::Diagnostics::DiagnosticsRequestMessage in (all sections, or
 // one by name), a DiagnosticsResponseMessage out. An empty request asks for
@@ -523,6 +581,7 @@ nscapi::core_api::FUNPTR NSAPILoader(const char *buffer) {
   if (strcmp(buffer, "NSAPISetTag") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPISetTag);
   if (strcmp(buffer, "NSAPIGetTags") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIGetTags);
   if (strcmp(buffer, "NSAPIFactsQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIFactsQuery);
+  if (strcmp(buffer, "NSAPIHealthQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIHealthQuery);
   if (strcmp(buffer, "NSAPIFailuresQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIFailuresQuery);
   if (strcmp(buffer, "NSAPIDiagnosticsQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIDiagnosticsQuery);
   if (strcmp(buffer, "NSAPIDiscoveryQuery") == 0) return reinterpret_cast<nscapi::core_api::FUNPTR>(&NSAPIDiscoveryQuery);

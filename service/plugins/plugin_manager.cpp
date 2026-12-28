@@ -1269,12 +1269,55 @@ void nsclient::core::plugin_manager::record_failures(const PB::Commands::QueryRe
   }
 }
 
+// Record what a finished query says about the state of its checks, OK results
+// included. Only the outermost query of a nested one counts, and a denied one
+// not at all: check_state_store.hpp has the rules. Like record_failures it must
+// never fail the check.
+void nsclient::core::plugin_manager::record_health(const PB::Commands::QueryRequestMessage &request, const PB::Commands::QueryResponseMessage &response,
+                                                   const std::string &subject) {
+  if (!health_ || response.payload_size() == 0) return;
+  try {
+    const check_state_store::options options = health_->get_options();
+    if (!options.enabled) return;
+    const check_state::moment now = check_state::moment::now();
+    for (check_state::observation &o : check_state::from_query(request, response, subject, query_depth > 1, options.keep_arguments)) {
+      health_->record(std::move(o), now);
+    }
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE("Failed to record the state of a check: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("Failed to record the state of a check");
+  }
+}
+
+void nsclient::core::plugin_manager::record_submission(const std::string &request) {
+  if (!health_) return;
+  try {
+    const check_state_store::options options = health_->get_options();
+    if (!options.enabled) return;
+    PB::Commands::SubmitRequestMessage message;
+    if (!message.ParseFromString(request)) return;
+    const check_state::moment now = check_state::moment::now();
+    for (check_state::observation &o : check_state::from_submission(message, options.local_host)) health_->record(std::move(o), now);
+  } catch (const std::exception &e) {
+    LOG_ERROR_CORE("Failed to record the state of a submitted check: " + utf8::utf8_from_native(e.what()));
+  } catch (...) {
+    LOG_ERROR_CORE("Failed to record the state of a submitted check");
+  }
+}
+
+void nsclient::core::plugin_manager::record_results(const PB::Commands::QueryRequestMessage &request, const PB::Commands::QueryResponseMessage &response,
+                                                    const std::string &subject) {
+  record_failures(request, response, subject);
+  record_health(request, response, subject);
+}
+
 // A module whose handleCommand returned failure produced no payload at all,
 // so the caller sees nothing for those commands. Log the chunk's commands as
 // one UNKNOWN entry so the failure is at least visible here.
 void nsclient::core::plugin_manager::record_dispatch_failure(const plugin_type &plugin, const PB::Commands::QueryRequestMessage &request,
                                                              const std::string &subject) {
-  if (!failures_) return;
+  if (!failures_ && !health_) return;
   try {
     std::string commands;
     for (const PB::Commands::QueryRequestMessage::Request &payload : request.payload()) str::format::append_list(commands, payload.command());
@@ -1285,6 +1328,14 @@ void nsclient::core::plugin_manager::record_dispatch_failure(const plugin_type &
     nscapi::protobuf::functions::set_response_bad(
         *payload, "Module " + (plugin ? plugin->get_alias_or_name() : std::string("(unknown)")) + " failed to execute the command (no response was returned)");
     record_failures(request, response, subject);
+    // The log keeps one line for the lot; each command is a check of its own.
+    PB::Commands::QueryResponseMessage failed;
+    for (const PB::Commands::QueryRequestMessage::Request &asked : request.payload()) {
+      PB::Commands::QueryResponseMessage::Response *each = failed.add_payload();
+      each->CopyFrom(*payload);
+      each->set_command(asked.command());
+    }
+    record_health(request, request.payload_size() > 0 ? failed : response, subject);
   } catch (const std::exception &e) {
     LOG_ERROR_CORE("Failed to record a failed check: " + utf8::utf8_from_native(e.what()));
   } catch (...) {
@@ -1310,7 +1361,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::execute_query(const std::st
       payload->set_command(commands);
       nscapi::protobuf::functions::set_response_bad(
           *payload, "Command nesting too deep (limit " + str::xtos(max_query_depth) + "): a check that runs other checks cannot recurse indefinitely");
-      record_failures(request_message, response_message, plugin_manager::extract_subject_from_header(request_message.header(), &plugin_cache_));
+      record_results(request_message, response_message, plugin_manager::extract_subject_from_header(request_message.header(), &plugin_cache_));
       response = response_message.SerializeAsString();
       return NSCAPI::cmd_return_codes::isSuccess;
     }
@@ -1334,7 +1385,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::execute_query(const std::st
         if (!permissions_.is_allowed(subject, object)) {
           if (permissions_.should_log_denials()) LOG_ERROR_CORE_STD("permissions: denied " + subject + " -> " + object);
           emit_denied_payload(&response_message, command, subject);
-          record_failures(request_message, response_message, subject);
+          record_results(request_message, response_message, subject);
           response = response_message.SerializeAsString();
           return NSCAPI::cmd_return_codes::isSuccess;
         }
@@ -1403,7 +1454,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::execute_query(const std::st
       } else if (response_message.payload_size() == 0) {
         LOG_DEBUG_CORE("Empty query request (no header command and no payloads); returning empty response");
       }
-      record_failures(request_message, response_message, subject);
+      record_results(request_message, response_message, subject);
       response = response_message.SerializeAsString();
       return NSCAPI::cmd_return_codes::isSuccess;
     }
@@ -1428,7 +1479,7 @@ NSCAPI::nagiosReturn nsclient::core::plugin_manager::execute_query(const std::st
         }
       }
     }
-    record_failures(request_message, response_message, subject);
+    record_results(request_message, response_message, subject);
     response = response_message.SerializeAsString();
   } catch (const std::exception &e) {
     LOG_ERROR_CORE("Failed to process command: " + utf8::utf8_from_native(e.what()));
@@ -1796,6 +1847,9 @@ void nsclient::core::plugin_manager::register_submission_listener(unsigned int p
 
 NSCAPI::errorReturn nsclient::core::plugin_manager::send_notification(const char *channel, std::string &request, std::string &response) {
   std::string schannel = channel;
+  // Before it is delivered: whether a monitoring server took the result says
+  // nothing about what the check found.
+  record_submission(request);
   bool found = false;
   // Whether anything took the message, as opposed to merely being registered
   // for the channel.

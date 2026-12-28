@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <boost/filesystem.hpp>
+#include <functional>
 #include <list>
 #include <memory>
 #include <nscapi/protobuf/command.hpp>
@@ -71,6 +72,8 @@ class dispatch_plugin : public nsclient::core::plugin_interface {
   std::string query_message = "all good";
   PB::Common::ResultCode query_result = PB::Common::ResultCode::OK;
   bool query_garbage = false;
+  bool query_fails = false;
+  std::function<void()> on_query;
   bool throw_on_notification = false;
   std::vector<std::string> notifications;
   std::vector<std::string> query_requests;
@@ -87,6 +90,8 @@ class dispatch_plugin : public nsclient::core::plugin_interface {
   bool hasCommandHandler() override { return true; }
   NSCAPI::nagiosReturn handleCommand(std::string request, std::string &reply) override {
     query_requests.push_back(request);
+    if (on_query) on_query();
+    if (query_fails) return NSCAPI::cmd_return_codes::hasFailed;
     if (query_garbage) {
       reply = "not a protobuf message \xff\xff";
       return NSCAPI::cmd_return_codes::isSuccess;
@@ -260,6 +265,71 @@ TEST_F(DispatchTest, a_submission_only_a_throwing_listener_was_offered_fails) {
   nsca_->throw_on_notification = false;
   EXPECT_EQ(NSCAPI::api_return_codes::isSuccess, plugins_->send_notification("NSCA", request, response));
   EXPECT_EQ(std::vector<std::string>{"NSCAClient took it"}, messages(response));
+}
+
+// ===== system health ========================================================
+
+namespace {
+std::string health_of(nsclient::core::check_state_store &store) {
+  nsclient::core::check_state_store::summary summary;
+  std::string out;
+  for (const PB::Health::CheckState &c : store.list(true, summary)) {
+    out += c.name() + "=" + client::notify::status_name(client::notify::to_status(static_cast<int>(c.status()))) + ";";
+  }
+  return out;
+}
+
+void query(nsclient::core::plugin_manager &plugins, const std::string &command, const std::vector<std::string> &arguments = {}) {
+  std::string request, response;
+  nscapi::protobuf::functions::create_simple_query_request(command, arguments, request);
+  plugins.execute_query(request, response);
+}
+}  // namespace
+
+TEST_F(DispatchTest, every_query_result_reaches_the_check_states) {
+  const auto health = std::make_shared<nsclient::core::check_state_store>();
+  plugins_->set_check_state_store(health);
+  plugins_->get_commands()->register_command(1, "check_thing", "a check");
+
+  nsca_->query_result = PB::Common::ResultCode::CRITICAL;
+  query(*plugins_, "check_thing", {"a=1"});
+  EXPECT_EQ(health_of(*health), "check_thing=CRITICAL;");
+  nsca_->query_result = PB::Common::ResultCode::OK;
+  query(*plugins_, "check_thing", {"a=1"});
+  EXPECT_EQ(health_of(*health), "check_thing=OK;") << "the same check, recovered";
+  query(*plugins_, "check_thing", {"a=2"});
+  EXPECT_EQ(health_of(*health), "check_thing=OK;check_thing=OK;") << "other arguments, another check";
+  query(*plugins_, "check_nothing");
+  EXPECT_EQ(health_of(*health), "check_nothing=UNKNOWN;check_thing=OK;check_thing=OK;");
+}
+
+TEST_F(DispatchTest, a_module_that_fails_to_answer_is_an_unknown_check) {
+  const auto health = std::make_shared<nsclient::core::check_state_store>();
+  plugins_->set_check_state_store(health);
+  plugins_->get_commands()->register_command(1, "check_thing", "a check");
+  nsca_->query_fails = true;
+  query(*plugins_, "check_thing");
+  EXPECT_EQ(health_of(*health), "check_thing=UNKNOWN;");
+}
+
+TEST_F(DispatchTest, a_query_made_by_a_check_is_not_a_check_of_its_own) {
+  const auto health = std::make_shared<nsclient::core::check_state_store>();
+  plugins_->set_check_state_store(health);
+  plugins_->get_commands()->register_command(1, "check_multi", "runs another");
+  plugins_->get_commands()->register_command(2, "check_inner", "the other");
+  graphite_->query_result = PB::Common::ResultCode::CRITICAL;
+  nsca_->on_query = [this]() { query(*plugins_, "check_inner"); };
+  query(*plugins_, "check_multi");
+  EXPECT_EQ(1u, graphite_->query_requests.size());
+  EXPECT_EQ(health_of(*health), "check_multi=OK;");
+}
+
+TEST_F(DispatchTest, a_submission_reaches_the_check_states_even_when_nobody_takes_it) {
+  const auto health = std::make_shared<nsclient::core::check_state_store>();
+  plugins_->set_check_state_store(health);
+  std::string request = submit_request(), response;
+  plugins_->send_notification("NOBODY", request, response);
+  EXPECT_EQ(health_of(*health), "check_something=WARNING;");
 }
 
 // ===== simple_query =========================================================

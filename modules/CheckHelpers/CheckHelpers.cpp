@@ -14,6 +14,7 @@
 #include <nscapi/protobuf/functions_convert.hpp>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <nscapi/protobuf/functions_submit.hpp>
+#include <nscapi/protobuf/health.hpp>
 #include <nscapi/protobuf/nagios.hpp>
 #include <nscapi/settings/helper.hpp>
 #include <nscapi/settings/proxy.hpp>
@@ -525,7 +526,9 @@ struct worker_object {
     // Forward the upstream caller's identity so the wrapped command's
     // permission check sees the original caller rather than CheckHelpers.
     std::list<std::string> args_list(arguments.begin(), arguments.end());
-    ok = ch.simple_query_on_behalf_of(caller_plugin_id, principal, command, args_list, response_buffer);
+    // This thread is one the core has not seen before, so it is told that the
+    // query is part of check_timeout and not a check of its own.
+    ok = ch.simple_query_on_behalf_of(caller_plugin_id, principal, command, args_list, {{nscapi::health::nested_key, "1"}}, response_buffer);
   }
   bool ok = false;
   std::string response_buffer;
