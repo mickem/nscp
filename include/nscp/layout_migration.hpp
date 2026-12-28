@@ -83,6 +83,12 @@ typedef std::function<bool(const std::string &)> in_use_probe;
 // moved. Always false elsewhere.
 bool is_in_use(const std::string &file);
 
+// Restricts the store's folder to SYSTEM and Administrators, and says in
+// `detail` what there is to say about it. False when it could not.
+typedef std::function<bool(const std::string &folder, std::string &detail)> store_restrictor;
+// The real one on Windows; elsewhere there is nothing to do and it says yes.
+bool restrict_storage(const std::string &folder, std::string &detail);
+
 // Why a switch of layout would leave the agent without its stored state: there
 // is a store at `from`, and something else in its folder at `to`, which a
 // migration keeps. Empty when there is no such conflict. For a caller that can
@@ -108,12 +114,14 @@ migration_report plan_migration(const std::string &from, const std::string &to,
 // The agent's database (storage\) has to be closed. If something has it open,
 // `in_use` says so and nothing at all is moved. It is copied before anything else
 // moves, so that a copy that fails leaves everything as it was, and the original
-// is removed last, when nothing else failed.
+// is removed last, when nothing else failed. Nor does anything move when its
+// folder cannot be restricted at the destination.
 //
 // Pass require_pristine on the first switch into a folder the caller just
 // created and adopted; see destination_policy.
 migration_report apply_migration(const std::string &from, const std::string &to,
-                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use);
+                                 destination_policy policy = destination_policy::adopt_existing, const in_use_probe &in_use = &is_in_use,
+                                 const store_restrictor &restrict_store = &restrict_storage);
 
 // ---------------------------------------------------------------------------
 // Getting the destination ready - the part both callers must do identically.

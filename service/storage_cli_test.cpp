@@ -35,6 +35,7 @@
 #endif
 #ifndef WIN32
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -529,6 +530,32 @@ TEST_F(FileStoreAdminTest, owners_are_selected_by_the_one_name_the_file_keeps) {
   EXPECT_FALSE(pick("WEBServer").matches_owner("", "WEBServer", false));
   EXPECT_TRUE(pick("").matches_owner("", "WEBServer", false));
 }
+
+#ifndef WIN32
+// The file is replaced by a new one, which has to be as usable to whoever the
+// old one belonged to.
+TEST_F(FileStoreAdminTest, a_file_that_was_named_keeps_its_owner_and_permissions) {
+  const boost::filesystem::path file = dir_ / "other.db";
+  storage_test::write_store_file(file, 2, {{"WEBServer", "c", "k", "v"}, {"CheckLogFile", "c", "k", "v"}});
+  const bool root = ::geteuid() == 0;
+  if (root) ASSERT_EQ(0, ::chown(file.string().c_str(), 65534, 65533));
+  ASSERT_EQ(0, ::chmod(file.string().c_str(), 0640));
+
+  storage_selection selection;
+  selection.alias = std::string("WEBServer");
+  storage_change_report report;
+  const auto store = nsclient::core::storage_file_backend::standalone(path_, logger_, file.string());
+  ASSERT_TRUE(store->admin_delete(selection, false, report).ok());
+  EXPECT_EQ(1u, report.changed);
+  struct stat st = {};
+  ASSERT_EQ(0, ::stat(file.string().c_str(), &st));
+  EXPECT_EQ(0640u, static_cast<unsigned>(st.st_mode & 0777));
+  if (root) {
+    EXPECT_EQ(65534u, st.st_uid);
+    EXPECT_EQ(65533u, st.st_gid);
+  }
+}
+#endif
 
 TEST_F(FileStoreAdminTest, metadata_is_not_recorded_and_writes_do_not_reach_a_running_agent) {
   nsclient::core::storage_file_backend store(path_, logger_);
@@ -1128,6 +1155,11 @@ TEST_F(StorageCliRunTest, an_import_starts_a_store_only_when_told_to) {
   EXPECT_TRUE(files().empty());
   EXPECT_EQ(cli::exit_ok, run({"import", "--create"}, out, err, data)) << err;
   EXPECT_TRUE(boost::filesystem::exists(store_file()));
+#ifndef WIN32
+  struct stat st = {};
+  ASSERT_EQ(0, ::stat(store()->location().c_str(), &st));
+  EXPECT_EQ(0600u, static_cast<unsigned>(st.st_mode & 0777));
+#endif
   // Once it is there, neither needs nor minds it.
   EXPECT_EQ(cli::exit_ok, run({"import"}, out, err, data)) << err;
   EXPECT_EQ(cli::exit_ok, run({"import", "--create"}, out, err, data)) << err;

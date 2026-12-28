@@ -10,6 +10,7 @@
 #include <boost/filesystem.hpp>
 #include <nscp/layout_migration.hpp>
 #include <nscp/path_defaults.hpp>
+#include <str/utf8.hpp>
 #include <win/acl.hpp>
 
 namespace fs = boost::filesystem;
@@ -89,24 +90,6 @@ std::string reset_acl_after_rename(const fs::path &moved) {
   return "moved, but its permissions could not be reset to the destination's (" + joined + "); it keeps the access it had at the source until the next service start";
 #else
   static_cast<void>(moved);
-  return "";
-#endif
-}
-
-// The store's folder is for SYSTEM and Administrators in either layout: the
-// folder around it is readable by every user in the legacy one. Returns a detail
-// for the step, empty when there is nothing to say; like a failed reset above, a
-// folder that could not be restricted does not fail the migration.
-std::string restrict_storage(const fs::path &folder) {
-#ifdef WIN32
-  std::list<std::string> errors;
-  const bool restricted = nsclient::windows_acl::protect_directory(folder.string(), errors);
-  std::string joined;
-  for (const std::string &e : errors) joined += (joined.empty() ? "" : "; ") + e;
-  if (!restricted) return "WARNING: could not be restricted to SYSTEM and administrators (" + joined + ")";
-  return joined.empty() ? "" : "WARNING: " + joined;
-#else
-  static_cast<void>(folder);
   return "";
 #endif
 }
@@ -320,14 +303,14 @@ store_state inspect_store(const fs::path &source_dir, const fs::path &target_dir
   const fs::file_status source_status = fs::status(source_dir, ec);
   if (unreadable(source_status)) {
     state.action = migration_action::failed;
-    state.detail = "cannot read " + source_dir.string() + ": " + ec.message();
+    state.detail = "cannot read " + source_dir.string() + ": " + utf8::utf8_from_native(ec.message());
     return state;
   }
   if (!fs::is_directory(source_status)) return state;
   const fs::file_status target_status = fs::status(target_dir, ec);
   if (unreadable(target_status)) {
     state.action = migration_action::failed;
-    state.detail = "cannot read " + target_dir.string() + ": " + ec.message();
+    state.detail = "cannot read " + target_dir.string() + ": " + utf8::utf8_from_native(ec.message());
     return state;
   }
   if (fs::exists(target_status)) {
@@ -336,7 +319,7 @@ store_state inspect_store(const fs::path &source_dir, const fs::path &target_dir
     const bool empty = fs::is_directory(target_status) && fs::directory_iterator(target_dir, ec) == fs::directory_iterator();
     if (ec) {
       state.action = migration_action::failed;
-      state.detail = "could not list " + target_dir.string() + ": " + ec.message();
+      state.detail = "could not list " + target_dir.string() + ": " + utf8::utf8_from_native(ec.message());
       return state;
     }
     if (!empty) {
@@ -368,7 +351,7 @@ class store_copy {
     std::vector<fs::path> entries;
     for (fs::directory_iterator it(from, ec), end; it != end && !ec; it.increment(ec)) entries.push_back(it->path());
     if (ec) {
-      error = "could not list " + from.string() + ": " + ec.message();
+      error = "could not list " + from.string() + ": " + utf8::utf8_from_native(ec.message());
       return false;
     }
     for (const fs::path &entry : entries) {
@@ -379,7 +362,7 @@ class store_copy {
           return false;
         }
         if (!fs::create_directory(target, ec) || ec) {
-          error = "could not create " + target.string() + (ec ? ": " + ec.message() : ": it exists");
+          error = "could not create " + target.string() + (ec ? ": " + utf8::utf8_from_native(ec.message()) : ": it exists");
           return false;
         }
         const bool copied = copy_contents(entry, target, error);
@@ -391,7 +374,7 @@ class store_copy {
         fs::copy_file(entry, target, ec);
         if (!ec || ec != boost::system::errc::file_exists) targets_.push_back(target);
         if (ec) {
-          error = "could not copy " + entry.string() + ": " + ec.message();
+          error = "could not copy " + entry.string() + ": " + utf8::utf8_from_native(ec.message());
           return false;
         }
       }
@@ -405,16 +388,20 @@ class store_copy {
 
   // `detail` is what there is to say about the folder's permissions. After a
   // failure nothing of the copy is left.
-  bool copy(std::string &detail, std::string &error) {
+  bool copy(const store_restrictor &restrict_store, std::string &detail, std::string &error) {
     boost::system::error_code ec;
     created_ = fs::create_directory(to_, ec);
     if (ec) {
-      error = "could not create " + to_.string() + ": " + ec.message();
+      error = "could not create " + to_.string() + ": " + utf8::utf8_from_native(ec.message());
       return false;
     }
     // Before the first file: they inherit its permissions as they are written.
-    detail = restrict_storage(to_);
-    if (copy_contents(from_, to_, error)) return true;
+    // A folder that cannot be restricted is no place for the store.
+    if (!restrict_store(to_.string(), detail)) {
+      error = to_.string() + " " + detail;
+    } else if (copy_contents(from_, to_, error)) {
+      return true;
+    }
     discard();
     return false;
   }
@@ -488,7 +475,7 @@ bool is_restricted_tree(const fs::path &entry, const destination_acl &acl, std::
 }
 
 migration_report run(const std::string &from_path, const std::string &to_path, const bool dry_run, const destination_policy policy,
-                     const in_use_probe &in_use) {
+                     const in_use_probe &in_use, const store_restrictor &restrict_store) {
   migration_report report;
   const fs::path from(from_path);
   const fs::path to(to_path);
@@ -556,7 +543,7 @@ migration_report run(const std::string &from_path, const std::string &to_path, c
   store_copy copy(store_source, to / storage_directory);
   if (!dry_run && store.action == migration_action::moved) {
     std::string error;
-    if (!copy.copy(store.detail, error)) {
+    if (!copy.copy(restrict_store, store.detail, error)) {
       store.action = migration_action::failed;
       store.detail = error;
     }
@@ -630,6 +617,28 @@ std::vector<std::string> migration_report::describe() const {
   return lines;
 }
 
+// The folder grants only SYSTEM and Administrators in either layout: the shared
+// folder around it is readable by every user in the legacy one. Its contents
+// inherit that. `detail` can also be that the service has no access to it.
+bool restrict_storage(const std::string &folder, std::string &detail) {
+#ifdef WIN32
+  std::list<std::string> errors;
+  const bool restricted = nsclient::windows_acl::protect_directory(folder, errors);
+  std::string joined;
+  for (const std::string &e : errors) joined += (joined.empty() ? "" : "; ") + e;
+  if (restricted) {
+    detail = joined.empty() ? "" : "WARNING: " + joined;
+    return true;
+  }
+  detail = "could not be restricted to SYSTEM and administrators (" + joined + ")";
+  return false;
+#else
+  static_cast<void>(folder);
+  detail.clear();
+  return true;
+#endif
+}
+
 std::string find_store_conflict(const std::string &from, const std::string &to) {
   const fs::path source_dir = fs::path(from) / storage_directory;
   const fs::path target_dir = fs::path(to) / storage_directory;
@@ -655,10 +664,11 @@ bool is_in_use(const std::string &file) {
 }
 
 migration_report plan_migration(const std::string &from, const std::string &to, const destination_policy policy, const in_use_probe &in_use) {
-  return run(from, to, true, policy, in_use);
+  return run(from, to, true, policy, in_use, &restrict_storage);
 }
-migration_report apply_migration(const std::string &from, const std::string &to, const destination_policy policy, const in_use_probe &in_use) {
-  return run(from, to, false, policy, in_use);
+migration_report apply_migration(const std::string &from, const std::string &to, const destination_policy policy, const in_use_probe &in_use,
+                                 const store_restrictor &restrict_store) {
+  return run(from, to, false, policy, in_use, restrict_store);
 }
 
 destination_acl destination_acl::platform() {
