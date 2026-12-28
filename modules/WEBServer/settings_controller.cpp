@@ -255,6 +255,32 @@ bool process_settings_payload(const json::value &root, const std::string &defaul
 }
 }  // namespace
 
+namespace {
+// Send updates to the core and see that every one of them was made; answers
+// with the reason and returns false otherwise.
+//
+// The core reports a write that failed as a message on a result that still
+// says OK (settings_query_handler::parse), so the message is what tells a
+// failure from a success.
+bool apply_updates(const nscapi::core_wrapper *core, const PB::Settings::SettingsRequestMessage &request, Mongoose::StreamResponse &response) {
+  if (request.payload_size() == 0) return true;
+  std::string str_response;
+  core->settings_query(request.SerializeAsString(), str_response);
+  PB::Settings::SettingsResponseMessage pb_response;
+  if (!pb_response.ParseFromString(str_response) || pb_response.payload_size() != request.payload_size()) {
+    response.setCodeServerError("Failed to update the settings");
+    return false;
+  }
+  for (const PB::Settings::SettingsResponseMessage::Response &r : pb_response.payload()) {
+    if (r.result().code() != PB::Common::Result_StatusCodeType_STATUS_OK || !r.result().message().empty()) {
+      response.setCodeServerError(r.result().message().empty() ? "Failed to update the settings" : r.result().message());
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
 void settings_controller::put(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
   if (!session->is_logged_in("settings.put", request, response)) return;
   if (!validate_arguments(1, what, response)) {
@@ -271,14 +297,9 @@ void settings_controller::put(Mongoose::Request &request, boost::smatch &what, M
       return;
     }
 
-    std::string str_response;
-    core->settings_query(srm.SerializeAsString(), str_response);
-
-    PB::Settings::SettingsResponseMessage pb_response;
-    pb_response.ParseFromString(str_response);
+    if (!apply_updates(core, srm, response)) return;
 
     json::object node;
-    // TODO: Parse status here
     node["status"] = "success";
     node["keys"] = keys;
     response.append(json::serialize(node));
@@ -428,11 +449,7 @@ void settings_controller::del(Mongoose::Request &request, boost::smatch &what, M
   }
   for (const delete_target &t : expanded) emit_target(t, srm);
 
-  std::string str_response;
-  core->settings_query(srm.SerializeAsString(), str_response);
-
-  PB::Settings::SettingsResponseMessage pb_response;
-  pb_response.ParseFromString(str_response);
+  if (!apply_updates(core, srm, response)) return;
 
   json::object node;
   node["status"] = "success";

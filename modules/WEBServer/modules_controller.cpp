@@ -11,9 +11,8 @@
 #include <fstream>
 #include <nscapi/macros.hpp>
 #include <nscapi/protobuf/registry.hpp>
-#include <str/xtos.hpp>
-
 #include <nscp/name_safety.hpp>
+#include <str/xtos.hpp>
 
 #ifdef WIN32
 #pragma warning(disable : 4456)
@@ -299,6 +298,11 @@ void modules_controller::put_module(Mongoose::Request &request, boost::smatch &w
         }
       }
     }
+    if (pb_response.payload_size() == 0) {
+      response.setCodeServerError("Failed to look up module: " + module);
+      return;
+    }
+    response.setCodeNotFound("Module not found: " + module);
   } catch (const std::exception &) {
     response.setCodeBadRequest("Problems parsing JSON");
   }
