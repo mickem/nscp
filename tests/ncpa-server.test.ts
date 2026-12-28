@@ -333,6 +333,8 @@ describe("NCPA server", () => {
             CheckDisk: "enabled",
           },
           [FACTS]: { os: "true" },
+          // The processes' CPU use is the collector's on Windows.
+          ...(onWindows ? { "/settings/system/windows": { "process cpu": true } } : {}),
         },
       );
       await waitForTree();
@@ -555,11 +557,20 @@ describe("NCPA server", () => {
       expect(processes[0]).toEqual(
         expect.objectContaining({ name: expect.any(String), pid: expect.any(Number) }),
       );
-      // Off Windows the owner is listed too, by name.
-      if (!onWindows) {
-        const own = processes.find((p) => p.name === "nscp");
-        expect(own?.username).toBe(os.userInfo().username);
-      }
+      // The agent can read all of its own process.
+      const own = processes.find((p) => p.name === (onWindows ? "nscp.exe" : "nscp"));
+      const user = os.userInfo().username;
+      if (onWindows) expect(own?.username?.toLowerCase()).toContain(user.toLowerCase());
+      else expect(own?.username).toBe(user);
+      expect(own).toEqual(
+        expect.objectContaining({
+          cmd: expect.stringMatching(/nscp/),
+          cpu_percent: [expect.any(Number), "%"],
+          mem_percent: [expect.any(Number), "%"],
+          mem_vms: [expect.any(Number), "GiB"],
+          mem_rss: [expect.any(Number), "GiB"],
+        }),
+      );
       // A machine without systemd (a container) has no services to list: the
       // node is then empty rather than an error.
       const services = unwrap((await get(`/api/services?token=${TOKEN}`).expect(200)).body);
@@ -650,7 +661,14 @@ describe("NCPA server", () => {
       );
       expect(own.body.returncode).toBe(0);
       expect(own.body.stdout).toMatch(
-        /^OK: Process count for processes named nscp(\.exe)? was [1-9]\d* \| 'process_count'=\d+;;1:;$/,
+        new RegExp(
+          "^OK: Process count for processes named nscp(\\.exe)? was [1-9]\\d* \\n" +
+            "Processes Matched\\nPID: Name: Username: Exe: Memory: CPU\\n-{35}\\n" +
+            "(\\d+: nscp(\\.exe)?: [^\\n]+: [\\d.]+ % \\(VMS [\\d.]+ GiB, RSS [\\d.]+ GiB\\): [\\d.]+ %\\n)+" +
+            "\\nTotal Memory: [\\d.]+ % \\(VMS [\\d.]+ GiB, RSS [\\d.]+ GiB\\)\\nTotal CPU: [\\d.]+ %\\n" +
+            " \\|  'process_count'=\\d+;;1:; 'cpu'=[\\d.]+%;;; 'memory'=[\\d.]+%;;; " +
+            "'memory_vms'=[\\d.]+GiB;;; 'memory_rss'=[\\d.]+GiB;;;$",
+        ),
       );
       const none = await get(
         `/api/processes?token=${TOKEN}&check=1&name=no-such-process&critical=1:`,
@@ -662,11 +680,38 @@ describe("NCPA server", () => {
       ).expect(200);
       expect(svc.body.returncode).toBe(3);
       expect(svc.body.stdout).toMatch(/^UNKNOWN: /);
-      // A filter this does not have is refused rather than ignored.
-      const refused = await get(`/api/processes?token=${TOKEN}&check=1&username=root`).expect(200);
+    });
+
+    it("selects processes by owner, command line, CPU and memory", async () => {
+      const exe = onWindows ? "nscp.exe" : "nscp";
+      const user = os.userInfo().username;
+      const count = async (query: string) => {
+        const res = await get(
+          `/api/processes?token=${TOKEN}&check=1&short_output=1&units=M&name=${exe}&${query}`,
+        ).expect(200);
+        expect(res.body.stdout).toMatch(/^OK: Process count for processes named nscp/);
+        if (!/ was 0 /.test(res.body.stdout)) {
+          expect(res.body.stdout).toContain("\nShort output enabled, skipping process details.\n");
+        }
+        return Number(/ was (\d+) /.exec(res.body.stdout)?.[1]);
+      };
+      // Windows names the owner with the domain in front, and match= is one
+      // for the whole request.
+      expect(
+        await count(`username=${encodeURIComponent(user)}${onWindows ? "&match=search" : ""}`),
+      ).toBeGreaterThan(0);
+      expect(await count("username=no-such-user")).toBe(0);
+      // It was started as `nscp test`.
+      expect(await count("cmd=test&match=search")).toBeGreaterThan(0);
+      expect(await count("cmd=no-such-argument&match=search")).toBe(0);
+      expect(await count("mem_rss=1&mem_vms=1&mem_percent=0&cpu_percent=0")).toBeGreaterThan(0);
+      expect(await count("mem_rss=100000000")).toBe(0);
+      expect(await count("mem_percent=100")).toBe(0);
+      expect(await count("cpu_percent=100.5")).toBe(0);
+      const refused = await get(`/api/processes?token=${TOKEN}&check=1&mem_rss=lots`).expect(200);
       expect(refused.body).toEqual({
         returncode: 3,
-        stdout: "UNKNOWN: The processes filter username= is not supported; name= and exe= are.",
+        stdout: "UNKNOWN: The processes filter mem_rss= takes a number, not lots.",
       });
     });
 
@@ -758,6 +803,9 @@ describe("NCPA server", () => {
       expect(iniValue(nscp.settingsFile, "/modules", "CheckSecurity")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, "/modules", "CheckDisk")).toBe("enabled");
       expect(iniValue(nscp.settingsFile, FACTS, "os")).toBe("true");
+      if (onWindows) {
+        expect(iniValue(nscp.settingsFile, "/settings/system/windows", "process cpu")).toBe("true");
+      }
       expect(
         storedHashMatches(iniValue(nscp.settingsFile, "/settings/NCPA/server", "token"), TOKEN),
       ).toBe(true);

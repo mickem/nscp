@@ -319,6 +319,10 @@ TEST_F(NcpaModule, InstallEnablesTheModulesAndTheFactsTheTreeReads) {
   EXPECT_TRUE(wrote(core(), "/modules", "CheckSecurity", "enabled"));
   EXPECT_TRUE(wrote(core(), "/modules", "CheckDisk", "enabled"));
   EXPECT_TRUE(wrote(core(), kFacts, "os", "true"));
+#ifdef WIN32
+  // The collector samples the processes' CPU use only when told to.
+  EXPECT_TRUE(wrote(core(), "/settings/system/windows", "process cpu", "true"));
+#endif
   // Nothing it was not asked for.
   EXPECT_FALSE(core().was_updated("token"));
   EXPECT_FALSE(core().was_updated("allowed hosts"));

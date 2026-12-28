@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <boost/optional.hpp>
 #include <functional>
 #include <list>
 #include <parsers/filter/threshold_shorthand.hpp>
@@ -78,6 +79,12 @@ struct tree_sources {
   // Seconds since the epoch, for system/time.
   double now = 0;
   request_params params;
+  // The request's `units`, or the configured default: what mem_rss= and
+  // mem_vms= are given in.
+  std::string units;
+  // Measure the processes' CPU use, which takes a second off Windows. The
+  // root walk leaves it out, where NCPA leaves out the processes altogether.
+  bool process_cpu = true;
   platform os_platform = native_platform;
 };
 
@@ -123,6 +130,17 @@ bool range_expression(const std::string &range, const modern_filter::shorthand::
 // expression a disk or interface check, the processes or the services of the
 // request are selected by; empty lists everything.
 query source_query(const std::string &source, const bound_check *check, const std::string &select = std::string(), platform os = native_platform);
+
+// What check_process is asked to list for the processes node.
+struct process_scope {
+  // The paths and command lines, which a walk shows and a check does not.
+  bool details = true;
+  // The owners' names; looking them up can be slow.
+  bool owner = true;
+  // The CPU use over the last second (delta=true).
+  bool cpu = true;
+};
+query process_query(const bound_check *check, const std::string &select, const process_scope &scope, platform os = native_platform);
 
 // The top-level node `name` (cpu, memory, disk, interface, services,
 // processes, system or user), built from the
@@ -198,13 +216,20 @@ struct process_row {
   std::string exe;
   std::string username;
   std::string cmd;
+  // Percent of every core and of the installed memory, and bytes. Absent when
+  // the check could not read them.
+  boost::optional<double> cpu_percent, mem_percent, mem_vms, mem_rss;
 };
-// count, when given, is check_process's own count of the processes.
-bool parse_processes(const std::string &message, std::vector<process_row> &rows, platform os = native_platform, std::size_t *count = nullptr);
-// The check_process filter selecting the processes a request names (name=
-// and exe=, with match= search or regex). False with `error` set for a filter
-// NCPA has and this does not (username=, cmd=, cpu_percent=, mem_percent=, ...).
-bool process_selection(const request_params &params, std::string &select, std::string &error);
+// `details` is the process_scope the query was made with. count, when given,
+// is check_process's own count of the processes.
+bool parse_processes(const std::string &message, std::vector<process_row> &rows, platform os = native_platform, std::size_t *count = nullptr,
+                     bool details = true);
+// The check_process filter selecting the processes a request asks for: name=,
+// exe=, username= and cmd= (with match= search or regex), and the lowest
+// cpu_percent=, mem_percent=, mem_rss= and mem_vms=, the last two in `units`.
+// False with `error` set for what cannot be expressed.
+bool process_selection(const request_params &params, std::string &select, std::string &error, const std::string &units = std::string(),
+                       platform os = native_platform);
 // A check reports `count` (rows.size() when negative), not the rows.
 node_ptr build_processes(const std::vector<process_row> &rows, const request_params &params, platform os = native_platform, long long count = -1);
 

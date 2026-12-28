@@ -221,7 +221,8 @@ void ncpa_controller::tree(const std::vector<std::string> &path, const ncpa::for
       return;
     }
   }
-  const ncpa::tree_sources src = tree_sources(args);
+  ncpa::tree_sources src = tree_sources(args);
+  src.units = ctx.opts.units;
   ncpa::node_ptr root;
   int status = 0;
   if (path.empty()) {

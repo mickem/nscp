@@ -180,15 +180,30 @@ OK: ssh is running
 
 A service that does not exist answers `UNKNOWN: No services found for service names: ssh`.
 
-**Processes.** A count, of everything or of the processes with a name. `-c 1:` is CRITICAL below one:
+**Processes.** A count, of everything or of the processes selected by name, path, user, command line, CPU or memory use, with the processes listed below the line. `-c 1:` is CRITICAL below one, and `short_output=1` leaves the list out:
 
 ```commandline
-$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M processes -w 150 -c 250
-OK: Process count was 85 | 'process_count'=85;150;250;
+$ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M processes -q 'short_output=1' -u M -w 150 -c 250
+OK: Process count was 89 
+Short output enabled, skipping process details.
+
+Total Memory: 2.31 % (VMS 44201.92 MB, RSS 388.35 MB)
+Total CPU: 24.81 %
+ |  'process_count'=89;150;250; 'cpu'=24.81%;;; 'memory'=2.31%;;; 'memory_vms'=44201.92MB;;; 'memory_rss'=388.35MB;;;
 
 $ check_ncpa.py -H agent.example.com -t s3cr3t-ncpa-token -M processes -q 'name=nscp' -c 1:
-OK: Process count for processes named nscp was 1 | 'process_count'=1;;1:;
+OK: Process count for processes named nscp was 1 
+Processes Matched
+PID: Name: Username: Exe: Memory: CPU
+-----------------------------------
+21586: nscp: root: 0.59 % (VMS 1.25 GiB, RSS 0.09 GiB): 0.25 %
+
+Total Memory: 0.59 % (VMS 1.25 GiB, RSS 0.09 GiB)
+Total CPU: 0.25 %
+ |  'process_count'=1;;1:; 'cpu'=0.25%;;; 'memory'=0.59%;;; 'memory_vms'=1.25GiB;;; 'memory_rss'=0.09GiB;;;
 ```
+
+The filters are NCPA's: `-q 'username=www-data,mem_rss=500' -u M` counts the processes of `www-data` that hold 500 MB or more. The CPU use is measured over one second, which the check waits for on Linux and macOS. On Windows it is read from the collector, which `nscp ncpa install` switches on (`process cpu = true` under `/settings/system/windows`).
 
 **Uptime and users:**
 
@@ -318,7 +333,7 @@ Check these before relying on it, since they are where the answers differ from a
 |---|---|
 | `windowscounters/`, `logs/`, `disk/mount`, `disk/physical` | Not served. Use `plugins/` with `check_pdh`, `check_eventlog` or `check_disk_io`. |
 | `cpu/user`, `cpu/system`, `cpu/idle` | Percentages here; NCPA reports milliseconds of CPU time. `cpu/percent` means the same in both. |
-| Process checks | No per-process CPU and memory, so no "Processes Matched" list, and the `username=`, `cmd=`, `cpu_percent=` and `mem_*=` filters answer UNKNOWN. |
+| Process checks | Names are matched with case. The CPU use is the last second's, and on Windows it needs `process cpu = true` under `/settings/system/windows`, which `nscp ncpa install` sets. |
 | Custom plugins in NCPA's `plugins/` directory | Register them as [external scripts](external-scripts.md); they are then served under the same `plugins/<name>`. |
 
 The [NCPAServer reference](../reference/client/NCPAServer.md#differences-from-a-real-ncpa-agent) has the full list.
