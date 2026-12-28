@@ -138,8 +138,7 @@ for the full picture.
   and aarch64. Other glibc-compatible distributions usually work too. Some
   modules are Windows-only (event log, PDH, WMI, service control).
 - **macOS** (experimental): Apple silicon only, as a `.pkg` that registers a launchd
-  daemon. `CheckLogFile` is not in the macOS build yet, and `CheckDisk` has no
-  SMART reader there. See
+  daemon. Some checks are reduced there. See
   [supported platforms](https://docs.nsclient.org/setup/supported-platforms/#macos).
 
 ### Which package to download

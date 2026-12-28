@@ -3,9 +3,9 @@
 
 #include "check_smart.hpp"
 
-#include <stdexcept>
 #include <nscapi/protobuf/functions_response.hpp>
 #include <parsers/filter/cli_helper.hpp>
+#include <stdexcept>
 #include <str/format.hpp>
 
 namespace smart_check {
@@ -37,7 +37,7 @@ const char *default_critical = "predict_failure = 1";
 
 filter_obj_handler::filter_obj_handler() {
   // clang-format off
-  registry_.add_string_var("drive", [](obj_type o) { return o->drive; }, "Device the drive was read through (\\\\.\\PhysicalDrive0, /dev/sda, /dev/nvme0)")
+  registry_.add_string_var("drive", [](obj_type o) { return o->drive; }, "Device the drive was read through (\\\\.\\PhysicalDrive0, /dev/sda, /dev/nvme0, /dev/disk0)")
       .add_string_var("name", [](obj_type o) { return o->get_name(); }, "The device followed by the model in parentheses, or the device alone when the model is unknown")
       .add_string_var("model", [](obj_type o) { return o->model; }, "Drive model as the drive reports it")
       .add_string_var("serial", [](obj_type o) { return o->serial; }, "Drive serial number")
@@ -47,7 +47,7 @@ filter_obj_handler::filter_obj_handler() {
       .add_string_var("media", [](obj_type o) { return o->media; },
                       "ssd, hdd or unknown: the drive's reported rotation rate (ATA IDENTIFY word 217); every NVMe drive is ssd")
       .add_string_var("source", [](obj_type o) { return o->source; },
-                      "Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl on Linux; empty when nothing was read")
+                      "Where the SMART data was read from: ioctl or wmi on Windows, sg_io or nvme_ioctl on Linux, iokit on macOS; empty when nothing was read")
       .add_string_var("smart_state", [](obj_type o) { return to_string(o->state); },
                       "Whether SMART data could be read: available, unsupported (the device has no SMART, e.g. a virtual or RAID volume), "
                       "denied (insufficient privileges) or error")
@@ -160,8 +160,8 @@ void check_smart_from(const PB::Commands::QueryRequestMessage::Request &request,
   // it. The whole check is UNKNOWN, naming each such drive and why. match()
   // only renders, nothing reaches the response before post_process(), so
   // returning before it sends no performance data at all.
-  // A platform with no reader says so by throwing; that is an answer, not a
-  // fault, so it is reported in its own words.
+  // A reader that cannot list the drives at all throws, and what it says is
+  // the answer.
   std::vector<smart_drive> drives;
   try {
     drives = reader();

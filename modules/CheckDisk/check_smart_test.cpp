@@ -11,6 +11,7 @@
 // check_disk_io_test.cpp (Windows) or check_disk_unix_test.cpp (Unix).
 
 using smart_check::apply_ata_attributes;
+using smart_check::apply_ata_identify;
 using smart_check::apply_nvme_health_log;
 using smart_check::parse_ata_attributes;
 using smart_check::smart_attribute;
@@ -89,6 +90,24 @@ bytes nvme_log() {
   log[144] = 4;     // unsafe shutdowns
   log[176] = 9;     // error log entries
   return log;
+}
+
+// An IDENTIFY DEVICE sector with a model and a firmware but no serial. ATA
+// strings have the two bytes of each word swapped.
+bytes identify_sector(const unsigned rotation, const bool supported, const bool enabled) {
+  bytes out(512, 0);
+  const auto put = [&out](const std::size_t offset, const std::size_t length, std::string text) {
+    text.resize(length, ' ');
+    for (std::size_t i = 0; i < length; ++i) out[offset + (i ^ 1u)] = static_cast<unsigned char>(text[i]);
+  };
+  put(20, 20, "");
+  put(46, 8, "SVT02B6Q");
+  put(54, 40, "Samsung SSD 870");
+  out[164] = supported ? 1 : 0;
+  out[170] = enabled ? 1 : 0;
+  out[434] = static_cast<unsigned char>(rotation & 0xFF);
+  out[435] = static_cast<unsigned char>(rotation >> 8);
+  return out;
 }
 
 std::string join_lines(const PB::Commands::QueryResponseMessage::Response &r) {
@@ -274,6 +293,37 @@ TEST(SmartAta, FailingOldAgeAttributeIsNotAFailedDrive) {
 TEST(SmartAta, IdentifyStringsAreByteSwapped) {
   const unsigned char words[] = {'D', 'W', ' ', 'C', 'D', 'W', ' ', ' '};
   EXPECT_EQ(smart_check::detail::ata_string(words, sizeof(words)), "WDC WD");
+}
+
+TEST(SmartAta, IdentifyDescribesTheDrive) {
+  smart_drive d;
+  d.serial = "from the registry";
+  EXPECT_TRUE(apply_ata_identify(d, identify_sector(0x0001, true, true)));
+  EXPECT_EQ(d.model, "Samsung SSD 870");
+  EXPECT_EQ(d.firmware, "SVT02B6Q");
+  EXPECT_EQ(d.media, "ssd");
+  // The sector leaves the serial blank, so what was known stays.
+  EXPECT_EQ(d.serial, "from the registry");
+  EXPECT_TRUE(apply_ata_identify(d, identify_sector(5400, true, true)));
+  EXPECT_EQ(d.media, "hdd");
+}
+
+TEST(SmartAta, IdentifySaysWhetherThereIsSmartToAskFor) {
+  smart_drive without;
+  EXPECT_FALSE(apply_ata_identify(without, identify_sector(1, false, false)));
+  EXPECT_EQ(without.state, smart_state::unsupported);
+  EXPECT_EQ(without.error, "drive does not implement SMART");
+  smart_drive disabled;
+  EXPECT_FALSE(apply_ata_identify(disabled, identify_sector(1, true, false)));
+  EXPECT_EQ(disabled.state, smart_state::error);
+  EXPECT_NE(disabled.error.find("SMART is disabled"), std::string::npos);
+  smart_drive d;
+  EXPECT_THROW(apply_ata_identify(d, bytes(100, 0)), std::invalid_argument);
+}
+
+TEST(SmartData, ABlankPageIsNotAHealthLog) {
+  EXPECT_TRUE(smart_check::detail::is_blank(bytes(512, 0)));
+  EXPECT_FALSE(smart_check::detail::is_blank(nvme_log()));
 }
 
 TEST(SmartAta, ReturnStatusRegisters) {

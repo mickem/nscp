@@ -45,10 +45,10 @@ The packages are not yet signed with a Developer ID or notarized, so Gatekeeper
 blocks a double-click install. Install from the command line
 (`sudo installer -pkg ... -target /`) or right-click and choose *Open*.
 
-Some modules are missing one of their readers on macOS. `CheckLogFile` is built,
+Some modules are reduced or new on macOS. `CheckLogFile` is built,
 with its log and CSV checks and the real-time log filters. `CheckDisk` is built, with its drive, mount, file, write and disk
-I/O checks and the storage facts; it has no SMART reader there yet, so
-`check_smart` answers UNKNOWN saying so. `CheckSystem` is built, with its CPU,
+I/O checks, the storage facts and `check_smart`, whose macOS reader has not been
+tried on a physical Mac yet. `CheckSystem` is built, with its CPU,
 memory, process, uptime, launchd service, network, package and battery checks
 and the host, network and software facts; a few values Darwin does not have
 are reported as unknown rather than 0. Two network checks are reduced:

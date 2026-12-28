@@ -45,3 +45,19 @@ linux:
   requires:
   - a build with `<linux/nvme_ioctl.h>`
   without: '`smart_state=denied` "permission denied on /dev/nvmeN (run the agent as root or grant it CAP_SYS_ADMIN)", which makes the check UNKNOWN without performance data. A build without the header reports every NVMe drive as `unsupported` ("built without NVMe ioctl support").'
+macos:
+- source: 'IOKit registry: every `IOBlockStorageDriver` with a whole disk on it (`IOMedia`, `BSD Name`), and the `Device Characteristics` and `Protocol Characteristics` of its device'
+  provides: the drive list, drive, model, serial, firmware, protocol
+  privilege: none
+  note: A drive has SMART when its driver, or an entry above it, publishes `NVMe SMART Capable` or `SMART Capable`. A disk attached by a `Virtual Interface` (a mounted disk image) or on a virtio device (a virtual Mac) is `smart_state=unsupported` ("virtual disk"), and so is any disk whose driver publishes neither property; nothing is sent to those, and the default filter drops them.
+- source: 'IOKit plug-in `IONVMeSMARTInterface` (`SMARTReadData`) of the driver that publishes `NVMe SMART Capable`'
+  provides: health, predict_failure, critical_warning, temperature, wear, available_spare, media_errors and the other NVMe counters (`source=iokit`)
+  note: The privilege it needs has not been established, and the reader has not been run on a physical Mac.
+  without: 'An open or a read the system refuses gives `smart_state=denied`, any other failure (or a page of zeros) `error`; either makes the check UNKNOWN without performance data.'
+- source: 'IOKit plug-in `IOATASMARTInterface` (`GetATAIdentifyData`, `SMARTReadData`, `SMARTReadDataThresholds`, `SMARTReturnStatus`, and for an SSD `SMARTReadLogAtAddress` of the Device Statistics log 04h) of the driver that publishes `SMART Capable`'
+  provides: SMART attributes, serial, model, firmware, media, wear (SSD), health and predict_failure of ATA/SATA drives (`source=iokit`)
+  note: The privilege it needs has not been established, and the reader has not been run on a physical Mac.
+  requires:
+  - a SATA/ATA drive whose driver offers SMART (most USB enclosures do not)
+  - the Device Statistics log, for `wear` on an SSD
+  without: 'As for NVMe. An SSD without the Device Statistics log reports `wear` -1.'

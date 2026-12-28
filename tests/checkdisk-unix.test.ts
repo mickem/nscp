@@ -738,16 +738,27 @@ describeOnUnix("CheckDisk (Unix)", () => {
     expect(out).not.toMatch(/\|/);
   }
 
-  // macOS has no SMART reader yet. An OK with no drives would say the disks
-  // are healthy; UNKNOWN says nobody looked.
-  itOnDarwin("check_smart says it has no reader on this platform", async () => {
-    const { out, code } = await queryWithCode("check_smart", ["warning=none", "critical=none", "empty-state=ok"]);
-    expect(code).toBe(3);
-    expect(out).toMatch(/no SMART reader on macOS/);
-    expect(out).not.toMatch(/\|/);
+  // A running Mac always has a disk, so an answer without one means that the
+  // registry was not read. The CI runner is a virtual machine, whose disk is
+  // listed as unsupported; a physical Mac's is available.
+  itOnDarwin("check_smart lists the Mac's own disks, whether they have SMART or not", async () => {
+    const { out, code } = await queryWithCode("check_smart", [
+      "filter=none",
+      "warning=none",
+      "critical=none",
+      "top-syntax=${list}",
+      "detail-syntax=${drive}=${smart_state} source=[${source}] error=[${smart_error}]",
+    ]);
+    if (code === 3) return expectUnreadableContract(out);
+    expect(code).toBe(0);
+    const rows = out.match(/\/dev\/disk\d+=\w+ source=\[\w*\] error=\[[^\]]*\]/g) ?? [];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row).toMatch(/=available source=\[iokit\] error=\[\]$|=unsupported source=\[\] error=\[[^\]]+\]$/);
+    }
   });
 
-  itOnLinux("check_smart lists each readable or unsupported block device's SMART state", async () => {
+  it("check_smart lists each readable or unsupported block device's SMART state", async () => {
     // Leaving denied/error drives out keeps the result deterministic.
     const { out, code } = await queryWithCode("check_smart", [
       "filter=smart_state = 'available' or smart_state = 'unsupported'",
@@ -764,8 +775,8 @@ describeOnUnix("CheckDisk (Unix)", () => {
     if (rows.length === 0) expect(out).toMatch(/No drives with SMART data found/);
   });
 
-  itOnLinux("check_smart is OK on virtual disks, or UNKNOWN without perfdata on a drive it cannot read", async () => {
-    // Virtual (vd*) disks are dropped by the default filter, so a VM is the
+  it("check_smart is OK on virtual disks, or UNKNOWN without perfdata on a drive it cannot read", async () => {
+    // Virtual disks (vd*, or a macOS guest's) are dropped by the default filter, so a VM is the
     // empty state; a host with a SATA/NVMe drive and an unprivileged agent is
     // UNKNOWN. Never an evaluation error, never a WARNING for an unread drive.
     const { out, code } = await queryWithCode("check_smart", ["warning=none", "critical=none", "empty-state=ok"]);

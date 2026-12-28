@@ -360,11 +360,9 @@ sudo /usr/local/sbin/uninstall-nsclient --purge    # remove them, and the accoun
 
 ### What is not in the macOS build yet
 
-One module is built without one of its readers:
-
-| Module            | Why                                                                     | Checks affected                                     |
-|-------------------|-------------------------------------------------------------------------|-----------------------------------------------------|
-| `CheckDisk`       | Built, but SMART is behind IOKit plug-ins and has no reader yet           | `check_smart` answers UNKNOWN saying so. Every other check of the module that is not Windows-only works |
+`CheckDisk` is built and carries every check that is not Windows-only.
+`check_smart` reads NVMe and SATA drives through IOKit, but has not been tried on
+a physical Mac yet: compare its first answers with `smartctl -a /dev/disk0`.
 
 `CheckSystem` is built and carries all 23 of its Linux commands, the host,
 network and software facts, the real-time filters and the system metrics. Its
