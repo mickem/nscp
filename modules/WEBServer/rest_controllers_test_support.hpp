@@ -75,7 +75,9 @@ struct fake_core_state {
   // What a ${...} token expands to.
   std::map<std::string, std::string> paths;
 };
-inline fake_core_state g_core;
+// Defined in rest_controllers_test.cpp. Not an inline variable: the VS2017
+// toolset of the Windows builds may destroy one once per file that includes it.
+extern fake_core_state g_core;
 
 inline void hand_back(const std::string &data, char **buffer, unsigned int *size) {
   *buffer = new char[data.size() + 1];
