@@ -26,6 +26,8 @@ struct cpu_delta {
   long long kernel_pct{};
   long long user_pct{};
   long long total_pct{};
+  // total_pct before rounding, for the cpu_pct keyword.
+  double total_share{};
   unsigned long long creation_time{};
 };
 // Keyed by pid (as long long to keep this header free of <windows.h>).

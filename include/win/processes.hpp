@@ -4,6 +4,7 @@
 #pragma once
 
 #include <boost/optional.hpp>
+#include <cmath>
 #include <list>
 #include <memory>
 #include <parsers/where/node.hpp>
@@ -237,6 +238,16 @@ struct process_info {
   long long get_working_set_pct() const {
     return total_physical_memory ? static_cast<long long>(to_percent(WorkingSetSize.get(), total_physical_memory)) : 0;
   }
+  // The same with two decimals, for a small process on a large machine.
+  double get_memory_pct() const {
+    return total_physical_memory ? round_percent(100.0 * static_cast<double>(WorkingSetSize.get()) / static_cast<double>(total_physical_memory)) : 0;
+  }
+  // CPU use over the collector's last second as an exact share of every core,
+  // in percent. Only check_process delta=true fills it in.
+  double cpu_share{};
+  bool has_cpu_share{};
+  double get_cpu_pct() const { return round_percent(cpu_share); }
+  static double round_percent(const double v) { return std::round(v * 100.0) / 100.0; }
   // Pagefile (commit) usage as a percentage of the system commit limit.
   long long get_pagefile_pct() const { return total_pagefile ? static_cast<long long>(to_percent(PageFileUsage.get(), total_pagefile)) : 0; }
 
@@ -295,6 +306,8 @@ struct process_info {
     kernel_time += other.kernel_time.get();
     user_time += other.user_time.get();
     total_time += other.total_time.get();
+    has_cpu_share = has_cpu_share && other.has_cpu_share;
+    cpu_share += other.cpu_share;
     kernel_time_raw += other.kernel_time_raw;
     user_time_raw += other.user_time_raw;
 

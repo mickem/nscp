@@ -257,6 +257,28 @@ TEST(ProcessInfoGauges, WorkingSetPctUsesTotalPhysicalMemory) {
   EXPECT_EQ(25, p.get_working_set_pct());               // 2/8 = 25%
 }
 
+TEST(ProcessInfoGauges, MemoryPctHasTwoDecimals) {
+  process_info p;
+  p.WorkingSetSize = 21;
+  EXPECT_DOUBLE_EQ(0, p.get_memory_pct());  // no base: never a divide-by-zero
+  p.total_physical_memory = 9000;
+  EXPECT_DOUBLE_EQ(0.23, p.get_memory_pct());
+}
+
+TEST(ProcessInfoPlus, CpuSharesAreSummedAndUnknownIfOneIs) {
+  process_info total, a, b;
+  total.has_cpu_share = a.has_cpu_share = b.has_cpu_share = true;
+  a.cpu_share = 0.25;
+  b.cpu_share = 0.504;
+  total += a;
+  total += b;
+  EXPECT_TRUE(total.has_cpu_share);
+  EXPECT_DOUBLE_EQ(0.75, total.get_cpu_pct());
+  b.has_cpu_share = false;
+  total += b;
+  EXPECT_FALSE(total.has_cpu_share);
+}
+
 TEST(ProcessInfoGauges, PagefilePctUsesCommitLimit) {
   process_info p;
   p.PageFileUsage = 1ull * 1024 * 1024 * 1024;    // 1 GB committed

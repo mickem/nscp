@@ -25,6 +25,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -161,12 +162,20 @@ bool read_process_info(const struct kinfo_proc &kp, const bool resolve_owner, fi
 
 }  // namespace
 
+unsigned long long read_total_memory() {
+  std::uint64_t memsize = 0;
+  std::size_t length = sizeof(memsize);
+  return sysctlbyname("hw.memsize", &memsize, &length, nullptr, 0) == 0 ? memsize : 0;
+}
+
 std::vector<filter_obj> enumerate_processes(bool resolve_owner) {
   std::vector<filter_obj> result;
+  const unsigned long long total_memory = read_total_memory();
   for (const struct kinfo_proc &kp : mach_stats::read_all_processes()) {
     if (kp.kp_proc.p_pid < 0) continue;
     filter_obj info;
     if (!read_process_info(kp, resolve_owner, info)) continue;
+    info.total_memory = total_memory;
     if (!info.exe.empty() || !info.command_line.empty()) result.push_back(info);
   }
   return result;

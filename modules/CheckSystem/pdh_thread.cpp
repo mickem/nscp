@@ -129,6 +129,7 @@ void pdh_thread::sample_process_cpu(error_list &errors) {
       d.kernel_pct = static_cast<long long>(win_list_processes::process_info::to_percent(kd, capacity));
       d.user_pct = static_cast<long long>(win_list_processes::process_info::to_percent(ud, capacity));
       d.total_pct = static_cast<long long>(win_list_processes::process_info::to_percent(kd + ud, capacity));
+      d.total_share = capacity == 0 ? 0 : 100.0 * static_cast<double>(kd + ud) / static_cast<double>(capacity);
       out[static_cast<long long>(cur.first)] = d;
     }
     if (tables) {

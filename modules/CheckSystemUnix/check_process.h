@@ -4,6 +4,7 @@
 #ifndef NSCP_CHECK_PROCESS_H
 #define NSCP_CHECK_PROCESS_H
 #include <boost/optional.hpp>
+#include <cmath>
 #include <memory>
 #include <nscapi/protobuf/command.hpp>
 #include <parsers/filter/modern_filter.hpp>
@@ -63,6 +64,20 @@ struct filter_obj {
   unsigned long long user_time = 0;
   unsigned long long kernel_time = 0;
   unsigned long long total_time = 0;
+
+  // Installed memory, the base of the memory_pct keyword. The same for every
+  // process; 0 when it could not be read (and on a synthetic row).
+  unsigned long long total_memory = 0;
+
+  // CPU use over the delta=true sample window as an exact share of every
+  // core, in percent: what user_time + kernel_time round to whole percents.
+  // Only a delta scan measures it.
+  double cpu_share = 0;
+  bool has_cpu_share = false;
+  // Whether the CPU times above were readable. False for a process whose
+  // counters could not be turned into a share of the sample window: it runs,
+  // only its usage is unknown.
+  bool has_cpu_times = true;
 
   // Raw cumulative CPU jiffies from /proc/[pid]/stat, kept absolute so
   // make_cpu_delta() can compute the delta between two snapshots.
@@ -214,6 +229,15 @@ struct filter_obj {
   boost::optional<long long> peak_value(const unsigned long long v) const {
     return has_task_info && has_peaks ? boost::optional<long long>(static_cast<long long>(v)) : boost::none;
   }
+  boost::optional<long long> cpu_value(const unsigned long long v) const { return has_cpu_times ? task_value(v) : boost::none; }
+  // Decimal percentages, rounded to two decimals so that what is shown is what
+  // a threshold compares.
+  static double round_percent(const double v) { return std::round(v * 100.0) / 100.0; }
+  boost::optional<double> get_memory_pct() const {
+    if (!has_task_info || total_memory == 0) return boost::none;
+    return round_percent(100.0 * static_cast<double>(working_set) / static_cast<double>(total_memory));
+  }
+  boost::optional<double> get_cpu_pct() const { return has_cpu_share ? boost::optional<double>(round_percent(cpu_share)) : boost::none; }
   std::string task_bytes_human(const unsigned long long v, const bool known, parsers::where::evaluation_context context) const {
     return known ? str::format::format_byte_units(v, context->get_number_format()) : "unknown";
   }
@@ -263,8 +287,8 @@ struct filter_obj {
   //
   // On success kernel_time, user_time and total_time hold whole-percent CPU
   // usage and the function returns true. It returns false - and zeroes the
-  // fields - when the delta is not meaningful and the caller should drop the
-  // process: when a raw counter moved backwards (the PID was recycled to a
+  // fields - when the delta is not meaningful and the CPU use is unknown:
+  // when a raw counter moved backwards (the PID was recycled to a
   // different process mid-interval) or when no capacity was measured.
   //
   // A process whose counters were unreadable in either snapshot (see
@@ -286,6 +310,8 @@ struct filter_obj {
     kernel_time = to_percent(kernel_delta, capacity_jiffies);
     user_time = to_percent(user_delta, capacity_jiffies);
     total_time = to_percent(kernel_delta + user_delta, capacity_jiffies);
+    cpu_share = 100.0 * static_cast<double>(kernel_delta + user_delta) / static_cast<double>(capacity_jiffies);
+    has_cpu_share = true;
     return true;
   }
 
@@ -299,6 +325,11 @@ struct filter_obj {
     // total; it renders unknown rather than a silent undercount.
     has_task_info = has_task_info && other.has_task_info;
     has_peaks = has_peaks && other.has_peaks;
+    has_cpu_times = has_cpu_times && other.has_cpu_times;
+    has_cpu_share = has_cpu_share && other.has_cpu_share;
+    cpu_share += other.cpu_share;
+    // One machine, one size: carried, not summed.
+    if (other.total_memory != 0) total_memory = other.total_memory;
     virtual_size += other.virtual_size;
     peak_virtual_size += other.peak_virtual_size;
     working_set += other.working_set;
@@ -391,6 +422,18 @@ bool read_cpu_capacity(unsigned long long &capacity);
 // Enumerate processes twice, one second apart, and report user/kernel/time as
 // whole-percent CPU usage over that window (delta=true mode).
 std::vector<filter_obj> enumerate_processes_delta(bool resolve_owner = false);
+
+// The CPU part of delta=true: `second` with its CPU counters turned into
+// shares of the `capacity` spent since `first`. Every process of `second` is
+// in the result - it runs, whatever is known of its CPU use:
+//  - one that is new since `first` (or took over a pid) spent all the CPU time
+//    it has inside the window;
+//  - one whose share cannot be worked out has its CPU fields unknown.
+std::vector<filter_obj> apply_cpu_delta(const std::vector<filter_obj> &first, std::vector<filter_obj> second, unsigned long long capacity);
+
+// The installed memory in bytes, 0 when it cannot be read. Defined per
+// platform.
+unsigned long long read_total_memory();
 
 }  // namespace check_proc_filter
 

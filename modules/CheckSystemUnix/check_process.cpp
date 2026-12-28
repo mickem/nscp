@@ -21,6 +21,7 @@
 #include <parsers/filter/cli_helper.hpp>
 #include <set>
 #include <sstream>
+#include <str/no_locale.hpp>
 #include <str/xtos.hpp>
 
 namespace po = boost::program_options;
@@ -104,7 +105,11 @@ filter_obj_handler::filter_obj_handler() {
   // check_process keyword set so the same expression works on both platforms.
   registry_.add_optional_int_var("rss", parsers::where::type_size, [](auto obj) { return obj->task_value(obj->working_set); }, "unknown",
                                  "Resident set size in bytes; alias for working_set, matching the Windows keyword set (g,m,k,b)")
-      .add_scaled_byte_perf("", " rss");
+      .add_scaled_byte_perf("", " rss")
+      .add_optional_float_var("memory_pct", [](auto obj) { return obj->get_memory_pct(); },
+                              [](auto obj) { return str::no_locale::fixed(obj->get_memory_pct().value(), 2); }, "unknown",
+                              "Resident memory as a percentage of the installed memory, with two decimals")
+      .add_float_perf("%", "", " mem_pct");
   // clang-format on
 
   registry_.add_human_string_context("virtual", &filter_obj::get_virtual_size_human, "")
@@ -121,12 +126,16 @@ filter_obj_handler::filter_obj_handler() {
                                      "Wall-clock seconds since the process started (0 when not known)")
       .add_perf("s", "", " elapsed");
   // clang-format off
-  registry_.add_optional_int_var("user", [](auto obj) { return obj->task_value(obj->user_time); }, "unknown", "User time in seconds")
+  registry_.add_optional_int_var("user", [](auto obj) { return obj->cpu_value(obj->user_time); }, "unknown", "User time in seconds")
       .add_int_perf("", "", " user")
-      .add_optional_int_var("kernel", [](auto obj) { return obj->task_value(obj->kernel_time); }, "unknown", "Kernel time in seconds")
+      .add_optional_int_var("kernel", [](auto obj) { return obj->cpu_value(obj->kernel_time); }, "unknown", "Kernel time in seconds")
       .add_int_perf("", "", " kernel")
-      .add_optional_int_var("time", [](auto obj) { return obj->task_value(obj->total_time); }, "unknown", "User-kernel time in seconds")
-      .add_int_perf("", "", " total");
+      .add_optional_int_var("time", [](auto obj) { return obj->cpu_value(obj->total_time); }, "unknown", "User-kernel time in seconds")
+      .add_int_perf("", "", " total")
+      .add_optional_float_var("cpu_pct", [](auto obj) { return obj->get_cpu_pct(); },
+                              [](auto obj) { return str::no_locale::fixed(obj->get_cpu_pct().value(), 2); }, "unknown",
+                              "CPU use over the last second as a percentage of every core, with two decimals; unknown unless delta=true")
+      .add_float_perf("%", "", " cpu_pct");
   // clang-format on
 
   registry_.add_converter(type_custom_state, &parse_state);
@@ -304,27 +313,30 @@ std::vector<filter_obj> enumerate_processes_delta(bool resolve_owner) {
   const bool have_end = read_cpu_capacity(capacity_end);
   const unsigned long long capacity = (have_start && have_end && capacity_end > capacity_start) ? capacity_end - capacity_start : 0;
 
+  return apply_cpu_delta(first, std::move(second), capacity);
+}
+
+std::vector<filter_obj> apply_cpu_delta(const std::vector<filter_obj> &first, std::vector<filter_obj> second, const unsigned long long capacity) {
   std::map<int, const filter_obj *> previous;
   for (const filter_obj &info : first) {
     previous[info.pid] = &info;
   }
 
-  std::vector<filter_obj> ret;
   for (filter_obj &info : second) {
-    // Processes that started or died during the window are dropped (like on
-    // Windows): there is no full one-second sample for them.
+    // The start time identifies the PID incarnation: with another one, the
+    // two snapshots describe different programs. Like a process that was not
+    // there, the new one has used all its CPU time since.
     const auto it = previous.find(info.pid);
-    if (it == previous.end()) continue;
-    // Guard against PID reuse: the start time identifies the PID incarnation;
-    // if it changed the two snapshots describe different programs and any
-    // delta between them is meaningless.
-    if (it->second->start_time_jiffies != info.start_time_jiffies) continue;
-    // make_cpu_delta also rejects counters that moved backwards; drop the
-    // process rather than emit a bogus percentage.
-    if (!info.make_cpu_delta(*it->second, capacity)) continue;
-    ret.push_back(info);
+    const bool known = it != previous.end() && it->second->start_time_jiffies == info.start_time_jiffies;
+    // A "new" process with more CPU time than the window holds is an old one
+    // the first snapshot failed to read.
+    const bool plausible = known || info.user_time_raw + info.kernel_time_raw <= capacity;
+    const bool measured = plausible && info.make_cpu_delta(known ? *it->second : filter_obj(), capacity);
+    // A counter that moved backwards, or no capacity: not a percentage, but
+    // the process is still there, and dropping it would report it stopped.
+    if (!measured) info.has_cpu_times = false;
   }
-  return ret;
+  return second;
 }
 
 std::string ps_section_line(const filter_obj &process) {
@@ -419,6 +431,7 @@ void check_process(const PB::Commands::QueryRequestMessage::Request &request, PB
   if (total) {
     total_obj = std::shared_ptr<check_proc_filter::filter_obj>(new check_proc_filter::filter_obj());
     total_obj->exe = "total";
+    total_obj->has_cpu_share = delta_scan;
   }
 
   std::vector<std::string> matched;
@@ -448,6 +461,8 @@ void check_process(const PB::Commands::QueryRequestMessage::Request &request, PB
   for (const std::string &proc : procs) {
     std::shared_ptr<check_proc_filter::filter_obj> record(new check_proc_filter::filter_obj(proc));
     record->started = false;
+    // Not running: no CPU use, as its other counters say.
+    record->has_cpu_share = delta_scan;
     modern_filter::match_result ret = filter.match(record);
     if (total_obj && ret.matched_filter) {
       *total_obj += *record;
