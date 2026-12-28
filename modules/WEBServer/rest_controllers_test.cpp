@@ -28,6 +28,8 @@
 #include "results_controller.hpp"
 #include "tags_controller.hpp"
 
+rest_test::fake_core_state rest_test::g_core;
+
 using namespace rest_test;
 
 namespace {
