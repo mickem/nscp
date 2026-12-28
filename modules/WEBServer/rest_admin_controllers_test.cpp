@@ -31,7 +31,7 @@ using namespace rest_test;
 
 namespace {
 // What /console/exec handed to the console.
-strings g_console_commands;
+string_list g_console_commands;
 }  // namespace
 
 // The console behind /console/exec has a suite of its own
@@ -68,8 +68,8 @@ class SettingsControllerTest : public RestControllersTest {
     };
   }
   // The (path, key, value) of every update in a request, one string each.
-  static strings updates_of(const settings_request &request) {
-    strings out;
+  static string_list updates_of(const settings_request &request) {
+    string_list out;
     for (const settings_request::Request &p : request.payload()) {
       out.push_back(p.update().node().path() + "|" + p.update().node().key() + "|" + p.update().node().value());
     }
@@ -180,11 +180,11 @@ TEST_F(SettingsControllerTest, PutWritesOneKeyOrABatch) {
 
   // The path of the URL is the default; an entry may name its own.
   EXPECT_EQ(parse(*send(controller, "PUT", "/api/v2/settings/a", "", R"({"key":"k","value":"v"})")), json::parse(R"({"status":"success","keys":1})"));
-  EXPECT_EQ(updates_of(g_core.settings.at(0)), strings{"/a|k|v"});
+  EXPECT_EQ(updates_of(g_core.settings.at(0)), string_list{"/a|k|v"});
 
   const auto batch = send(controller, "PUT", "/api/v2/settings/a", "", R"([{"key":"k1","value":"v1"},{"path":"/b","key":"k2"}])");
   EXPECT_EQ(parse(*batch).at("keys"), 2);
-  EXPECT_EQ(updates_of(g_core.settings.at(1)), (strings{"/a|k1|v1", "/b|k2|"}));
+  EXPECT_EQ(updates_of(g_core.settings.at(1)), (string_list{"/a|k1|v1", "/b|k2|"}));
 }
 
 TEST_F(SettingsControllerTest, PutRejectsWhatItCannotRead) {
@@ -204,12 +204,12 @@ TEST_F(SettingsControllerTest, DeleteRemovesOneKeyByQueryOrBody) {
 
   EXPECT_EQ(parse(*send(controller, "DELETE", "/api/v2/settings/a", "key=k")), json::parse(R"({"status":"success","keys":1,"recursive":true})"));
   ASSERT_EQ(g_core.settings.size(), 1u);
-  EXPECT_EQ(updates_of(g_core.settings[0]), strings{"/a|k|"});
+  EXPECT_EQ(updates_of(g_core.settings[0]), string_list{"/a|k|"});
 
   // The value is ignored: a delete never writes one.
   send(controller, "DELETE", "/api/v2/settings/a", "", R"([{"key":"k1","value":"kept?"},{"path":"/b","key":"k2"}])");
   ASSERT_EQ(g_core.settings.size(), 2u);
-  EXPECT_EQ(updates_of(g_core.settings[1]), (strings{"/a|k1|", "/b|k2|"}));
+  EXPECT_EQ(updates_of(g_core.settings[1]), (string_list{"/a|k1|", "/b|k2|"}));
 }
 
 TEST_F(SettingsControllerTest, DeletingAPathRemovesEverythingBelowItDeepestFirst) {
@@ -229,12 +229,12 @@ TEST_F(SettingsControllerTest, DeletingAPathRemovesEverythingBelowItDeepestFirst
 
   EXPECT_EQ(parse(*send(controller, "DELETE", "/api/v2/settings/a")).at("keys"), 5);
   ASSERT_EQ(g_core.settings.size(), 3u);
-  EXPECT_EQ(updates_of(g_core.settings.back()), (strings{"/a|k1|", "/a/b/c|k2|", "/a/b/c||", "/a/b||", "/a||"}));
+  EXPECT_EQ(updates_of(g_core.settings.back()), (string_list{"/a|k1|", "/a/b/c|k2|", "/a/b/c||", "/a/b||", "/a||"}));
 
   g_core.settings.clear();
   EXPECT_EQ(parse(*send(controller, "DELETE", "/api/v2/settings/a", "recursive=false")), json::parse(R"({"status":"success","keys":1,"recursive":false})"));
   ASSERT_EQ(g_core.settings.size(), 1u);
-  EXPECT_EQ(updates_of(g_core.settings[0]), strings{"/a||"});
+  EXPECT_EQ(updates_of(g_core.settings[0]), string_list{"/a||"});
 }
 
 TEST_F(SettingsControllerTest, DeleteNeedsATarget) {
@@ -253,7 +253,7 @@ TEST_F(SettingsControllerTest, ReloadIsQueuedAndSaysWhatToWaitFor) {
   answer_with(payload);
   EXPECT_EQ(parse(*send(controller, "POST", "/api/v2/settings/command", "", R"({"command":"reload"})")),
             json::parse(R"({"reload_generation":4,"status":"success"})"));
-  EXPECT_EQ(g_core.reloads, strings{"delayed,service"});
+  EXPECT_EQ(g_core.reloads, string_list{"delayed,service"});
 
   g_core.reload_ok = false;
   EXPECT_EQ(send(controller, "POST", "/api/v2/settings/command", "", R"({"command":"reload"})")->getCode(), HTTP_SERVER_ERROR);
@@ -336,7 +336,7 @@ TEST_F(SettingsControllerTest, DiffNamesEveryKindOfChange) {
 
   const json::value out = parse(*send(controller, "GET", "/api/v2/settings/diff", "path=/a&recursive=false"));
   EXPECT_EQ(out.at("count"), 5);
-  EXPECT_EQ(strings_of(out.at("entries"), "change_type"), (strings{"modified", "added", "removed", "path_added", "path_removed"}));
+  EXPECT_EQ(strings_of(out.at("entries"), "change_type"), (string_list{"modified", "added", "removed", "path_added", "path_removed"}));
   EXPECT_EQ(out.at("entries").at(1), json::parse(R"({"path":"/a","key":"k","old_value":"old","new_value":"new","change_type":"added","is_sensitive":true})"));
   EXPECT_EQ(g_core.settings.at(0).payload(0).diff().node().path(), "/a");
   EXPECT_FALSE(g_core.settings.at(0).payload(0).diff().recursive());
@@ -363,7 +363,7 @@ TEST_F(SettingsControllerTest, ProblemsNamesEveryKindOfFinding) {
   EXPECT_EQ(out.at("count"), 6);
   EXPECT_EQ(out.at("warnings"), 1);
   EXPECT_EQ(out.at("restricted"), false);
-  EXPECT_EQ(strings_of(out.at("problems"), "kind"), (strings{"orphan_key", "relative_path", "unknown_path", "unknown_key", "unused_path", "unused_key"}));
+  EXPECT_EQ(strings_of(out.at("problems"), "kind"), (string_list{"orphan_key", "relative_path", "unknown_path", "unknown_key", "unused_path", "unused_key"}));
   EXPECT_EQ(out.at("problems").at(3), json::parse(R"({"kind":"unknown_key","severity":"warning","source":"nsclient.ini","path":"/a","key":"prot",
     "suggestion":"port","message":"Unknown key"})"));
 }
@@ -459,8 +459,8 @@ class QueryControllerTest : public RestControllersTest {
       return true;
     };
   }
-  static strings arguments_of(const PB::Commands::QueryRequestMessage &request) {
-    return strings(request.payload(0).arguments().begin(), request.payload(0).arguments().end());
+  static string_list arguments_of(const PB::Commands::QueryRequestMessage &request) {
+    return string_list(request.payload(0).arguments().begin(), request.payload(0).arguments().end());
   }
 };
 
@@ -512,7 +512,7 @@ TEST_F(QueryControllerTest, HelpListsParametersAndKeywords) {
   inventory_type item = make_item("check_cpu");
   const std::vector<std::pair<PB::Common::DataType, std::string>> types = {
       {PB::Common::INT, "int"}, {PB::Common::STRING, "string"}, {PB::Common::FLOAT, "float"}, {PB::Common::BOOL, "bool"}, {PB::Common::LIST, "list"}};
-  strings expected;
+  string_list expected;
   for (const auto &type : types) {
     PB::Registry::ParameterDetail *p = item.mutable_parameters()->add_parameter();
     p->set_name("p-" + type.second);
@@ -551,8 +551,8 @@ TEST_F(QueryControllerTest, HelpForAnAliasBorrowsTheTargetsVocabulary) {
     const json::value help = parse(*send(controller, "GET", "/api/v2/queries/" + alias + "/help"));
     EXPECT_EQ(text(help.at("name")), alias);
     EXPECT_EQ(help.at("keyword_source"), "check_cpu");
-    EXPECT_EQ(strings_of(help.at("parameters"), "name"), strings{"filter"});
-    EXPECT_EQ(strings_of(help.at("fields"), "name"), strings{"load"});
+    EXPECT_EQ(strings_of(help.at("parameters"), "name"), string_list{"filter"});
+    EXPECT_EQ(strings_of(help.at("fields"), "name"), string_list{"load"});
   }
 
   const json::value dangling = parse(*send(controller, "GET", "/api/v2/queries/dangling/help"));
@@ -576,7 +576,7 @@ TEST_F(QueryControllerTest, ExecuteRunsTheQueryAsTheCaller) {
 
   ASSERT_EQ(g_core.queries.size(), 1u);
   EXPECT_EQ(g_core.queries[0].payload(0).command(), "check_cpu");
-  EXPECT_EQ(arguments_of(g_core.queries[0]), (strings{"warn=load>80", "show-all"}));
+  EXPECT_EQ(arguments_of(g_core.queries[0]), (string_list{"warn=load>80", "show-all"}));
   EXPECT_EQ(metadata_of(g_core.queries[0].header(), "nscp.caller_plugin_id"), "7");
   EXPECT_EQ(metadata_of(g_core.queries[0].header(), "nscp.principal"), "admin");
 }
@@ -586,7 +586,7 @@ TEST_F(QueryControllerTest, ExecuteNagiosAnswersInNagiosTerms) {
   serve_result(PB::Common::ResultCode::CRITICAL);
   const json::value out = parse(*send(controller, "GET", "/api/v2/queries/check_cpu/commands/execute_nagios", "a=b&c"));
   EXPECT_EQ(out, json::parse(R"({"command":"check_cpu","result":"CRITICAL","lines":[{"message":"load is 5","perf":"'load'=5%;80;90"}]})"));
-  EXPECT_EQ(arguments_of(g_core.queries.at(0)), (strings{"a=b", "c"}));
+  EXPECT_EQ(arguments_of(g_core.queries.at(0)), (string_list{"a=b", "c"}));
   EXPECT_EQ(metadata_of(g_core.queries.at(0).header(), "nscp.principal"), "admin");
 }
 
@@ -605,7 +605,7 @@ TEST_F(QueryControllerTest, PlainTextPutsTheResultInTheHttpStatus) {
     EXPECT_EQ(response->getCode(), code.second);
     EXPECT_EQ(response->getBody(), "load is 5|'load'=5%;80;90\n");
     EXPECT_EQ(response->get_headers()["Content-Type"], "text/plain");
-    EXPECT_EQ(arguments_of(g_core.queries.back()), (strings{"a=b", "c"}));
+    EXPECT_EQ(arguments_of(g_core.queries.back()), (string_list{"a=b", "c"}));
   }
 }
 
@@ -822,7 +822,9 @@ class ScriptsControllerTest : public RestControllersTest {
       return true;
     };
   }
-  static strings arguments_of(const exec_call &call) { return strings(call.request.payload(0).arguments().begin(), call.request.payload(0).arguments().end()); }
+  static string_list arguments_of(const exec_call &call) {
+    return string_list(call.request.payload(0).arguments().begin(), call.request.payload(0).arguments().end());
+  }
 };
 
 TEST_F(ScriptsControllerTest, EveryRouteNeedsItsGrant) {
@@ -845,7 +847,7 @@ TEST_F(ScriptsControllerTest, ListsTheRuntimesThatAreLoaded) {
   grant("scripts.list.runtimes");
   serve_registry({make_item("CheckDisk"), make_item("PythonScript"), make_item("CheckExternalScripts"), make_item("LUAScript")});
   const json::value runtimes = parse(*send(controller, "GET", "/api/v2/scripts"));
-  EXPECT_EQ(strings_of(runtimes, "name"), (strings{"py", "ext", "lua"}));
+  EXPECT_EQ(strings_of(runtimes, "name"), (string_list{"py", "ext", "lua"}));
   EXPECT_EQ(runtimes.at(0),
             json::parse(R"({"name":"py","module":"PythonScript","title":"Title of PythonScript","runtime_url":"https://agent:8443/api/v2/scripts/py"})"));
 }
@@ -860,11 +862,11 @@ TEST_F(ScriptsControllerTest, EachRuntimeIsServedByItsModule) {
       EXPECT_EQ(send(controller, "GET", "/api/v2/scripts/" + name)->getBody(), "[]");
       EXPECT_EQ(g_core.execs.back().target, runtime.second);
       EXPECT_EQ(g_core.execs.back().request.payload(0).command(), "list");
-      EXPECT_EQ(arguments_of(g_core.execs.back()), (strings{"--json", "--query"}));
+      EXPECT_EQ(arguments_of(g_core.execs.back()), (string_list{"--json", "--query"}));
     }
   }
   send(controller, "GET", "/api/v2/scripts/ext", "all=true");
-  EXPECT_EQ(arguments_of(g_core.execs.back()), strings{"--json"});
+  EXPECT_EQ(arguments_of(g_core.execs.back()), string_list{"--json"});
 }
 
 // Whatever the role: an unknown runtime used to be passed on as the name of
@@ -890,11 +892,11 @@ TEST_F(ScriptsControllerTest, ShowsAndDeletesAScript) {
 
   EXPECT_EQ(send(controller, "GET", "/api/v2/scripts/ext/check.sh")->getBody(), "echo hello");
   EXPECT_EQ(g_core.execs.back().request.payload(0).command(), "show");
-  EXPECT_EQ(arguments_of(g_core.execs.back()), (strings{"--script", "check.sh"}));
+  EXPECT_EQ(arguments_of(g_core.execs.back()), (string_list{"--script", "check.sh"}));
 
   EXPECT_EQ(send(controller, "DELETE", "/api/v2/scripts/ext/check.sh")->getCode(), HTTP_OK);
   EXPECT_EQ(g_core.execs.back().request.payload(0).command(), "delete");
-  EXPECT_EQ(arguments_of(g_core.execs.back()), (strings{"--script", "check.sh"}));
+  EXPECT_EQ(arguments_of(g_core.execs.back()), (string_list{"--script", "check.sh"}));
 }
 
 TEST_F(ScriptsControllerTest, AddHandsTheModuleAStagedCopyAndCleansUp) {
@@ -912,7 +914,7 @@ TEST_F(ScriptsControllerTest, AddHandsTheModuleAStagedCopyAndCleansUp) {
 
   EXPECT_EQ(send(controller, "PUT", "/api/v2/scripts/ext/check.sh", "", "echo hello\n")->getBody(), "Added check.sh");
   EXPECT_EQ(staged, "echo hello\n");
-  const strings arguments = arguments_of(g_core.execs.at(0));
+  const string_list arguments = arguments_of(g_core.execs.at(0));
   ASSERT_EQ(arguments.size(), 5u);
   EXPECT_EQ(arguments[0], "--script");
   EXPECT_EQ(arguments[1], "check.sh");
@@ -1012,7 +1014,7 @@ TEST_F(LegacyCommandControllerTest, RunsTheQueryAsTheCallerAndKeepsRangeThreshol
       {"alias":"text","string_value":{"value":"up"}}]}]}]})"));
 
   const PB::Commands::QueryRequestMessage &request = g_core.queries.at(0);
-  EXPECT_EQ(strings(request.payload(0).arguments().begin(), request.payload(0).arguments().end()), (strings{"a=b", "c"}));
+  EXPECT_EQ(string_list(request.payload(0).arguments().begin(), request.payload(0).arguments().end()), (string_list{"a=b", "c"}));
   EXPECT_EQ(metadata_of(request.header(), "nscp.caller_plugin_id"), "7");
   EXPECT_EQ(metadata_of(request.header(), "nscp.principal"), "admin");
 }
@@ -1064,7 +1066,7 @@ TEST_F(LegacyControllerTest, ConsoleExecForwardsTheCommand) {
   grant("console.exec");
   EXPECT_EQ(parse(*send(controller, "POST", "/console/exec", "command=load%20CheckDisk")), json::parse(R"({"status":"ok"})"));
   send(controller, "POST", "/console/exec");
-  EXPECT_EQ(g_console_commands, (strings{"load CheckDisk", "help"}));
+  EXPECT_EQ(g_console_commands, (string_list{"load CheckDisk", "help"}));
 }
 
 TEST_F(LegacyControllerTest, TheLogRoutesReadAndResetTheLog) {
@@ -1100,7 +1102,7 @@ TEST_F(LegacyControllerTest, IsAliveSaysWhenAReloadWasAskedFor) {
 
   g_core.reload_ok = true;
   EXPECT_EQ(parse(*send(controller, "POST", "/core/reload")).at("status"), "reload");
-  EXPECT_EQ(g_core.reloads, (strings{"delayed,service", "delayed,service"}));
+  EXPECT_EQ(g_core.reloads, (string_list{"delayed,service", "delayed,service"}));
   EXPECT_EQ(parse(*send_as("", "/core/isalive", "")).at("status"), "reload");
 }
 

@@ -66,7 +66,7 @@ TEST_F(LogControllerTest, EveryRouteNeedsItsGrant) {
   // Reading the log is not enough to empty it, by either route.
   EXPECT_EQ(send(controller, "DELETE", "/api/v2/logs")->getCode(), HTTP_FORBIDDEN);
   EXPECT_EQ(send(controller, "DELETE", "/api/v2/logs/status")->getCode(), HTTP_FORBIDDEN);
-  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs")), "message"), strings{"kept"});
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs")), "message"), string_list{"kept"});
 }
 
 TEST_F(LogControllerTest, ListsEveryFieldOfAnEntry) {
@@ -82,7 +82,7 @@ TEST_F(LogControllerTest, PagesTheLogAndSaysWhereTheNextPageIs) {
   fill(5);
 
   const auto first = send(controller, "GET", "/api/v2/logs", "page=1&per_page=2");
-  EXPECT_EQ(strings_of(parse(*first), "message"), (strings{"message 0", "message 1"}));
+  EXPECT_EQ(strings_of(parse(*first), "message"), (string_list{"message 0", "message 1"}));
   EXPECT_EQ(first->get_headers()["X-Pagination-Count"], "5");
   EXPECT_EQ(first->get_headers()["X-Pagination-Page"], "1");
   EXPECT_EQ(first->get_headers()["X-Pagination-Limit"], "2");
@@ -90,7 +90,7 @@ TEST_F(LogControllerTest, PagesTheLogAndSaysWhereTheNextPageIs) {
   EXPECT_NE(first->get_headers()["Link"].find("/api/v2/logs?page=3&per_page=2>; rel=\"last\""), std::string::npos) << first->get_headers()["Link"];
 
   const auto last = send(controller, "GET", "/api/v2/logs", "page=3&per_page=2");
-  EXPECT_EQ(strings_of(parse(*last), "message"), strings{"message 4"});
+  EXPECT_EQ(strings_of(parse(*last), "message"), string_list{"message 4"});
   EXPECT_EQ(last->get_headers()["Link"].find("rel=\"next\""), std::string::npos) << last->get_headers()["Link"];
 }
 
@@ -100,7 +100,7 @@ TEST_F(LogControllerTest, TheLevelFilterIsKeptInThePageLinks) {
   add("error", "b", true);
   add("warning", "c");
   const auto response = send(controller, "GET", "/api/v2/logs", "level=error,warning");
-  EXPECT_EQ(strings_of(parse(*response), "message"), (strings{"b", "c"}));
+  EXPECT_EQ(strings_of(parse(*response), "message"), (string_list{"b", "c"}));
   EXPECT_NE(response->get_headers()["Link"].find("&level=error,warning>"), std::string::npos) << response->get_headers()["Link"];
 }
 
@@ -117,7 +117,7 @@ TEST_F(LogControllerTest, SinceReturnsTheNewEntriesAndTheIndexToPollFrom) {
   grant("logs.list");
   fill(4);
   const auto response = send(controller, "GET", "/api/v2/logs/since", "since=1");
-  EXPECT_EQ(strings_of(parse(*response), "message"), (strings{"message 2", "message 3"}));
+  EXPECT_EQ(strings_of(parse(*response), "message"), (string_list{"message 2", "message 3"}));
   EXPECT_EQ(response->get_headers()["X-Log-Index"], "3");
   EXPECT_NE(response->get_headers()["Link"].find("&since=1>"), std::string::npos) << response->get_headers()["Link"];
 
@@ -178,8 +178,8 @@ TEST_F(LogControllerTest, StatusCountsErrorsUntilItIsReset) {
 TEST_F(LogControllerTest, FilteredAndSincePagesDoNotOverlap) {
   grant("logs.list");
   fill(5);
-  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs", "level=info&page=2&per_page=2")), "message"), (strings{"message 2", "message 3"}));
-  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs/since", "since=0&page=2&per_page=2")), "message"), (strings{"message 3", "message 4"}));
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs", "level=info&page=2&per_page=2")), "message"), (string_list{"message 2", "message 3"}));
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/logs/since", "since=0&page=2&per_page=2")), "message"), (string_list{"message 3", "message 4"}));
 }
 
 TEST_F(LogControllerTest, TheLastPageLinkNamesAPageWithEntries) {
@@ -237,7 +237,7 @@ class ResultsControllerTest : public RestControllersTest {
     e.message = command + " on " + host;
     ASSERT_TRUE(store->submit(e, when));
   }
-  strings keys(const std::string &query) { return strings_of(parse(*send(controller, "GET", "/api/v2/results", query)), "key"); }
+  string_list keys(const std::string &query) { return strings_of(parse(*send(controller, "GET", "/api/v2/results", query)), "key"); }
 };
 
 TEST_F(ResultsControllerTest, EveryRouteNeedsItsGrant) {
@@ -279,7 +279,7 @@ TEST_F(ResultsControllerTest, RendersAResult) {
 TEST_F(ResultsControllerTest, NamesEveryStatus) {
   grant("results.*");
   for (int status = 0; status < 4; ++status) submit("srv", "check_" + std::to_string(status), status);
-  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/results")), "result"), (strings{"OK", "WARNING", "CRITICAL", "UNKNOWN"}));
+  EXPECT_EQ(strings_of(parse(*send(controller, "GET", "/api/v2/results")), "result"), (string_list{"OK", "WARNING", "CRITICAL", "UNKNOWN"}));
 }
 
 TEST_F(ResultsControllerTest, FiltersByFieldAndStatus) {
@@ -289,15 +289,15 @@ TEST_F(ResultsControllerTest, FiltersByFieldAndStatus) {
   submit("srv10", "check_disk", 1);
   submit("srv10", "check_mem", 3);
 
-  EXPECT_EQ(keys("host=srv1"), (strings{"srv1/check_cpu", "srv1/check_disk"}));
-  EXPECT_EQ(keys("command=check_disk"), (strings{"srv1/check_disk", "srv10/check_disk"}));
+  EXPECT_EQ(keys("host=srv1"), (string_list{"srv1/check_cpu", "srv1/check_disk"}));
+  EXPECT_EQ(keys("command=check_disk"), (string_list{"srv1/check_disk", "srv10/check_disk"}));
   EXPECT_TRUE(keys("channel=other").empty());
   EXPECT_TRUE(keys("alias=other").empty());
   // The words, their short forms and the Nagios numbers are the same query.
-  for (const std::string status : {"critical", "CRIT", "2"}) EXPECT_EQ(keys("status=" + status), strings{"srv1/check_disk"}) << status;
-  for (const std::string status : {"warning", "warn", "1"}) EXPECT_EQ(keys("status=" + status), strings{"srv10/check_disk"}) << status;
-  for (const std::string status : {"unknown", "3"}) EXPECT_EQ(keys("status=" + status), strings{"srv10/check_mem"}) << status;
-  EXPECT_EQ(keys("status=ok,critical"), (strings{"srv1/check_cpu", "srv1/check_disk"}));
+  for (const std::string status : {"critical", "CRIT", "2"}) EXPECT_EQ(keys("status=" + status), string_list{"srv1/check_disk"}) << status;
+  for (const std::string status : {"warning", "warn", "1"}) EXPECT_EQ(keys("status=" + status), string_list{"srv10/check_disk"}) << status;
+  for (const std::string status : {"unknown", "3"}) EXPECT_EQ(keys("status=" + status), string_list{"srv10/check_mem"}) << status;
+  EXPECT_EQ(keys("status=ok,critical"), (string_list{"srv1/check_cpu", "srv1/check_disk"}));
 
   const auto invalid = send(controller, "GET", "/api/v2/results", "status=critical,bad");
   EXPECT_EQ(invalid->getCode(), HTTP_BAD_REQUEST);
@@ -317,7 +317,7 @@ TEST_F(ResultsControllerTest, ADrainingPollConsumesOnlyWhatItReported) {
   store->set_clear_on_poll(false);
   const auto rest = send(controller, "GET", "/api/v2/results");
   EXPECT_EQ(rest->get_headers()["X-Result-Drained"], "false");
-  EXPECT_EQ(strings_of(parse(*rest), "key"), strings{"srv2/check_cpu"});
+  EXPECT_EQ(strings_of(parse(*rest), "key"), string_list{"srv2/check_cpu"});
 }
 
 TEST_F(ResultsControllerTest, DeletesOneOrAll) {
@@ -354,7 +354,7 @@ class FailuresControllerTest : public RestControllersTest {
     return entry;
   }
   void publish() const { g_core.failures_response = answer.SerializeAsString(); }
-  strings commands(const std::string &query) { return strings_of(parse(*send(controller, "GET", "/api/v2/failures", query)).at("entries"), "command"); }
+  string_list commands(const std::string &query) { return strings_of(parse(*send(controller, "GET", "/api/v2/failures", query)).at("entries"), "command"); }
 };
 
 TEST_F(FailuresControllerTest, EveryRouteNeedsItsGrant) {
@@ -424,12 +424,12 @@ TEST_F(FailuresControllerTest, FiltersByStatusAndCommand) {
   add(2, "check_disk", PB::Common::ResultCode::WARNING);
   publish();
 
-  for (const std::string status : {"warning", "WARN", "1"}) EXPECT_EQ(commands("status=" + status), (strings{"check_cpu", "check_disk"})) << status;
-  for (const std::string status : {"critical", "crit", "2"}) EXPECT_EQ(commands("status=" + status), strings{"check_disk"}) << status;
-  for (const std::string status : {"unknown", "3"}) EXPECT_EQ(commands("status=" + status), strings{"check_ping"}) << status;
+  for (const std::string status : {"warning", "WARN", "1"}) EXPECT_EQ(commands("status=" + status), (string_list{"check_cpu", "check_disk"})) << status;
+  for (const std::string status : {"critical", "crit", "2"}) EXPECT_EQ(commands("status=" + status), string_list{"check_disk"}) << status;
+  for (const std::string status : {"unknown", "3"}) EXPECT_EQ(commands("status=" + status), string_list{"check_ping"}) << status;
   for (const std::string status : {"ok", "0"}) EXPECT_TRUE(commands("status=" + status).empty()) << status;
   EXPECT_EQ(commands("command=CHECK_DISK").size(), 2u);
-  EXPECT_EQ(commands("command=load"), strings{"check_cpu"});  // the alias matches as well
+  EXPECT_EQ(commands("command=load"), string_list{"check_cpu"});  // the alias matches as well
 }
 
 TEST_F(FailuresControllerTest, TheLimitIsAppliedAfterTheFilter) {
@@ -439,7 +439,7 @@ TEST_F(FailuresControllerTest, TheLimitIsAppliedAfterTheFilter) {
   add(3, "check_ping", PB::Common::ResultCode::CRITICAL);
   publish();
 
-  EXPECT_EQ(commands("since=2&limit=1&status=critical"), strings{"check_disk"});
+  EXPECT_EQ(commands("since=2&limit=1&status=critical"), string_list{"check_disk"});
   // The core must not cut the list first, or the critical one is lost.
   EXPECT_EQ(g_core.failures_request.limit(), 0u);
   EXPECT_EQ(g_core.failures_request.since(), 2u);

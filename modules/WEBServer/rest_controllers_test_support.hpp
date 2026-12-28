@@ -33,7 +33,9 @@ namespace rest_test {
 
 namespace json = boost::json;
 
-typedef std::vector<std::string> strings;
+// Not "strings": Abseil, which newer protobuf headers include, has a global
+// namespace of that name.
+typedef std::vector<std::string> string_list;
 
 // --- a core that answers from memory ----------------------------------------
 
@@ -68,7 +70,7 @@ struct fake_core_state {
   std::vector<exec_call> execs;
   std::function<bool(const exec_call &, PB::Commands::ExecuteResponseMessage &)> on_exec;
 
-  strings reloads;
+  string_list reloads;
   bool reload_ok = true;
   // What a ${...} token expands to.
   std::map<std::string, std::string> paths;
@@ -210,8 +212,8 @@ class RestControllersTest : public ::testing::Test {
 
 inline json::value parse(Mongoose::Response &response) { return json::parse(response.getBody()); }
 
-inline strings strings_of(const json::value &list, const char *key) {
-  strings out;
+inline string_list strings_of(const json::value &list, const char *key) {
+  string_list out;
   for (const json::value &v : list.as_array()) out.emplace_back(v.at(key).as_string().c_str());
   return out;
 }
