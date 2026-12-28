@@ -19,6 +19,7 @@
 //   GET  /api/v2/discovery/recommendations
 //                                    modules worth enabling, from what the
 //                                    presence probes say is on the host
+//   GET  /api/v2/discovery/checks    checks worth adding, from the same
 //
 // Every route sits behind `discovery.run`, which only the `full` role (`*`) holds:
 // what runs on a host and what a stored login can see is more than an
@@ -28,9 +29,10 @@
 // when a module is loaded twice; the body and every other parameter are
 // ignored on purpose.
 //
-// What the routes answer - the JSON, and which modules to suggest - is worked
-// out in libs/discovery (discovery/discovery_api.hpp), shared with `nscp
-// discovery` on the command line; this class is the routes and the grant.
+// What the routes answer - the JSON, and which modules and
+// checks to suggest - is worked out in libs/discovery (discovery/
+// discovery_api.hpp, check_suggestions.hpp), shared with `nscp discovery` on
+// the command line; this class is the routes and the grant.
 //
 // Deliberately apart from /api/v2/facts next door: nothing a probe returns is
 // written to the fact document, a state report or a fleet upload.
@@ -45,4 +47,5 @@ class discovery_controller : public Mongoose::RegexpController {
   void list_probes(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
   void run_probe(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
   void recommendations(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
+  void suggested_checks(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response);
 };

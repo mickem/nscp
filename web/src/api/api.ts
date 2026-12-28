@@ -425,6 +425,30 @@ export interface DiscoveryRecommendations {
   notes: string[];
 }
 
+// One check the agent suggests from what is on the host
+// (GET /api/v2/discovery/checks).
+export interface DiscoveryCheck {
+  /** A stable, plain name ([a-z0-9_]): the alias the check becomes. */
+  id: string;
+  module: string;
+  command: string;
+  /** As typed after the command; empty for a check that runs on its defaults. */
+  arguments: string;
+  /** What was found on the host that it is suggested for, in a sentence. */
+  why: string;
+  tier: "recommended" | "optional";
+  /** A suggested schedule for passive monitoring, e.g. 5m. */
+  interval: string;
+  /** Offered to every host, not for anything found on this one. */
+  baseline: boolean;
+}
+
+export interface DiscoveryChecks {
+  checks: DiscoveryCheck[];
+  /** A presence probe that could not be asked, and why. */
+  notes: string[];
+}
+
 export interface EventEntry {
   index: number;
   event: string;
@@ -1133,6 +1157,17 @@ export const nsclientApi = createApi({
       keepUnusedDataFor: 300,
       extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
     }),
+    // The checks worth adding on this host. Runs the presence probes of the
+    // loaded modules, so it is kept like the recommendations are.
+    getDiscoveryChecks: builder.query<DiscoveryChecks, void>({
+      query: () => ({
+        url: "/v2/discovery/checks",
+        responseHandler,
+      }),
+      providesTags: ["Discovery"],
+      keepUnusedDataFor: 300,
+      extraOptions: { keepSessionOn403: true } satisfies ApiExtraOptions,
+    }),
     // The performance counters on this host: the pdh.counters discovery
     // probe (CheckSystem, Windows). A POST because a probe runs when asked;
     // it takes no arguments and the agent keeps nothing it returns.
@@ -1209,6 +1244,7 @@ export const {
   useGetDiscoveryProbesQuery,
   useRunDiscoveryProbeMutation,
   useGetDiscoveryRecommendationsQuery,
+  useGetDiscoveryChecksQuery,
   useGetChannelMetadataQuery,
   useGetEventsQuery,
   useClearEventsMutation,

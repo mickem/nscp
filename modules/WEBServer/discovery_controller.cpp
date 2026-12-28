@@ -3,6 +3,7 @@
 
 #include "discovery_controller.hpp"
 
+#include <discovery/check_suggestions.hpp>
 #include <discovery/discovery_api.hpp>
 #include <utility>
 
@@ -11,6 +12,7 @@ discovery_controller::discovery_controller(const int version, std::shared_ptr<se
     : RegexpController(version == 1 ? "/api/v1/discovery" : "/api/v2/discovery"), session(std::move(session)), core(core), plugin_id(plugin_id) {
   addRoute("GET", "/?$", this, &discovery_controller::list_probes);
   addRoute("GET", "/recommendations/?$", this, &discovery_controller::recommendations);
+  addRoute("GET", "/checks/?$", this, &discovery_controller::suggested_checks);
   addRoute("POST", "/([a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+)/?$", this, &discovery_controller::run_probe);
 }
 
@@ -35,6 +37,15 @@ void discovery_controller::recommendations(Mongoose::Request &request, boost::sm
   // shares: the two presence probes, the module list and the rules.
   response.get_headers()["Content-Type"] = "application/json";
   response.append(discovery_api::to_json(discovery_api::suggest(agent_of(core))));
+}
+
+void discovery_controller::suggested_checks(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
+  if (!session->is_logged_in("discovery.run", request, response)) return;
+  // The same answer as `nscp discovery --suggest-checks --json`, except that
+  // the command loads the modules that report volumes and tasks for its run
+  // and this only asks the ones that are loaded: a GET changes nothing.
+  response.get_headers()["Content-Type"] = "application/json";
+  response.append(discovery_api::to_json(discovery_api::suggest_checks(agent_of(core))));
 }
 
 void discovery_controller::list_probes(Mongoose::Request &request, boost::smatch &what, Mongoose::StreamResponse &response) {
