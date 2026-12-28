@@ -969,11 +969,8 @@ one an installer package may write to. Everything else (`etc`, `var`,
 Linux and Windows binaries only; without it the configure step fails looking for
 a file that does not exist for darwin.
 
-### Modules that are not built on macOS
+### What is missing on macOS
 
-`CheckLogFile` (`inotify`) reads a Linux kernel interface and is skipped with a
-reason at configure time. Its check, filters and output builders are
-platform-neutral; it is the fetch that needs a Darwin implementation (kqueue).
 `CheckDisk` is built, but its SMART reader is still a placeholder that says so
 (`smart_source_darwin.cpp`): SMART is behind IOKit plug-ins.
 

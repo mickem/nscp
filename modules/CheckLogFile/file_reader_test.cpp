@@ -5,6 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -375,4 +379,48 @@ TEST(file_reader_integration, only_new_tail_is_read_on_subsequent_call) {
   }
   ASSERT_EQ(1u, lines.size()) << "Expected exactly the single newly-appended line";
   EXPECT_EQ("2018-07-20 12:01:02 OK", lines[0]);
+}
+
+TEST(FileReaderReadRecords, ReturnsWhereTheReadEnded) {
+  std::istringstream is("one\ntwo\nthr");
+  std::vector<std::string> records;
+  const auto add = [&records](const std::string &r) { records.push_back(r); };
+  EXPECT_EQ(check_logfile::file_reader::read_records(is, 4, "\n", add), 11u);
+  EXPECT_EQ(records, (std::vector<std::string>{"two", "thr"}));
+}
+
+// A busy log: a line written while the file is being read is reported once,
+// whether this read or the next one gets to it. The file is larger than the
+// stream's buffer, so that this read does: once a stream has seen the end of a
+// file, libc++ does not look past it again.
+TEST(FileReaderReadRecords, ALineAppendedDuringTheReadIsReadOnce) {
+  const std::string path = ::testing::TempDir() + "nscp-read-records-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  const auto append = [&path](const std::string &text) { std::ofstream(path.c_str(), std::ios::binary | std::ios::app) << text; };
+  std::string contents;
+  for (int i = 0; i < 10000; i++) contents += "a line of filler\n";
+  append(contents);
+
+  std::size_t filler = 0;
+  std::vector<std::string> others;
+  const auto handler = [&](const std::string &record) {
+    if (record != "a line of filler") {
+      others.push_back(record);
+    } else if (filler++ == 0) {
+      append("during\n");
+    }
+  };
+  const auto read_from = [&](const std::uint64_t offset) {
+    std::ifstream is(path.c_str(), std::ios::in | std::ios::binary);
+    return check_logfile::file_reader::read_records(is, offset, "\n", handler);
+  };
+
+  const std::uint64_t end = read_from(0);
+  EXPECT_EQ(end, contents.size() + 7);
+  EXPECT_EQ(others, (std::vector<std::string>{"during"}));
+
+  append("after\n");
+  read_from(end);
+  EXPECT_EQ(others, (std::vector<std::string>{"during", "after"}));
+  EXPECT_EQ(filler, 10000u);
+  std::remove(path.c_str());
 }

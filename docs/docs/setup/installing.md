@@ -360,14 +360,11 @@ sudo /usr/local/sbin/uninstall-nsclient --purge    # remove them, and the accoun
 
 ### What is not in the macOS build yet
 
-One module is not built for macOS, because its data source is a Linux kernel
-interface rather than portable code, and one is built without one of its
-readers:
+One module is built without one of its readers:
 
 | Module            | Why                                                                     | Checks affected                                     |
 |-------------------|-------------------------------------------------------------------------|-----------------------------------------------------|
 | `CheckDisk`       | Built, but SMART is behind IOKit plug-ins and has no reader yet           | `check_smart` answers UNKNOWN saying so. Every other check of the module that is not Windows-only works |
-| `CheckLogFile`    | Its real-time mode watches files with `inotify`                          | `check_logfile` (itself portable, but in the same module) and the real-time log filters |
 
 `CheckSystem` is built and carries all 23 of its Linux commands, the host,
 network and software facts, the real-time filters and the system metrics. Its
@@ -390,6 +387,11 @@ rather than a zero that was never measured:
 | `check_temperature`, `check_sensors`, `check_cpu_frequency` | Always UNKNOWN. The sensors and per-core clocks are reachable only through private, version-specific interfaces.                                                                                                               |
 | `check_pending_reboot`, `check_hardware` | Always UNKNOWN: there is no macOS reader for them yet.                                                                                                                                                                                   |
 | `check_memory`                | `cached` counts file-backed and purgeable pages as free. Swap is created on demand, so its total can be 0.                                                                                                                                 |
+
+`CheckLogFile` is built with `check_logfile`, `check_csv` and the real-time log
+filters. It reads log *files*: most of what macOS itself logs goes to the unified
+log instead, which only the `log` command reads. The agent runs as `_nsclient`,
+so a log that account cannot read is reported as such.
 
 The process counters are the one gap an operator can close. The launchd job
 runs the agent as `_nsclient` through the `UserName` and `GroupName` keys in

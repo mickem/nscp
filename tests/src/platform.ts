@@ -28,9 +28,7 @@ export const onDarwin = process.platform === "darwin";
 export const onUnix = !onWindows;
 
 /**
- * The check modules the macOS build does not carry yet. CheckLogFile reads
- * the Linux kernel (inotify) and its `module.cmake` skips it on Darwin until
- * a Darwin data source exists;
+ * The check modules the macOS build does not carry yet:
  * PythonScript needs Boost.Python, which build-macos.yml leaves out.
  *
  * A suite that loads one of them gates on `describeWithModules(...)` in
@@ -43,7 +41,7 @@ export const onUnix = !onWindows;
  * and Windows these modules are always built, and a suite that quietly
  * skipped because one was missing there would be hiding a broken package.
  */
-const NOT_BUILT_ON_DARWIN: ReadonlySet<string> = new Set(["CheckLogFile", "PythonScript"]);
+const NOT_BUILT_ON_DARWIN: ReadonlySet<string> = new Set(["PythonScript"]);
 
 /** True when this platform's build carries `module`. */
 export function moduleBuiltHere(module: string): boolean {

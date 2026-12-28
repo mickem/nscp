@@ -5,13 +5,12 @@
 
 #include <algorithm>
 #include <boost/filesystem.hpp>
-#include <cerrno>
-#include <cstring>
 #include <error/error.hpp>
 #include <nscapi/macros.hpp>
 #include <nscapi/nscapi_core_helper.hpp>
 #include <nscapi/nscapi_helper_singleton.hpp>
 #include <parsers/filter/realtime_helper.hpp>
+#include <set>
 #include <simple_timer.hpp>
 #include <str/utils.hpp>
 #include <threads/guarded_thread.hpp>
@@ -26,11 +25,16 @@
 #endif
 
 #ifndef WIN32
-#include <poll.h>
-#include <sys/inotify.h>
+#include "log_watcher.hpp"
 #endif
 
 typedef parsers::where::realtime_filter_helper<runtime_data, filters::filter_config_object> filter_helper;
+
+#ifndef WIN32
+namespace {
+constexpr int max_wait_ms = 60 * 1000;
+}
+#endif
 
 void real_time_thread::thread_proc() {
   filter_helper helper(core, plugin_id);
@@ -56,12 +60,15 @@ void real_time_thread::thread_proc() {
         }
       }
 #else
-      if (boost::filesystem::is_regular_file(path)) {
-        logs.push_back(path.string());
-      } else {
-        NSC_LOG_ERROR("Failed to find folder for " + object->get_alias() + ": " + path.string());
+      // A file that is not there yet is still handed to the watcher, which
+      // reports it and, where it can, waits for it.
+      boost::system::error_code ec;
+      const boost::filesystem::file_status status = boost::filesystem::status(path, ec);
+      if (boost::filesystem::exists(status) && !boost::filesystem::is_regular_file(status)) {
+        NSC_LOG_ERROR("Not a regular file, so it will not be monitored, for " + object->get_alias() + ": " + path.string());
         continue;
       }
+      logs.push_back(path.string());
 #endif
     }
     helper.add_item(object, data, "logfile");
@@ -95,27 +102,12 @@ void real_time_thread::thread_proc() {
     // ok/stale processing, and the stop event has to stay waitable.
     NSC_LOG_ERROR("No log folders could be watched, only time-based processing will run");
   }
-  unsigned int wait_failures = 0;
 #else
-
-  struct pollfd pollfds[2] = {{inotify_init(), POLLIN | POLLPRI, 0}, {stop_signal_.wait_fd(), POLLIN, 0}};
-  if (pollfds[0].fd < 0) {
-    // Most likely fs.inotify.max_user_instances exhausted - which is exactly
-    // what the leak fixed below used to cause. Keep polling the stop fd so the
-    // thread stays joinable and time-based processing still runs.
-    NSC_LOG_ERROR("Failed to create inotify instance, only time-based processing will run: " + error::lookup::last_error(errno));
-  }
-
-  std::vector<int> wds(files_list.size(), -1);
-  for (std::size_t i = 0; i < files_list.size(); i++) {
-    if (pollfds[0].fd < 0) break;
-    wds[i] = inotify_add_watch(pollfds[0].fd, files_list[i].c_str(), IN_MODIFY);
-    if (wds[i] < 0) {
-      NSC_LOG_ERROR("Failed to watch file (it will not be monitored): " + files_list[i] + ": " + error::lookup::last_error(errno));
-    }
-  }
-
+  std::vector<std::string> watch_errors;
+  const std::unique_ptr<log_watcher::watcher> watcher = log_watcher::create(files_list, stop_signal_.wait_fd(), watch_errors);
+  for (const std::string &error : watch_errors) NSC_LOG_ERROR(error);
 #endif
+  unsigned int wait_failures = 0;
 
   helper.touch_all();
 
@@ -132,6 +124,7 @@ void real_time_thread::thread_proc() {
     filter_helper::op_duration dur = helper.find_minimum_timeout();
     if (!startup_done && (!dur || dur.value() > boost::posix_time::milliseconds(500))) dur = boost::posix_time::milliseconds(500);
     std::string trigger_folder;
+    std::set<std::string> replaced;
 #ifdef WIN32
     DWORD dwWaitTime = INFINITE;
     if (dur && dur.value().total_milliseconds() < 0)
@@ -165,49 +158,31 @@ void real_time_thread::thread_proc() {
       continue;
     }
 #else
-
-#define EVENT_SIZE (sizeof(struct inotify_event))
-#define BUF_LEN (1024 * (EVENT_SIZE + 16))
-
-    int timeout = 1000 * 60;
-    if (dur) timeout = dur.value().total_milliseconds();
-    alignas(struct inotify_event) char buffer[BUF_LEN];
-    int length = poll(pollfds, 2, timeout);
-    if (!length) {
-      continue;
-    } else if (length < 0) {
-      NSC_LOG_ERROR("read failed!");
-      continue;
-    } else if (pollfds[1].revents != 0) {
-      // break, not return: the cleanup after the loop removes the watches and
-      // closes the inotify fd. Returning here leaked one inotify instance per
-      // stop/start cycle, and after fs.inotify.max_user_instances cycles
-      // (default 128) inotify_init() starts failing for good.
-      break;
-    } else if (pollfds[0].revents != 0) {
-      length = read(pollfds[0].fd, buffer, BUF_LEN);
-      // All bounds arithmetic in size_t: event->len is a uint32_t, and
-      // folding it into an int could wrap negative and pass the check.
-      const std::size_t bytes_read = length > 0 ? static_cast<std::size_t>(length) : 0;
-      for (std::size_t j = 0; bytes_read - j >= EVENT_SIZE;) {
-        const auto *event = reinterpret_cast<const struct inotify_event *>(&buffer[j]);
-        if (bytes_read - j - EVENT_SIZE < event->len) break;
-        // The watches are on regular files, so events carry len == 0 and no
-        // name: reading event->name ran strlen over the next event (or past
-        // the bytes read). Map the watch descriptor back to its file instead.
-        // A negative wd (IN_Q_OVERFLOW) names no watch, and must not match a
-        // slot whose inotify_add_watch failed and was stored as -1.
-        if (event->wd >= 0 && (event->mask & IN_Q_OVERFLOW) == 0) {
-          const auto it = std::find(wds.begin(), wds.end(), event->wd);
-          if (it != wds.end()) trigger_folder = files_list[it - wds.begin()];
-        }
-        j += EVENT_SIZE + event->len;
+    // Never longer than a minute: a change no event was reported for (a file
+    // that could not be watched, or on Linux one that was rotated) is then
+    // still found.
+    long long timeout = max_wait_ms;
+    if (dur) timeout = std::max(0LL, std::min<long long>(max_wait_ms, dur.value().total_milliseconds()));
+    log_watcher::event what;
+    std::string wait_error;
+    const log_watcher::wait_result reason = watcher->wait(static_cast<int>(timeout), what, wait_error);
+    if (reason == log_watcher::wait_result::stopped) break;
+    if (reason == log_watcher::wait_result::failed) {
+      // A wait that fails returns at once, so without a budget the loop would
+      // spin on it.
+      if (++wait_failures == 1) NSC_LOG_ERROR("Failed to wait for log file changes: " + wait_error);
+      if (wait_failures > 100) {
+        NSC_LOG_ERROR("Too many wait failures in the logfile loop, giving up on realtime monitoring");
+        break;
       }
-    } else {
-      NSC_LOG_ERROR("Strange, please report this...");
+      continue;
     }
+    // A timeout is processed like a change: it is what submits the `maximum
+    // age` message.
+    trigger_folder = what.file;
+    replaced = what.replaced;
 #endif
-    helper.process_items(std::shared_ptr<runtime_data::transient_data_impl>(new runtime_data::transient_data_impl(trigger_folder)));
+    helper.process_items(std::shared_ptr<runtime_data::transient_data_impl>(new runtime_data::transient_data_impl(trigger_folder, replaced)));
   }
 
 #ifdef WIN32
@@ -216,16 +191,6 @@ void real_time_thread::thread_proc() {
   for (std::size_t i = 1; i < handles.size(); i++) {
     FindCloseChangeNotification(handles[i]);
   }
-#else
-  if (pollfds[0].fd >= 0) {
-    for (std::size_t i = 0; i < wds.size(); i++) {
-      if (wds[i] >= 0) inotify_rm_watch(pollfds[0].fd, wds[i]);
-    }
-    close(pollfds[0].fd);
-  }
-  // pollfds[1].fd is the stop_signal read end, which stop() owns and closes
-  // after the join - closing it here would leave stop() operating on a stale
-  // (possibly reused) descriptor.
 #endif
   return;
 }
