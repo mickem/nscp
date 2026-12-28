@@ -59,6 +59,9 @@ static bool is_verb(const std::string &command, const std::string &verb) {
   return command.size() > verb.size() && command.compare(0, verb.size(), verb) == 0 && (command[verb.size()] == ' ' || command[verb.size()] == '\t');
 }
 
+// As is_verb(), for a verb that means nothing on its own.
+static bool is_verb_with_arguments(const std::string &command, const std::string &verb) { return command.size() > verb.size() && is_verb(command, verb); }
+
 // The first line of a possibly multi-line text, trimmed. Lists get one line
 // per entry; `desc` shows the full text where there is room for it.
 static std::string first_line(const std::string &text) {
@@ -551,7 +554,7 @@ void cli_client::handle_command(const std::string &command) {
     if (!handler->get_core()->reload("delayed,service")) {
       NSC_LOG_ERROR("Failed to reload modules");
     }
-  } else if (command.size() > 6 && command.substr(0, 6) == "enable") {
+  } else if (is_verb_with_arguments(command, "enable")) {
     std::string name = command.substr(7);
     bool has_errors = false;
     {
@@ -589,7 +592,7 @@ void cli_client::handle_command(const std::string &command) {
       }
     }
     if (!has_errors) handler->output_message(name + " enabled successfully...");
-  } else if (command.size() > 7 && command.substr(0, 7) == "disable") {
+  } else if (is_verb_with_arguments(command, "disable")) {
     std::string name = command.substr(8);
     bool has_errors = false;
     {
@@ -627,7 +630,7 @@ void cli_client::handle_command(const std::string &command) {
       }
     }
     if (!has_errors) handler->output_message(name + " disabled successfully...");
-  } else if (command.size() > 4 && command.substr(0, 4) == "load") {
+  } else if (is_verb_with_arguments(command, "load")) {
     PB::Registry::RegistryRequestMessage rrm;
     PB::Registry::RegistryRequestMessage::Request *payload = rrm.add_payload();
     std::string name = command.substr(5);
@@ -646,7 +649,7 @@ void cli_client::handle_command(const std::string &command) {
       }
     }
     if (!has_errors) handler->output_message(name + " loaded successfully...");
-  } else if (command.size() > 6 && command.substr(0, 6) == "unload") {
+  } else if (is_verb_with_arguments(command, "unload")) {
     PB::Registry::RegistryRequestMessage rrm;
     PB::Registry::RegistryRequestMessage::Request *payload = rrm.add_payload();
     std::string name = command.substr(7);
@@ -673,7 +676,7 @@ void cli_client::handle_command(const std::string &command) {
     PB::Registry::RegistryResponseMessage response_message;
     create_registry_query(handler->get_core(), "", PB::Registry::ItemType::QUERY_ALIAS, response_message);
     handler->output_message(render_inventory({response_message}));
-  } else if (command.size() > 5 && command.substr(0, 4) == "desc") {
+  } else if (is_verb_with_arguments(command, "desc")) {
     const std::string name = boost::algorithm::trim_copy(command.substr(5));
     PB::Registry::RegistryResponseMessage response_message;
     create_registry_query(handler->get_core(), name, PB::Registry::ItemType::QUERY, response_message);
@@ -745,8 +748,8 @@ void cli_client::handle_command(const std::string &command) {
     // What the last diagnostics round left; asking never collects.
     const std::string section = boost::algorithm::trim_copy(command.substr(11));
     handler->output_message(client::render_diagnostics(handler->get_core()->get_diagnostics(section), section));
-  } else if (command.size() >= 7 && command.substr(0, 7) == "metrics") {
-    for (const metrics::metrics_store::values_map::value_type &v : metrics_store.get(command.substr(7))) {
+  } else if (is_verb(command, "metrics")) {
+    for (const metrics::metrics_store::values_map::value_type &v : metrics_store.get(boost::algorithm::trim_copy(command.substr(7)))) {
       handler->output_message(v.first + "=" + v.second);
     }
   } else if (command == "exec" || (command.size() > 5 && command.substr(0, 5) == "exec ")) {
@@ -785,7 +788,7 @@ void cli_client::handle_command(const std::string &command) {
     } catch (...) {
       handler->output_message("Unknown exception");
     }
-  } else if (command.size() >= 8 && command.substr(0, 8) == "settings") {
+  } else if (is_verb(command, "settings")) {
     namespace pf = nscapi::protobuf::functions;
 
     pf::settings_query q(handler->get_plugin_id());
