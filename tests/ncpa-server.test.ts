@@ -297,6 +297,17 @@ describe("NCPA server", () => {
     let nscp: NscpInstance;
     const SYSTEM = "CheckSystem";
 
+    /**
+     * On Windows the collector measures a process between two of its ticks:
+     * until the second one, the agent's own CPU use is left out as not known.
+     */
+    async function ownCpuIsKnown(): Promise<boolean> {
+      const res = await get(`/api/processes?token=${TOKEN}`);
+      const rows = (res.body.processes ?? []) as { name: string; cpu_percent?: unknown }[];
+      const exe = onWindows ? "nscp.exe" : "nscp";
+      return rows.some((p) => p.name === exe && p.cpu_percent !== undefined);
+    }
+
     /** Poll until the collectors have warmed up and the first facts round ran. */
     async function waitForTree(): Promise<void> {
       const deadline = Date.now() + 60_000;
@@ -311,7 +322,8 @@ describe("NCPA server", () => {
           mem.body.total !== undefined &&
           cpu.body.count !== undefined &&
           sys.body.system?.system !== undefined &&
-          Object.keys(net.body.interface ?? {}).length > 0
+          Object.keys(net.body.interface ?? {}).length > 0 &&
+          (!onWindows || (await ownCpuIsKnown()))
         )
           return;
         await new Promise((r) => setTimeout(r, 500));
