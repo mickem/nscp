@@ -88,6 +88,9 @@ struct tree_sources {
   // Look up the owners a walk shows. The root walk on Windows leaves them out:
   // each lookup of a domain account can block for seconds.
   bool process_owner = true;
+  // Random text for every request, which the separators of the process list
+  // are made with (process_scope::token).
+  std::string separator_token;
   platform os_platform = native_platform;
 };
 
@@ -142,6 +145,10 @@ struct process_scope {
   bool owner = true;
   // The CPU use over the last second (delta=true).
   bool cpu = true;
+  // Goes into the separators between the fields and the processes. Any user
+  // picks the name and command line of their processes, so a separator they
+  // know could be put in one, to forge a path or a whole process.
+  std::string token;
 };
 query process_query(const bound_check *check, const std::string &select, const process_scope &scope, platform os = native_platform);
 
@@ -224,10 +231,10 @@ struct process_row {
   // the check could not read them.
   boost::optional<double> cpu_percent, mem_percent, mem_vms, mem_rss;
 };
-// `details` is the process_scope the query was made with. count, when given,
-// is check_process's own count of the processes.
+// `scope` is what the query was made with. count, when given, is
+// check_process's own count of the processes.
 bool parse_processes(const std::string &message, std::vector<process_row> &rows, platform os = native_platform, std::size_t *count = nullptr,
-                     bool details = true);
+                     const process_scope &scope = process_scope());
 // The check_process filter selecting the processes a request asks for: name=,
 // exe=, username= and cmd= (with match= search or regex), and the lowest
 // cpu_percent=, mem_percent=, mem_rss= and mem_vms=, the last two in `units`.

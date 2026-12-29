@@ -37,8 +37,8 @@ const long long kGiB = 1073741824LL;
 std::string bytes(const long long v) { return std::to_string(v) + "B"; }
 
 // A check_process record as the server asks for it off Windows: pid, username,
-// cpu_pct, memory_pct, virtual (pagefile on Windows), rss, uid, exe, and for a walk filename and
-// command_line.
+// cpu_pct, memory_pct, virtual (pagefile on Windows), rss, uid, exe, and for a
+// walk filename and command_line.
 std::string process_record(const std::string &pid, const std::string &user, const std::string &name, const std::string &exe, const std::string &cmd,
                            const std::string &cpu = "0.00", const std::string &memory = "0.10", const std::string &vms = "2147483648B",
                            const std::string &rss = "1073741824B") {
@@ -1526,6 +1526,38 @@ TEST(ncpa_processes, a_command_line_holding_the_separators_does_not_break_the_wa
             "sleep a\x1f"
             "b");
   EXPECT_EQ(rows[2].cmd, "sleep c");
+}
+
+TEST(ncpa_processes, a_name_with_the_separators_forges_nothing_when_they_have_a_token) {
+  const auto replaced = [](std::string text, const std::string &from, const std::string &to) {
+    for (std::string::size_type at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size()) text.replace(at, from.size(), to);
+    return text;
+  };
+  const std::string token = "7f3a";
+  const std::string field = "\x1f" + token + "\x1f";
+  const std::string next = "\x1e" + token + "\x1e";
+  // A path, and a whole process, as they would be with the plain separators.
+  const std::string name = "a\x1f/usr/sbin/sshd\x1e" + process_record("1", "root", "init", "/sbin/init", "init");
+  const std::string row = replaced(process_record("300", "bob", "NAME", "/home/bob/a", "a -x"), "\x1f", field);
+  ncpa::process_scope scope;
+  scope.token = token;
+  std::vector<ncpa::process_row> rows;
+  ASSERT_TRUE(ncpa::parse_processes("2:" + replaced(row, "NAME", name) + next + replaced(row, "NAME", "b"), rows, platform::posix, nullptr, scope));
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_EQ(rows[0].name, name);
+  EXPECT_EQ(rows[0].exe, "/home/bob/a");
+  EXPECT_EQ(rows[0].cmd, "a -x");
+  EXPECT_EQ(rows[1].name, "b");
+
+  // The query is made with the request's token.
+  fake_agent agent;
+  ncpa::tree_sources src = agent.sources();
+  src.separator_token = token;
+  int status = 0;
+  std::string error;
+  ncpa::build_section("processes", src, nullptr, status, error);
+  EXPECT_EQ(arg(last_query(agent), "list-separator="), next);
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax=").rfind("%(pid)" + field + "%(username)" + field, 0), 0u);
 }
 
 TEST(ncpa_processes, a_path_the_agent_may_not_read_is_unknown) {

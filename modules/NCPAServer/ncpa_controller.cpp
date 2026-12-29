@@ -8,6 +8,8 @@
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/host_name.hpp>
 #include <boost/json.hpp>
+#include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include <chrono>
 #include <list>
 #include <nscapi/macros.hpp>
@@ -223,6 +225,7 @@ void ncpa_controller::tree(const std::vector<std::string> &path, const ncpa::for
   }
   ncpa::tree_sources src = tree_sources(args);
   src.units = ctx.opts.units;
+  src.separator_token = boost::uuids::to_string(boost::uuids::random_generator()());
   ncpa::node_ptr root;
   int status = 0;
   if (path.empty()) {

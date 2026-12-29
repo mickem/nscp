@@ -19,10 +19,9 @@ the service there and not only the holder of the token.
   a text. The same caller can already read the command lines in a walk.
 - A process name is chosen by whoever starts the process. In a check's list a
   `|` in it is written `/` and a control character as a space, so it cannot
-  add a line or a perfdata value of its own. A name that holds the ASCII
-  record and unit separators can still add a process that does not exist to
-  the list and its totals. The count and the status are `check_process`'s own
-  and are not affected.
+  add a line or a perfdata value of its own. Neither can a name or a command
+  line pass for another field or another process, in a check or a walk: the
+  separators the list is read with are random for every request.
 
 **What to do:** nothing if your monitoring server's users may see which
 accounts run what. Otherwise add `short_output=1` to the `processes` checks,

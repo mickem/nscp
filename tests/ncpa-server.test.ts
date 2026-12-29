@@ -15,6 +15,7 @@
  * `allowed hosts` gets no answer at all: its connection is dropped as it is
  * accepted, before the TLS handshake.
  */
+import { spawn } from "child_process";
 import * as fs from "fs";
 import * as net from "net";
 import * as os from "os";
@@ -715,6 +716,35 @@ describe("NCPA server", () => {
         returncode: 3,
         stdout: "UNKNOWN: The processes filter mem_rss= takes a number, not lots.",
       });
+    });
+
+    it("does not take the separators in a process name for its own (Linux)", async () => {
+      if (onWindows || onDarwin) return;
+      // Any user can name a program like this: a path and a second process, if
+      // the server read it with separators the name can hold.
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ncpa-name-"));
+      const name = "a\x1fforged\x1e1\x1froot\x1f0\x1f0\x1f0B\x1f0B\x1f0\x1fghost";
+      const file = path.join(dir, name);
+      fs.copyFileSync("/bin/sleep", file);
+      fs.chmodSync(file, 0o755);
+      const child = spawn(file, ["60"], { stdio: "ignore" });
+      try {
+        await new Promise((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        const res = await get(`/api/processes?token=${TOKEN}`).expect(200);
+        type Row = { pid: number; name: string; exe: string };
+        const rows = res.body.processes as Row[];
+        const mine = rows.filter((p) => p.pid === child.pid);
+        expect(mine).toHaveLength(1);
+        expect(mine[0].name).toBe(name);
+        expect(mine[0].exe).toBe(fs.realpathSync(file));
+        expect(rows.filter((p) => p.name === "ghost")).toEqual([]);
+      } finally {
+        child.kill("SIGKILL");
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it("answers a child that does not exist like NCPA, in list and in check mode", async () => {

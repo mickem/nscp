@@ -32,12 +32,25 @@ const char *const kRowSeparator = ",";
 const char kField = '\x1f';
 const char *const kRecordSeparator = "\x1e";
 
-std::string record(const std::vector<std::string> &keywords) {
+std::string record(const std::vector<std::string> &keywords, const std::string &separator = std::string(1, kField)) {
   std::string out;
   for (const std::string &k : keywords) {
-    if (!out.empty()) out += kField;
+    if (!out.empty()) out += separator;
     out += "%(" + k + ")";
   }
+  return out;
+}
+
+// `separator`, made unguessable with `token` when there is one.
+std::string with_token(const std::string &separator, const std::string &token) { return token.empty() ? separator : separator + token + separator; }
+
+std::vector<std::string> split_at(const std::string &text, const std::string &separator) {
+  std::vector<std::string> out;
+  std::string::size_type begin = 0;
+  for (std::string::size_type end; (end = text.find(separator, begin)) != std::string::npos; begin = end + separator.size()) {
+    out.push_back(text.substr(begin, end - begin));
+  }
+  out.push_back(text.substr(begin));
   return out;
 }
 
@@ -46,10 +59,12 @@ std::string record(const std::vector<std::string> &keywords) {
 // than `fields` is left out - unless `rest_in_last` and it has more, when the
 // last field (a command line) takes the rest of the row, separators and all.
 // A separator inside a value can also split one row in two, so the list may
-// have more rows than `count`, but never fewer.
+// have more rows than `count`, but never fewer. `token` is the one the
+// separators of the query were made with.
 bool split_records(const std::string &message, const std::size_t fields, std::vector<std::vector<std::string> > &out, const bool rest_in_last = false,
-                   std::size_t *total = nullptr) {
+                   std::size_t *total = nullptr, const std::string &token = std::string()) {
   out.clear();
+  const std::string field = with_token(std::string(1, kField), token);
   const std::string::size_type colon = message.find(':');
   if (colon == std::string::npos) return false;
   unsigned long long count = 0;
@@ -57,12 +72,11 @@ bool split_records(const std::string &message, const std::size_t fields, std::ve
   if (total != nullptr) *total = static_cast<std::size_t>(count);
   const std::string list = message.substr(colon + 1);
   std::vector<std::string> rows;
-  if (!list.empty()) boost::algorithm::split(rows, list, boost::algorithm::is_any_of(kRecordSeparator));
+  if (!list.empty()) rows = split_at(list, with_token(kRecordSeparator, token));
   for (const std::string &row : rows) {
-    std::vector<std::string> f;
-    boost::algorithm::split(f, row, [](const char c) { return c == kField; });
+    std::vector<std::string> f = split_at(row, field);
     if (rest_in_last && f.size() > fields) {
-      for (std::size_t i = fields; i < f.size(); ++i) f[fields - 1] += kField + f[i];
+      for (std::size_t i = fields; i < f.size(); ++i) f[fields - 1] += field + f[i];
       f.resize(fields);
     }
     if (f.size() == fields) out.push_back(f);
@@ -592,8 +606,8 @@ query process_query(const bound_check *check, const std::string &select, const p
   if (scope.owner) q.arguments.push_back("resolve-owner=true");
   if (scope.cpu) q.arguments.push_back("delta=true");
   q.arguments.push_back("top-syntax=%(count):%(list)");
-  q.arguments.push_back("detail-syntax=" + record(process_keywords(os, scope.details)));
-  q.arguments.push_back(std::string("list-separator=") + kRecordSeparator);
+  q.arguments.push_back("detail-syntax=" + record(process_keywords(os, scope.details), with_token(std::string(1, kField), scope.token)));
+  q.arguments.push_back("list-separator=" + with_token(kRecordSeparator, scope.token));
   q.arguments.push_back("empty-syntax=0:");
   q.arguments.push_back("empty-state=ignored");
   q.arguments.push_back("byte-unit=B");
@@ -1119,11 +1133,10 @@ node_ptr build_services(const service_states &services, const request_params &pa
   return std::make_shared<services_node>(services, params, status);
 }
 
-bool parse_processes(const std::string &message, std::vector<process_row> &rows, const platform os, std::size_t *count, const bool details) {
-  const std::vector<std::string> keywords = process_keywords(os, details);
+bool parse_processes(const std::string &message, std::vector<process_row> &rows, const platform os, std::size_t *count, const process_scope &scope) {
+  const std::vector<std::string> keywords = process_keywords(os, scope.details);
   std::vector<std::vector<std::string> > records;
-  // The command line is the last field, and the one that can hold anything.
-  if (!split_records(message, keywords.size(), records, true, count)) return false;
+  if (!split_records(message, keywords.size(), records, true, count, scope.token)) return false;
   const auto percent = [](const std::string &text, boost::optional<double> &out) {
     double v = 0;
     if (str::no_locale::parse_double(text, v)) out = v;
@@ -1150,7 +1163,7 @@ bool parse_processes(const std::string &message, std::vector<process_row> &rows,
     }
     if (r.username.empty()) r.username = "Unknown";
     r.name = f[next++];
-    if (details) {
+    if (scope.details) {
       r.exe = f[next++];
       r.cmd = f[next];
     }
@@ -1419,11 +1432,12 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
     scope.details = !bound;
     scope.owner = !param_values(src.params, "username").empty() || (bound ? !param_true(src.params, "short_output") : src.process_owner);
     scope.cpu = src.process_cpu || cpu_filter;
+    scope.token = src.separator_token;
     std::string message;
     std::vector<process_row> rows;
     std::size_t count = 0;
     int code = src.run(process_query(check, select, scope, src.os_platform), message);
-    bool parsed = parse_processes(message, rows, src.os_platform, &count, scope.details);
+    bool parsed = parse_processes(message, rows, src.os_platform, &count, scope);
     if (!parsed && src.os_platform == platform::windows && scope.cpu && !cpu_filter) {
       // CheckSystem on Windows only knows the CPU use while its collector
       // samples it (`process cpu`), and refuses delta=true otherwise. The
@@ -1434,7 +1448,7 @@ node_ptr build_section(const std::string &name, const tree_sources &src, const b
       // check_process looks at the rest, so only this one names what is wrong.
       message.clear();
       code = src.run(process_query(check, select, scope, src.os_platform), message);
-      parsed = parse_processes(message, rows, src.os_platform, &count, scope.details);
+      parsed = parse_processes(message, rows, src.os_platform, &count, scope);
     }
     if (bound) status = code;
     if (!scope.owner) {
