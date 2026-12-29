@@ -10,10 +10,12 @@ log of an Apple or other NVMe SSD and for the SMART attributes of a SATA drive,
 with the same keywords, thresholds and output as elsewhere (`source=iokit`).
 No `smartctl` is needed.
 
-- **Not yet proven on a physical Mac.** The reader is tested on virtual
-  machines, which have no SMART to read, and on canned data. Compare its first
-  answers with `smartctl -a /dev/disk0` before you rely on it, and please
-  report a difference.
+- **Proven on NVMe, not on SATA.** On the internal SSD of an Apple silicon Mac
+  every value matched `smartctl`. That run was as an administrator's account
+  without root; whether the `_nsclient` service account may read the drive is
+  not established, and a refusal shows as `UNKNOWN` naming the drive. No SATA
+  drive has been read: compare its first answers with `smartctl -a` before you
+  rely on them, and please report a difference.
 - **A check that was `UNKNOWN` can now alert.** If a Mac already runs
   `check_smart`, its default thresholds take effect: a drive that predicts its
   own failure is `CRITICAL`; media errors or more than 80% wear is `WARNING`.

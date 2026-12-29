@@ -15,9 +15,12 @@ The data is read natively, with no `smartctl` or vendor tool installed:
 | macOS    | NVMe       | The SMART / Health Information log page, through the IOKit plug-in of a driver that publishes `NVMe SMART Capable` (`source=iokit`) |
 | macOS    | SATA/ATA   | IDENTIFY and the SMART commands, through the IOKit plug-in of a driver that publishes `SMART Capable` (`source=iokit`) |
 
-The macOS reader is new and has not been run against a physical drive: it is
-tested on virtual machines, which have no SMART, and on canned data. Compare
-a Mac's first answers with `smartctl -a /dev/disk0` before relying on them. A
+The macOS reader is new. Its NVMe half has been compared with `smartctl` on
+the internal SSD of one Apple silicon Mac, where every value matched, run as
+an administrator's account without root; whether the agent's own service
+account may read the drive has not been established. Its SATA half has not
+met a physical drive: it is tested on canned data only, so compare a SATA
+drive's first answers with `smartctl -a` before relying on them. A
 Mac's drives are its whole disks (`/dev/disk0`); a mounted disk image is
 one of them, with `smart_state=unsupported`.
 
