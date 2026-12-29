@@ -120,11 +120,7 @@ TEST(OnboardingIdentity, GeneratesEd25519KeyAndValidCsr) {
   const pkey_ptr csr_key(X509_REQ_get_pubkey(req.get()));
   ASSERT_TRUE(csr_key);
   EXPECT_EQ(X509_REQ_verify(req.get(), csr_key.get()), 1) << "CSR signature should verify with its own public key";
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
   EXPECT_EQ(EVP_PKEY_eq(csr_key.get(), key.get()), 1) << "CSR public key should match the private key";
-#else
-  EXPECT_EQ(EVP_PKEY_cmp(csr_key.get(), key.get()), 1) << "CSR public key should match the private key";
-#endif
 }
 
 TEST(OnboardingIdentity, UsesRequestedCommonName) {
