@@ -321,8 +321,9 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   //
   // The owner is resolved here although check_process keeps resolve-owner off
   // by default: Checkmk's process discovery and rules match on the user.
-  // fill_process_owner() caches SID -> name per thread, so only the first
-  // fetch after a new account appears pays for LookupAccountSid. A process
+  // fill_process_owner() caches SID -> name for the whole agent, so only the
+  // first fetch after a new account appears pays for LookupAccountSid, and an
+  // account it could not name is tried again after a few minutes. A process
   // whose token cannot be opened (protected/system) keeps an empty user; one
   // whose SID has no name reports the SID string instead.
   for (int i = 0; i < request.arguments_size(); i++) {

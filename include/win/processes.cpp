@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
 #include <bytes/buffer.hpp>
+#include <chrono>
 #include <error/error.hpp>
 #include <handle.hpp>
 #include <map>
@@ -16,6 +17,7 @@
 #include <str/xtos.hpp>
 #include <string>
 #include <vector>
+#include <win/account_name_cache.hpp>
 #include <win/processes.hpp>
 #include <win/psapi.hpp>
 #include <win/registry.hpp>
@@ -45,15 +47,29 @@ typedef hlp::handle<HANDLE, generic_closer> generic_handle;
 namespace win_list_processes {
 
 namespace {
+// Every scan on every thread shares this one, so a host whose processes are all
+// owned by a few accounts (SYSTEM, the logged-in user, service accounts)
+// resolves each name once. At namespace scope rather than a function-local
+// static: MSVC guards the initialisation of those with thread-local storage,
+// which Windows XP does not set up for a DLL that is loaded at run time, as
+// every module is.
+account_name_cache owner_names(std::chrono::minutes(5));
+
+bool lookup_account_name(const PSID sid, std::string &account) {
+  WCHAR name[256];
+  WCHAR domain[256];
+  DWORD name_len = 256;
+  DWORD domain_len = 256;
+  SID_NAME_USE use;
+  if (!LookupAccountSidW(nullptr, sid, name, &name_len, domain, &domain_len, &use)) return false;
+  account = utf8::cvt<std::string>(domain_len > 0 ? (std::wstring(domain) + L"\\" + name) : std::wstring(name));
+  return true;
+}
+
 // Fill the process owner (username = DOMAIN\name, sid = SID string) from the
 // process token. Best-effort: opening the token or resolving the name fails for
-// system/protected processes, leaving the fields empty. SID->name resolution is
-// cached per thread because a SID never changes account, so a host whose
-// processes are all owned by a few accounts (SYSTEM, the logged-in user, service
-// accounts) resolves each name once instead of once per process.
+// system/protected processes, leaving the fields empty.
 void fill_process_owner(HANDLE handle, process_info &entry) {
-  static thread_local std::map<std::string, std::string> sid_name_cache;
-
   generic_handle token;
   if (!OpenProcessToken(handle, TOKEN_QUERY, token.ref())) return;
 
@@ -62,7 +78,7 @@ void fill_process_owner(HANDLE handle, process_info &entry) {
   if (len == 0) return;
   std::vector<BYTE> buf(len);
   if (!GetTokenInformation(token, TokenUser, buf.data(), len, &len)) return;
-  PSID psid = reinterpret_cast<TOKEN_USER *>(buf.data())->User.Sid;
+  const PSID psid = reinterpret_cast<TOKEN_USER *>(buf.data())->User.Sid;
   if (!psid || !IsValidSid(psid)) return;
 
   LPWSTR sid_str = nullptr;
@@ -72,26 +88,13 @@ void fill_process_owner(HANDLE handle, process_info &entry) {
   }
 
   const std::string sid_key = entry.sid.get();
-  if (!sid_key.empty()) {
-    const auto it = sid_name_cache.find(sid_key);
-    if (it != sid_name_cache.end()) {
-      entry.username = it->second;
-      return;
-    }
+  if (sid_key.empty()) {
+    // Nothing to remember the name by.
+    std::string username;
+    if (lookup_account_name(psid, username)) entry.username = username;
+    return;
   }
-
-  std::string username;
-  WCHAR name[256];
-  WCHAR domain[256];
-  DWORD name_len = 256;
-  DWORD domain_len = 256;
-  SID_NAME_USE use;
-  if (LookupAccountSidW(nullptr, psid, name, &name_len, domain, &domain_len, &use)) {
-    const std::wstring full = domain_len > 0 ? (std::wstring(domain) + L"\\" + name) : std::wstring(name);
-    username = utf8::cvt<std::string>(full);
-    entry.username = username;
-  }
-  if (!sid_key.empty()) sid_name_cache[sid_key] = username;  // cache misses too, so we don't retry
+  entry.username = owner_names.resolve(sid_key, [psid](std::string &name) { return lookup_account_name(psid, name); });
 }
 
 // Store a full image path as filename and its last component as exe.
