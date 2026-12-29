@@ -390,10 +390,11 @@ TEST_F(NcpaModule, AWebUserReadsAndRunsChecksWithoutArgumentsByDefault) {
   const std::string grants = written(core(), kRoles, "nagiosxi");
   const std::list<std::string> list = str::utils::split_lst(grants, ",");
   const auto has = [&list](const std::string &g) { return std::find(list.begin(), list.end(), g) != list.end(); };
-  for (const char *g : {"info.get", "modules.list", "settings.get", "logs.list", "discovery.run", "queries.list", "queries.execute.noargs"}) {
+  for (const char *g : {"info.get", "modules.list", "settings.get", "logs.list", "queries.list", "queries.execute.noargs"}) {
     EXPECT_TRUE(has(g)) << g << " missing from " << grants;
   }
-  for (const char *g : {"queries.execute", "modules.load", "modules.enable", "settings.save", "settings.put", "settings.delete", "*"}) {
+  // discovery.run is an administrator's grant: only the built-in `full` role holds it.
+  for (const char *g : {"queries.execute", "modules.load", "modules.enable", "settings.save", "settings.put", "settings.delete", "discovery.run", "*"}) {
     EXPECT_FALSE(has(g)) << g << " in " << grants;
   }
 }
@@ -406,7 +407,9 @@ TEST_F(NcpaModule, AllowingChangesAddsModulesAndSavingButNeverSettingsPut) {
   const std::string grants = written(core(), kRoles, "nagiosxi");
   const std::list<std::string> list = str::utils::split_lst(grants, ",");
   const auto has = [&list](const std::string &g) { return std::find(list.begin(), list.end(), g) != list.end(); };
-  for (const char *g : {"queries.execute", "modules", "modules.load", "modules.unload", "modules.enable", "modules.disable", "settings.save"}) {
+  const std::list<std::string> changes = {"queries.execute", "modules", "modules.load", "modules.unload",
+                                          "modules.enable", "modules.disable", "settings.save", "discovery.run"};
+  for (const std::string &g : changes) {
     EXPECT_TRUE(has(g)) << g << " missing from " << grants;
   }
   EXPECT_FALSE(has("settings.put")) << grants;
@@ -442,6 +445,14 @@ TEST_F(NcpaModule, BadWebUserOptionsAreRefusedAndWriteNothing) {
            {"install", "--token", "s3cret", "--web-allow-changes"},
            {"install", "--token", "s3cret", "--web-user", "../roles"},
            {"install", "--token", "s3cret", "--web-user", "a b"},
+           // Names WEBServer uses itself: the role would be rewritten for everyone holding it.
+           {"install", "--token", "s3cret", "--web-user", "full"},
+           {"install", "--token", "s3cret", "--web-user", "Admin"},
+           // An empty token would be hashed and stored, for a user nobody can log in as.
+           {"install", "--token", "", "--web-user", "nagiosxi"},
+           {"install", "--token", ""},
+           // No such web user: nothing to move along.
+           {"token", "--set", "s3cret", "--web-user", "nagosxi"},
            {"token", "--set", "s3cret", "--web-user", "nagiosxi", "--backup"},
        }) {
     const PB::Commands::ExecuteResponseMessage::Response r = cli(args);
@@ -453,6 +464,8 @@ TEST_F(NcpaModule, BadWebUserOptionsAreRefusedAndWriteNothing) {
 // Rotating the token moves the web user along, so the monitoring server keeps
 // using the one secret.
 TEST_F(NcpaModule, SettingTheTokenCanMoveTheWebUserAlong) {
+  core().set_setting(kXiUser, "role", "nagiosxi");
+  core().set_setting(kXiUser, "password", "an-earlier-password");
   ASSERT_TRUE(load());
 
   const PB::Commands::ExecuteResponseMessage::Response r = cli({"token", "--set", "n3w", "--web-user", "nagiosxi"});
@@ -462,6 +475,89 @@ TEST_F(NcpaModule, SettingTheTokenCanMoveTheWebUserAlong) {
   EXPECT_EQ(token.rfind("pbkdf2-sha256$", 0), 0u) << token;
   EXPECT_EQ(written(core(), kXiUser, "password"), token);
   EXPECT_FALSE(core().was_updated("role"));
+}
+
+// A user or role of that name that this command did not write is left alone.
+TEST_F(NcpaModule, AWebUserNameAlreadyTakenIsRefused) {
+  core().set_setting("/settings/WEB/server/users/operator", "role", "full");
+  core().set_setting("/settings/WEB/server/users/operator", "password", kHashed);
+  core().set_setting(kRoles, "readers", "public,login.get");
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response user = cli({"install", "--token", "s3cret", "--web-user", "operator"});
+  EXPECT_NE(user.result(), PB::Common::ResultCode::OK);
+  EXPECT_NE(user.message().find("operator"), std::string::npos) << user.message();
+
+  const PB::Commands::ExecuteResponseMessage::Response role = cli({"install", "--token", "s3cret", "--web-user", "readers"});
+  EXPECT_NE(role.result(), PB::Common::ResultCode::OK);
+
+  EXPECT_TRUE(core().updated_settings().empty());
+}
+
+// The pair this command wrote - a user whose role has its own name - is its
+// own to update, which is how the level is changed.
+TEST_F(NcpaModule, InstallingTheSameWebUserAgainUpdatesIt) {
+  core().set_setting(kRoot, "token", kHashed);
+  core().set_setting(kXiUser, "role", "nagiosxi");
+  core().set_setting(kXiUser, "password", kHashed);
+  core().set_setting(kRoles, "nagiosxi", "public,login.get");
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--web-user", "nagiosxi", "--web-allow-changes"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_NE(written(core(), kRoles, "nagiosxi").find("settings.save"), std::string::npos);
+}
+
+// A rotation that does not name the web user still moves it: otherwise the
+// old token would go on opening the REST API.
+TEST_F(NcpaModule, AWebUserThatLogsInWithTheTokenFollowsARotation) {
+  const char *const kOther = "/settings/WEB/server/users/operator";
+  core().set_setting(kRoot, "token", kHashed);
+  core().set_setting(kXiUser, "role", "nagiosxi");
+  core().set_setting(kXiUser, "password", kHashed);
+  core().set_setting(kOther, "role", "full");
+  // A password of its own, not the token.
+  core().set_setting(kOther, "password", std::string(kHashed) + "00");
+  core().set_sections("/settings/WEB/server/users", {"nagiosxi", "operator"});
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"token", "--set", "n3w"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  const std::string token = written(core(), kRoot, "token");
+  EXPECT_NE(token, kHashed);
+  EXPECT_EQ(written(core(), kXiUser, "password"), token);
+  EXPECT_NE(r.message().find("nagiosxi"), std::string::npos) << r.message();
+  // A user with a password of its own is not the token's to move.
+  EXPECT_EQ(written(core(), kOther, "password"), "");
+}
+
+TEST_F(NcpaModule, AWebUserFollowsATokenSetByInstallToo) {
+  core().set_setting(kRoot, "token", kHashed);
+  core().set_setting(kXiUser, "role", "nagiosxi");
+  core().set_setting(kXiUser, "password", kHashed);
+  core().set_sections("/settings/WEB/server/users", {"nagiosxi"});
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"install", "--token", "n3w"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_EQ(written(core(), kXiUser, "password"), written(core(), kRoot, "token"));
+}
+
+// The backup token is nobody's password, so setting it moves nobody.
+TEST_F(NcpaModule, SettingTheBackupTokenLeavesWebUsersAlone) {
+  core().set_setting(kRoot, "token", kHashed);
+  core().set_setting(kXiUser, "role", "nagiosxi");
+  core().set_setting(kXiUser, "password", kHashed);
+  core().set_sections("/settings/WEB/server/users", {"nagiosxi"});
+  ASSERT_TRUE(load());
+
+  const PB::Commands::ExecuteResponseMessage::Response r = cli({"token", "--set", "n3w", "--backup"});
+
+  EXPECT_EQ(r.result(), PB::Common::ResultCode::OK) << r.message();
+  EXPECT_EQ(written(core(), kXiUser, "password"), "");
 }
 
 // ============================================================================

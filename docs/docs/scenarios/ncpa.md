@@ -69,7 +69,7 @@ Replace `10.0.0.5` with the address of your Nagios server and the token with a l
 | `--port <port>` | The TCP port to listen on. Left as it is when not given: `5693`, which is what Nagios expects. |
 | `--default-units <prefix>` | The unit prefix a byte value is scaled to when the request names none: `k`, `Ki`, `M`, `Mi`, `G`, `Gi`, `T` or `Ti`. Left as it is when not given: `Gi`, which is what a stock NCPA agent ships with. |
 | `--web-user <name>` | Also add a REST API user whose password is the NCPA token, and enable `WEBServer`. See [A REST API User That Logs In with the Token](#a-rest-api-user-that-logs-in-with-the-token). Uses `--token`, or the token already set. |
-| `--web-allow-changes` | With `--web-user`: the user may also pass arguments to checks, load, unload, enable and disable modules, and save the settings. |
+| `--web-allow-changes` | With `--web-user`: the user may also pass arguments to checks, load, unload, enable and disable modules, save the settings and run discovery. |
 | `--help` | List the options. |
 
 `install` starts from what is already configured, so a later run only changes what you pass, and running it again is safe. It does not open the firewall: allow TCP `5693` from the Nagios server.
@@ -110,8 +110,11 @@ Reload the NCPA server or restart NSClient++ for the change to take effect.
 ```
 
 Switch the service definitions to the new token, then make it the main one with `nscp ncpa token --set second-token`.
-If a [REST API user logs in with the token](#a-rest-api-user-that-logs-in-with-the-token), add `--web-user <name>` to
-that last command so its password moves along. A web user has one password, so it follows the main token only.
+A [REST API user that logs in with the token](#a-rest-api-user-that-logs-in-with-the-token) follows that last command
+by itself: every web user whose stored password is the token being replaced gets the new one, and the command names
+them, so the old token stops opening the REST API as well. `nscp ncpa install --token <token>` does the same. A web
+user has one password, so it follows the main token only. `--web-user <name>` makes an existing user follow the token
+when its password is something else, for example after the two were changed apart by hand.
 
 ### A REST API User That Logs In with the Token
 
@@ -138,12 +141,19 @@ The role decides what the token unlocks. There are two levels:
 
 | | Grants | What the token can do |
 |---|---|---|
-| Default | `public`, `login.get`, `info.get`, `info.get.version`, `modules.list`, `modules.get`, `settings.get`, `logs.list`, `discovery.run`, `queries.list`, `queries.get`, `queries.execute.noargs`, `aliases.list` | Read the agent's version, modules, settings (secrets masked), log and suggested modules, and run checks without arguments, as over NCPA. |
-| `--web-allow-changes` | The above, plus `queries.execute`, `modules`, `modules.load`, `modules.unload`, `modules.enable`, `modules.disable`, `settings.save` | Also pass arguments to checks, load, unload, enable and disable modules, and save the settings so a module change outlasts a restart. |
+| Default | `public`, `login.get`, `info.get`, `info.get.version`, `modules.list`, `modules.get`, `settings.get`, `logs.list`, `queries.list`, `queries.get`, `queries.execute.noargs`, `aliases.list` | Read the agent's version, modules, settings (secrets masked) and log, and run checks without arguments, as over NCPA. |
+| `--web-allow-changes` | The above, plus `queries.execute`, `modules`, `modules.load`, `modules.unload`, `modules.enable`, `modules.disable`, `settings.save`, `discovery.run` | Also pass arguments to checks, load, unload, enable and disable modules, save the settings so a module change outlasts a restart, and run the [discovery](../api/rest/discovery.md) probes that suggest modules. |
 
 Neither level holds `settings.put` (which writes any key, users and roles included, and so makes its holder an
-administrator) or `settings.delete`, and neither may reload the agent. Re-run the install with or without
-`--web-allow-changes` to change the level.
+administrator) or `settings.delete`, and neither may reload the agent. `settings.save` writes the settings out as a
+whole, so the changes level also saves what somebody else changed in memory and had not saved yet. `discovery.run` is
+an administrator's grant, which only the built-in `full` role holds otherwise; that is why it comes with the changes
+level only. Re-run the install with or without `--web-allow-changes` to change the level.
+
+The name is the user's and its role's alone. The install refuses a name WEBServer uses itself (`admin`, `anonymous`
+and the built-in roles `legacy`, `full`, `client`, `monitoring`, `restricted` and `metrics`), a web user that already
+exists with another role, and a role that already exists without such a user, so it never replaces a password or
+grants it did not write. `--token` cannot be empty.
 
 #### Setting it up by hand
 
@@ -151,12 +161,12 @@ The command writes nothing you could not write yourself. To set it up with the `
 you manage with a configuration tool, give the user the token as its password and a role of its own:
 
 ```commandline
-$ nscp web add-role --role nagiosxi --grant public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,discovery.run,queries.list,queries.get,queries.execute.noargs,aliases.list
+$ nscp web add-role --role nagiosxi --grant public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,queries.list,queries.get,queries.execute.noargs,aliases.list
 $ nscp web add-user --user nagiosxi --role nagiosxi --password s3cr3t-ncpa-token
 $ nscp settings --path /modules --key WEBServer --set enabled
 ```
 
-Append `,queries.execute,modules,modules.load,modules.unload,modules.enable,modules.disable,settings.save` to the
+Append `,queries.execute,modules,modules.load,modules.unload,modules.enable,modules.disable,settings.save,discovery.run` to the
 grants for the changes level. `add-user` stores the password hashed. Either way the result in `nsclient.ini` is:
 
 ```ini
@@ -164,7 +174,7 @@ grants for the changes level. `add-user` stores the password hashed. Either way 
 WEBServer = enabled
 
 [/settings/WEB/server/roles]
-nagiosxi = public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,discovery.run,queries.list,queries.get,queries.execute.noargs,aliases.list
+nagiosxi = public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,queries.list,queries.get,queries.execute.noargs,aliases.list
 
 [/settings/WEB/server/users/nagiosxi]
 password = pbkdf2-sha256$100000$ed8f976c...$3a8ee9db...
@@ -172,8 +182,10 @@ role = nagiosxi
 ```
 
 `install` writes the very hash it stored for the token, so `password` and `token` hold the same value. A file written
-by hand may also hold the token in clear text in both places, though the hash is better. When you rotate the token by
-hand, change the user's password with it.
+by hand may also hold the token in clear text in both places, though the hash is better. That equality is how a
+rotation finds the user, so when the two hold different values (two hashes of the same token, say) name the user with
+`nscp ncpa token --set <token> --web-user <name>`, and when you rotate the token by hand, change the user's password
+with it.
 
 ---
 

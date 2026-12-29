@@ -26,6 +26,13 @@ may enable or disable modules (`modules.enable`, `modules.disable`) make that
 change outlast a restart, without `settings.put`, which can write any key,
 users and roles included.
 
+The settings are saved as a whole: a `save` also writes out every other
+change that is in memory and not yet saved, whoever made it. A change an
+administrator is trying out, meaning to drop it again with `load`, becomes
+permanent when a `settings.save` holder saves in the meantime. Give the grant
+to roles you would let decide *when* the configuration is written, even
+though they cannot decide *what* is in it.
+
 ## Read
 
 ### List a path

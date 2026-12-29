@@ -12,6 +12,7 @@
 #include <nscapi/protobuf/command.hpp>
 #include <nscapi/protobuf/settings_functions.hpp>
 #include <string>
+#include <vector>
 
 struct ncpa_auth_state;
 struct ncpa_tree_state;
@@ -47,6 +48,17 @@ class NCPAServer : public nscapi::impl::simple_plugin {
                    std::string *stored_out = nullptr);
   // The token as it is configured now (normally its hash), or "" when none is set.
   std::string configured_token();
+  // One value as the settings store holds it, or "" when it is not set.
+  std::string read_setting(const std::string &path, const std::string &key);
+  // Whether /settings/WEB/server/users/<name> holds a user.
+  bool web_user_exists(const std::string &name);
+  // Whether `--web-user <name>` may write its user and role: false, with
+  // `error` set, when the name is one WEBServer uses itself or already
+  // belongs to a user or role this command did not write.
+  bool web_user_available(const std::string &name, std::string &error);
+  // The web users whose stored password is this very value, which is how the
+  // ones that log in with the token are told apart.
+  std::vector<std::string> web_users_with_password(const std::string &password);
 
   std::shared_ptr<Mongoose::Server> server_;
   // The token rate limiter. Created once and handed to every controller, so a

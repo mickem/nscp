@@ -483,7 +483,10 @@ void settings_controller::command(Mongoose::Request &request, boost::smatch &wha
   // in memory, which only a caller allowed to change it put there (a
   // settings.put holder, or a modules.enable/disable holder enabling a
   // module). That lets a role persist its module changes without
-  // settings.put, which writes any key, users and roles included.
+  // settings.put, which writes any key, users and roles included. The store
+  // is saved as a whole, so this also writes out what somebody else changed
+  // and had not saved yet: the grant is documented as that, not as "save my
+  // own change".
   if (!session->is_logged_in(session_manager_interface::grant_options{"settings.put", "settings.save"}, request, response)) return;
   try {
     auto root = json::parse(request.getData());

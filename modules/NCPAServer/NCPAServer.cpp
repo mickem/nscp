@@ -3,7 +3,9 @@
 
 #include "NCPAServer.h"
 
+#include <algorithm>
 #include <cctype>
+#include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/filesystem/operations.hpp>
@@ -58,17 +60,21 @@ const char *const kSystemFactsPath = "/settings/system/unix/facts";
 // holds the token, so it can use the REST API without a second secret.
 const char *const kWebModule = "WEBServer";
 const char *const kWebRolesPath = "/settings/WEB/server/roles";
+const char *const kWebUsersSection = "/settings/WEB/server/users";
 const char *const kWebUsersPath = "/settings/WEB/server/users/";
 // What the token already allows over NCPA - run checks without arguments -
 // plus reading the agent's state. settings.get answers with the secrets
 // masked. Never settings.put: it writes any key, users and roles included, so
-// a role holding it is an administrator whatever else it lacks.
+// a role holding it is an administrator whatever else it lacks. Nor
+// discovery.run: its probes are for administrators (only the built-in `full`
+// role holds it), so it waits for the level below.
 const char *const kWebGrantsRead =
-    "public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,discovery.run,queries.list,queries.get,"
+    "public,login.get,info.get,info.get.version,modules.list,modules.get,settings.get,logs.list,queries.list,queries.get,"
     "queries.execute.noargs,aliases.list";
 // `--web-allow-changes`: also run checks with arguments, load, unload, enable
-// and disable modules, and save what that changed.
-const char *const kWebGrantsChanges = "queries.execute,modules,modules.load,modules.unload,modules.enable,modules.disable,settings.save";
+// and disable modules, save what that changed, and run the discovery probes
+// that say which modules are worth enabling.
+const char *const kWebGrantsChanges = "queries.execute,modules,modules.load,modules.unload,modules.enable,modules.disable,settings.save,discovery.run";
 
 // The name becomes a settings path segment (/settings/WEB/server/users/<name>)
 // and a role name, so it is held to letters, digits, '-', '_' and '.'.
@@ -78,6 +84,17 @@ bool valid_web_user(const std::string &name) {
     if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.') return false;
   }
   return true;
+}
+
+// The names WEBServer gives a meaning of its own: its administrator, the role
+// of callers who are not logged in, and the roles it seeds. A `--web-user` of
+// one of these names would rewrite that role's grants for everyone holding it.
+bool reserved_web_name(const std::string &name) {
+  const std::string lower = boost::algorithm::to_lower_copy(name);
+  for (const char *reserved : {"admin", "anonymous", "legacy", "full", "client", "monitoring", "restricted", "metrics"}) {
+    if (lower == reserved) return true;
+  }
+  return false;
 }
 }  // namespace
 
@@ -390,15 +407,54 @@ bool NCPAServer::stage_token(nscapi::protobuf::functions::settings_query &query,
   return true;
 }
 
-std::string NCPAServer::configured_token() {
+std::string NCPAServer::read_setting(const std::string &path, const std::string &key) {
   nscapi::protobuf::functions::settings_query q(get_id());
-  q.get(kSettingsPath, "token", "");
+  q.get(path, key, "");
   get_core()->settings_query(q.request(), q.response());
   if (!q.validate_response()) return "";
   for (const nscapi::protobuf::functions::settings_query::key_values &val : q.get_query_key_response()) {
-    if (val.matches(kSettingsPath, "token")) return val.get_string();
+    if (val.matches(path, key)) return val.get_string();
   }
   return "";
+}
+
+std::string NCPAServer::configured_token() { return read_setting(kSettingsPath, "token"); }
+
+bool NCPAServer::web_user_exists(const std::string &name) {
+  return !read_setting(kWebUsersPath + name, "role").empty() || !read_setting(kWebUsersPath + name, "password").empty();
+}
+
+bool NCPAServer::web_user_available(const std::string &name, std::string &error) {
+  if (reserved_web_name(name)) {
+    error = "--web-user: '" + name + "' is a name WEBServer uses itself (its administrator or a built-in role). Pick another, such as 'nagiosxi'.";
+    return false;
+  }
+  if (web_user_exists(name)) {
+    // Ours to update only when it is the pair this command writes: a user
+    // whose role carries its own name.
+    const std::string role = read_setting(kWebUsersPath + name, "role");
+    if (role != name) {
+      error = "--web-user: there already is a web user '" + name + "', with the role '" + role +
+              "'. Pick another name: that user's password and role are not replaced.";
+      return false;
+    }
+    return true;
+  }
+  if (!read_setting(kWebRolesPath, name).empty()) {
+    error = "--web-user: there already is a web role '" + name + "', which the user's role would replace. Pick another name.";
+    return false;
+  }
+  return true;
+}
+
+std::vector<std::string> NCPAServer::web_users_with_password(const std::string &password) {
+  std::vector<std::string> ret;
+  if (password.empty()) return ret;
+  for (const std::string &name : nscapi::settings_proxy::create(get_id(), get_core())->get_sections(kWebUsersSection)) {
+    if (name.empty() || name.find('/') != std::string::npos) continue;
+    if (read_setting(kWebUsersPath + name, "password") == password) ret.push_back(name);
+  }
+  return ret;
 }
 
 bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request &request, PB::Commands::ExecuteResponseMessage::Response *response) {
@@ -425,7 +481,8 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
        "as Nagios XI) can use the REST API without a second secret. Its role, of the same name, reads the agent's state and runs checks "
        "without arguments. Enables WEBServer. Uses --token, or the token already set.")
       ("web-allow-changes", po::bool_switch(&web_allow_changes),
-       "With --web-user: the user may also run checks with arguments, load, unload, enable and disable modules, and save the settings.")
+       "With --web-user: the user may also run checks with arguments, load, unload, enable and disable modules, save the settings and run "
+       "discovery probes.")
       ;
   // clang-format on
   try {
@@ -442,6 +499,12 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
     return true;
   }
 
+  if (vm.count("token") && token.empty()) {
+    // An empty token would be hashed and stored like any other, leaving an
+    // agent that looks configured and a web user nobody can log in as.
+    pf::set_response_bad(*response, "--token cannot be empty.");
+    return true;
+  }
   if (web_allow_changes && web_user.empty()) {
     pf::set_response_bad(*response, "--web-allow-changes needs --web-user.");
     return true;
@@ -450,14 +513,26 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
     pf::set_response_bad(*response, "--web-user: use letters, digits, '-', '_' and '.' (at most 64).");
     return true;
   }
+  if (!web_user.empty()) {
+    std::string error;
+    if (!web_user_available(web_user, error)) {
+      pf::set_response_bad(*response, error);
+      return true;
+    }
+  }
+  const std::string old_token = configured_token();
   std::string web_password;
   if (!web_user.empty() && !vm.count("token")) {
-    web_password = configured_token();
+    web_password = old_token;
     if (web_password.empty()) {
       pf::set_response_bad(*response, "--web-user logs in with the NCPA token, and none is set: pass --token.");
       return true;
     }
   }
+  // Web users whose password is the token being replaced: they follow it, or
+  // the old token would go on opening the REST API after the rotation.
+  std::vector<std::string> followers;
+  if (vm.count("token")) followers = web_users_with_password(old_token);
 
   std::stringstream result;
   pf::settings_query s(get_id());
@@ -481,6 +556,11 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
       return true;
     }
     result << "Token set (" << how << ")." << std::endl;
+    for (const std::string &follower : followers) {
+      if (follower == web_user) continue;
+      s.set(kWebUsersPath + follower, "password", web_password);
+      result << "The web user '" << follower << "' logged in with the old token: its password is now the new one." << std::endl;
+    }
   } else {
     result << "No token given: every request is refused until one is set (`nscp ncpa token --set <token>`)." << std::endl;
   }
@@ -503,7 +583,7 @@ bool NCPAServer::cli_install(const PB::Commands::ExecuteRequestMessage::Request 
     s.set(kWebUsersPath + web_user, "role", web_user);
     result << "Enabled WEBServer, with a user '" << web_user << "' that logs in with the NCPA token. Its role '" << web_user
            << "' reads the agent's state and runs checks without arguments"
-           << (web_allow_changes ? "; it may also pass arguments, load, unload, enable and disable modules, and save the settings" : "")
+           << (web_allow_changes ? "; it may also pass arguments, load, unload, enable and disable modules, save the settings and run discovery" : "")
            << ". Allow TCP 8443 (the WEBServer port) from the monitoring server too." << std::endl;
   }
   s.save();
@@ -567,15 +647,29 @@ bool NCPAServer::cli_token(const PB::Commands::ExecuteRequestMessage::Request &r
     pf::set_response_bad(*response, "--web-user: use letters, digits, '-', '_' and '.' (at most 64).");
     return true;
   }
+  if (!web_user.empty() && !web_user_exists(web_user)) {
+    // Writing the password anyway would create a user without a role and
+    // report it as done, while the real one kept the old token.
+    pf::set_response_bad(*response, "--web-user: there is no web user '" + web_user + "'. Add it with `nscp ncpa install --web-user " + web_user + "`.");
+    return true;
+  }
   const std::string key = backup ? "backup token" : "token";
+  // Web users whose password is the token being replaced follow it without
+  // being named, or the old token would go on opening the REST API. The
+  // backup token is nobody's password, so setting it moves nobody.
+  std::vector<std::string> web_users;
+  if (!backup) web_users = web_users_with_password(configured_token());
+  if (!web_user.empty() && std::find(web_users.begin(), web_users.end(), web_user) == web_users.end()) web_users.push_back(web_user);
   pf::settings_query s(get_id());
   std::string how, error, stored;
   if (!stage_token(s, key, token, how, error, &stored)) {
     pf::set_response_bad(*response, error);
     return true;
   }
-  if (!web_user.empty()) {
-    s.set(kWebUsersPath + web_user, "password", stored);
+  std::string moved;
+  for (const std::string &name : web_users) {
+    s.set(kWebUsersPath + name, "password", stored);
+    moved += "The web user '" + name + "' logs in with it too.\n";
   }
   s.save();
   get_core()->settings_query(s.request(), s.response());
@@ -584,7 +678,7 @@ bool NCPAServer::cli_token(const PB::Commands::ExecuteRequestMessage::Request &r
     return true;
   }
   pf::set_response_good(*response, "The " + key + " under " + kSettingsPath + " has been updated (" + how + ")." + "\n" +
-                                       (web_user.empty() ? std::string() : "The web user '" + web_user + "' logs in with it too.\n") +
+                                       moved +
                                        "Reload the NCPA server or restart NSClient++ for the change to take effect.");
   return true;
 }

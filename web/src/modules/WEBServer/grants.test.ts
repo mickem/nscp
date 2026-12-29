@@ -34,7 +34,7 @@ describe("grant matching, as the agent does it", () => {
 
   it("names the powerful grants a role holds, wildcards included", () => {
     expect(powerfulHeld(["public", "metrics.list"])).toEqual([]);
-    expect(powerfulHeld(["settings.*"])).toEqual(["Change settings", "Delete settings"]);
+    expect(powerfulHeld(["settings.*"])).toEqual(["Change settings", "Delete settings", "Save settings"]);
     expect(holds(["*"], "console.exec")).toBe(true);
   });
 

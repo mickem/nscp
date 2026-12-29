@@ -999,7 +999,8 @@ would trust with a local administrator login on the host.
 A wildcard grants the whole category, so `scripts.*` and `settings.*` sit on this list as well. The module controls
 (`modules.load`, `modules.enable`, `modules.put`) only act on modules already installed, so they are not code execution on
 their own, but they switch on whatever the configuration already defines for those modules; treat them as administrative
-too. `logs.put` is not on the list, but it lets the caller write any line, with any source file and line number, into the
+too. `settings.save` cannot change a key, but it writes out every unsaved change in memory, whoever made it, so its
+holder decides when somebody else's trial change becomes permanent. `logs.put` is not on the list, but it lets the caller write any line, with any source file and line number, into the
 agent's log and the web UI's log view, so do not rely on that log as evidence of what a caller with that grant did.
 
 #### When you don't need WEB at all
