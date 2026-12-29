@@ -181,6 +181,23 @@ filter_obj read_process_info(int pid, bool resolve_owner = false) {
   return info;
 }
 
+unsigned long long read_total_memory() {
+  unsigned long long bytes = 0;
+  // /proc/meminfo has the same "Key:   <n> kB" lines as /proc/<pid>/status.
+  return parse_proc_status_bytes(read_file("/proc/meminfo"), "MemTotal", bytes) ? bytes : 0;
+}
+
+bool read_process_clock(unsigned long long &now) {
+  // What starttime in /proc/[pid]/stat counts: the time since boot, suspend
+  // included, cut to whole ticks.
+  struct timespec ts;
+  const long ticks_per_sec = sysconf(_SC_CLK_TCK);
+  if (ticks_per_sec <= 0 || clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return false;
+  const unsigned long long ticks = static_cast<unsigned long long>(ticks_per_sec);
+  now = static_cast<unsigned long long>(ts.tv_sec) * ticks + static_cast<unsigned long long>(ts.tv_nsec) * ticks / 1000000000ull;
+  return true;
+}
+
 // Enumerate all processes from /proc
 std::vector<filter_obj> enumerate_processes(bool resolve_owner) {
   std::vector<filter_obj> result;
@@ -190,6 +207,7 @@ std::vector<filter_obj> enumerate_processes(bool resolve_owner) {
     return result;
   }
 
+  const unsigned long long total_memory = read_total_memory();
   struct dirent *entry;
   while ((entry = readdir(proc_dir)) != nullptr) {
     // Check if the entry is a PID directory (all digits)
@@ -201,6 +219,7 @@ std::vector<filter_obj> enumerate_processes(bool resolve_owner) {
       try {
         filter_obj info = read_process_info(pid, resolve_owner);
         if (!info.exe.empty() || !info.command_line.empty()) {
+          info.total_memory = total_memory;
           result.push_back(info);
         }
       } catch (...) {

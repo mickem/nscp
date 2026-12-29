@@ -11,6 +11,7 @@
 // check_disk_io_test.cpp (Windows) or check_disk_unix_test.cpp (Unix).
 
 using smart_check::apply_ata_attributes;
+using smart_check::apply_ata_identify;
 using smart_check::apply_nvme_health_log;
 using smart_check::parse_ata_attributes;
 using smart_check::smart_attribute;
@@ -89,6 +90,24 @@ bytes nvme_log() {
   log[144] = 4;     // unsafe shutdowns
   log[176] = 9;     // error log entries
   return log;
+}
+
+// An IDENTIFY DEVICE sector with a model and a firmware but no serial. ATA
+// strings have the two bytes of each word swapped.
+bytes identify_sector(const unsigned rotation, const bool supported, const bool enabled) {
+  bytes out(512, 0);
+  const auto put = [&out](const std::size_t offset, const std::size_t length, std::string text) {
+    text.resize(length, ' ');
+    for (std::size_t i = 0; i < length; ++i) out[offset + (i ^ 1u)] = static_cast<unsigned char>(text[i]);
+  };
+  put(20, 20, "");
+  put(46, 8, "SVT02B6Q");
+  put(54, 40, "Samsung SSD 870");
+  out[164] = supported ? 1 : 0;
+  out[170] = enabled ? 1 : 0;
+  out[434] = static_cast<unsigned char>(rotation & 0xFF);
+  out[435] = static_cast<unsigned char>(rotation >> 8);
+  return out;
 }
 
 std::string join_lines(const PB::Commands::QueryResponseMessage::Response &r) {
@@ -274,6 +293,37 @@ TEST(SmartAta, FailingOldAgeAttributeIsNotAFailedDrive) {
 TEST(SmartAta, IdentifyStringsAreByteSwapped) {
   const unsigned char words[] = {'D', 'W', ' ', 'C', 'D', 'W', ' ', ' '};
   EXPECT_EQ(smart_check::detail::ata_string(words, sizeof(words)), "WDC WD");
+}
+
+TEST(SmartAta, IdentifyDescribesTheDrive) {
+  smart_drive d;
+  d.serial = "from the registry";
+  EXPECT_TRUE(apply_ata_identify(d, identify_sector(0x0001, true, true)));
+  EXPECT_EQ(d.model, "Samsung SSD 870");
+  EXPECT_EQ(d.firmware, "SVT02B6Q");
+  EXPECT_EQ(d.media, "ssd");
+  // The sector leaves the serial blank, so what was known stays.
+  EXPECT_EQ(d.serial, "from the registry");
+  EXPECT_TRUE(apply_ata_identify(d, identify_sector(5400, true, true)));
+  EXPECT_EQ(d.media, "hdd");
+}
+
+TEST(SmartAta, IdentifySaysWhetherThereIsSmartToAskFor) {
+  smart_drive without;
+  EXPECT_FALSE(apply_ata_identify(without, identify_sector(1, false, false)));
+  EXPECT_EQ(without.state, smart_state::unsupported);
+  EXPECT_EQ(without.error, "drive does not implement SMART");
+  smart_drive disabled;
+  EXPECT_FALSE(apply_ata_identify(disabled, identify_sector(1, true, false)));
+  EXPECT_EQ(disabled.state, smart_state::error);
+  EXPECT_NE(disabled.error.find("SMART is disabled"), std::string::npos);
+  smart_drive d;
+  EXPECT_THROW(apply_ata_identify(d, bytes(100, 0)), std::invalid_argument);
+}
+
+TEST(SmartData, ABlankPageIsNotAHealthLog) {
+  EXPECT_TRUE(smart_check::detail::is_blank(bytes(512, 0)));
+  EXPECT_FALSE(smart_check::detail::is_blank(nvme_log()));
 }
 
 TEST(SmartAta, ReturnStatusRegisters) {
@@ -506,6 +556,126 @@ TEST(SmartAta, PassedStatusIsTheVerdict) {
   EXPECT_EQ(d.get_failing_attributes(), 1);
   PB::Commands::QueryResponseMessage::Response response;
   EXPECT_EQ(run_check({d}, {}, response), PB::Common::ResultCode::WARNING) << join_lines(response);
+}
+
+// ============================================================================
+// The table of an Apple SSD, as an "APPLE SSD TS0128F" in a MacBookAir6,1
+// returned it through the macOS plug-in (attributes and thresholds, the part
+// of each sector up to its last attribute). macOS and the drive's own RETURN
+// STATUS call this drive healthy.
+// ============================================================================
+
+namespace {
+std::vector<unsigned char> sector_from_hex(const std::string &hex) {
+  std::vector<unsigned char> out(512, 0);
+  for (std::size_t i = 0; i + 1 < hex.size() && i / 2 < out.size(); i += 2) out[i / 2] = static_cast<unsigned char>(std::stoi(hex.substr(i, 2), nullptr, 16));
+  return out;
+}
+std::vector<unsigned char> apple_ssd_values() {
+  return sector_from_hex(
+      "28000100000064000000000000640500"
+      "00006400000000000064090000006448"
+      "0000000000640c00000064e80d000000"
+      "0064a9080064640009001e3c010aad10"
+      "00c4c41d007f00020064c00000006429"
+      "000000000064c200002f64350011004d"
+      "0064c50000646400000000000064c700"
+      "00006400000000000064ae00000064b3"
+      "d52200000064af00000064bc8a160000"
+      "00640000070000002900000000000000"
+      "29000000000000002900000000000000"
+      "29000000000000002900000000000000"
+      "29000000000000000000000000000000"
+      "c5ef00008154780040bc43bc00000000");
+}
+std::vector<unsigned char> apple_ssd_thresholds() {
+  return sector_from_hex(
+      "28000164000000000000000000000564"
+      "00000000000000000000096400000000"
+      "0000000000000c640000000000000000"
+      "0000a90a00000000000000000000ad64"
+      "00000000000000000000c06400000000"
+      "000000000000c2640000000000000000"
+      "0000c56400000000000000000000c764"
+      "00000000000000000000ae6400000000"
+      "000000000000af640000000000000000");
+}
+const smart_attribute *attribute(const smart_drive &d, const int id) {
+  for (const smart_attribute &a : d.attributes) {
+    if (a.id == id) return &a;
+  }
+  return nullptr;
+}
+}  // namespace
+
+TEST(SmartAta, AnAppleSsdTableDecodesAsTheDriveWroteIt) {
+  const std::vector<smart_attribute> a = parse_ata_attributes(apple_ssd_values(), apple_ssd_thresholds());
+  ASSERT_GE(a.size(), 12u);
+  // 1 Raw_Read_Error_Rate: no flags, a value of 0 under a threshold of 100.
+  EXPECT_EQ(a[0].id, 1);
+  EXPECT_EQ(a[0].flags, 0);
+  EXPECT_EQ(a[0].current, 0);
+  EXPECT_EQ(a[0].worst, 100);
+  EXPECT_EQ(a[0].threshold, 100);
+  // 169 and 173 are the two the drive flags, with thresholds that read like one.
+  EXPECT_EQ(a[4].id, 169);
+  EXPECT_EQ(a[4].flags, 0x08);
+  EXPECT_EQ(a[4].current, 100);
+  EXPECT_EQ(a[4].threshold, 10);
+  EXPECT_EQ(a[5].id, 173);
+  EXPECT_EQ(a[5].current, 196);
+  EXPECT_EQ(a[5].threshold, 100);
+}
+
+TEST(SmartAta, AnAppleSsdIsNotFailingByThresholdsItDoesNotMean) {
+  smart_drive d;
+  d.model = "APPLE SSD TS0128F";
+  const bool failed = false;
+  apply_ata_attributes(d, parse_ata_attributes(apple_ssd_values(), apple_ssd_thresholds()), &failed);
+
+  EXPECT_EQ(d.health, smart_health::passed);
+  EXPECT_EQ(d.get_failing_attributes(), 0) << d.get_failing_list();
+  EXPECT_EQ(d.temperature, 53);
+  EXPECT_EQ(d.power_on_hours, 72);
+  EXPECT_EQ(d.power_cycles, 3560);
+  EXPECT_EQ(d.pending_sectors, 0);
+  EXPECT_EQ(d.reallocated_sectors, 0);
+  // The thresholds are still shown as the drive gave them.
+  const smart_attribute *temperature = attribute(d, 194);
+  ASSERT_NE(temperature, nullptr);
+  EXPECT_EQ(temperature->current, 47);
+  EXPECT_EQ(temperature->threshold, 100);
+  EXPECT_FALSE(temperature->threshold_meant);
+  // 174 and 175 count megabytes read and written on these drives.
+  const smart_attribute *reads = attribute(d, 174);
+  ASSERT_NE(reads, nullptr);
+  EXPECT_EQ(reads->name, "Host_Reads_MiB");
+  EXPECT_EQ(reads->raw, 2282931u);
+  ASSERT_NE(attribute(d, 175), nullptr);
+  EXPECT_EQ(attribute(d, 175)->name, "Host_Writes_MiB");
+}
+
+TEST(SmartAta, AnAppleSsdStillFailsOnAnAttributeItFlags) {
+  // 173 is flagged, and its threshold of 100 is one the value (196) clears.
+  std::vector<unsigned char> values = apple_ssd_values();
+  values[2 + 5 * 12 + 3] = 90;
+  smart_drive d;
+  d.model = "APPLE SSD TS0128F";
+  const bool failed = false;
+  apply_ata_attributes(d, parse_ata_attributes(values, apple_ssd_thresholds()), &failed);
+  EXPECT_EQ(d.get_failing_attributes(), 1);
+  EXPECT_EQ(d.get_failing_list(), "Wear_Leveling_Count");
+}
+
+TEST(SmartAta, TheSameTableOnAnyOtherDriveIsJudgedByTheStandard) {
+  // The exemption is the Apple drives' own; a threshold is a threshold elsewhere.
+  smart_drive d;
+  d.model = "Some Other SSD";
+  const bool failed = false;
+  apply_ata_attributes(d, parse_ata_attributes(apple_ssd_values(), apple_ssd_thresholds()), &failed);
+  EXPECT_EQ(d.get_failing_attributes(), 2) << d.get_failing_list();
+  ASSERT_NE(attribute(d, 174), nullptr);
+  EXPECT_EQ(attribute(d, 174)->name, "Unexpect_Power_Loss_Ct");
 }
 
 TEST(SmartAta, OpenFailureStateByBus) {

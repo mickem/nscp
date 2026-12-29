@@ -13,6 +13,10 @@
 
 #include "filter_config_object.hpp"
 
+namespace win_list_processes {
+struct process_info;
+}
+
 namespace process_checks {
 
 // Per-process CPU usage sampled by the CheckSystem background collector (see
@@ -26,6 +30,8 @@ struct cpu_delta {
   long long kernel_pct{};
   long long user_pct{};
   long long total_pct{};
+  // total_pct before rounding, for the cpu_pct keyword.
+  double total_share{};
   unsigned long long creation_time{};
 };
 // Keyed by pid (as long long to keep this header free of <windows.h>).
@@ -60,6 +66,11 @@ struct helper {
 }  // namespace realtime
 
 namespace active {
+
+// Overlays the collector's CPU% onto a freshly enumerated process, matched by
+// PID and creation time. One the collector has not sampled yet (it, the agent
+// or the collector just started) has cpu_pct unknown and kernel/user/time 0.
+void apply_cpu_delta(win_list_processes::process_info &rec, const cpu_delta_map &cpu_deltas);
 
 // cpu_deltas is the collector's latest per-PID CPU% snapshot and
 // cpu_collector_enabled reflects whether the background sampler is turned on.

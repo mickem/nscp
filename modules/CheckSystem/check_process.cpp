@@ -15,6 +15,7 @@
 #include <parsers/filter/realtime_helper.hpp>
 #include <parsers/where/filter_handler_impl.hpp>
 #include <parsers/where/node.hpp>
+#include <str/no_locale.hpp>
 #include <str/utf8.hpp>
 #include <str/xtos.hpp>
 #include <string>
@@ -84,6 +85,8 @@ filter_obj_handler::filter_obj_handler() {
       .add_scaled_byte_perf(std::string(""), " rss")
       .add_optional_int_var("working_set_pct", [](auto obj) { return boost::make_optional(obj->has_memory, obj->get_working_set_pct()); }, "unknown", "Working set as a percentage of total physical RAM")
       .add_int_perf("%", "", " ws_pct")
+      .add_optional_float_var("memory_pct", [](auto obj) { return boost::make_optional(obj->has_memory && obj->total_physical_memory != 0, obj->get_memory_pct()); }, [](auto obj) { return str::no_locale::fixed(obj->get_memory_pct(), 2); }, "unknown", "Resident memory as a percentage of the installed memory, with two decimals")
+      .add_float_perf("%", "", " mem_pct")
       .add_optional_int_var("peak_pagefile", parsers::where::type_size, [](auto obj) { return boost::make_optional(obj->has_memory, obj->get_PeakPageFileUsage()); }, "unknown", "Peak page file use in bytes (g,m,k,b)")
       .add_scaled_byte_perf(std::string(""), " ppf_use")
       .add_optional_int_var("pagefile", parsers::where::type_size, [](auto obj) { return boost::make_optional(obj->has_memory, obj->get_PageFileUsage()); }, "unknown", "Page file usage in bytes (g,m,k,b)")
@@ -101,7 +104,9 @@ filter_obj_handler::filter_obj_handler() {
       .add_optional_int_var("user", [](auto obj) { return boost::make_optional(obj->has_times, obj->get_user_time()); }, "unknown", "User CPU time: cumulative seconds, or % of total CPU with delta=true")
       .add_int_perf("", "", " user")
       .add_optional_int_var("time", [](auto obj) { return boost::make_optional(obj->has_times, obj->get_total_time()); }, "unknown", "User+kernel CPU time: cumulative seconds, or % of total CPU with delta=true")
-      .add_int_perf("", "", " total");
+      .add_int_perf("", "", " total")
+      .add_optional_float_var("cpu_pct", [](auto obj) { return boost::make_optional(obj->has_times && obj->has_cpu_share, obj->get_cpu_pct()); }, [](auto obj) { return str::no_locale::fixed(obj->get_cpu_pct(), 2); }, "unknown", "CPU use over the last second as a percentage of every core, with two decimals; unknown unless delta=true")
+      .add_float_perf("%", "", " cpu_pct");
 
   registry_.add_int_legacy()
     ("state", type_custom_state, [](auto obj, auto context) {return obj->get_state_i(); }, "The current state (started, stopped, hung); 'running' is accepted as a synonym for started").add_perf("", "", " state")
@@ -314,6 +319,22 @@ win_list_processes::process_info idle_process() {
 bool is_idle_process(const win_list_processes::process_info &p) { return p.pid.get() == 0 && p.started; }
 }  // namespace
 
+void apply_cpu_delta(win_list_processes::process_info &rec, const cpu_delta_map &cpu_deltas) {
+  // A process whose CPU times could not be read has no creation time to match
+  // on either; its kernel/user/time stay unknown rather than 0%.
+  if (!rec.has_times) return;
+  const auto it = cpu_deltas.find(static_cast<long long>(rec.get_pid()));
+  const bool sampled = it != cpu_deltas.end() && it->second.creation_time == static_cast<unsigned long long>(rec.get_creation_time());
+  const cpu_delta delta = sampled ? it->second : cpu_delta();
+  // Without a sample kernel/user/time are 0%, rather than the cumulative
+  // seconds read as though they were a percentage; cpu_pct is unknown.
+  rec.kernel_time = delta.kernel_pct;
+  rec.user_time = delta.user_pct;
+  rec.total_time = delta.total_pct;
+  rec.cpu_share = delta.total_share;
+  rec.has_cpu_share = sampled;
+}
+
 void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Commands::QueryResponseMessage::Response *response, const cpu_delta_map &cpu_deltas,
            bool cpu_collector_enabled) {
   // `fetch-only` short-circuits the filter machinery and emits one line per
@@ -422,27 +443,6 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   // delta request implies scan-info regardless of how it was set.
   if (delta_scan) deep_scan = true;
 
-  // Overlay the collector's CPU% (guaranteed enabled past the guard above) onto
-  // a freshly enumerated process, matched by PID + creation time. A process
-  // missing from the snapshot (just started or already gone) reports 0% rather
-  // than leaking its absolute cumulative-seconds value as though it were a
-  // percentage.
-  auto apply_cpu_delta = [&](win_list_processes::process_info &rec) {
-    // A process whose CPU times could not be read has no creation time to
-    // match on either; its kernel/user/time stay unknown rather than 0%.
-    if (!delta_scan || !rec.has_times) return;
-    long long kpct = 0, upct = 0, tpct = 0;
-    const auto it = cpu_deltas.find(static_cast<long long>(rec.get_pid()));
-    if (it != cpu_deltas.end() && it->second.creation_time == static_cast<unsigned long long>(rec.get_creation_time())) {
-      kpct = it->second.kernel_pct;
-      upct = it->second.user_pct;
-      tpct = it->second.total_pct;
-    }
-    rec.kernel_time = kpct;
-    rec.user_time = upct;
-    rec.total_time = tpct;
-  };
-
   std::set<std::string, CaseBlindCompare> procs;
   bool all = false;
   for (const std::string &process : processes) {
@@ -453,7 +453,10 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
   }
 
   std::shared_ptr<win_list_processes::process_info> total_obj;
-  if (total) total_obj = win_list_processes::process_info::get_total();
+  if (total) {
+    total_obj = win_list_processes::process_info::get_total();
+    total_obj->has_cpu_share = delta_scan;
+  }
 
   std::vector<std::string> matched;
   win_list_processes::process_list list =
@@ -464,7 +467,7 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
     bool wanted = procs.count(info.exe);
     if (all || wanted) {
       std::shared_ptr<win_list_processes::process_info> record(new win_list_processes::process_info(info));
-      apply_cpu_delta(*record);
+      if (delta_scan) apply_cpu_delta(*record, cpu_deltas);
       modern_filter::match_result ret = filter.match(record);
       // The idle row has no counters and never will: summing it would make
       // every counter of the total unknown (operator+= ANDs what was read).
@@ -480,7 +483,8 @@ void check(const PB::Commands::QueryRequestMessage::Request &request, PB::Comman
 
   for (const std::string &proc : procs) {
     std::shared_ptr<win_list_processes::process_info> record(new win_list_processes::process_info(proc));
-    apply_cpu_delta(*record);
+    // Not running: no CPU use, as its other counters say.
+    record->has_cpu_share = delta_scan;
     modern_filter::match_result ret = filter.match(record);
     if (total_obj && ret.matched_filter) total_obj->operator+=(*record);
   }

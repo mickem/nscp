@@ -4,6 +4,13 @@
 #include "check_process.h"
 
 #include <gtest/gtest.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <vector>
 
 using check_proc::check_proc_filter::extend_proc_comm;
 using check_proc::check_proc_filter::filter_obj;
@@ -412,9 +419,113 @@ TEST(MakeCpuDelta, FullyBusyAcrossWholeCapacityIsHundredPercent) {
   EXPECT_EQ(100, current.get_total_time());
 }
 
+TEST(MakeCpuDelta, TheExactShareIsKeptWithTwoDecimals) {
+  filter_obj current = make_cpu_sample(3, 1);
+  EXPECT_FALSE(current.get_cpu_pct());  // not measured without delta=true
+  ASSERT_TRUE(current.make_cpu_delta(make_cpu_sample(0, 0), 3000));
+  EXPECT_EQ(0, current.get_total_time());
+  EXPECT_DOUBLE_EQ(0.13, current.get_cpu_pct().value());
+}
+
+// ============================================================================
+// apply_cpu_delta: every process that runs stays in the result
+// ============================================================================
+
+namespace {
+filter_obj make_process(const int pid, const unsigned long long cpu, const unsigned long long start_time) {
+  filter_obj p = make_cpu_sample(cpu, 0, start_time);
+  p.pid = pid;
+  return p;
+}
+}  // namespace
+
+TEST(ApplyCpuDelta, AKnownProcessGetsItsShareOfTheWindow) {
+  const auto ret = check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 500, 10)}, {make_process(1, 600, 10)}, 400, 90);
+  ASSERT_EQ(1u, ret.size());
+  EXPECT_DOUBLE_EQ(25, ret[0].get_cpu_pct().value());
+  EXPECT_EQ(25, ret[0].cpu_value(ret[0].total_time).value());
+}
+
+TEST(ApplyCpuDelta, AProcessStartedInTheWindowSpentAllItsTimeInIt) {
+  // The second one took over the pid of a process with more CPU time.
+  const auto ret = check_proc::check_proc_filter::apply_cpu_delta({make_process(2, 5000, 10)}, {make_process(1, 40, 90), make_process(2, 100, 91)}, 400, 90);
+  ASSERT_EQ(2u, ret.size());
+  EXPECT_DOUBLE_EQ(10, ret[0].get_cpu_pct().value());
+  EXPECT_DOUBLE_EQ(25, ret[1].get_cpu_pct().value());
+}
+
+TEST(ApplyCpuDelta, AProcessWithoutAMeaningfulShareIsKeptAsUnknown) {
+  const auto unknown = [](const std::vector<filter_obj> &ret) {
+    return ret.size() == 1 && !ret[0].get_cpu_pct() && !ret[0].cpu_value(ret[0].total_time) && ret[0].task_value(ret[0].working_set);
+  };
+  // A counter that moved backwards.
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 600, 10)}, {make_process(1, 500, 10)}, 400, 90)));
+  // Not in the first snapshot, yet older than the window: its CPU time is of
+  // its whole life, also when that would fit in the window.
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({}, {make_process(1, 500, 10)}, 400, 90)));
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({}, {make_process(1, 300, 89)}, 800, 90)));
+  // Its start was not read either time.
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 0, 0)}, {make_process(1, 300, 10)}, 800, 90)));
+  // No capacity measured.
+  EXPECT_TRUE(unknown(check_proc::check_proc_filter::apply_cpu_delta({make_process(1, 500, 10)}, {make_process(1, 600, 10)}, 0, 90)));
+}
+
+TEST(ReadProcessClock, IsTheClockOfTheStartTimes) {
+  unsigned long long before = 0, after = 0;
+  ASSERT_TRUE(check_proc::check_proc_filter::read_process_clock(before));
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    pause();
+    _exit(0);
+  }
+  const std::vector<filter_obj> all = check_proc::check_proc_filter::enumerate_processes();
+  ASSERT_TRUE(check_proc::check_proc_filter::read_process_clock(after));
+  kill(child, SIGKILL);
+  waitpid(child, nullptr, 0);
+  const auto it = std::find_if(all.begin(), all.end(), [child](const filter_obj &p) { return p.pid == child; });
+  ASSERT_NE(it, all.end());
+  EXPECT_GE(it->start_time_jiffies, before);
+  EXPECT_LE(it->start_time_jiffies, after);
+}
+
+// ============================================================================
+// memory_pct
+// ============================================================================
+
+TEST(MemoryPct, IsTheResidentShareOfTheInstalledMemory) {
+  filter_obj p;
+  p.working_set = 21;
+  EXPECT_FALSE(p.get_memory_pct());  // the installed memory is not known
+  p.total_memory = 9000;
+  EXPECT_DOUBLE_EQ(0.23, p.get_memory_pct().value());
+  p.has_task_info = false;
+  EXPECT_FALSE(p.get_memory_pct());
+}
+
+TEST(MemoryPct, TheInstalledMemoryIsReadHere) { EXPECT_GT(check_proc::check_proc_filter::read_total_memory(), 0ull); }
+
 // ============================================================================
 // Aggregation (`total`) covers the new counters
 // ============================================================================
+
+TEST(FilterObjAggregation, SharesAreSummedAndTheInstalledMemoryIsNot) {
+  filter_obj total, a, b;
+  total.has_cpu_share = a.has_cpu_share = b.has_cpu_share = true;
+  a.working_set = b.working_set = 10;
+  a.total_memory = b.total_memory = 100;
+  a.cpu_share = 0.25;
+  b.cpu_share = 0.5;
+  total += a;
+  total += b;
+  EXPECT_DOUBLE_EQ(20, total.get_memory_pct().value());
+  EXPECT_DOUBLE_EQ(0.75, total.get_cpu_pct().value());
+  // A total over a process whose CPU use is not known is not known.
+  b.has_cpu_times = b.has_cpu_share = false;
+  total += b;
+  EXPECT_FALSE(total.get_cpu_pct());
+  EXPECT_FALSE(total.cpu_value(total.total_time));
+}
 
 TEST(FilterObjAggregation, PlusEqualsIncludesPeaksAndTotalTime) {
   filter_obj a;

@@ -58,6 +58,10 @@ std::string ata_string(const unsigned char *words, const std::size_t bytes) {
   return trim(out);
 }
 
+bool is_blank(const std::vector<unsigned char> &page) {
+  return std::all_of(page.begin(), page.end(), [](const unsigned char b) { return b == 0; });
+}
+
 int ata_status_from_registers(const unsigned char lba_mid, const unsigned char lba_high) {
   if (lba_mid == 0x4F && lba_high == 0xC2) return 0;
   if (lba_mid == 0xF4 && lba_high == 0x2C) return 1;
@@ -250,8 +254,55 @@ std::vector<smart_attribute> parse_ata_attributes(const std::vector<unsigned cha
   return out;
 }
 
-void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute> &attributes, const bool *status_failed) {
-  drive.attributes = attributes;
+bool apply_ata_identify(smart_drive &drive, const std::vector<unsigned char> &identify) {
+  if (identify.size() < 512) throw std::invalid_argument("ATA IDENTIFY data is " + std::to_string(identify.size()) + " bytes, expected 512");
+  const std::string serial = detail::ata_string(&identify[20], 20);   // words 10-19
+  const std::string firmware = detail::ata_string(&identify[46], 8);  // words 23-26
+  const std::string model = detail::ata_string(&identify[54], 40);    // words 27-46
+  if (!serial.empty()) drive.serial = serial;
+  if (!firmware.empty()) drive.firmware = firmware;
+  if (!model.empty()) drive.model = model;
+  drive.media = detail::media_from_rotation_rate(static_cast<unsigned>(le(identify, 434, 2)));
+  // Word 82 bit 0: SMART feature set supported; word 85 bit 0: enabled.
+  if ((le(identify, 164, 2) & 1) == 0) {
+    drive.state = smart_state::unsupported;
+    drive.error = "drive does not implement SMART";
+    return false;
+  }
+  if ((le(identify, 170, 2) & 1) == 0) {
+    drive.state = smart_state::error;
+    drive.error = "SMART is disabled on the drive (enable it with 'smartctl -s on')";
+    return false;
+  }
+  return true;
+}
+
+namespace {
+// The SSDs Apple fitted to its Intel Macs ("APPLE SSD TS0128F", "APPLE SSD
+// SM0256G") fill their attribute table in their own way. Read off one, a
+// TS0128F in a MacBookAir6,1 that macOS and its own RETURN STATUS call
+// healthy: most attributes have flags of 0, a threshold of 100 and a
+// normalised value at or under it - 0, or 100 minus the temperature, or a byte
+// that changes from one read to the next - so that by the standard reading
+// four of them are failing, and not the same four twice. Only the attributes
+// the drive flags (169, 173) carry a threshold that reads like one.
+bool is_apple_ssd(const std::string &model) { return model.compare(0, 9, "APPLE SSD") == 0; }
+
+void apply_apple_ssd_quirks(std::vector<smart_attribute> &attributes) {
+  for (smart_attribute &a : attributes) {
+    if (a.flags == 0) a.threshold_meant = false;
+    // 174 and 175 count megabytes on these drives, not power losses and
+    // program failures: they move with every read and write.
+    if (a.id == 174) a.name = "Host_Reads_MiB";
+    if (a.id == 175) a.name = "Host_Writes_MiB";
+  }
+}
+}  // namespace
+
+void apply_ata_attributes(smart_drive &drive, const std::vector<smart_attribute> &parsed, const bool *status_failed) {
+  drive.attributes = parsed;
+  if (is_apple_ssd(drive.model)) apply_apple_ssd_quirks(drive.attributes);
+  const std::vector<smart_attribute> &attributes = drive.attributes;
 
   drive.reallocated_sectors = counter(attributes, 5);
   drive.reallocation_events = counter(attributes, 196);

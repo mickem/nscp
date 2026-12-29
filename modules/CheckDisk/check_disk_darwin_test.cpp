@@ -1,15 +1,19 @@
 // SPDX-FileCopyrightText: 2004-2026 Michael Medin
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-only
 
-// The seams only the macOS readers have: what a mount's flags say about it.
-// Built with the `_darwin` sources and nowhere else; the tests every Unix
-// shares are in check_disk_unix_test.cpp.
+// The seams only the macOS readers have. Built with the `_darwin` sources and
+// nowhere else; the tests every Unix shares are in check_disk_unix_test.cpp.
 
+#include <CoreFoundation/CFPlugInCOM.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOCFPlugIn.h>
+#include <IOKit/storage/ata/ATASMARTLib.h>
+#include <IOKit/storage/nvme/NVMeSMARTLibExternal.h>
 #include <gtest/gtest.h>
 #include <sys/mount.h>
 
 #include <chrono>
-#include <stdexcept>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -19,6 +23,7 @@
 #include "mount_source.hpp"
 #include "mount_source_darwin.hpp"
 #include "smart_data.hpp"
+#include "smart_source_darwin.hpp"
 
 namespace {
 
@@ -89,7 +94,112 @@ TEST(CheckDiskDarwinMountSource, TheRootIsListedLocalAndLabelled) {
   EXPECT_FALSE(label->second.empty());
 }
 
-TEST(CheckDiskDarwin, TheSmartReaderThatDoesNotExistYetSaysSo) { EXPECT_THROW(smart_check::read_drives(), std::runtime_error); }
+TEST(CheckDiskDarwinSmart, EveryWholeDiskIsADriveWithAReadableOrExplainedState) {
+  const std::vector<smart_check::smart_drive> drives = smart_check::read_drives();
+  // A Mac that is running has the disk it booted from, SMART or not.
+  ASSERT_FALSE(drives.empty());
+  for (const smart_check::smart_drive &d : drives) {
+    EXPECT_EQ(d.drive.compare(0, 9, "/dev/disk"), 0) << d.drive;
+    EXPECT_EQ(d.drive.find('s', 9), std::string::npos) << d.drive;
+    if (d.state == smart_check::smart_state::available) {
+      // A physical Mac: the page was filled, not just accepted.
+      EXPECT_EQ(d.source, "iokit") << d.drive;
+      EXPECT_TRUE(d.error.empty()) << d.error;
+      EXPECT_NE(d.health, smart_check::smart_health::unknown) << d.drive;
+      if (d.protocol == "nvme") {
+        EXPECT_GT(d.temperature, 0) << d.drive;
+        EXPECT_LE(d.available_spare, 100) << d.drive;
+        EXPECT_GT(d.data_read, 0) << d.drive;
+      }
+    } else {
+      // A virtual machine, which is what the CI runner is.
+      EXPECT_FALSE(d.error.empty()) << d.drive;
+      EXPECT_TRUE(d.source.empty()) << d.source;
+    }
+  }
+}
+
+TEST(CheckDiskDarwinSmart, AskingTwiceGivesTheSameDrives) {
+  const std::vector<smart_check::smart_drive> first = smart_check::read_drives();
+  const std::vector<smart_check::smart_drive> second = smart_check::read_drives();
+  ASSERT_EQ(first.size(), second.size());
+  for (std::size_t i = 0; i < first.size(); ++i) {
+    EXPECT_EQ(first[i].drive, second[i].drive);
+    EXPECT_EQ(first[i].state, second[i].state) << first[i].drive;
+  }
+}
+
+TEST(CheckDiskDarwinSmart, TheInterconnectNamesTheProtocol) {
+  using smart_check::darwin_source::protocol_of_interconnect;
+  EXPECT_EQ(protocol_of_interconnect("Virtual Interface"), "virtual");
+  EXPECT_EQ(protocol_of_interconnect("SATA"), "ata");
+  EXPECT_EQ(protocol_of_interconnect("SAS"), "scsi");
+  EXPECT_EQ(protocol_of_interconnect("USB"), "unknown");
+  EXPECT_EQ(protocol_of_interconnect(""), "unknown");
+}
+
+TEST(CheckDiskDarwinSmart, OnlyAPrivilegeRefusalIsDenied) {
+  using smart_check::darwin_source::state_of_failure;
+  EXPECT_EQ(state_of_failure(kIOReturnNotPrivileged), smart_check::smart_state::denied);
+  EXPECT_EQ(state_of_failure(kIOReturnNotPermitted), smart_check::smart_state::denied);
+  EXPECT_EQ(state_of_failure(kIOReturnError), smart_check::smart_state::error);
+  EXPECT_EQ(state_of_failure(kIOReturnNoDevice), smart_check::smart_state::error);
+}
+
+namespace {
+
+// Gets an interface out of a SMART plug-in the way IOKit does, but from its
+// bundle and with no device behind it. Null when the bundle does not provide
+// that type or interface.
+template <class T>
+T **interface_without_device(const char *path, const CFUUIDRef type, const CFUUIDRef id) {
+  const CFURLRef url = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(path), std::strlen(path), true);
+  if (url == nullptr) return nullptr;
+  // Never released: the system keeps the plug-ins it loads too, and unloading
+  // the code under a live interface would be the test's own crash.
+  const CFPlugInRef plugin = CFPlugInCreate(kCFAllocatorDefault, url);
+  CFRelease(url);
+  if (plugin == nullptr) return nullptr;
+  const CFArrayRef factories = CFPlugInFindFactoriesForPlugInTypeInPlugIn(type, plugin);
+  if (factories == nullptr) return nullptr;
+  void *found = nullptr;
+  if (CFArrayGetCount(factories) > 0) {
+    void *instance = CFPlugInInstanceCreate(kCFAllocatorDefault, static_cast<CFUUIDRef>(CFArrayGetValueAtIndex(factories, 0)), type);
+    if (instance != nullptr) {
+      IUnknownVTbl **unknown = static_cast<IUnknownVTbl **>(instance);
+      if ((*unknown)->QueryInterface(unknown, CFUUIDGetUUIDBytes(id), &found) != S_OK) found = nullptr;
+      (*unknown)->Release(unknown);
+    }
+  }
+  CFRelease(factories);
+  return static_cast<T **>(found);
+}
+
+}  // namespace
+
+// The CI runner is a virtual machine without a drive that has SMART, so the
+// reader never gets as far as a plug-in there. These two at least hold what it
+// asks for against the plug-ins this macOS ships.
+TEST(CheckDiskDarwinSmart, TheNvmePlugInHasTheInterfaceTheReaderAsksFor) {
+  IONVMeSMARTInterface **smart =
+      interface_without_device<IONVMeSMARTInterface>("/System/Library/Extensions/NVMeSMARTLib.plugin", kIONVMeSMARTUserClientTypeID, kIONVMeSMARTInterfaceID);
+  ASSERT_NE(smart, nullptr);
+  EXPECT_EQ(sizeof(NVMeSMARTData), 512u);
+  NVMeSMARTData log = {};
+  EXPECT_NE((*smart)->SMARTReadData(smart, &log), kIOReturnSuccess);
+  (*smart)->Release(smart);
+}
+
+TEST(CheckDiskDarwinSmart, TheAtaPlugInHasTheInterfaceTheReaderAsksFor) {
+  IOATASMARTInterface **smart =
+      interface_without_device<IOATASMARTInterface>("/System/Library/Extensions/SMARTLib.plugin", kIOATASMARTUserClientTypeID, kIOATASMARTInterfaceID);
+  ASSERT_NE(smart, nullptr);
+  EXPECT_EQ(sizeof(ATASMARTData), 512u);
+  EXPECT_EQ(sizeof(ATASMARTDataThresholds), 512u);
+  ATASMARTData data = {};
+  EXPECT_NE((*smart)->SMARTReadData(smart, &data), kIOReturnSuccess);
+  (*smart)->Release(smart);
+}
 
 TEST(CheckDiskDarwinDiskIo, TheRegistryListsWholeDisksOnly) {
   disk_io_check::rates::sample sample;

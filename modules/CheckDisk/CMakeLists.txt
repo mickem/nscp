@@ -119,7 +119,7 @@ else()
     # two lists define the same functions: mounts (mntent(3) on Linux,
     # getfsstat(2) on macOS), disk statistics (/proc/diskstats; the IOKit
     # block storage drivers), the places that fill a disk, and SMART (SG_IO
-    # and the NVMe admin ioctl; none on macOS yet).
+    # and the NVMe admin ioctl; the IOKit SMART plug-ins).
     if(APPLE)
         set(CHECKDISK_PLATFORM_SRCS
             mount_source_darwin.cpp
@@ -128,9 +128,10 @@ else()
             check_disk_io_darwin.hpp
             growth_spots_darwin.cpp
             smart_source_darwin.cpp
+            smart_source_darwin.hpp
         )
         set(CHECKDISK_PLATFORM_TEST_SRCS check_disk_darwin_test.cpp)
-        # The disk statistics and the walk from a volume to its disk.
+        # The disk statistics, the walk from a volume to its disk, and SMART.
         find_library(CORE_FOUNDATION_FRAMEWORK CoreFoundation)
         find_library(IOKIT_FRAMEWORK IOKit)
         set(CHECKDISK_PLATFORM_LIBS ${CORE_FOUNDATION_FRAMEWORK} ${IOKIT_FRAMEWORK})

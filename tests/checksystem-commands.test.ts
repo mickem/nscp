@@ -359,6 +359,39 @@ describeWithModules("CheckSystem")("CheckSystem commands", () => {
     expect(m![1]).toBe(m![2]);
   });
 
+  it("check_process memory_pct is rss over the installed memory", async () => {
+    const q = await executeQuery(key, "check_process", {
+      process: SELF_EXE,
+      warning: "memory_pct > 100",
+      critical: "memory_pct < 0",
+      "byte-unit": "B",
+      decimals: "0",
+      "top-syntax": "${list}",
+      "detail-syntax": "mem=${memory_pct} rss=${rss} cpu=[${cpu_pct}]",
+    });
+    expect(q.result).toBe(OK);
+    const m = /mem=(\d+\.\d\d) rss=(\d+)B cpu=\[(\S+)\]/.exec(messageOf(q));
+    expect(m).not.toBeNull();
+    // Two decimals, so within a hundredth of a percent of what this machine has.
+    expect(Math.abs(Number(m![1]) - (100 * Number(m![2])) / os.totalmem())).toBeLessThan(0.02);
+    // Not measured without delta=true: unknown, not 0.
+    expect(m![3]).toBe("unknown");
+  });
+
+  it("check_process delta=true measures cpu_pct and keeps every process (Unix)", async () => {
+    if (onWindows) return; // Needs `process cpu = true` there, which this suite leaves off.
+    const q = await executeQuery(key, "check_process", {
+      process: SELF_EXE,
+      delta: "true",
+      warning: "cpu_pct > 100",
+      critical: "count < 1",
+      "top-syntax": "${list}",
+      "detail-syntax": "cpu=${cpu_pct}",
+    });
+    expect(q.result).toBe(OK);
+    expect(messageOf(q)).toMatch(/cpu=\d+\.\d\d/);
+  });
+
   it("check_process accepts 'running' as a synonym for 'started'", async () => {
     const q = await executeQuery(key, "check_process", {
       process: SELF_EXE,
@@ -2070,6 +2103,24 @@ describeOnWindows("CheckSystem check_process delta with the CPU collector (Windo
     expect(cpu).toBeGreaterThanOrEqual(0);
     expect(cpu).toBeLessThanOrEqual(100);
     expect(msg).toMatch(/user=\d+ kernel=\d+/);
+  });
+
+  it("measures cpu_pct once the collector has sampled the process", async () => {
+    // Unknown until then, never a 0 that nothing measured.
+    const q = await pollQuery(
+      key,
+      "check_process",
+      {
+        process: SELF_EXE,
+        delta: "true",
+        warning: "none",
+        critical: "none",
+        "top-syntax": "${list}",
+        "detail-syntax": "cpu=[${cpu_pct}]",
+      },
+      (r) => /^cpu=\[\d+\.\d\d\]/.test(messageOf(r)),
+    );
+    expect(messageOf(q)).toMatch(/^cpu=\[\d+\.\d\d\]/);
   });
 
   itOnElevatedWindows()("reports a CPU value for a protected process (csrss.exe)", async () => {

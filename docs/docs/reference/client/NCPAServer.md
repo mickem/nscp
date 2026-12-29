@@ -99,7 +99,7 @@ check_ncpa.py -H agent.example.com -t '<token>' -M user/count -w 5 -c 10
 check_ncpa.py -H agent.example.com -t '<token>' -M 'disk/logical/|' -w 70 -c 90
 check_ncpa.py -H agent.example.com -t '<token>' -M interface/eth0/bytes_sent -d -u M -w 10 -c 100
 check_ncpa.py -H agent.example.com -t '<token>' -M services -q 'service=ssh,status=running'
-check_ncpa.py -H agent.example.com -t '<token>' -M processes -q 'name=sshd' -c 1:
+check_ncpa.py -H agent.example.com -t '<token>' -M processes -q 'name=nscp' -c 1:
 check_ncpa.py -H agent.example.com -t '<token>' -M memory -l
 ```
 
@@ -110,7 +110,15 @@ OK: Uptime was 49 minutes 1 second | 'uptime'=2941.00s;;;
 OK: Used disk space was 13.80 % (Used: 1.07 GiB, Free: 6.31 GiB, Total: 7.78 GiB) | 'used'=1.07GiB;;; 'free'=6.31GiB;;; 'total'=7.78GiB;;;
 OK: Bytes_sent was 0.06 MB/s | 'bytes_sent'=0.06;10;100;
 OK: ssh is running
-OK: Process count for processes named sshd was 1 | 'process_count'=1;;1:;
+OK: Process count for processes named nscp was 1 
+Processes Matched
+PID: Name: Username: Exe: Memory: CPU
+-----------------------------------
+21586: nscp: root: 0.59 % (VMS 1.25 GiB, RSS 0.09 GiB): 0.25 %
+
+Total Memory: 0.59 % (VMS 1.25 GiB, RSS 0.09 GiB)
+Total CPU: 0.25 %
+ |  'process_count'=1;;1:; 'cpu'=0.25%;;; 'memory'=0.59%;;; 'memory_vms'=1.25GiB;;; 'memory_rss'=0.09GiB;;;
 ```
 
 | Node                      | Serves                                                                               |
@@ -123,7 +131,7 @@ OK: Process count for processes named sshd was 1 | 'process_count'=1;;1:;
 | `disk/logical/<mount>`    | A file system: `used_percent`, `used`, `free`, `total`, `device_name`, `fstype`, and off Windows the inode counts `inodes`, `inodes_used`, `inodes_free`, `inodes_used_percent` |
 | `interface/<name>`        | A network interface, named as NCPA names it: on Windows by its connection (`Ethernet`), not the adapter (`Intel(R) PRO/1000 MT Desktop Adapter`), which names only an adapter without a connection, with any `/` written `\|`. Its children: `bytes_sent`, `bytes_recv`, `packets_sent`, `packets_recv` (per second), `errin`, `errout` (per second on Windows, totals elsewhere), `status` (0 up, 2 down, 3 unknown) |
 | `services`                | Each service and whether it is `running` or `stopped`; checked with `service=` (and `status=`, `match=`) |
-| `processes`               | The processes (`name`, `exe`, `pid`, and off Windows `username`, `cmd`); checked as a count with `name=` or `exe=` (and `match=`, `combiner=`) |
+| `processes`               | The processes: `name`, `exe`, `cmd`, `pid`, `username`, `cpu_percent`, `mem_percent`, `mem_rss`, `mem_vms`; checked as a count, with the processes and their totals listed below the line. Selected with `name=`, `exe=`, `username=`, `cmd=` (and `match=`), `cpu_percent=`, `mem_percent=`, `mem_rss=`, `mem_vms=` (at least that much, the last two in `-u`) and `combiner=`; `short_output=1` leaves the list out |
 | `system`                  | `uptime`, `node`, `system`, `release` (`version` on Windows), `machine`, `processor`, `time`, `agent_version` |
 | `user`                    | `count` and `list`: the users logged on                                              |
 
@@ -157,7 +165,7 @@ run with the request's `-w` and `-c` translated into the check's filter expressi
 | `interface/<name>`, `bytes_sent`, `bytes_recv` | `check_network`, that interface alone (`sent`, `received`) | `sent > 80` (`sent > 80000000` with `-u M`) |
 | `interface/<name>/packets_sent`, `packets_recv`, `errin`, `errout` | `check_network` (`sent_packets`, `received_packets`, `rx_errors`, `tx_errors`; on Windows `packets_out`, `packets_in`, `errors_in`, `errors_out`) | `sent_packets > 80` |
 | `services`                            | `check_service`, the services named; `status=running` makes it `critical=` not running | - |
-| `processes`                           | `check_process`, the processes named (`exe`, or `filename` for `exe=`) | `count > 80`             |
+| `processes`                           | `check_process delta=true`, the processes selected (`exe`, `filename` for `exe=`, `command_line` for `cmd=`, `cpu_pct`, `memory_pct`, `rss`, and for `mem_vms` `virtual`, on Windows `pagefile`) | `count > 80`             |
 
 The rest of `system` - `system`, `release` (`version` on Windows), `machine` and `processor` - is only shown, never
 judged, and comes from the system module's `os` facts. They are off until switched on (`os = true` above, which
@@ -206,9 +214,26 @@ check's own message as UNKNOWN.
     own, where systemd's per-service credential mounts (`/run/credentials/<unit>`, `ramfs`, size 0) are not
     mounted, so the ones NCPA lists there are missing.
 *   `disk/mount`, `disk/physical`, a disk's `opts`, `max_file_length` and `max_path_length`, an interface's `dropin`
-    and `dropout`, and a process's CPU and memory values have no source and are left out. A process check therefore
-    has no "Processes Matched" list below its line and no `cpu` or `memory` perfdata, and the processes filters
-    `username=`, `cmd=`, `cpu_percent=`, `mem_percent=`, `mem_rss=` and `mem_vms=` answer UNKNOWN.
+    and `dropout` have no source and are left out.
+*   A process's CPU use is measured over one second, as a share of every core. Off Windows the request waits that
+    second, for a check and for a walk of `processes`; NCPA takes the use since it last looked at the process, and
+    so has 0 the first time. A walk of the root leaves `cpu_percent` out, so as not to wait, and on
+    Windows `username` too, whose lookup can be slow for domain accounts. On Windows the CPU use is
+    measured by `CheckSystem`'s collector, once `process cpu = true` is set under `/settings/system/windows`
+    (`nscp ncpa install` writes it). Until it is, the CPU use is not known and `cpu_percent=` answers UNKNOWN with
+    a message saying so; the rest of the node works.
+*   The owners in the list a `processes` check prints are looked up once per account and then remembered until the
+    agent restarts (on Windows by each of the server's `threads`), so where accounts are in a directory, a domain or
+    LDAP, the first checks after a start can be slow. `short_output=1` leaves the list out and looks none up, unless
+    `username=` is asked for.
+*   A process value that could not be read is left out of a walk, and in a check it is `Unknown` in the list and in
+    no total; NCPA says 0. Every process passes a filter of 0 (`mem_percent=0`), as with
+    NCPA. A total that is not known for any process has no perfdata.
+*   The process totals are rounded to two decimals in the perfdata, where NCPA prints what adding them up gives
+    (`7.949999999999999MiB`). In the list, a `|` in a process name is written `/` and a control character as a
+    space.
+*   A process filter given twice (`name=ssh,name=sshd`) selects the processes that match either; NCPA wants both to
+    match, unless `combiner=or` is given, and so finds none.
 *   A process `name` is the short name, completed from the command line where the kernel cut it at 15 characters
     (`systemd-journald`), as psutil does; it is matched exactly, with case (NCPA ignores case). A process `exe` the
     agent may not read (another user's, when NSClient++ does not run as root) is the command line's first argument

@@ -105,8 +105,8 @@ each command becomes.
 ### Commands that need a new definition
 
 - **Icinga for Windows plugins without a translation.** NSClient++ answers `Invoke-IcingaCheckCPU`, `-Memory`,
-  `-PartitionSpace`, `-UsedPartitionSpace`, `-Uptime`, `-Service` and `-ProcessCount` from the parameters the service
-  already sets, units included (`-Warning 80%`, `-Critical 5GB`, `-Warning 20d`); the
+  `-PartitionSpace`, `-UsedPartitionSpace`, `-Uptime`, `-Service`, `-ProcessCount` and `-Users` from the parameters the
+  service already sets, units included (`-Warning 80%`, `-Critical 5GB`, `-Warning 20d`); the
   [IcingaAgent reference](../reference/client/IcingaAgent.md) lists which parameters. Any other
   `Invoke-IcingaCheck*` command, and a service that uses a parameter without a counterpart, goes `UNKNOWN` and says
   why. Move those to NSClient++ commands as in [step 6](#step-6-move-to-native-commands), before or together with

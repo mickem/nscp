@@ -45,19 +45,16 @@ The packages are not yet signed with a Developer ID or notarized, so Gatekeeper
 blocks a double-click install. Install from the command line
 (`sudo installer -pkg ... -target /`) or right-click and choose *Open*.
 
-Some modules are missing one of their readers on macOS. `CheckLogFile` is built,
-with its log and CSV checks and the real-time log filters. `CheckDisk` is built, with its drive, mount, file, write and disk
-I/O checks and the storage facts; it has no SMART reader there yet, so
-`check_smart` answers UNKNOWN saying so. `CheckSystem` is built, with its CPU,
-memory, process, uptime, launchd service, network, package and battery checks
-and the host, network and software facts; a few values Darwin does not have
-are reported as unknown rather than 0. Two network checks are reduced:
-`check_connections` answers "not implemented" and `check_ping` cannot open its
-raw socket as the unprivileged service account. Everything else - the REST API
-and web UI, the NRPE/NSCA/NSCP/check_mk listeners and clients, external
-scripts, the Lua script engine, the other network checks, the security checks,
-the scheduler and the forwarders - is present; the Python script engine builds
-from source but is not in the package. See [Installing on
+What the macOS build lacks, next to the Linux one:
+the Python script engine and `CheckMySQL` are not in the package; the
+temperature, sensor, CPU frequency, pending reboot and hardware checks have no
+macOS reader and answer UNKNOWN; `check_connections` answers "not implemented"
+and `check_ping` cannot open its raw socket as the unprivileged service
+account; and a few
+values Darwin does not have are reported as unknown rather than 0. See [What
+is not in the macOS build
+yet](installing.md#what-is-not-in-the-macos-build-yet) for the list, and
+[Installing on
 macOS](installing.md#installing-on-macos-pkg) for the full picture.
 
 ## Architectures

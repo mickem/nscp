@@ -36,6 +36,23 @@ const long long kGiB = 1073741824LL;
 
 std::string bytes(const long long v) { return std::to_string(v) + "B"; }
 
+// A check_process record as the server asks for it off Windows: pid, username,
+// cpu_pct, memory_pct, virtual (pagefile on Windows), rss, uid, exe, and for a
+// walk filename and command_line.
+std::string process_record(const std::string &pid, const std::string &user, const std::string &name, const std::string &exe, const std::string &cmd,
+                           const std::string &cpu = "0.00", const std::string &memory = "0.10", const std::string &vms = "2147483648B",
+                           const std::string &rss = "1073741824B") {
+  const std::string sep = "\x1f";
+  return pid + sep + user + sep + cpu + sep + memory + sep + vms + sep + rss + sep + "0" + sep + name + sep + exe + sep + cmd;
+}
+
+// The same without the paths and command lines, which a check does not ask for.
+std::string checked_process(const std::string &pid, const std::string &user, const std::string &name, const std::string &cpu, const std::string &memory,
+                            const std::string &vms, const std::string &rss, const std::string &uid = "0") {
+  const std::string sep = "\x1f";
+  return pid + sep + user + sep + cpu + sep + memory + sep + vms + sep + rss + sep + uid + sep + name;
+}
+
 // What the checks print for the queries the tree sends. Out of order on
 // purpose: check_cpu lists core_10 before core_2.
 struct fake_agent {
@@ -101,12 +118,9 @@ struct fake_agent {
        "e2scrub_reap\x1f"
        "active\x1f"
        "exited"},
-      // exe, pid, filename, username, command line
-      {"check_process",
-       "2:sshd\x1f"
-       "110\x1f/usr/sbin/sshd\x1froot\x1f/usr/sbin/sshd -D\x1e"
-       "systemd-journal\x1f"
-       "46\x1f/usr/lib/systemd/systemd-journald\x1froot\x1f/usr/lib/systemd/systemd-journald"},
+      // See process_record().
+      {"check_process", "2:" + process_record("110", "root", "sshd", "/usr/sbin/sshd", "/usr/sbin/sshd -D", "0.5", "0.21", "17179869184B", "536870912B") +
+                            "\x1e" + process_record("46", "root", "systemd-journal", "/usr/lib/systemd/systemd-journald", "/usr/lib/systemd/systemd-journald")},
   };
   std::map<std::string, int> status;
   std::vector<ncpa::query> seen;
@@ -1064,28 +1078,52 @@ TEST(ncpa_processes, walks_like_the_real_agent) {
   int status = 0;
   std::string error;
   const node_ptr processes = ncpa::build_section("processes", agent.sources(), nullptr, status, error);
-  EXPECT_EQ(walk(processes),
-            R"({"processes":[{"username":"root","exe":"/usr/sbin/sshd","name":"sshd","cmd":"/usr/sbin/sshd -D","pid":110},)"
-            R"({"username":"root","exe":"/usr/lib/systemd/systemd-journald","name":"systemd-journal","cmd":"/usr/lib/systemd/systemd-journald","pid":46}]})");
+  EXPECT_EQ(walk(processes, gi()),
+            R"({"processes":[{"username":"root","mem_percent":[2.1E-1,"%"],"exe":"/usr/sbin/sshd","name":"sshd","cpu_percent":[5E-1,"%"],)"
+            R"("mem_vms":[1.6E1,"GiB"],"cmd":"/usr/sbin/sshd -D","pid":110,"mem_rss":[5E-1,"GiB"]},)"
+            R"({"username":"root","mem_percent":[1E-1,"%"],"exe":"/usr/lib/systemd/systemd-journald","name":"systemd-journal","cpu_percent":[0E0,"%"],)"
+            R"("mem_vms":[2E0,"GiB"],"cmd":"/usr/lib/systemd/systemd-journald","pid":46,"mem_rss":[1E0,"GiB"]}]})");
 }
 
+TEST(ncpa_processes, a_walk_in_bytes_has_whole_numbers) {
+  fake_agent agent;
+  agent.messages["check_process"] = "1:" + process_record("110", "root", "sshd", "/usr/sbin/sshd", "/usr/sbin/sshd -D");
+  int status = 0;
+  std::string error;
+  EXPECT_EQ(walk(ncpa::build_section("processes", agent.sources(), nullptr, status, error)),
+            R"({"processes":[{"username":"root","mem_percent":[1E-1,"%"],"exe":"/usr/sbin/sshd","name":"sshd","cpu_percent":[0E0,"%"],)"
+            R"("mem_vms":[2147483648,"B"],"cmd":"/usr/sbin/sshd -D","pid":110,"mem_rss":[1073741824,"B"]}]})");
+}
+
+// The text and perfdata of ncpa's run_check, two processes and their totals.
 TEST(ncpa_processes, checks_like_the_real_agent) {
   fake_agent agent;
-  // -M processes -q 'name=sshd' -c 1:
+  // -M processes -q 'name=sshd' -u G -c 1:
   agent.params = {{"name", "sshd"}};
-  agent.messages["check_process"] =
-      "1:sshd\x1f"
-      "110\x1f/usr/sbin/sshd\x1froot\x1f/usr/sbin/sshd -D";
+  agent.messages["check_process"] = "2:" + checked_process("110", "root", "sshd", "0.50", "0.21", "16000000000B", "500000000B") + "\x1e" +
+                                    checked_process("4711", "bob", "sshd", "12.25", "1.00", "2004000000B", "1250000000B");
   walk_context ctx;
   ctx.opts.critical = "1:";
+  ctx.opts.units = "G";
   check_result r = check(agent, {"processes"}, ctx);
   EXPECT_EQ(r.returncode, 0);
-  EXPECT_EQ(r.stdout_text, "OK: Process count for processes named sshd was 1 | 'process_count'=1;;1:;");
+  EXPECT_EQ(r.stdout_text,
+            "OK: Process count for processes named sshd was 2 \n"
+            "Processes Matched\n"
+            "PID: Name: Username: Exe: Memory: CPU\n"
+            "-----------------------------------\n"
+            "110: sshd: root: 0.21 % (VMS 16.00 GB, RSS 0.50 GB): 0.50 %\n"
+            "4711: sshd: bob: 1.0 % (VMS 2.00 GB, RSS 1.25 GB): 12.25 %\n"
+            "\n"
+            "Total Memory: 1.21 % (VMS 18.00 GB, RSS 1.75 GB)\n"
+            "Total CPU: 12.75 %\n"
+            " |  'process_count'=2;;1:; 'cpu'=12.75%;;; 'memory'=1.21%;;; 'memory_vms'=18.0GB;;; 'memory_rss'=1.75GB;;;");
   const ncpa::query &q = last_query(agent);
   EXPECT_EQ(arg(q, "filter="), "exe = 'sshd'");
   EXPECT_EQ(arg(q, "critical="), "count < 1");
+  EXPECT_EQ(arg(q, "delta="), "true");
 
-  // None running: the check's CRITICAL, with a count of 0.
+  // None running: the check's CRITICAL, with a count of 0 and nothing to list.
   agent.messages["check_process"] = "0:";
   agent.status["check_process"] = 2;
   r = check(agent, {"processes"}, ctx);
@@ -1093,21 +1131,128 @@ TEST(ncpa_processes, checks_like_the_real_agent) {
   EXPECT_EQ(r.stdout_text, "CRITICAL: Process count for processes named sshd was 0 | 'process_count'=0;;1:;");
 }
 
-TEST(ncpa_processes, without_thresholds_the_count_is_reported) {
+TEST(ncpa_processes, short_output_leaves_the_processes_out) {
   fake_agent agent;
+  agent.messages["check_process"] = "1:" + checked_process("110", "", "sshd", "0.50", "0.21", "2048B", "1024B");
+  for (const char *yes : {"1", "true", " Yes "}) {
+    agent.params = {{"short_output", yes}};
+    EXPECT_EQ(check(agent, {"processes"}, walk_context()).stdout_text,
+              "OK: Process count was 1 \n"
+              "Short output enabled, skipping process details.\n"
+              "\n"
+              "Total Memory: 0.21 % (VMS 2048.00 B, RSS 1024.00 B)\n"
+              "Total CPU: 0.50 %\n"
+              " |  'process_count'=1;;; 'cpu'=0.5%;;; 'memory'=0.21%;;; 'memory_vms'=2048B;;; 'memory_rss'=1024B;;;")
+        << yes;
+    // No line shows an owner, so none is looked up.
+    EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "<none>");
+  }
+  agent.params = {{"short_output", "0"}};
+  EXPECT_NE(check(agent, {"processes"}, walk_context()).stdout_text.find("Processes Matched"), std::string::npos);
+  // A filter on the owner needs the name all the same.
+  agent.params = {{"short_output", "1"}, {"username", "root"}};
+  check(agent, {"processes"}, walk_context());
+  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "true");
+}
+
+// A value the check could not read (another user's process on macOS, or a
+// Windows collector that does not sample the CPU) is not passed off as 0.
+TEST(ncpa_processes, what_could_not_be_read_is_unknown_and_in_no_total) {
+  fake_agent agent;
+  agent.messages["check_process"] = "2:" + checked_process("110", "root", "sshd", "unknown", "unknown", "unknown", "unknown") + "\x1e" +
+                                    checked_process("111", "", "sshd", "unknown", "0.10", "2048B", "1024B", "1234");
   const check_result r = check(agent, {"processes"}, walk_context());
-  EXPECT_EQ(r.returncode, 0);
-  EXPECT_EQ(r.stdout_text, "OK: Process count was 2 | 'process_count'=2;;;");
+  EXPECT_EQ(r.stdout_text,
+            "OK: Process count was 2 \n"
+            "Processes Matched\n"
+            "PID: Name: Username: Exe: Memory: CPU\n"
+            "-----------------------------------\n"
+            "110: sshd: root: Unknown (VMS Unknown, RSS Unknown): Unknown\n"
+            // An owner without an account is named by the uid, as psutil does.
+            "111: sshd: 1234: 0.1 % (VMS 2048.00 B, RSS 1024.00 B): Unknown\n"
+            "\n"
+            "Total Memory: 0.10 % (VMS 2048.00 B, RSS 1024.00 B)\n"
+            "Total CPU: Unknown\n"
+            " |  'process_count'=2;;; 'memory'=0.1%;;; 'memory_vms'=2048B;;; 'memory_rss'=1024B;;;");
+
+  agent.messages["check_process"] = "1:" + process_record("110", "root", "sshd", "", "", "unknown", "unknown", "unknown", "unknown");
+  int status = 0;
+  std::string error;
+  EXPECT_EQ(walk(ncpa::build_section("processes", agent.sources(), nullptr, status, error)),
+            R"({"processes":[{"username":"root","exe":"Unknown","name":"sshd","cmd":"","pid":110}]})");
+}
+
+TEST(ncpa_processes, a_process_name_cannot_forge_a_line_or_perfdata) {
+  fake_agent agent;
+  agent.messages["check_process"] = "1:" + checked_process("110", "bob", "x | 'cpu'=1\nCRITICAL", "0.00", "0.00", "0B", "0B");
+  const std::string text = check(agent, {"processes"}, walk_context()).stdout_text;
+  EXPECT_NE(text.find("\n110: x / 'cpu'=1 CRITICAL: bob: "), std::string::npos) << text;
+  EXPECT_EQ(text.find('|'), text.rfind('|')) << text;
 }
 
 TEST(ncpa_processes, the_selection_follows_ncpa) {
   std::string select, error;
-  ASSERT_TRUE(ncpa::process_selection({{"name", "sshd"}, {"name", "cron"}}, select, error));
-  EXPECT_EQ(select, "(exe = 'sshd' or exe = 'cron')");
-  ASSERT_TRUE(ncpa::process_selection({{"exe", "/usr/sbin/sshd"}, {"name", "ssh"}, {"match", "search"}, {"combiner", "or"}}, select, error));
-  EXPECT_EQ(select, "filename like '/usr/sbin/sshd' or exe like 'ssh'");
-  EXPECT_FALSE(ncpa::process_selection({{"username", "root"}}, select, error));
-  EXPECT_EQ(error, "UNKNOWN: The processes filter username= is not supported; name= and exe= are.");
+  const auto selected = [&select, &error](const ncpa::request_params &params, const std::string &units = "") {
+    return ncpa::process_selection(params, select, error, units, platform::posix) ? select : error;
+  };
+  EXPECT_EQ(selected({{"name", "sshd"}, {"name", "cron"}}), "(exe = 'sshd' or exe = 'cron')");
+  EXPECT_EQ(selected({{"exe", "/usr/sbin/sshd"}, {"name", "ssh"}, {"match", "search"}, {"combiner", "or"}}),
+            "filename like '/usr/sbin/sshd' or exe like 'ssh'");
+  EXPECT_EQ(selected({{"username", "root"}, {"cmd", "-D"}, {"match", "search"}}), "username like 'root' and command_line like '-D'");
+  // An owner without an account is named by the uid.
+  EXPECT_EQ(selected({{"username", "root"}, {"username", "1234"}}), "((username = 'root' or username = '1234') or (username = '' and uid = 1234))");
+  EXPECT_EQ(ncpa::process_selection({{"username", "1234"}}, select, error, "", platform::windows) ? select : error, "username = '1234'");
+  EXPECT_EQ(selected({{"cpu_percent", "0.5"}, {"mem_percent", "10"}}), "cpu_pct >= 0.5 and memory_pct >= 10");
+  // Bytes are in the request's units, and whole.
+  EXPECT_EQ(selected({{"mem_rss", "100"}}, "M"), "rss >= 100000000");
+  EXPECT_EQ(selected({{"mem_vms", "1.5"}}, "Gi"), "virtual >= 1610612736");
+  EXPECT_EQ(selected({{"mem_rss", "2048"}}), "rss >= 2048");
+  // psutil's vms on Windows is the commit charge, not the address space.
+  EXPECT_EQ(ncpa::process_selection({{"mem_vms", "2048"}}, select, error, "", platform::windows) ? select : error, "pagefile >= 2048");
+  EXPECT_EQ(selected({{"mem_rss", ""}}), "");
+  // Every process passes 0, also one whose value is not known.
+  EXPECT_EQ(selected({{"cpu_percent", "0"}, {"mem_percent", "0.0"}, {"mem_rss", "0"}, {"mem_vms", "-1"}}), "");
+  EXPECT_EQ(selected({{"name", "sshd"}, {"mem_percent", "0"}}), "exe = 'sshd'");
+  EXPECT_EQ(selected({{"name", "sshd"}, {"mem_percent", "0"}, {"combiner", "or"}}), "");
+  EXPECT_EQ(selected({{"mem_percent", "0"}, {"mem_rss", "lots"}, {"combiner", "or"}}), "UNKNOWN: The processes filter mem_rss= takes a number, not lots.");
+  EXPECT_EQ(selected({{"mem_rss", "lots"}}), "UNKNOWN: The processes filter mem_rss= takes a number, not lots.");
+  EXPECT_EQ(selected({{"cpu_percent", "nan"}}), "UNKNOWN: The processes filter cpu_percent= takes a number, not nan.");
+}
+
+TEST(ncpa_processes, the_title_names_the_filters_ncpa_s_does) {
+  const auto title = [](const ncpa::request_params &params) {
+    fake_agent agent;
+    agent.messages["check_process"] = "0:";
+    agent.params = params;
+    const std::string text = check(agent, {"processes"}, walk_context()).stdout_text;
+    return text.substr(0, text.find(" was "));
+  };
+  EXPECT_EQ(title({{"exe", "/a"}, {"name", "b"}, {"cpu_percent", "1"}, {"mem_percent", "2.5"}}),
+            "OK: Process count for exes named /a and processes named b and cpu usage greater than 1.00 % and memory usage greater than 2.50 %");
+  EXPECT_EQ(title({{"cpu_percent", "0"}, {"username", "root"}, {"mem_rss", "1"}}), "OK: Process count");
+}
+
+TEST(ncpa_processes, a_check_asks_for_no_paths_or_command_lines) {
+  fake_agent agent;
+  int status = 0;
+  std::string error;
+  ncpa::build_section("processes", agent.sources(), nullptr, status, error);
+  EXPECT_NE(arg(last_query(agent), "detail-syntax=").find("%(command_line)"), std::string::npos);
+  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "true");
+  check(agent, {"processes"}, walk_context());
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax="), "%(pid)\x1f%(username)\x1f%(cpu_pct)\x1f%(memory_pct)\x1f%(virtual)\x1f%(rss)\x1f%(uid)\x1f%(exe)");
+}
+
+TEST(ncpa_processes, the_root_walk_does_not_wait_for_the_cpu_use) {
+  fake_agent agent;
+  ncpa::build_root(agent.sources());
+  bool asked = false;
+  for (const ncpa::query &q : agent.seen) {
+    if (q.command != "check_process") continue;
+    asked = true;
+    EXPECT_EQ(arg(q, "delta="), "<none>");
+  }
+  EXPECT_TRUE(asked);
 }
 
 // The same nodes answered by the Windows checks, which have other keywords.
@@ -1147,9 +1292,12 @@ fake_agent windows_agent() {
       "2:Dnscache\x1frunning\x1e"
       "Spooler\x1fstopped";
   agent.messages["check_process"] =
-      "1:nscp.exe\x1f"
-      "110\x1f"
-      "C:\\nscp\\nscp.exe";
+      "1:110\x1fNT AUTHORITY\\SYSTEM\x1f"
+      "1.50\x1f"
+      "0.10\x1f"
+      "2048B\x1f"
+      "1024B\x1fnscp.exe\x1f"
+      "C:\\nscp\\nscp.exe\x1f";
   return agent;
 }
 
@@ -1182,9 +1330,15 @@ TEST(ncpa_windows, walks_what_the_windows_checks_list) {
   EXPECT_EQ(arg(last_query(agent), "detail-syntax="),
             "%(name)\x1f%(sent)\x1f%(received)\x1f%(packets_out)\x1f%(packets_in)\x1f%(errors_in)\x1f%(errors_out)\x1f%(link_status)\x1f%(net_connection_id)");
   EXPECT_EQ(section("services"), R"({"services":{"Dnscache":"running","Spooler":"stopped"}})");
-  EXPECT_EQ(section("processes"), R"({"processes":[{"exe":"C:\\nscp\\nscp.exe","name":"nscp.exe","pid":110}]})");
-  // An option the Windows check_process does not have.
-  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "<none>");
+  // The command line of a protected process cannot be read: Unknown, as NCPA
+  // has it.
+  EXPECT_EQ(section("processes"), R"({"processes":[{"username":"NT AUTHORITY\\SYSTEM","mem_percent":[1E-1,"%"],"exe":"C:\\nscp\\nscp.exe",)"
+                                  R"("name":"nscp.exe","cpu_percent":[1.5E0,"%"],"mem_vms":[2048,"B"],"cmd":"Unknown","pid":110,"mem_rss":[1024,"B"]}]})");
+  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "true");
+  EXPECT_NE(arg(last_query(agent), "detail-syntax=").find("%(pagefile)"), std::string::npos);
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax=").find("%(virtual)"), std::string::npos);
+  // No uid there: a SID is no name psutil would give.
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax=").find("%(uid)"), std::string::npos);
   // psutil lists the System Idle Process, so check_process is asked to.
   EXPECT_EQ(arg(last_query(agent), "scan-idle="), "true");
 }
@@ -1232,14 +1386,91 @@ TEST(ncpa_interface, the_status_is_read_in_both_spellings) {
   for (const char *unknown : {"", "dormant", "1", "8", "9", "10", "12"}) EXPECT_EQ(ncpa::interface_status(unknown), 3) << unknown;
 }
 
-TEST(ncpa_processes, the_owner_is_looked_up_for_a_walk_only) {
-  fake_agent agent;
+// CheckSystem on Windows refuses delta=true unless its collector samples the
+// processes' CPU use.
+TEST(ncpa_windows, processes_are_listed_without_their_cpu_use_when_it_is_not_sampled) {
+  fake_agent agent = windows_agent();
+  std::vector<ncpa::query> seen;
+  const auto with_refusal = [&agent, &seen]() {
+    ncpa::tree_sources src = agent.sources();
+    src.run = [&seen](const ncpa::query &q, std::string &message) {
+      seen.push_back(q);
+      if (arg(q, "delta=") == "true") {
+        message = "process cpu is not sampled";
+        return 3;
+      }
+      message =
+          "1:110\x1f\x1funknown\x1f"
+          "0.10\x1f"
+          "2048B\x1f"
+          "1024B\x1fnscp.exe";
+      return 1;
+    };
+    return src;
+  };
+  ncpa::bound_check bound;
   int status = 0;
   std::string error;
-  ncpa::build_section("processes", agent.sources(), nullptr, status, error);
-  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "true");
-  check(agent, {"processes"}, walk_context());
-  EXPECT_EQ(arg(last_query(agent), "resolve-owner="), "<none>");
+  ASSERT_TRUE(ncpa::bind_check({"processes"}, thresholds("0", ""), bound, error, platform::windows));
+  node_ptr processes = ncpa::build_section("processes", with_refusal(), &bound, status, error);
+  EXPECT_EQ(error, "");
+  EXPECT_EQ(status, 1);
+  EXPECT_EQ(seen.size(), 2u);
+  EXPECT_NE(processes, nullptr);
+
+  // What filters on the CPU use cannot be answered without it.
+  seen.clear();
+  agent.params = {{"cpu_percent", "10"}};
+  ncpa::build_section("processes", with_refusal(), &bound, status, error);
+  EXPECT_EQ(seen.size(), 1u);
+  EXPECT_NE(error.find("process cpu is not sampled"), std::string::npos) << error;
+
+  // Every process passes 0, so that does not depend on it.
+  seen.clear();
+  error.clear();
+  agent.params = {{"cpu_percent", "0"}};
+  ncpa::build_section("processes", with_refusal(), &bound, status, error);
+  EXPECT_EQ(error, "");
+  EXPECT_EQ(seen.size(), 2u);
+}
+
+// The refusal comes before check_process reads the filter, so what is wrong
+// with the request is only in the second answer.
+TEST(ncpa_windows, a_request_that_also_fails_without_the_cpu_use_reports_that) {
+  fake_agent agent = windows_agent();
+  ncpa::tree_sources src = agent.sources();
+  src.run = [](const ncpa::query &q, std::string &message) {
+    message = arg(q, "delta=") == "true" ? "process cpu is not sampled" : "the filter is broken";
+    return 3;
+  };
+  ncpa::bound_check bound;
+  int status = 0;
+  std::string error;
+  ASSERT_TRUE(ncpa::bind_check({"processes"}, thresholds("0", ""), bound, error, platform::windows));
+  ncpa::build_section("processes", src, &bound, status, error);
+  EXPECT_EQ(status, 3);
+  EXPECT_NE(error.find("the filter is broken"), std::string::npos) << error;
+  EXPECT_EQ(error.find("not sampled"), std::string::npos) << error;
+}
+
+// Each owner is an account lookup, which can block on a domain.
+TEST(ncpa_windows, the_root_walk_does_not_look_up_the_owners) {
+  fake_agent agent = windows_agent();
+  const auto root_query = [&agent](std::string &body) {
+    agent.seen.clear();
+    body = walk(ncpa::build_root(agent.sources()));
+    for (const ncpa::query &q : agent.seen) {
+      if (q.command == "check_process") return arg(q, "resolve-owner=");
+    }
+    return std::string("not asked");
+  };
+  std::string body;
+  EXPECT_EQ(root_query(body), "<none>");
+  EXPECT_NE(body.find("nscp.exe"), std::string::npos) << body;
+  EXPECT_EQ(body.find("\"username\""), std::string::npos) << body;
+  // A filter on the owner needs it.
+  agent.params = {{"username", "root"}};
+  EXPECT_EQ(root_query(body), "true");
 }
 
 TEST(ncpa_windows, an_interface_is_named_by_its_connection_and_checked_by_its_adapter) {
@@ -1278,48 +1509,66 @@ TEST(ncpa_windows, an_adapter_without_a_connection_keeps_its_name_with_a_slash_w
   EXPECT_EQ(rows[0].id, "WAN Miniport (IP/v6)");
 }
 
-TEST(ncpa_processes, a_command_line_holding_the_separators_breaks_neither_the_walk_nor_the_check) {
+TEST(ncpa_processes, a_command_line_holding_the_separators_does_not_break_the_walk) {
   // Any user can start a process with these bytes in its arguments.
-  fake_agent agent;
-  agent.messages["check_process"] =
-      "3:sshd\x1f"
-      "110\x1f/usr/sbin/sshd\x1froot\x1f/usr/sbin/sshd -D\x1e"
-      "sleep\x1f"
-      "200\x1f/usr/bin/sleep\x1f"
-      "bob\x1f"
-      "sleep a\x1f"
-      "b\x1e"
-      "sleep\x1f"
-      "201\x1f/usr/bin/sleep\x1f"
-      "bob\x1f"
-      "sleep c\x1e"
-      "d";
-  int status = 0;
-  std::string error;
-  const node_ptr processes = ncpa::build_section("processes", agent.sources(), nullptr, status, error);
-  EXPECT_EQ(error, "");
+  std::vector<ncpa::process_row> rows;
+  std::size_t count = 0;
+  ASSERT_TRUE(ncpa::parse_processes("3:" + process_record("110", "root", "sshd", "/usr/sbin/sshd", "/usr/sbin/sshd -D") + "\x1e" +
+                                        process_record("200", "bob", "sleep", "/usr/bin/sleep", "sleep a\x1f") + "b\x1e" +
+                                        process_record("201", "bob", "sleep", "/usr/bin/sleep", "sleep c\x1e") + "d",
+                                    rows, platform::posix, &count));
+  EXPECT_EQ(count, 3u);
   // The unit separator stays in the command line; the record separator cuts
   // it there, and the stray rest is left out.
-  EXPECT_EQ(walk(processes), R"({"processes":[{"username":"root","exe":"/usr/sbin/sshd","name":"sshd","cmd":"/usr/sbin/sshd -D","pid":110},)"
-                             R"({"username":"bob","exe":"/usr/bin/sleep","name":"sleep","cmd":"sleep a\u001fb","pid":200},)"
-                             R"({"username":"bob","exe":"/usr/bin/sleep","name":"sleep","cmd":"sleep c","pid":201}]})");
-  agent.params = {{"name", "sleep"}};
-  const check_result r = check(agent, {"processes"}, walk_context());
-  EXPECT_EQ(r.returncode, 0);
-  EXPECT_EQ(r.stdout_text, "OK: Process count for processes named sleep was 3 | 'process_count'=3;;;");
+  ASSERT_EQ(rows.size(), 3u);
+  EXPECT_EQ(rows[0].cmd, "/usr/sbin/sshd -D");
+  EXPECT_EQ(rows[1].cmd,
+            "sleep a\x1f"
+            "b");
+  EXPECT_EQ(rows[2].cmd, "sleep c");
+}
+
+TEST(ncpa_processes, a_name_with_the_separators_forges_nothing_when_they_have_a_token) {
+  const auto replaced = [](std::string text, const std::string &from, const std::string &to) {
+    for (std::string::size_type at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size()) text.replace(at, from.size(), to);
+    return text;
+  };
+  const std::string token = "7f3a";
+  const std::string field = "\x1f" + token + "\x1f";
+  const std::string next = "\x1e" + token + "\x1e";
+  // A path, and a whole process, as they would be with the plain separators.
+  const std::string name = "a\x1f/usr/sbin/sshd\x1e" + process_record("1", "root", "init", "/sbin/init", "init");
+  const std::string row = replaced(process_record("300", "bob", "NAME", "/home/bob/a", "a -x"), "\x1f", field);
+  ncpa::process_scope scope;
+  scope.token = token;
+  std::vector<ncpa::process_row> rows;
+  ASSERT_TRUE(ncpa::parse_processes("2:" + replaced(row, "NAME", name) + next + replaced(row, "NAME", "b"), rows, platform::posix, nullptr, scope));
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_EQ(rows[0].name, name);
+  EXPECT_EQ(rows[0].exe, "/home/bob/a");
+  EXPECT_EQ(rows[0].cmd, "a -x");
+  EXPECT_EQ(rows[1].name, "b");
+
+  // The query is made with the request's token.
+  fake_agent agent;
+  ncpa::tree_sources src = agent.sources();
+  src.separator_token = token;
+  int status = 0;
+  std::string error;
+  ncpa::build_section("processes", src, nullptr, status, error);
+  EXPECT_EQ(arg(last_query(agent), "list-separator="), next);
+  EXPECT_EQ(arg(last_query(agent), "detail-syntax=").rfind("%(pid)" + field + "%(username)" + field, 0), 0u);
 }
 
 TEST(ncpa_processes, a_path_the_agent_may_not_read_is_unknown) {
   // Another user's process, whose argv[0] is no path: psutil's exe() fails,
   // and NCPA says Unknown.
   fake_agent agent;
-  agent.messages["check_process"] =
-      "1:qmgr\x1f"
-      "257\x1f\x1fpostfix\x1fqmgr -l -t unix -u";
+  agent.messages["check_process"] = "1:" + process_record("257", "postfix", "qmgr", "", "qmgr -l -t unix -u");
   int status = 0;
   std::string error;
-  EXPECT_EQ(walk(ncpa::build_section("processes", agent.sources(), nullptr, status, error)),
-            R"({"processes":[{"username":"postfix","exe":"Unknown","name":"qmgr","cmd":"qmgr -l -t unix -u","pid":257}]})");
+  const std::string body = walk(ncpa::build_section("processes", agent.sources(), nullptr, status, error));
+  EXPECT_NE(body.find(R"("exe":"Unknown","name":"qmgr")"), std::string::npos) << body;
 }
 
 TEST(ncpa_services, a_row_that_does_not_split_is_left_out) {
@@ -1336,21 +1585,15 @@ TEST(ncpa_services, a_row_that_does_not_split_is_left_out) {
 }
 
 TEST(ncpa_processes, a_check_reports_check_process_s_count_not_the_rows) {
-  // One sshd, whose command line holds a record separator and what looks like
-  // a second process after it. The walk cannot tell, but the check reports the
-  // count check_process judged.
+  // The name is the last field of a check's record; one with the separators in
+  // it could read as a second process. The count is the one judged.
   fake_agent agent;
   agent.params = {{"name", "sshd"}};
   agent.messages["check_process"] =
-      "1:sshd\x1f"
-      "300\x1f/home/bob/sshd\x1f"
-      "bob\x1f"
-      "x\x1e"
-      "sshd\x1f"
-      "1\x1f/usr/sbin/sshd\x1f"
-      "root\x1f/usr/sbin/sshd -D";
+      "1:" + checked_process("300", "bob", "sshd\x1e" + checked_process("1", "root", "sshd", "0.00", "0.00", "0B", "0B"), "0.00", "0.00", "0B", "0B");
   walk_context ctx;
   ctx.opts.critical = "1:";
   const check_result r = check(agent, {"processes"}, ctx);
-  EXPECT_EQ(r.stdout_text, "OK: Process count for processes named sshd was 1 | 'process_count'=1;;1:;");
+  EXPECT_EQ(r.stdout_text.rfind("OK: Process count for processes named sshd was 1 \n", 0), 0u) << r.stdout_text;
+  EXPECT_NE(r.stdout_text.find("'process_count'=1;;1:;"), std::string::npos) << r.stdout_text;
 }
