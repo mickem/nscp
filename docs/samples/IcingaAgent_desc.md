@@ -265,6 +265,7 @@ the plugin's own parameters, and the services stay as they are:
 | `Invoke-IcingaCheckUptime`              | `check_uptime`               | `-Warning`, `-Critical`                                                      |
 | `Invoke-IcingaCheckService`             | `check_service`              | `-Service`, `-Exclude`, `-Status`, `-FilterStartupType`, `-OverrideNotOk`    |
 | `Invoke-IcingaCheckProcessCount`        | `check_process process=*`    | `-Warning`, `-Critical` on the number of processes                           |
+| `Invoke-IcingaCheckUsers`               | `check_users`                | `-Warning`, `-Critical` on the number of logged-on sessions, `-Username` with one user |
 
 It works with the `CheckCommand` definitions the plugins ship, which import `PowerShell Base` and take each parameter
 from a macro named `Icinga<Plugin>_<Type>_<Parameter>` (`IcingaCheckCPU_Object_Warning`), and with a command that
@@ -298,8 +299,8 @@ on a service that still relies on that.
 
 A parameter that has no counterpart is refused by name, and the service goes `UNKNOWN` instead of running as a
 check that quietly watches something else: `-SocketFilter` and `-OverallTotalAsSum` on the CPU plugin, the page file
-and pages-per-second thresholds of the memory plugin, `-Process` on the process count, `-OverrideNotFound` on the
-service plugin, a date as a threshold, a unit that does not fit the value (`5GB` of uptime). `-Verbosity` and
+and pages-per-second thresholds of the memory plugin, `-Process` on the process count, more than one `-Username` on the users plugin,
+`-OverrideNotFound` on the service plugin, a date as a threshold, a unit that does not fit the value (`5GB` of uptime). `-Verbosity` and
 `-NoPerfData` shape the plugin's output and are ignored, as are `-Limit100Percent`, `-DisableProcessList` and
 `-MitigateUnknown`.
 
@@ -315,6 +316,10 @@ Some things come out differently, because the query is not the plugin:
 - **`Invoke-IcingaCheckMemory`** is the physical memory only; the plugin's page file part is `check_pagefile`.
 - **`Invoke-IcingaCheckService`** without `-Service` checks the automatic services with the query's own defaults,
   which is what the plugin does there too, though the two do not exclude the same services.
+- **`Invoke-IcingaCheckUsers`** counts the sessions somebody is logged on to, at the console or over Remote
+  Desktop. The plugin counts every logon session Windows keeps, those of `SYSTEM`, the window manager (`DWM-1`,
+  `UMFD-0`) and service accounts among them, so its numbers are higher: a threshold tuned to them needs lowering.
+  `-Username` takes the account name as the session has it, without a domain.
 
 A plugin that is not in the table is passed on as before and answered with `Unknown command`. An entry under
 `commands` for the service's Icinga command (`Invoke-IcingaCheckEventlog = check_eventlog ...`) answers it instead,

@@ -312,6 +312,27 @@ translated_command process_count(call &c) {
   return out;
 }
 
+// Invoke-IcingaCheckUsers: the number of logged-on users, or the number of
+// sessions of one named user. The plugin counts every logon session Windows
+// keeps (Win32_LoggedOnUser: SYSTEM, the window manager and the services
+// among them); the query counts the sessions somebody is logged on to.
+translated_command check_users(call &c) {
+  translated_command out;
+  out.query = "check_users";
+  const std::vector<std::string> users = c.values("username");
+  if (users.size() > 1) {
+    throw translation_error("-Username with more than one user is not translated: the plugin holds each user against the thresholds on its own. "
+                            "Use one service per user, or check_users in an alias");
+  }
+  if (!users.empty()) out.arguments.push_back("filter=user = " + quoted(unquoted(users.front()), "Username"));
+  expression_sides(c, out.arguments, ifw_measure::count, "count");
+  // Nobody logged on is a count of zero to the plugin, which a threshold such
+  // as "1:" alerts on; the query's own default calls an empty result OK
+  // before the thresholds are read.
+  out.arguments.push_back("empty-state=ignored");
+  return out;
+}
+
 typedef translated_command (*translator)(call &);
 
 const std::map<std::string, translator> &plugins() {
@@ -323,6 +344,7 @@ const std::map<std::string, translator> &plugins() {
       {"invoke-icingacheckuptime", check_uptime},
       {"invoke-icingacheckservice", check_service},
       {"invoke-icingacheckprocesscount", process_count},
+      {"invoke-icingacheckusers", check_users},
   };
   return table;
 }

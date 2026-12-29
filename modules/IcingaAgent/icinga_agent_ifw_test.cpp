@@ -205,10 +205,25 @@ TEST(IfwPlugins, ProcessCount) {
   EXPECT_NE(refusal("invoke-icingacheckprocesscount", R"({"IcingaCheckProcessCount_Array_Process":["powershell"]})").find("-Process"), std::string::npos);
 }
 
+TEST(IfwPlugins, Users) {
+  translated_command t = plugin("invoke-icingacheckusers", R"({"IcingaCheckUsers_Object_Warning":"8","IcingaCheckUsers_Object_Critical":"15",
+      "IcingaCheckUsers_Array_Username":[],"IcingaCheckUsers_Switchparameter_NoPerfData":false,"IcingaCheckUsers_Int_Verbosity":0})");
+  EXPECT_EQ(t.query, "check_users");
+  EXPECT_EQ(t.arguments, (args{"warning=count > 8", "critical=count > 15", "empty-state=ignored"}));
+
+  // One user: that user's sessions, and "1:" alerts when there is none.
+  t = plugin("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["'backup'"],"IcingaCheckUsers_Object_Critical":"1:"})");
+  EXPECT_EQ(t.arguments, (args{"filter=user = 'backup'", "warning=none", "critical=count < 1", "empty-state=ignored"}));
+
+  // Several are each held against the thresholds, which one count cannot say.
+  EXPECT_NE(refusal("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["a","b"]})").find("-Username"), std::string::npos);
+  EXPECT_NE(refusal("invoke-icingacheckusers", R"({"IcingaCheckUsers_Array_Username":["o'brien"]})").find("quote"), std::string::npos);
+}
+
 TEST(IfwPlugins, OnlyTheTranslatedOnes) {
   EXPECT_FALSE(translate_ifw_plugin("Invoke-IcingaCheckEventlog", json::object()));
   EXPECT_FALSE(translate_ifw_plugin("check_cpu", json::object()));
-  EXPECT_EQ(ifw_translations().size(), 7u);
+  EXPECT_EQ(ifw_translations().size(), 8u);
 }
 
 // Through parse_execute_command, in both shapes a master sends.

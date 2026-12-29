@@ -888,6 +888,53 @@ describeWithModules("IcingaAgent", "CheckHelpers")(
       },
     );
 
+    itIf(moduleBuiltHere("CheckSecurity"))(
+      "answers Invoke-IcingaCheckUsers with check_users",
+      async () => {
+        const before = master.sessions.length;
+        await freshAgent({ "parent fingerprint": masterFingerprint }, false, {
+          CheckSecurity: "enabled",
+        });
+        const session = await master.waitForSession((s) => master.sessions.indexOf(s) >= before);
+        await session.waitFor("icinga::Hello");
+        const base = {
+          IcingaPowerShellBase_String_ExecutionPolicy: "ByPass",
+          ifw_api_command: "invoke-icingacheckusers",
+          IcingaCheckUsers_Switchparameter_NoPerfData: false,
+        };
+        // Nobody is logged on a million times over, whoever is on the host.
+        let cr = await session.execute("ifw-users", "Invoke-IcingaCheckUsers", {
+          ...base,
+          IcingaCheckUsers_Object_Warning: "1000000",
+          IcingaCheckUsers_Object_Critical: "2000000",
+        });
+        expect(String(cr.command)).toBe(
+          "check_users warning=count > 1000000 critical=count > 2000000 empty-state=ignored",
+        );
+        expect(cr.exit_status).toBe(0);
+
+        // A user that is not logged on has no session, which "1:" alerts on
+        // although the query calls an empty result OK by default.
+        cr = await session.execute("ifw-users-one", "Invoke-IcingaCheckUsers", {
+          ...base,
+          IcingaCheckUsers_Array_Username: ["no-such-user-here"],
+          IcingaCheckUsers_Object_Critical: "1:",
+        });
+        expect(String(cr.command)).toBe(
+          "check_users filter=user = 'no-such-user-here' warning=none critical=count < 1 " +
+            "empty-state=ignored",
+        );
+        expect(cr.exit_status).toBe(2);
+
+        cr = await session.execute("ifw-users-many", "Invoke-IcingaCheckUsers", {
+          ...base,
+          IcingaCheckUsers_Array_Username: ["a", "b"],
+        });
+        expect(cr.exit_status).toBe(3);
+        expect(String(cr.output)).toContain("-Username");
+      },
+    );
+
     it("refuses a parent whose certificate does not match the pin", async () => {
       const before = master.sessions.length;
       const { agent } = await freshAgent({ "parent fingerprint": "00".repeat(32) });
